@@ -74,11 +74,15 @@ pub enum What {
 
     /// These four hold for everything inside the thread.
     Limit { of: Counted, most: u64, force: Force }
-    Rule { name: str, force: Force }
+    /// `print` is the content of its file, and `tried` what it said about the runs before.
+    Rule { name: str, force: Force, @std.Json(omit_empty) print: str = "", @std.Json(omit_empty) tried: str = "" }
     /// Keeps runs away from something, or lets them at it again.
     Fence { off: Barrier, open: bool }
     /// Shows the page `.hound/views/NAME.html` here.
     View { name: str }
+
+    /// What a rule said about this run, if that wasn't "fine". Not `broken` means that it couldn't tell.
+    Judged { rule: Place, broken: bool, why: str }
 
     /// Takes back the post with this number in the same thread.
     TakenBack { post: u64, @std.Json(omit_empty) why: str = "" }

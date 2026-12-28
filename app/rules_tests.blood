@@ -1,0 +1,68 @@
+namespace app
+
+layer Compiles = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.SystemEnv }
+
+priv const HEAD: str = "namespace rules\npub fn rule(r: hound.Run) -> hound.Verdict"
+
+/// What a rule with this body says about runs, or what the compiler says.
+priv fn says(home: str, body: str, commands: Vec<str>, before: str = "") -> Vec<core.Verdict> needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let end = core.End { code: .Some(0), seconds: 1, read: .Some(["in.csv"]), made: .Some([]) }
+    let cases = commands.map { command => core.Case { command: command.clone(), settings: Map.new(), differs: .Some([]), commit: .None, experiment: .None, end: .Some(end.clone()) } }
+    try { verdicts(trial(home, "$HEAD$body\n", !before.is_empty()).make()?, cases, ONE) } catch {
+        Refusal { why } => [.CantTell("REFUSED $why")]
+        std.sys.IoError { path, kind } => [.CantTell(io_text(path, kind))]
+    }
+}
+
+test "a rule answers from the data, and files, network, clock and C are refused by the compiler" {
+    // The fence around it only works on a Mac.
+    if !(std.os.target() is .MacOs) { return }
+    provide { Compiles } {
+        let temp = std.r#test.TempDir.with_prefix("hound-rules")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let home = std.sys.Fs.resolve(temp.path())?
+        let good = "{ let .Some(end) = r.end else { return .Fine }; let .Some(read) = end.read else { return .CantTell(\"x\") }; .Broken(\"$${r.command} $${read[0]}\") }"
+        assert says(home, good, ["r1", "r2"]) == [.Broken("r1 in.csv"), .Broken("r2 in.csv")]
+        // One that holds runs back is asked before there is an end, so it can't take "nothing yet" for "nothing".
+        assert says(home, good, ["r1"], "before")[0] is .CantTell(why) && why.contains("it has no `end`")
+        assert says(home, "{ .Broken(\"$${r.command} is it\") }", ["r1"], "before") == [.Broken("r1 is it")]
+        for body in [
+            "{ provide { std.sys.Host } { .Broken(std.sys.Fs.read_text(\"/etc/passwd\") ?? \"\") } }"
+            " needs { std.sys.Fs } { .Broken(std.sys.Fs.read_text(\"/etc/passwd\") ?? \"\") }"
+            " needs { std.sys.Net } { .Fine }"
+            " needs { std.sys.Stdio } { .Fine }"
+            "{ if std.sys.Clock.wall().ns > 0 { .Fine } else { .Fine } }"
+            "{ provide { Sys } { if Sys.getpid() > 0 { .Fine } else { .Fine } } }\nextern service Sys { fn getpid() -> i32 = \"getpid\" }"
+        ] {
+            let said = says(home, body, ["r1"])
+            assert said[0] is .CantTell(why) && why.starts_with("REFUSED the rule doesn't compile") && why.contains("rejected service_wiring")
+        }
+        // The next run gets its answer after an endless loop and a crash, and a long reason is cut.
+        let body = "{ let v: Vec<u64> = []; while r.command == \"r1\" { v.push(1) }; if r.command == \"r2\" && v[7] == 1 { return .Fine }; let s = \"0123456789abcdef\"; if r.command == \"r3\" { for _i in 0..20 { s = \"$$s$$s\" }; return .Broken(s) }; .Fine }"
+        let said = says(home, body, ["r1", "r2", "r3", "r4"])
+        assert said[0] == .CantTell("the rule doesn't come to an end") && said[3] == .Fine
+        assert said[1] is .CantTell(why) && why.starts_with("the rule crashed: blood trap: bounds_check")
+        assert said[2] is .Broken(long) && long.len() == 200
+    }
+}
+
+test "the fence of a rule keeps every other file closed" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { Compiles } {
+        let out = std.sys.run_batch([std.sys.argv_command(["/usr/bin/sandbox-exec", "-p", core.sealed("/bin/cat"), "/bin/cat", "/etc/passwd"])], 1)?
+        assert out[0].stderr == "cat: /etc/passwd: Operation not permitted\n"
+    }
+}
+
+test "only a plain file of the project is a rule" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/aa/.hound/rules")?
+        std.sys.write_text("/aa/.hound/rules/a-1.blood", "x")?
+        assert rule_text("/aa", "a-1")? == "x"
+        for name in ["../rules/a-1", "", "b"] { let text: Option<str> = try rule_text("/aa", name); assert text is .None }
+        std.sys.write_text("/secret", "key")?
+        std.sys.Fs.symlink("/secret", "/aa/.hound/rules/b.blood")?
+        let text: Option<str> = try rule_text("/aa", "b")
+        assert text is .None
+    }
+}

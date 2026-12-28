@@ -1,0 +1,61 @@
+namespace core
+
+priv fn Desk.rule(mut d: Desk, print: str, by: By) -> str {
+    let call = Call { by: .Agent { chat: Id.new(.Chat, 1) }, now: d.now(), zone: 0, words: [Words { by: by.clone(), text: "commit first" }], files: [], heard: 0 }
+    d.project.rule(call, "e1", "committed", .Reason, print, "fine 2, broken 0, can't tell 0") catch { Refusal { say } => "NO $say" }
+}
+
+test "a rule holds once the owner said yes to what it does, and a changed one needs a new yes" {
+    let (d, e1) = (day()?, Id.new(.Experiment, 1))
+    let words = By.Passed { chat: Id.new(.Chat, 1), step: 12 }
+    let say = d.rule("aa", words)
+    let place = (std.text.strip_prefix(say.lines()[1], "Show this to the owner. It holds once they say yes: hound answer ") ?? "").replace(" yes", "")
+    assert d.project.rules(e1).is_empty()
+    assert d.type("show waiting").contains("rule: committed, reason. \"commit first\" fine 2, broken 0")
+    // The owner's words that hound can't find are only a quote, so the proposal stays.
+    let quote = Call { by: .Agent { chat: Id.new(.Chat, 1) }, now: d.now(), zone: 0, words: [Words { by: .Quoted { chat: Id.new(.Chat, 1), said: "yes" }, text: "yes" }], files: [], heard: 0 }
+    assert d.project.answer(quote, place, "yes")?.contains("It doesn't hold yet")
+    assert d.project.rules(e1).is_empty() && d.type("show waiting").contains("rule: committed")
+    let _ = d.type("answer $place yes -w yes")
+    assert d.project.rules(e1).map { r => r.1.clone() } == ["aa"]
+    let _ = d.rule("bb", words)
+    assert d.project.rules(e1).map { r => r.1.clone() } == ["aa"]
+    assert d.type("undo $place").starts_with("NO")
+}
+
+test "a broken rule is counted, stands in the line of its run and can't be taken back" {
+    let (d, e1) = (day()?, Id.new(.Experiment, 1))
+    let n = d.project.entries.len() + 1
+    d.project.add(Entry { n, at: d.now(), thread: e1.clone(), by: .Owner, what: .Rule { name: "seeds", force: .Tell } })?
+    for (run, broken) in [("r1", true), ("r2", false)] {
+        d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: Id.parse(run) ?? e1.clone(), by: .Hound, what: .Judged { rule: d.project.name(n), broken, why: "one seed" } })?
+    }
+    let lines = d.type("show e1").lines().filter { l => l.contains(", breaks seeds") }
+    assert lines.len() == 1 && lines[0].trim().starts_with("r1 ")
+    assert d.type("undo ${d.project.name(n + 1)}").starts_with("NO")
+}
+
+test "a rule sees the settings, the end, and what differs from the run before" {
+    let d = day()?
+    let _ = d.start("e1", "python train.py --lr=9")
+    let (p, line) = (d.project, Change { path: "train.py", how: .Edited, added: 1, removed: 1, line: .Some(Line { n: 4, name: "k", before: "1", after: "2" }) })
+    let c = p.case(Id.new(.Run, 3), .Some([line]), .None, .None)
+    assert c.settings.get_cloned("lr") == .Some("9") && c.end is .None && c.commit is .None && c.experiment is .Some(e) && !e.understood.is_empty()
+    assert c.differs is .Some(all) && all.any({ x => x.name == "lr" && x.to == "9" }) && all.any({ x => x.name == "train.py:4 k" && x.from == "1" && x.to == "2" })
+    assert bare(["a", "--seed", "3"]) == bare(["a", "seed=3"])
+    let was = p.case(Id.new(.Run, 1), .None, .None, .None)
+    assert was.differs is .None && was.end is .Some(end) && end.code == .Some(0) && end.seconds == 372 && end.read is .None
+}
+
+test "the outcome counts every run and gives a reason" {
+    let runs = [Id.new(.Run, n) for n in 1..=13]
+    let said = [if n < 2 { Verdict.Fine } else if n < 3 { Verdict.CantTell("no git") } else { Verdict.Broken("n is $n") } for n in 1..=13]
+    assert outcome(runs, said) == "fine 1, broken 11 (last: r4, r5, r6, r7, r8, r9, r10, r11, r12, r13), can't tell 1\nr13         n is 13\nr2          can't tell: no git"
+    assert outcome([], []) == "no earlier run to try it on"
+}
+
+test "a rule needs one force, and its guide is short" {
+    assert cli.parse<Command>("rule e1 seeds --ask".split(" "))?.force()? == .Reason
+    for flags in ["", " --ask --stop"] { assert (try cli.parse<Command>("rule e1 seeds$flags".split(" "))?.force()) is .Err(_) }
+    assert rules_skill().len() < 1536
+}

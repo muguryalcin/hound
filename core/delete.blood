@@ -141,6 +141,7 @@ priv fn What.bare(what: What) -> What {
         .Fence { off, open } => .Fence { off: if off is .Folder { .. } { Barrier.Folder { path: text } } else { off.clone() }, open },
         .Rule { force, .. } => .Rule { name: text, force },
         .View { .. } => .View { name: text },
+        .Judged { rule, broken, .. } => .Judged { rule: rule.clone(), broken, why: text },
         .TakenBack { post, .. } => .TakenBack { post },
         .Met | .Ended | .Moved | .Read | .ReadEnd | .Limit | .Deleted => what.clone(),
     }

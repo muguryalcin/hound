@@ -1,14 +1,17 @@
 namespace core
 
 /// What the agent reads when it starts a program. `code` stands for the state of the files.
-fn Desk.start(mut d: Desk, name: str, command: str, code: str = "", because: str = "", broken: Vec<Broken> = []) -> str {
+fn Desk.start(mut d: Desk, name: str, command: str, code: str = "", because: str = "", rulings: Vec<Ruling> = []) -> str {
     let by = if Id.parse(d.chat) is .Some(chat) { By.Agent { chat } } else { By.Owner }
     let call = Call { by, now: d.now(), zone: 180, words: [], files: [], heard: 0 }
+    let before = d.project.entries.len()
     try {
         let start = Start { command: command.split(" "), host: "mac", code: code.clone(), because: because.clone() }
         let twin = d.project.alike(start, 5).find { r => d.project.started(r).code == code }
-        d.project.start(call, Id.parse(name) ?? Id.project(), start, broken, twin)?.1.text.clone()
-    } catch { Refusal { say } => "NO $say" }
+        let (run, say) = d.project.start(call, Id.parse(name) ?? Id.project(), start, twin)?
+        d.project.judged(call, run, rulings, mut say)?
+        say.text
+    } catch { Refusal { say } => { d.project.rewind(before); "NO $say" } }
 }
 
 priv fn Desk.end(mut d: Desk, run: str, code: u8 = 0) fails { Misfit } {
@@ -32,12 +35,15 @@ test "a limit stops the next experiment and not the ones that are counted" {
     assert d.start("e2", "python train.py", "", "seeds were missing") == "r4 started for e2\nlimit       1 of 1 experiment used in q1\nlast time   6m"
 }
 
-test "a rule tells, asks or stops" {
-    let d = day()?
-    let n = d.project.entries.len() + 1
-    d.project.add(Entry { n, at: d.now(), thread: Id.project(), by: .Owner, what: .Rule { name: "committed", force: .Tell } })?
-    let broken: Vec<Broken> = [Broken { rule: n, text: "2 files are not committed" }]
-    assert d.start("e1", "./a.sh", "", "", broken) == "r3 started for e1\nrule        2 files are not committed"
+test "a rule tells, asks or stops, and one that can't tell never holds a run back" {
+    let (d, r3) = (day()?, Id.new(.Run, 3))
+    for (force, says) in [(Force.Tell, "r3 started for e1\nrule        committed: 2 files"), (.Reason, "NO not started: committed: 2 files. If it has to be"), (.Stop, "NO not started: committed: 2 files. Only the owner can change this rule")] {
+        let n = d.project.entries.len() + 1
+        d.project.add(Entry { n, at: d.now(), thread: Id.project(), by: .Owner, what: .Rule { name: "committed", force } })?
+        assert d.start("e1", "./a.sh", "", "", [Ruling { rule: n, run: r3.clone(), broken: true, why: "2 files" }]).starts_with(says)
+        assert d.start("e1", "./b.sh", "", "", [Ruling { rule: n, run: r3.clone(), broken: false, why: "no git" }]).contains("can't tell: no git") == (force != .Tell)
+    }
+    assert d.type("show r3").contains("broken rule committed: 2 files")
 }
 
 test "hound says when just this ran before or is running" {

@@ -205,7 +205,10 @@ pub fn Project.answer(mut p: Project, call: Call, place: str, answer: str) -> st
         if p.entry(n).what is .Limit | .Rule | .Fence { fail no("$on is a proposal: answer it with yes or no") }
         if p.asks(n) { fail no("$on is a mark: yes if it was useful, no if not") }
     }
-    let n = p.write(call, by, id, .Answered { on, yes, text: if yes is .None { answer.trim() } else { "" } })?
+    let n = p.write(call, by, id, .Answered { on: on.clone(), yes, text: if yes is .None { answer.trim() } else { "" } })?
+    if yes == .Some(true) && p.post_at(on) is .Some(post) && p.waiting().contains(post) {
+        return "${p.tells(n)}\nIt doesn't hold yet: hound can't find these words of the owner. They can type it: hound answer $on yes"
+    }
     p.tells(n)
 }
 
@@ -266,11 +269,6 @@ pub fn Project.limit(mut p: Project, call: Call, name: str, most: u64, hours: bo
     let id = p.named(name)?
     let n = p.write(call, call.owner() ?? call.by, id, .Limit { of: if hours { .Hours } else { .Experiments }, most, force: strength(force)? })?
     "$id: ${p.use_of(n, call.now)}${p.waits(n)}"
-}
-
-pub fn Project.rule(mut p: Project, call: Call, name: str, rule: str, force: str) -> str fails { Refusal } {
-    let n = p.write(call, call.owner() ?? call.by, p.named(name)?, .Rule { name: rule.clone(), force: strength(force)? })?
-    "$name: the rule $rule holds, $force${p.waits(n)}"
 }
 
 priv fn strength(text: str) -> Force fails { Refusal } {

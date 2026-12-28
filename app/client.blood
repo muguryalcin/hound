@@ -19,7 +19,7 @@ pub fn ask(typed: Vec<str>) -> u8 needs { Machine } fails { Refusal, std.sys.IoE
         }
     }
     // The first thing an agent asks for, also in a sandbox and in a fresh clone.
-    if command is .Skill { check_on()?; let _ = std.sys.Stdio.write_out_or_broken_pipe("${core.SKILL}\n")?; return 0 }
+    if command is .Skill { about } { check_on()?; let _ = std.sys.Stdio.write_out_or_broken_pipe("${core.skill(about)}\n")?; return 0 }
     if command is .Tidy { check_on()?; let _ = std.sys.Stdio.write_out_or_broken_pipe("${tidy()?}\n")?; return 0 }
     let caller = read_caller()
     let answer = try {

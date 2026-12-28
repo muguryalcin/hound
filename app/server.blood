@@ -23,7 +23,7 @@ pub struct Server {
     /// Which disks keep the time when a file was read.
     disks: Map<u64, bool> = Map.new()
     chats: Chats = Chats {}
-    /// What has to be done beside the loop, and what became of the searches: nothing as long as they run.
+    /// What has to be done beside the loop, and what those said that a command waits for: nothing as long as they run.
     errands: Vec<Errand> = []
     found: Map<str, Option<std.Result<str, Refusal>>> = Map.new()
     /// Which numbers of a result were found. None as long as the search goes on.
@@ -108,6 +108,13 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
                         if hits is .Some(_) { s.hits.insert(key, hits) } else { let _ = s.hits.remove(key) }
                         s.try_again(mut waiting)
                     }
+                    .End { name, run, at, rulings, .. } => {
+                        s.end_said(name, run, at, rulings) catch {
+                            Refusal { why } | core.Misfit { why, .. } => std.sys.Stdio.eprintln(why)
+                            std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
+                        }
+                        s.try_again(mut waiting)
+                    }
                     e => s.took(move e),
                 },
                 .Page { desk, socket, ask } => if s.visit(desk, socket, ask) is .Some(reply) { let _ = desks[desk].send(reply) },
@@ -139,13 +146,13 @@ priv fn Server.try_again(mut s: Server, mut waiting: Vec<Letter>) needs { Machin
     for l in move again { s.handle(l, mut waiting) }
 }
 
-/// What a search found, or None if it still runs. The first call begins it.
-fn Server.searched(mut s: Server, key: str, move search: Search) -> Option<str> fails { Refusal } {
+/// What an errand with this key said, or None if it still runs. The first call begins it.
+fn Server.fetched(mut s: Server, key: str, move errand: Errand) -> Option<str> fails { Refusal } {
     if s.found.get_cloned(key) is .Some(state) {
         return match state { .Some(.Ok(said)) => .Some(said), .Some(.Err(e)) => fail e, .None => .None }
     }
     s.found.insert(key.clone(), .None)
-    s.errands.push(.Search { key: key.clone(), search })
+    s.errands.push(errand)
     .None
 }
 

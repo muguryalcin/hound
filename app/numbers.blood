@@ -159,7 +159,7 @@ fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, 
         }
     }
     if p.project.step(id, runs) is .Some((old, new)) {
-        c.changes = [(name.clone(), change.clone()) for (name, change, known) in p.project.told(id, new, old, p.edits(new, old, call.top).0, text) if !known]
+        c.changes = [(name.clone(), change.clone()) for (name, change, known) in p.project.told(id, new, old, (p.edits(new, old, call.top) ?? ([], [])).0, text) if !known]
         c.runs = .Some((old, new))
     }
     .Some(c)

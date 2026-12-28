@@ -502,6 +502,36 @@ E
     is "and none was started" "[0]" "$(count)"
 fi
 
+# A rule of the owner is tried on all runs, waits for a yes, and then holds runs back.
+if command -v sandbox-exec >/dev/null; then
+    rule() { mkdir -p "$box/birds/.hound/rules"; printf 'namespace rules\npub fn rule(r: hound.Run) -> hound.Verdict { %s }\n' "$2" >"$box/birds/.hound/rules/$1.blood"; }
+    agrees() { printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"%s","by":{"who":"owner"},"what":{"kind":"answered","on":"%s","yes":true}}\n' "$(wc -l <"$record" | tr -d ' ')" "${1%.*}" "$1" >>"$record"; }
+    CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new rules --own 'to see them' -u 'try rules'" >"$box/out"
+    ruled=$(sed -n 's/ opened.*//p' "$box/out")
+    rule seeds 'if r.settings.contains("seed") { .Fine } else { .Broken("no seed") }'
+    CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule project seeds --stop" >"$box/out" 2>&1
+    is "a rule is tried on all runs" "seeds for project: fine 0, broken " "$(cat "$box/out")"
+    is "until the owner agrees it holds nobody back" "started for $ruled" "$("$hound" run "$ruled" -- true 2>&1)"
+    agrees "$(sed -nE 's/.*hound answer (.*) yes/\1/p' "$box/out")"
+    is "then it does" "not started: seeds: no seed. Only the owner" "$("$hound" run "$ruled" -- true 2>&1)"
+    rm "$HOUND_HOME"/rules/*-*
+    is "a program that is gone is made before the run" "not started: seeds: no seed" "$("$hound" run "$ruled" -- true 2>&1)"
+    rule reads 'let .Some(end) = r.end else { return .CantTell("not over") }; let .Some(read) = end.read else { return .CantTell("no list of files") }; if read.contains("src/split.csv") { .Broken("it read the split") } else { .Fine }'
+    is "a rule that stops can't ask about the end" 'it has no `end`' "$("$hound" rule project reads --stop 2>&1)"
+    CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule project reads --tell" >"$box/out" 2>&1
+    agrees "$(sed -nE 's/.*hound answer (.*) yes/\1/p' "$box/out")"
+    "$hound" run "$ruled" -- sh -c 'cat split.csv' --seed 1 >/dev/null 2>"$box/err"
+    "$hound" wait "$(sed -n 's/ started for.*//p' "$box/err")" >"$box/out"
+    is "and at the end it knows the files" "broken rule reads: it read the split" "$(cat "$box/out")"
+    is "the experiment says so too" "breaks reads" "$("$hound" show "$ruled")"
+    strict=$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new strict --own 'to see them' -u 'nothing runs here'" | sed -n 's/ opened.*//p')
+    rule never '.Broken("nothing runs here")'
+    agrees "$("$hound" rule "$strict" never --stop | sed -nE 's/.*hound answer (.*) yes/\1/p')"
+    is "a move is no way around a rule" "not moved: r" "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' move $(sed -n 's/ started for.*//p' "$box/err") $strict" 2>&1)"
+    rule seeds '.Fine'
+    is "a changed file changes nothing before a new yes" "not started: seeds" "$("$hound" run "$ruled" -- true 2>&1)"
+fi
+
 # Without its folder a server ends by itself.
 "$hound" show project >/dev/null
 pid=$(server)

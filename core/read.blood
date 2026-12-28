@@ -63,16 +63,18 @@ fn Project.row(p: Project, id: Id, doubts: Map<str, u64>, waiting: Vec<u64>) -> 
     let title = p.title(id)
     let result = p.result(id)
     let verdict: Option<bool> = .None
-    let end = ""
+    let (end, breaks): (str, Vec<str>) = ("", [])
     let last = p.thread(id).opened
     for n in p.posts(id) {
         last = n
         match p.entry(n).what {
             .Answered { on, yes: .Some(yes), .. } if on == (if result is .Some(r) { p.name(r) } else { .Whole { id: id.clone() } }) => verdict = .Some(yes),
             .Ended { .. } => end = p.text(n),
+            .Judged { rule, broken: true, .. } => if p.post_at(rule) is .Some(r) { breaks.push(p.rule_name(r)) },
             _ => {}
         }
     }
+    if !end.is_empty() && !breaks.is_empty() { end.push(", breaks ${std.text.join(breaks, ", ")}") }
     Row {
         state: p.state(id),
         line: short(if result is .Some(n) { p.text(n) } else { title.clone() }, 90), end,
@@ -103,7 +105,9 @@ pub fn Project.title(p: Project, id: Id) -> str {
 
 fn Project.is_answered(p: Project, n: u64) -> bool {
     let place = p.name(n)
-    (p.posts(p.entry(n).thread).find_index { m => p.entry(m).what is .Answered { on, .. } && on == place }) is .Some(_)
+    // A proposal needs the owner's own answer. Else a quote that hound can't find would make it go away.
+    let own = p.entry(n).what is .Limit | .Rule | .Fence
+    p.posts(p.entry(n).thread).any({ m => p.entry(m).what is .Answered { on, .. } && on == place && (!own || p.entry(m).by.is_owner()) })
 }
 
 /// Who wrote something, in the words of whoever asks.
@@ -142,7 +146,11 @@ pub fn Project.text(p: Project, n: u64) -> str {
             "$to  ${short(if p.result(id) is .Some(r) { p.text(r) } else { p.title(id) }, 80)}$why"
         }
         .Limit { of, most, force } => "${amount(of, most)}, ${said(force)}",
-        .Rule { name, force } => "$name, ${said(force)}",
+        .Rule { name, force, tried, .. } => {
+            let words = if p.entry(n).by is .Passed { said, .. } | .Quoted { said, .. } { " \"${short(said, 200)}\"" } else { "" }
+            "$name, ${said(force)}.$words $tried".trim()
+        }
+        .Judged { rule, broken, why } => "${p.rule_name(p.post_at(rule) ?? 1)}${if broken { "" } else { " can't tell" }}: $why",
         .Fence { off, open } => off.text(open),
         .View { name } => name.clone(),
         .Read | .ReadEnd => p.reading(n),
@@ -162,7 +170,7 @@ pub fn What.label(what: What) -> str {
         .Result => "result", .File => "file", .Asks => "question", .Answered => "answer", .Tagged => "tag",
         .Mark { sign, .. } => said(sign),
         .Linked { tie, source, .. } => if source == .Guessed { "perhaps ${said(tie)}" } else { said(tie) },
-        .Read | .ReadEnd => "read by", .Limit => "limit", .Rule => "rule", .Fence => "fence", .View => "view", .TakenBack => "taken back", .Deleted => "deleted",
+        .Read | .ReadEnd => "read by", .Limit => "limit", .Rule => "rule", .Judged { broken, .. } => if broken { "broken rule" } else { "rule" }, .Fence => "fence", .View => "view", .TakenBack => "taken back", .Deleted => "deleted",
     }
 }
 
@@ -336,7 +344,7 @@ pub fn Project.news(p: Project, call: Call) -> Vec<(u64, str)> {
     let news: Vec<(u64, str)> = []
     for e in p.entries.slice(std.num.min(call.heard, p.entries.len()), p.entries.len()) {
         let near = match e.what {
-            .Answered { .. } | .Note { .. } | .Asked { .. } | .Mark { .. } | .Result { .. } => mine.contains(e.thread),
+            .Answered { .. } | .Note { .. } | .Asked { .. } | .Mark { .. } | .Result { .. } | .Judged { broken: true, .. } => mine.contains(e.thread),
             .Limit { .. } | .Rule { .. } | .Fence { .. } => (mine.items_view().find_index { t => p.path(t).contains(e.thread) }) is .Some(_),
             _ => false,
         }

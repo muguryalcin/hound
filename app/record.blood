@@ -55,6 +55,14 @@ pub fn Loaded.load(home: str, name: str) -> Loaded needs { std.sys.Fs } fails { 
     Loaded { name: name.clone(), options, news, dir: "$home/projects/$name", heard, file, saved: project.entries.len(), project, size: whole, changed }
 }
 
+/// The project as it is on the disk, only to look at. Workers can't open the code themselves.
+fn Loaded.glance(home: str, name: str, code: Option<code.Code>) -> Loaded needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    Loaded {
+        name: name.clone(), options: read_options(home, name)?, project: read_project(home, name)?, news: "", dir: "$home/projects/$name", code: code.clone()
+        heard: Map.new(), file: "", saved: 0, size: 0, changed: std.time.Timestamp { ns: 0 }
+    }
+}
+
 pub fn read_record(file: str, bytes: [u8]) -> core.Project fails { Refusal } {
     let project = core.Project.new()
     let from: u64 = 0

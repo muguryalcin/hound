@@ -114,12 +114,14 @@ priv fn Project.misfit(p: Project, e: Entry) -> Option<str> {
 pub fn Project.can_go(p: Project, id: Id, n: u64) -> bool {
     let posts = p.thread(id).posts
     n > 0 && n <= posts.len()
-        && !(p.entry(posts[n - 1]).what is .Met | .Opened | .Started | .Ended | .Moved | .Read | .ReadEnd | .TakenBack | .Deleted)
+        && !(p.entry(posts[n - 1]).what is .Met | .Opened | .Started | .Ended | .Moved | .Read | .ReadEnd | .Judged | .TakenBack | .Deleted)
 }
 
-/// Since which entry the owner stands behind this one. What an agent proposed counts from their yes on.
+/// Since which entry the owner stands behind this one. What an agent proposed counts from their yes on. So does a rule
+/// that an agent wrote from their words, because they haven't seen yet what it does.
 pub fn Project.agreed(p: Project, n: u64) -> Option<u64> {
-    if p.entry(n).by.is_owner() { return .Some(n) }
+    let e = p.entry(n)
+    if e.by == .Owner || e.by.is_owner() && !(e.what is .Rule) { return .Some(n) }
     let since: Option<u64> = .None
     for m in p.posts(p.entry(n).thread) {
         if p.entry(m).what is .Answered { on, yes: .Some(yes), .. } {
@@ -261,6 +263,7 @@ pub fn What.places(what: What) -> Vec<Place> {
         .Moved { to } => [.Whole { id: to.clone() }],
         .Note { on: .Some(on), .. } | .Answered { on, .. } | .Mark { on, .. } | .Linked { to: on, .. } | .Deleted { on } => [on.clone()],
         .Result { runs, .. } => [Place.Whole { id: run.clone() } for run in runs],
+        .Judged { rule, .. } => [rule.clone()],
         _ => [],
     }
 }

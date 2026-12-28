@@ -1,9 +1,6 @@
 /// Decides about runs: whether one may start, which one it is compared with, and what its agent should know.
 namespace core
 
-/// A rule that a start breaks, and how.
-pub struct Broken { pub rule: u64, pub text: str }
-
 @derive(Copy, Eq, Show)
 pub enum How { New, Edited, Gone }
 
@@ -28,17 +25,13 @@ pub fn Project.alike(p: Project, start: Start, most: u64) -> Vec<Id> {
 
 /// Takes a run into the record, or says why it may not start. The caller then really starts the program.
 /// `same` is an earlier run that did the same.
-pub fn Project.start(mut p: Project, call: Call, to: Id, start: Start, broken: Vec<Broken>, same: Option<Id>) -> (Id, Lines) fails { Refusal } {
+pub fn Project.start(mut p: Project, call: Call, to: Id, start: Start, same: Option<Id>) -> (Id, Lines) fails { Refusal } {
     if to.kind() == .Run { fail no("a run belongs to an experiment: hound run ${p.thread(to).parent} -- ...") }
     if to.kind() == .Experiment && p.state(to) == .Idea && !call.by.is_owner() {
         fail no("$to is only an idea. Say first how you read it: hound new $to -u \"...\"")
     }
     let out = Lines.new("")
-    for (label, text, force) in p.hurdles(call, to, broken) {
-        if force == .Stop { fail no("not started: $text. Only the owner can change this $label") }
-        if force == .Reason && start.because.is_empty() { fail no("not started: $text. If it has to be, say why: --because \"...\"") }
-        out.add(label, text)
-    }
+    for (text, force) in p.hurdles(call, to) { hold_back("limit", text, force, start.because, mut out)? }
     let id = p.next(.Run)
     out.text = "$id started for $to${out.text}"
     if same is .Some(twin) {
@@ -55,15 +48,21 @@ pub fn Project.start(mut p: Project, call: Call, to: Id, start: Start, broken: V
     (id, out)
 }
 
-/// What stands in the way: rules that it breaks and limits that are used up. An experiment that is counted
+/// Says what stands in the way of a run, or refuses it.
+fn hold_back(label: str, text: str, force: Force, because: str, mut out: Lines) fails { Refusal } {
+    if force == .Stop { fail no("not started: $text. Only the owner can change this $label") }
+    if force == .Reason && because.is_empty() { fail no("not started: $text. If it has to be, say why: --because \"...\"") }
+    out.add(label, text)
+}
+
+/// The limits that are used up. An experiment that is counted
 /// already doesn't need more of a limit.
-priv fn Project.hurdles(p: Project, call: Call, to: Id, broken: Vec<Broken>) -> Vec<(str, str, Force)> {
-    let found: Vec<(str, str, Force)> = []
-    for b in broken { if p.entry(b.rule).what is .Rule { force, .. } { found.push(("rule", b.text.clone(), force)) } }
+priv fn Project.hurdles(p: Project, call: Call, to: Id) -> Vec<(str, Force)> {
+    let found: Vec<(str, Force)> = []
     for n in p.holding(to) {
         let .Limit { of, force, .. } = p.entry(n).what else { continue }
         let counted = of == .Experiments && to.kind() == .Experiment && p.is_counted(to)
-        if p.is_over(n, call.now, if counted { 0 } else { 1 }) { found.push(("limit", "${p.use_of(n, call.now)} in ${p.entry(n).thread}", force)) }
+        if p.is_over(n, call.now, if counted { 0 } else { 1 }) { found.push(("${p.use_of(n, call.now)} in ${p.entry(n).thread}", force)) }
     }
     found
 }

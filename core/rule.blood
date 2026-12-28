@@ -1,0 +1,205 @@
+/// The owner's own rules. Each is a small Blood program that sees one run as plain data. Here is what it sees, the
+/// program around it, and what its answers mean.
+namespace core
+
+/// What a rule can use, as it stands in front of the compiler and of agents. `Case` has the same fields. What can be
+/// missing is an Option, so that no rule reads "nobody knows" as "nothing".
+priv const TYPES: str = """
+@derive(std.Json)
+pub struct Run {
+    pub command: str
+    pub settings: Map<str, str> // --seed 3 and seed=3 are both "seed": "3"
+    pub differs: Option<Vec<Change>> // from the last run of this program. Empty: none before
+    pub commit: Option<Commit> // None: no git, or an old run
+    pub experiment: Option<Experiment>
+    pub end: Option<End> // only with --tell: None before the end
+}
+@derive(std.Json)
+pub struct Change { pub name: str, pub from: str, pub to: str } // a setting or a file
+@derive(std.Json)
+pub struct Commit { pub id: str, pub clean: bool } // clean: all committed. Ignored files don't count
+@derive(std.Json)
+pub struct Experiment { pub id: str, pub title: str, pub asked: Vec<str>, pub understood: Vec<str>, pub tags: Vec<str> }
+@derive(std.Json)
+pub struct End { pub code: Option<u8>, pub seconds: u64, pub read: Option<Vec<str>>, pub made: Option<Vec<str>> } // None: killed, or hound missed files
+@derive(std.Json)
+pub enum Verdict { Fine, Broken(str), CantTell(str) }
+"""
+
+/// Without `needs` at `judge`, a rule that asks for files, the network or a clock isn't compiled. The steps end an
+/// endless loop after a moment.
+priv const HOST: str = """
+namespace host
+
+@budget(max_steps: 100000000)
+fn judge(r: hound.Run) -> hound.Verdict { rules.rule(r) }
+fn cut(why: str) -> str { why[0..why.floor_char_boundary(std.num.min(why.len(), 200))].clone() }
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    try {
+        for line in std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.lines() {
+            let said: hound.Verdict = match judge(std.json.decode<hound.Run>(line)?) { .Broken(why) => .Broken(cut(why)), .CantTell(why) => .CantTell(cut(why)), fine => fine }
+            std.sys.Stdio.write_out(std.json.encode(said))?
+            std.sys.Stdio.write_out("\\n")?
+        }
+        0
+    } catch { _ => 1 }
+}
+"""
+
+/// What an agent reads before it writes a rule.
+pub fn rules_skill() -> str {
+    """
+    A rule is one sentence of the owner as a Blood function. It sees one run, no files, network or clock.
+    Write .hound/rules/one-thing.blood:
+
+    namespace rules
+
+    /// "Never change two things at once."
+    pub fn rule(r: hound.Run) -> hound.Verdict {
+        let .Some(all) = r.differs else { return .CantTell("no saved code") }
+        if all.len() < 2 { .Fine } else { .Broken("$${all[0].name} and $${all[1].name}") }
+    }
+
+    Then: hound rule e48 one-thing --ask -w "a few words of the owner"
+    --tell says it, --ask wants a reason first, --stop doesn't start it. "project" for e48: everywhere.
+    It is tried on all runs. Show the owner what it says. It needs their yes, and a changed file a new one.
+    If something is None, say CantTell, never Fine.
+
+    ${TYPES.replace("@derive(std.Json)\n", "").replace("pub ", "").trim()}
+    """.trim()
+}
+
+/// The files that the compiler gets. The rule stands in a package that may do nothing. One that is asked `before` a
+/// start and holds runs back can't even name the end.
+pub fn rule_files(rule: str, before: bool) -> Vec<(str, str)> {
+    let types = std.text.join(TYPES.lines().filter { l => !(before && l.starts_with("    pub end:")) }, "\n")
+    [
+        ("workspace.blood", "Workspace { members: [\"hound\", \"rules\", \"host\"] }\n"),
+        ("hound/package.blood", "Package { name: \"hound\", caps: [] }\n"),
+        ("hound/hound.blood", "namespace hound\n$types"),
+        ("rules/package.blood", "Package { name: \"rules\", caps: [], deps: [Dep { name: \"hound\" }] }\n"),
+        ("rules/rule.blood", rule.clone()),
+        ("host/package.blood", "Package { name: \"host\", entry: \"host.main\", caps: [.Stdio], deps: [Dep { name: \"hound\" }, Dep { name: \"rules\" }] }\n"),
+        ("host/host.blood", HOST),
+    ]
+}
+
+/// The fence of a rule's program: it reads itself and the libraries of macOS, and that is all.
+pub fn sealed(program: str) -> str {
+    "(version 1)\n(deny default)\n(allow sysctl-read)\n(allow process-exec* (literal \"$program\"))\n(allow file-read* (literal \"/\") (literal \"$program\") (subpath \"/usr/lib\") (subpath \"/System\"))\n"
+}
+
+/// One run as a rule sees it.
+@derive(std.Json)
+pub struct Case {
+    pub command: str
+    pub settings: Map<str, str>
+    pub differs: Option<Vec<Differs>>
+    pub commit: Option<Commit>
+    pub experiment: Option<About>
+    pub end: Option<End> = .None
+}
+@derive(std.Json)
+pub struct Differs { pub name: str, pub from: str, pub to: str }
+@derive(std.Json)
+pub struct Commit { pub id: str, pub clean: bool }
+@derive(std.Json)
+pub struct About { pub id: str, pub title: str, pub asked: Vec<str>, pub understood: Vec<str>, pub tags: Vec<str> }
+@derive(std.Json)
+pub struct End { pub code: Option<u8>, pub seconds: u64, pub read: Option<Vec<str>>, pub made: Option<Vec<str>> }
+
+@derive(Eq, Show, std.Json)
+pub enum Verdict { Fine, Broken(str), CantTell(str) }
+
+/// What a rule said about a run, if that isn't "fine".
+pub struct Ruling { pub rule: u64, pub run: Id, pub broken: bool, pub why: str }
+
+/// A run as it is now. `changes` are the files that differ from the run that it is compared with, `read` and `made`
+/// those that it touched. None if hound can't know all of them.
+pub fn Project.case(p: Project, run: Id, changes: Option<Vec<Change>>, read: Option<Vec<str>>, made: Option<Vec<str>>) -> Case {
+    let (start, around, differs, about) = (p.started(run), p.path(run), Option<Vec<Differs>>.None, Option<About>.None)
+    if changes is .Some(all) {
+        let was = if p.compared(run) is .Some(r) { bare(p.started(r).command) } else { bare(start.command) }
+        let rows = [Differs { name: name.clone(), from: from.clone(), to: to.clone() } for (name, from, to) in settings(was, bare(start.command)) if from != to]
+        for c in all {
+            rows.push(if c.line is .Some(l) { Differs { name: "${c.path}:${l.n} ${l.name}".trim(), from: l.before.clone(), to: l.after.clone() } } else { Differs { name: c.path.clone(), from: "", to: c.row().1 } })
+        }
+        differs = .Some(rows)
+    }
+    if around.find({ t => t.kind() == .Experiment }) is .Some(e) {
+        let whats = [p.entry(n).what.clone() for n in p.posts(e)]
+        about = .Some(About {
+            id: "$e", title: p.title(e)
+            asked: [text.clone() for w in whats if w is .Asked { text }], understood: [text.clone() for w in whats if w is .Understood { text }]
+            tags: [word.clone() for w in whats if w is .Tagged { word }]
+        })
+    }
+    let commit: Option<Commit> = if start.commit.is_empty() { .None } else { .Some(Commit { id: start.commit.clone(), clean: !start.uncommitted }) }
+    let case = Case { command: std.text.join(start.command, " "), settings: bare(start.command), differs, commit, experiment: about }
+    for n in p.posts(run) {
+        if p.entry(n).what is .Ended { how, ms, .. } { case.end = .Some(End { code: if how is .Code(code) { .Some(code) } else { .None }, seconds: ms / 1000, read: read.clone(), made: made.clone() }) }
+    }
+    case
+}
+
+/// `--seed 3` and `seed=3` are one setting for a rule.
+priv fn bare(command: Vec<str>) -> Map<str, str> {
+    let all: Map<str, str> = Map.new()
+    for (name, value) in named(command).entries() { all.insert(std.text.trim_matches(name, "-"), value.clone()) }
+    all
+}
+
+/// Writes down which rules a new run breaks. One that stops it, or wants a reason and gets none, refuses it.
+pub fn Project.judged(mut p: Project, call: Call, run: Id, rulings: Vec<Ruling>, mut out: Lines) fails { Refusal } {
+    for r in rulings {
+        let .Rule { name, force, .. } = p.entry(r.rule).what else { continue }
+        if r.broken {
+            hold_back("rule", "$name: ${r.why}", force, p.started(run).because, mut out)?
+            p.write(call, .Hound, run, .Judged { rule: p.name(r.rule), broken: true, why: r.why.clone() })?
+        } else if force != .Tell {
+            // One that only tells is asked again at the end, and nobody has to hear of it twice.
+            out.add("rule", "$name can't tell: ${r.why}")
+        }
+    }
+}
+
+/// "fine 57, broken 3 (r12, r40, r41), can't tell 5", and under it the last reason for each.
+pub fn outcome(runs: Vec<Id>, said: Vec<Verdict>) -> str {
+    if runs.is_empty() { return "no earlier run to try it on" }
+    let (fine, broken, unsure, reasons): (u64, Vec<Id>, u64, Vec<str>) = (0, [], 0, ["", ""])
+    for i in 0..runs.len() {
+        match said[i] {
+            .Fine => fine += 1,
+            .Broken(why) => { broken.push(runs[i].clone()); reasons[0] = "\n${wide("${runs[i]}", 12)}${short(why, 200)}" }
+            .CantTell(why) => { unsure += 1; reasons[1] = "\n${wide("${runs[i]}", 12)}can't tell: ${short(why, 200)}" }
+        }
+    }
+    // The last ones are enough to look at.
+    let names = if broken.is_empty() { "" } else { " (${if broken.len() > 10 { "last: " } else { "" }}${listed(broken.slice(std.num.max(broken.len(), 10) - 10, broken.len()))})" }
+    "fine $fine, broken ${broken.len()}$names, can't tell $unsure${reasons[0]}${reasons[1]}"
+}
+
+/// What a rule does when it is broken.
+pub fn Command.force(c: Command) -> Force fails { Refusal } {
+    match c {
+        .Rule { tell: true, ask: false, stop: false, .. } => .Tell
+        .Rule { tell: false, ask: true, stop: false, .. } => .Reason
+        .Rule { tell: false, ask: false, stop: true, .. } => .Stop
+        _ => fail no("say what it does when it is broken: --tell, --ask for a reason, or --stop")
+    }
+}
+
+/// `tried` is what it said about all earlier runs, `print` the content of its file.
+pub fn Project.rule(mut p: Project, call: Call, name: str, rule: str, force: Force, print: str, tried: str) -> str fails { Refusal } {
+    let id = p.named(name)?
+    let n = p.write(call, call.owner() ?? call.by, id, .Rule { name: rule.clone(), force, print: print.clone(), tried: tried.lines()[0].clone() })?
+    let next = if p.agreed(n) is .None { "Show this to the owner. It holds once they say yes: hound answer ${p.name(n)} yes" } else { "It holds" }
+    "$rule for $id: $tried\n$next"
+}
+
+/// The rules that hold for a thread, each with the content of its file, and whether it can hold a run back.
+pub fn Project.rules(p: Project, id: Id) -> Vec<(u64, str, bool)> { [(n, print.clone(), force != .Tell) for n in p.holding(id) if p.entry(n).what is .Rule { print, force, .. }] }
+
+/// The name of a rule.
+pub fn Project.rule_name(p: Project, n: u64) -> str { if p.entry(n).what is .Rule { name, .. } { name.clone() } else { "" } }

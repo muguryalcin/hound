@@ -27,10 +27,15 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             p.hears(by.by, answer.heard)
             .Now(Answer { code: 0, out: "${answer.say}\n" })
         }
+        .Rule => {
+            let .Some(say) = s.rule(mut p, call, by, c)? else { return .Later }
+            .Now(Answer { code: 0, out: p.tell_news(by, c, say) })
+        }
+        .Move { name, to } => .Now(Answer { code: 0, out: p.tell_news(by, c, s.move_to(mut p, by, name, to)?) }),
         .Wait { name } => {
             let id = p.project.named(name)?
             if id.kind() == .Run {
-                if p.project.state(id) == .Running { return .Later }
+                if p.project.state(id) == .Running || s.found.contains("end ${p.run_dir(id)}") { return .Later }
                 let out = core.Lines.new(p.project.show(by, name, false)?)
                 let .Some(n) = s.numbers(p, call, id) else { return .Later }
                 n.say(id, false, mut out)
@@ -60,7 +65,7 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             if query.list.is_empty() { fail Refusal { why: "say what you look for with names, settings or error texts: hound find dropout --also p=0.1,overfit" } }
             let key = "${by.by.chat() ?? core.Id.project()} ${call.top} ${call.fenced} ${call.typed.ms} ${std.text.join(words, " ")} ${std.text.join(also, " ")} $chats $all $json"
             let search = Search { query, home: s.home.clone(), name: p.name.clone(), top: call.top.clone(), chats, all, json, fenced: call.fenced, asker: call.caller.clone(), by: by.clone() }
-            let .Some(found) = s.searched(key, search)? else { return .Later }
+            let .Some(found) = s.fetched(key, .Search { key: key.clone(), search })? else { return .Later }
             .Now(Answer { code: 0, out: if json { "$found\n" } else { p.tell_news(by, c, found) } })
         }
         .Read { name, part, end } => .Now(Answer { code: 0, out: p.tell_news(by, c, p.read(call, by, name, part, end)?) }),

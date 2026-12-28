@@ -23,6 +23,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | mark | an entry that points at a place: mistake, decision, request, look, checked, wrong |
 | result | what somebody says came out, with the runs it stands on. An experiment can have several, the last one counts |
 | doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted |
+| rule | one sentence of the owner about runs, as a small Blood program in `.hound/rules` |
 | fence | keeps the runs of a thread away from the network, from writing outside the project, or from a folder |
 | reader | a fresh agent that reads one experiment and leaves marks |
 
@@ -45,6 +46,7 @@ the program and says that nothing was recorded.
   server.lock                  held as long as a server lives
   server.json                  port and key of the page. They stay the same
   mail/                        commands on their way to the server
+  rules/                       every rule that was tried, by its content, and its program
   projects/concepts/
     options.json               its folder, what is switched on, since when and by whom
     record.jsonl               the record, one entry per line
@@ -78,7 +80,7 @@ and a reader begins again. `seen.json` also has what each chat asked about, as `
   thread is done when its last result came after the last thing that began in it.
 - **What holds.** Notes, limits, rules, fences and views of the owner hold for everything inside a thread.
   Every limit on the way out counts. Of rules, fences and views with one name the closest counts. An agent can propose
-  one, and it holds once the owner says yes.
+  one, and it holds once the owner says yes. A rule that an agent wrote needs that yes also when it came with the owner's words.
 - **Whose words.** The owner's own, or passed on by an agent from a message that hound found. Where hound
   can't look, it is a quote, and a quote is only a proposal.
 - **Doubt.** It starts at a wrong run, result or content of a file, goes to every result that stands on it,
@@ -167,6 +169,16 @@ one line that the fence may be the reason, and what to type. macOS keeps a list 
 over a second. A sandbox can't start inside another one, so a program that brings its own, as some browsers do,
 fails in a fence, and hound says that too. If the server can't be reached, nobody knows of a fence: the
 program runs without it, and the command says that nothing was recorded.
+
+**Rules.** `hound rule e48 NAME --tell|--ask|--stop` compiles `.hound/rules/NAME.blood`, asks it about every run that is over,
+and proposes it with the outcome. The entry names the content of the file, so a changed file changes nothing before a new yes.
+
+- A rule gets one run as data, and says fine, broken or can't tell. What can be missing is an `Option`. One that holds runs
+  back is compiled without the end, because nobody knows that before a start. "Can't tell" is said and holds nothing back.
+- It is asked in the loop at a start and at a move, and beside the loop at the end. If the server ends in that second, the end isn't checked.
+- It is compiled in a package without files, network and clock, and compiler and program sit in fences. A second or 100 million
+  steps for a run end it. Until then its own process can take gigabytes. hound reads 4 KB for a run and keeps 200 bytes of a reason.
+- Rules need a Mac, because of the fence, and a Blood compiler, `~/.blood/bin/blood` or one in the PATH of the server.
 
 **Files.** Before a run the server sets the access time of the project's files to before their last change.
 After it, a newer access time means read, a changed file means written, until the end of the run. The real last
@@ -308,6 +320,7 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 | `commands` | hands every command to its part, and gets `core` the facts it needs |
 | `setup` | `init`, `options`, `off`, and the list of all projects |
 | `runs` | the start and the end of a run, and what it builds on |
+| `rules` | makes programs of the owner's rules and asks them |
 | `fence` | the rules around a run, and the start for a command in a sandbox |
 | `code` | saved code and what changed between two states of it |
 | `hold` | the holder, and following a run |

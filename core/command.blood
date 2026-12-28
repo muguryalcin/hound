@@ -186,15 +186,18 @@ pub enum Command {
         /// Takes the copy away. Not while something is only there, or a run is going in it
         remove: bool
     }
-    /// Lets a rule of .hound/rules hold here. Only with the owner's words
+    /// Tries a rule of .hound/rules on all runs and proposes it for a thread
     Rule {
         @cli.Command(positional: true)
         name: str
         @cli.Command(positional: true)
         rule: str
-        /// tell, reason or stop
-        @cli.Command(default: "stop")
-        force: str
+        /// Only say it when a run breaks the rule
+        tell: bool
+        /// Ask for a reason before such a run
+        ask: bool
+        /// Don't start such a run
+        stop: bool
         /// For agents: a few words of the owner's message
         @cli.Command(short: "w")
         words: Vec<str>
@@ -255,8 +258,11 @@ pub enum Command {
         @cli.Command(short: "w")
         words: Vec<str>
     }
-    /// How to work with hound, for agents
-    Skill
+    /// How to work with hound, for agents. hound skill rules: how to write a rule
+    Skill {
+        @cli.Command(positional: true)
+        about: Option<str>
+    }
     /// Opens the page
     Open {
         @cli.Command(positional: true)
@@ -445,11 +451,10 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Hide { name, why } => p.simple(call, name, .Hidden { why: why.clone() }, "is hidden, hound show $name still finds it")?,
         .Undo { post, why } => p.undo(call, post, why)?,
         .Limit { name, most, hours, force, .. } => p.limit(call, name, most, hours, force)?,
-        .Rule { name, rule, force, .. } => p.rule(call, name, rule, force)?,
         .Fence { name, what, open, .. } => p.fence(call, name, what, open)?,
-        .Skill => SKILL,
+        .Skill { about } => skill(about),
         .View { name, view } => p.simple(call, name, .View { name: view.clone() }, "shows the page $view")?,
-        .Run | .Find | .Diff | .Attach | .Wait | .Stop | .Read | .Mark | .Copy | .Init | .Options | .Open | .Delete | .Tidy | .Off => {
+        .Run | .Find | .Diff | .Attach | .Wait | .Stop | .Read | .Mark | .Copy | .Init | .Options | .Open | .Delete | .Tidy | .Off | .Rule => {
             fail no("hound can't do this yet")
         }
     }

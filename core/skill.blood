@@ -32,3 +32,5 @@ You found such a mistake yourself: hound wrong r213 "64 birds are in it twice"
 Asked to check an experiment? hound read e48, then hang a mark, a remark for the owner, on each place: hound mark train.py:41 "..." --on e48 --as mistake
 A question to the owner: hound ask e48 "which split?" Then go on with something else.
 """
+
+pub fn skill(about: Option<str>) -> str { if about == .Some("rules") { rules_skill() } else { SKILL } }
