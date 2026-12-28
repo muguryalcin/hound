@@ -1,0 +1,146 @@
+/// Finding words in a text, the way the owner and agents write them: with or without Turkish letters, long
+/// words by their beginning, names and numbers as a whole.
+namespace core
+
+/// What somebody looks for: the words of their question, then the technical words that the agent adds.
+pub struct Query {
+    pub list: Vec<str>
+    /// How many of them are from the question.
+    pub asked: u64
+    priv needles: Vec<Needle>
+    /// The bytes that a needle can begin with.
+    priv first: [bool; 256]
+}
+
+/// One spelling of a word. An open one may go on: of a long word the first seven letters are enough.
+priv struct Needle { text: str, word: u64, open: bool, number: bool }
+
+@derive(Copy, Eq)
+pub struct Match { pub at: u64, pub word: u64 }
+
+/// Words that say nothing about what is looked for, the Turkish ones without their dots.
+priv const STOP: str = " about all already an and any are as at be been before but by can could da de did didn do does doesn don each ever every for from had has have he her his how if in into is it its maybe me my no not of on one or our out over per she should so than that the their them then there they this to tried try two under up us was we were what when where which who why will with would you your bir bu icin ile mi mu nasil ne neden ve "
+
+priv const TURKISH: str = "çÇğĞıİöÖşŞüÜ"
+
+pub fn Query.new(question: str, also: Vec<str>) -> Query {
+    let w = Query { list: [], asked: 0, needles: [], first: [false; 256] }
+    w.take(question)
+    w.asked = w.list.len()
+    w.take(std.text.join(also, " "))
+    w
+}
+
+priv fn Query.take(mut w: Query, raw: str) {
+    let (letters, i) = (std.bytes.Bytes.new(), 0u64)
+    while i < raw.len() {
+        let (b, n) = fold(raw, i)
+        letters.push_byte(b)
+        i += n
+    }
+    let (text, from) = (letters.to_str() ?? "", 0u64)
+    while from < text.len() {
+        let to = from
+        while is_letter(text, to) || to > from && is_letter(text, to + 1) && ".-_".contains(text[to..to + 1]) { to += 1 }
+        // side-channel is two words, --side-channel and side_channel are names.
+        let name = text[from..to].clone()
+        let apart = plain(name.replace("-", "")) && !(from > 1 && text.byte(from - 1) == '-' && text.byte(from - 2) == '-')
+        for word in name.split(if apart { "-" } else { " " }) {
+            let small = word.is_empty() || word.len() == 1 && plain(word) || STOP.contains(" $word ")
+            if !small && !w.list.contains(word) { w.add(word) }
+        }
+        from = to + 1
+    }
+}
+
+priv fn Query.add(mut w: Query, text: str) {
+    let open = plain(text) && text.len() >= 7
+    let all: Vec<str> = [if open { text[0..text.floor_char_boundary(7)].clone() } else { text.clone() }]
+    let value = if is_digit(text, 0) { std.num.parse_f64(text) ?? -1.0 } else { -1.0 }
+    if value > 0.000000001 && value < 1000000000000000.0 {
+        // 3e-4 is also 0.0003 and 3e-04, as programs print it.
+        let power = std.f64.floor(std.f64.log10(value) + 0.000000001).to_i64()
+        let digits = trimmed(value / std.f64.pow(10.0, power.to_f64()))
+        all.push(trimmed(value))
+        if power < -2 || power > 2 {
+            let size = std.num.max(power, -power)
+            all.push("${digits}e$power")
+            all.push("${digits}e${if power < 0 { "-" } else { "+" }}${if size < 10 { "0" } else { "" }}$size")
+        }
+    }
+    for i in 0..all.len() {
+        if all.slice(0, i).contains(all[i]) { continue }
+        for b in 0..256 { w.first[b] = w.first[b] || begins(all[i].byte(0), b.to_u8()) }
+        w.needles.push(Needle { text: all[i].clone(), word: w.list.len(), open, number: value >= 0.0 })
+    }
+    w.list.push(text.clone())
+}
+
+priv fn trimmed(x: f64) -> str {
+    let s = ""
+    std.text.push_f64_trimmed(mut s, x, 12)
+    s
+}
+
+/// The small letter that begins here, and how many bytes it takes. The owner writes Turkish letters both
+/// ways, and dictates, so they count as the plain ones. Everything else stays as it is.
+priv fn fold(t: [u8], at: u64) -> (u8, u64) {
+    if t[at] < 0xc3 || t[at] > 0xc5 || at + 1 >= t.len() { return (std.text.ascii_lower(t[at]), 1) }
+    let i = std.bytes.find(TURKISH, 0, 24, t[at..at + 2])
+    if i < 24 { ("cgiosu".byte(i / 4), 2) } else { (t[at], 1) }
+}
+
+/// Whether this byte can be part of the letter, in any way to write it.
+priv fn begins(want: u8, b: u8) -> bool {
+    let i = 4 * std.bytes.find_byte("cgiosu", 0, 6, want)
+    same(want, std.text.ascii_lower(b)) || i < 24 && std.bytes.find_byte(TURKISH, i, i + 4, b) < i + 4
+}
+
+/// Whether a letter or a digit is here. Outside of ASCII quotes, dashes and emoji are neither.
+priv fn is_letter(t: [u8], at: u64) -> bool {
+    if at >= t.len() || t[at] < 0x80 { return at < t.len() && std.text.is_ascii_alnum(t[at]) }
+    let i = at
+    while i > 0 && t[i] >= 0x80 && t[i] < 0xc0 { i -= 1 }
+    t[i] >= 0xc3 && t[i] < 0xef && t[i] != 0xe2
+}
+
+priv fn is_digit(t: [u8], at: u64) -> bool { at < t.len() && std.text.is_ascii_digit(t[at]) }
+
+/// Only letters: a word, and not a name or a number.
+priv fn plain(text: str) -> bool { std.text.find_byte_from(text, 0, { b => b < 0x80 && !std.text.is_ascii_alpha(b) }) is .None }
+
+priv fn same(want: u8, b: u8) -> bool { b == want || (want == '-' || want == '_') && (b == '-' || b == '_' || b == ' ') }
+
+/// Whether this stands here as a whole: 0.26 isn't in 0.265, and 4 is neither in 0.4 nor in 3e-4.
+priv fn Needle.stands(x: Needle, t: [u8], at: u64) -> bool {
+    if x.number && at > 1 && t[at - 1] == '.' && is_digit(t, at - 2) { return false }
+    if x.number && at > 2 && t[at - 1] == '-' && t[at - 2] | 32 == 'e' && is_digit(t, at - 3) { return false }
+    let i = at
+    for k in 0..x.text.len() {
+        if i >= t.len() { return false }
+        let (b, n) = fold(t, i)
+        if !same(x.text.byte(k), b) { return false }
+        i += n
+    }
+    x.open || !is_letter(t, i) && !(x.number && i < t.len() && t[i] == '.' && is_digit(t, i + 1))
+}
+
+/// Whether a colour code of a terminal ends right before this. Its `m` is no letter.
+priv fn after_colour(t: [u8], at: u64) -> bool {
+    if t[at - 1] != 'm' { return false }
+    let i = at - 1
+    while i > 0 && (is_digit(t, i - 1) || t[i - 1] == ';') { i -= 1 }
+    i > 1 && t[i - 1] == '[' && t[i - 2] == 0x1b
+}
+
+/// Every place where one of the words stands, in order. A plain loop is enough: ten words in 311 MB of
+/// chat logs take 0.14 s when eight parts are read side by side, and 1 s on one core.
+pub fn scan(text: str, query: Query) -> Vec<Match> {
+    let t: [u8] = text
+    let found: Vec<Match> = []
+    for at in 0..t.len() {
+        if !query.first[t[at].to_u64()] || at > 0 && is_letter(t, at - 1) && !after_colour(t, at) { continue }
+        for x in query.needles { if x.stands(t, at) { found.push(Match { at, word: x.word }) } }
+    }
+    found
+}

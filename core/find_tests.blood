@@ -1,0 +1,124 @@
+namespace core
+
+priv fn found(text: str, question: str) -> str {
+    let words = Query.new(question, [])
+    std.text.join([words.list[m.word].clone() for m in scan(text, words)], " ")
+}
+
+test "words match in both ways to write Turkish letters, and long ones by their beginning" {
+    assert found("SIZINTI var, sızıntı yok, …şüpheli… İĞNE", "sizinti supheli iğne") == "sizinti sizinti supheli igne"
+    assert found("Classifiers were classified, a glass", "classifier") == "classifier classifier"
+    assert found("leaks are no leak", "what is the leak?") == "leak"
+    assert found("Bu deneme nasıl bozuldu", "bu dropout denemesi neden ve nasıl bozuldu?") == "bozuldu"
+    assert found("we tried it before", "didn't we ever try dropout before?") == ""
+}
+
+test "numbers match as a whole and in their other spellings" {
+    assert found("0.265 10.26 0.26.", "0.26") == "0.26"
+    assert found("lr 3e-4, 0.0003, 3e-04, 3e-45", "3e-4") == "3e-4 3e-4 3e-4"
+    assert found("lr=0.0003 or 3e-4", "0.0003") == "0.0003 0.0003"
+    assert found("1000 1e3 1e+03 10000", "1000") == "1000 1000 1000"
+    assert found("3e-4 0.4 v4 4", "4") == "4"
+    assert found("the loss is inf, 0 of 1e999 and 1e-20", "inf 1e999 1e-20") == "inf 1e999 1e-20"
+    assert found("1e+10 10000000000 1e10 1e+100", "1e10") == "1e10 1e10 1e10"
+}
+
+test "names stay whole" {
+    assert found("src/train.py train.pyc pretrain.py", "train.py") == "train.py"
+    assert found("--lr 1 --lrs", "--lr") == "lr"
+    assert found("e41 e412 e41.7", "e41") == "e41 e41"
+    assert found("drop_side drop-side dropside", "--drop-side") == "drop-side drop-side"
+    assert found("a side channel", "side-channel") == "side channel"
+}
+
+test "a word may begin after a colour code or an emoji, but not after a letter m" {
+    assert found("\x1b[31mleak\x1b[0m \x1b[1;32mleak 🔥leak ⚠️leak", "leak") == "leak leak leak leak"
+    assert found("mleak [31mleak ğleak", "leak") == ""
+    let red = look(Place.parse("r7"), Time { ms: 0 }, "the \x1b[31mleak\x1b[0m is 0.26", Query.new("leak", []))
+    assert red.line == "the leak is 0.26"
+}
+
+test "a question of any length leaves no word out" {
+    let long = std.text.join(["word${i}x" for i in 0..100], " ")
+    assert Query.new(long, ["dropout"]).list.len() == 101
+    let hits = rank(owls()?.cards(), Query.new(long, ["fog"]))
+    assert hits.len() == 1 && hits[0].id == id("e1")
+}
+
+priv fn Project.post(mut p: Project, move by: By, thread: str, move what: What) fails { Misfit } {
+    p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: id(thread), by, what })?
+}
+
+/// q1 with three experiments, the last one hidden.
+priv fn owls() -> Project fails { Misfit } {
+    let p = Project.new()
+    p.post(.Hound, "project", .Met { id: id("c1"), program: "claude", session: "5c01233b", parent: .None })?
+    p.post(.Owner, "project", .Opened { id: id("q1"), title: "can it tell birds apart?" })?
+    p.post(agent(), "q1", .Opened { id: id("e1"), title: "night photos only" })?
+    p.post(.Owner, "e1", .Asked { text: "try it with the night photos" })?
+    p.post(agent(), "e1", .Decided { text: "${"a long story about cameras, ".repeat(9)}and the owls in fog were left out because ${"nobody could name them, ".repeat(9)}" })?
+    p.post(agent(), "e1", result("accuracy falls to 0.61\nin the dark", []))?
+    p.post(agent(), "q1", .Opened { id: id("e2"), title: "dropout" })?
+    p.post(agent(), "e2", .Understood { text: "first dropout, then the night photos" })?
+    p.post(agent(), "e2", result("no change", []))?
+    p.post(agent(), "q1", .Opened { id: id("e3"), title: "a bigger network" })?
+    p.post(.Owner, "e3", .Hidden { why: "too slow" })?
+    p
+}
+
+/// What `hound find` answers.
+priv fn Project.finds(p: Project, question: str, texts: Vec<LongText>) -> str {
+    p.find(Query.new(question, []), texts, []).show(Call { by: agent(), now: Time { ms: 0 }, zone: 0, words: [], files: [], heard: 0 })
+}
+
+test "a card holds the posts of its thread, and its head is the last result" {
+    let p = owls()?
+    let cards = p.cards()
+    assert listed([c.id.clone() for c in cards]) == "q1, e1, e2"
+    assert cards[1].head == "accuracy falls to 0.61 in the dark"
+    p.post(.Owner, "e1", .Deleted { on: Place.parse("e1") })?
+    assert p.cards().len() == 2
+}
+
+test "the title counts more, and the line shows the words around the match" {
+    assert listed([h.id.clone() for h in rank(owls()?.cards(), Query.new("night photos", []))]) == "e1, e2"
+    let hits = rank(owls()?.cards(), Query.new("owls in fog left out", []))
+    assert hits[0].id == id("e1") && hits[0].line.starts_with("... ") && hits[0].line.contains("owls in fog") && hits[0].line.len() <= 110
+}
+
+test "an answer looks like every list and says which words a thread lacks" {
+    let p = owls()?
+    let row = p.rows([id("e2")])[0].text()
+    assert p.finds("owls dropout", []).contains("  $row\n       e2.1 understood: first dropout, then the night photos\n       without: owls\n")
+    assert p.finds("dropout network", []).ends_with("network: in 0 threads and 0 long texts\nlooked at 2 experiments, 1 question, 0 long texts, not at 1 hidden")
+    assert !p.finds("have we ever tried dropout before", []).contains("No thread")
+}
+
+test "the words in front of posts are not searched" {
+    let text = owls()?.finds("what was the result of quantization", [])
+    assert text.starts_with("No thread holds half of these words") && !text.contains("e1 ")
+}
+
+test "a thread that was marked wrong says so, and the words of the mark are found" {
+    let p = owls()?
+    p.post(agent(), "e2", mark(.Wrong, "e2.2"))?
+    let text = p.finds("dropout birds twice", [])
+    assert text.contains("check again") && text.contains("e2.3 wrong: 64 birds are in it twice")
+}
+
+test "a long text gives its best line and never changes the order of the threads" {
+    let p = owls()?
+    let query = Query.new("night photos", ["resnet"])
+    let run = look(Place.parse("r7"), Time { ms: 0 }, "loading\nresnet\nnight photos: 0.61\nnight", query)
+    assert "${run.place} ${run.line}" == "r7:3 night photos: 0.61" && run.counts == [2, 1, 1]
+    let other = look(Place.parse("c1:4"), Time { ms: 0 }, "nothing here", query)
+    let f = p.find(query, [run, other], ["read the chat of one helper"])
+    assert f.fits && f.threads[0].row.id == id("e1") && f.texts.len() == 1 && f.missed.len() == 1
+}
+
+test "when nothing fits it says what it looked for and doesn't call it untried" {
+    let text = owls()?.finds("temperature scaling of dark models", [])
+    assert text.starts_with("No thread holds half of these words. That doesn't mean that nobody tried it: hound show experiments\nThe closest:\n  e1")
+    assert text.contains("temperature: in 0 threads and 0 long texts\n") && text.contains("dark: in 1 thread and")
+    assert owls()?.finds("what is it?", []).starts_with("These words")
+}
