@@ -1,0 +1,76 @@
+/// Decides whose words count: an agent passes on what the owner said, and this looks whether they typed it.
+/// A wrong hit is worse than none, so what isn't clear is not there.
+namespace chat
+
+@derive(Eq)
+pub enum Quote {
+    /// `text` is the whole message. The caller records and shows all of it, never the quoted words alone: a quote
+    /// can leave out the "don't" in front of it.
+    Found { n: u64, text: str }
+    /// Different messages fit, the newest first.
+    Several { ns: Vec<u64> }
+    NotThere
+}
+
+/// Finds the message in which the owner typed these words. Case, spaces and punctuation don't matter. One or two
+/// words have to be the whole message, because "yes" and "go on" stand in many.
+pub fn quote(steps: Vec<Step>, words: str) -> Quote {
+    let (want, seen) = (plain(words), Set.new<u64>())
+    let hits: Vec<(Step, Vec<str>)> = []
+    for i in 0..steps.len() {
+        let step = steps[steps.len() - 1 - i]
+        if step.kind != .Typed || !seen.insert(step.n) { continue }
+        let have = plain(own(step.text))
+        if holds(have, want) { hits.push((step.clone(), have)) }
+    }
+    // The same message twice is one message, but a short one can answer another question each time.
+    let same = want.len() > 2 && (hits.find_index { h => h.1 != hits[0].1 }).is_none()
+    if hits.is_empty() { .NotThere } else if hits.len() == 1 || same { .Found { n: hits[0].0.n, text: hits[0].0.text.clone() } } else { .Several { ns: [h.0.n for h in hits] } }
+}
+
+/// What the owner pasted into a message was written by somebody else, and could hold an end mark without the id.
+priv fn own(text: str) -> str {
+    let (kept, at) = ("", 0u64)
+    while at < text.len() {
+        let start = text.find_from("<pasted_content", at) ?? text.len()
+        kept.push("${text[at..start]} ")
+        let open = text.find_from(">", start) ?? text.len()
+        let close = "${text[start..open].clone().replace("<pasted", "</pasted")}>"
+        let last = if std.text.contains(close, " id=") { std.text.rfind(text, close) ?? 0 } else { 0 }
+        at = if last > open { last + close.len() } else { text.len() }
+    }
+    kept
+}
+/// The words in small letters. An apostrophe joins. A number in front of another one keeps a space, or "1, 2" would be "12".
+priv fn plain(text: str) -> Vec<str> {
+    let all = [c for c in "  ${std.text.lower(text).replace("−", "-")}  ".chars() if c != '\'' && c != 0x2019]
+    let spaced = ""
+    for i in 2..all.len() - 2 {
+        // The point in 1.5 and .5 and the minus in -5 and 1e-5 change the number.
+        let free = !std.text.is_alphanumeric(all[i - 1])
+        let point = all[i] == '.' && digit(all[i + 1]) && (digit(all[i - 1]) || (free && all[i - 1] != '.'))
+        let minus = all[i] == '-' && (digit(all[i + 1]) || all[i + 1] == '.') && (free || (all[i - 1] == 'e' && digit(all[i - 2])))
+        if point || minus || std.text.is_alphanumeric(all[i]) { spaced.push_char(all[i]) } else { spaced.push(" ") }
+    }
+    let words = [w.clone() for w in spaced.split(" ") if !w.is_empty()]
+    // Only digits, points and minuses come before ':'.
+    for i in 1..words.len() { if words[i].byte(0) < ':' && words[i - 1].byte(words[i - 1].len() - 1) < ':' { words[i - 1].push(" ") } }
+    words
+}
+priv fn digit(c: std.text.Char) -> bool { c >= '0' && c <= '9' }
+
+/// The same letters in the same order, from the beginning of a word to the end of one: "fine-tune" is "finetune".
+priv fn holds(have: Vec<str>, want: Vec<str>) -> bool {
+    let all = std.text.join(want, "")
+    if want.len() < 3 { return !want.is_empty() && std.text.join(have, "") == all }
+    all.push(" ")
+    for start in 0..have.len() {
+        let at = 0
+        for i in start..have.len() {
+            if !all[at..all.len()].starts_with(have[i]) { break }
+            at += have[i].len()
+            if at + 1 >= all.len() { return true }
+        }
+    }
+    false
+}

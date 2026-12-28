@@ -1,0 +1,61 @@
+/// Antigravity keeps one database per chat. Its rows are Protobuf without a public description. The field numbers
+/// come from github.com/Picrew/trace_view and were checked on all chats of this Mac.
+namespace chat
+
+/// A row can hold the whole answer to a big file, and the usual limit is 4 MB.
+priv const WHOLE: proto.Options = proto.Options { max_message_bytes: std.u64.MAX }
+/// Takes the row `idx` of the table `steps` with its `step_payload`. New rows can still change, so the caller
+/// reads the last ones again, always in their order.
+pub fn Reader.feed_payload(mut r: Reader, idx: u64, payload: [u8]) -> Vec<Step> {
+    let out: Vec<Step> = []
+    r.at = idx
+    try {
+        let made = wire(payload, [5, 1])?
+        let at = moment(std.num.min(number(made, 1)?, 9_000_000_000) * 1000 + number(made, 2)? / 1_000_000)
+        match number(payload, 1)? {
+            14 => put(mut r, blank(r, "$idx", .Told, r.asker, words(payload, [19, 2])?, at), mut out),
+            15 => {
+                put(mut r, blank(r, "$idx", .Said, .Agent, words(payload, [20, 8])?, at), mut out)
+                let answer = wire(payload, [20])?
+                let fields = proto.Reader.new(answer, WHOLE)?
+                while fields.next(answer)? is .Some(f) { if f.number() == 7 { put(mut r, antigravity_call(r, f.payload(answer), at)?, mut out) } }
+            }
+            17 => put(mut r, blank(r, "$idx", .Other, .Program, words(payload, [24, 3, 2])?, at), mut out),
+            101 => put(mut r, blank(r, "$idx", .Told, .Program, words(payload, [114, 1])?, at), mut out),
+            23 => {}
+            kind => if wire(payload, [5, 4])?.len() == 0 { miss(mut r, "step $kind") } else {
+                let step = antigravity_call(r, wire(payload, [5, 4])?, at)?
+                let error = words(payload, [31, 3])?
+                step.output = .Some(cut(if error.is_empty() { words(payload, [140, 2, 1])? } else { error }))
+                // Protobuf leaves out a zero, so a command without a code ended well or not at all.
+                let code = number(wire(payload, [140, 2, 3, 10, 3])?, 3)?
+                if code > 0 && code < 1_000_000 { step.code = .Some(code.to_i64()) }
+                put(mut r, Step { file: words(payload, [140, 2, 7])?, ..step }, mut out)
+            },
+        }
+    } catch { proto.Error { .. } => miss(mut r, "broken row") }
+    out
+}
+
+/// A call stands in the answer that made it and again in its result.
+priv fn antigravity_call(r: Reader, call: [u8], at: Option<core.Time>) -> Step fails { proto.Error } {
+    let (tool, input) = (words(call, [2])?, words(call, [3])?)
+    let text = try { call_text(tool, std.json.Doc.parse(input)?.root()) } catch { std.json.Bad { .. } => "$tool $input" }
+    blank(r, words(call, [1])?, kind_of(tool), .Agent, text, at)
+}
+/// The bytes at this place, or none.
+priv fn wire(data: [u8], path: [u32]) -> [u8] from { data } fails { proto.Error } {
+    let fields = proto.Reader.new(data, WHOLE)?
+    while fields.next(data)? is .Some(f) {
+        if f.number() != path[0] { continue }
+        let inside = fields.bytes_view(data, f)?
+        return if path.len() == 1 { inside } else { wire(inside, path[1..path.len()])? }
+    }
+    data[0..0]
+}
+priv fn words(data: [u8], path: [u32]) -> str fails { proto.Error } { std.text.from_utf8_lossy(wire(data, path)?) }
+priv fn number(data: [u8], name: u32) -> u64 fails { proto.Error } {
+    let fields = proto.Reader.new(data, WHOLE)?
+    while fields.next(data)? is .Some(f) { if f.number() == name { return fields.uint64(data, f)? } }
+    0
+}

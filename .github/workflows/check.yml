@@ -31,4 +31,5 @@ jobs:
           curl -fsSLO $base/blood-$BLOOD-linux-x86_64.tar.gz -O $base/SHA256SUMS.txt
           grep "  blood-$BLOOD-linux-x86_64.tar.gz\$" SHA256SUMS.txt | sha256sum -c
           mkdir -p ~/.blood/bin && tar -xzf blood-*.tar.gz -C ~/.blood/bin
+      - run: ~/.blood/bin/blood pkg fetch
       - run: ./check

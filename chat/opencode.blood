@@ -1,0 +1,51 @@
+/// opencode keeps its chats in a database. A row can change until its message is finished, so the caller reads
+/// unfinished and recently changed rows again. Its log doesn't say whether a prompt was typed.
+namespace chat
+
+/// A row of `session_message` with its rows of `session_part`, in their order. Older messages have them inside `data`.
+pub struct Message { pub seq: u64, pub id: str, pub kind: str, pub data: str, pub parts: Vec<str> }
+
+pub fn Reader.feed_message(mut r: Reader, row: Message) -> Vec<Step> {
+    let out: Vec<Step> = []
+    r.at = row.seq
+    try {
+        let doc = std.json.Doc.parse(row.data)?
+        let (data, at) = (doc.root(), opencode_time(doc.root()))
+        match row.kind {
+            "user" | "synthetic" => put(mut r, blank(r, row.id, .Told, if row.kind == "user" { r.asker } else { .Program }, string(data, "text"), at), mut out),
+            "assistant" => {
+                put(mut r, blank(r, "${row.id}:error", .Other, .Program, string(data, "error.message"), at), mut out)
+                let i: u64 = 0
+                if data.get("content") is .Some(content) {
+                    let blocks = content.elems()
+                    while blocks.next(content) is .Some(b) { opencode_part(mut r, "${row.id}:$i", b, at, mut out); i += 1 }
+                }
+                for text in row.parts { opencode_part(mut r, "${row.id}:$i", std.json.Doc.parse(text)?.root(), at, mut out); i += 1 }
+            }
+            "compaction" | "idle" | "agent-switched" | "model-switched" => {}
+            _ => miss(mut r, row.kind),
+        }
+    } catch { std.json.Bad { .. } => miss(mut r, "no json") }
+    out
+}
+
+priv fn opencode_time(node: std.json.DocNode) -> Option<core.Time> {
+    if node.get("time") is .Some(time) { moment(count(time, "created")) } else { .None }
+}
+priv fn opencode_part(mut r: Reader, key: str, b: std.json.DocNode, at: Option<core.Time>, mut out: Vec<Step>) {
+    match string(b, "type") {
+        "text" => put(mut r, blank(r, key, .Said, .Agent, string(b, "text"), at), mut out),
+        "tool" => {
+            let .Some(state) = b.get("state") else { return miss(mut r, "tool without state") }
+            let .Some(input) = state.get("input") else { return miss(mut r, "tool without input") }
+            let step = blank(r, key, kind_of(string(b, "name")), .Agent, call_text(string(b, "name"), input), at)
+            if opencode_time(b) is .Some(own) { step.at = .Some(own) }
+            let said = first(state, ["error.message", "metadata.diff"])
+            if !said.is_empty() || string(state, "status") == "completed" { step.output = .Some(cut(if said.is_empty() { string(state, "content") } else { said })) }
+            if state.get("metadata") is .Some(about) && about.get("exit") is .Some(code) { step.code = code.as_i64() }
+            put(mut r, Step { file: string(state, "metadata.outputPath"), ..step }, mut out)
+        }
+        "reasoning" => {}
+        kind => miss(mut r, "part $kind"),
+    }
+}

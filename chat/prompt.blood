@@ -1,0 +1,29 @@
+/// Programs put their own words in front of what the owner types, or send a whole message in the owner's place. All
+/// of it was found in real logs. What isn't known here still counts as typed.
+namespace chat
+
+/// A message at the place where the owner types. What a program wrote becomes a step of its own.
+priv fn prompt(mut r: Reader, key: str, who: Who, text: str, at: Option<core.Time>, mut out: Vec<Step>) {
+    if who != .Owner { return add(mut r, blank(r, key, .Told, who, text, at), mut out) }
+    let from = head(text)
+    add(mut r, blank(r, "$key:head", .Told, .Unsure, text[0..from].clone(), at), mut out)
+    add(mut r, blank(r, key, .Typed, .Owner, text[from..text.len()].trim().clone(), at), mut out)
+}
+/// Where the owner's own words begin. If nothing is theirs, that is the end.
+priv fn head(text: str) -> u64 {
+    let said = text.trim()
+    for whole in ["PLEASE IMPLEMENT THIS PLAN:", "A previous agent produced the plan below", "<send_user_message", "<command-"] {
+        if said.starts_with(whole) || said == "Implement the plan." { return text.len() }
+    }
+    if said.starts_with("Goal set: ") { return (text.find("Goal set: ") ?? 0) + 10 }
+    let mark = match said[0..said.find("\n") ?? said.len()] {
+        "# Files mentioned by the user:" | "# Review findings:" | "# In app browser:" => "\n## My request",
+        "Here is a note offered by a side agent:" => "\n>",
+        // A passage sent from the PDF reader stands in quotes.
+        page if page.starts_with("From ") && std.text.contains(page, ", page ") && page.ends_with("):") => "\"\n",
+        _ => return 0,
+    }
+    // What the program put there could hold the same mark, so the last one counts.
+    let last = std.text.rfind("${text.trim_end()}\n", mark) ?? text.len()
+    text.find_from("\n", std.num.min(last + mark.len() - 1, text.len())) ?? text.len()
+}

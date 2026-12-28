@@ -4,5 +4,5 @@ Package {
     // The symbols are for the bell and for who called. std.os.Libc needs a line here too: std.sys.Fs doesn't
     // tell access times.
     ffi: Ffi { symbols: ["mkfifo", "proc_pidinfo"] }
-    deps: [Dep { name: "core" }]
+    deps: [Dep { name: "core" }, Dep { name: "chat" }]
 }
