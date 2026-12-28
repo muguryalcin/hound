@@ -57,25 +57,6 @@ pub fn Packet.page(k: Packet, name: str, part: u64) -> str fails { Refusal } {
     "$head${k.parts[part - 1].trim_end()}${if part < of { "\n\nGo on with: hound read $name --part ${part + 1}" } else { "" }}"
 }
 
-/// What a program printed, as somebody saw it: without colours, and of a line that was written over only the
-/// last state.
-pub fn printed_lines(raw: str) -> Vec<str> {
-    let lines = [shown(line) for line in raw.split("\n")]
-    if lines[lines.len() - 1].is_empty() { let _ = lines.try_pop() }
-    lines
-}
-
-priv fn shown(line: str) -> str {
-    let states = std.text.trim_matches(line, "\r").split("\r")
-    let parts = states[states.len() - 1].split("\x1b[")
-    let text = parts[0].clone()
-    for i in 1..parts.len() {
-        // A code goes up to its first letter.
-        if std.text.find_byte_from(parts[i], 0, { b => b >= 0x40 }) is .Some(end) { text.push(parts[i][end + 1..]) }
-    }
-    text
-}
-
 priv fn number(n: u64) -> str {
     let text = "$n"
     "${std.text.repeat(" ", 6 - std.num.min(text.len(), 6))}$text|"

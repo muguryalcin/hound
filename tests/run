@@ -218,6 +218,7 @@ cd "$box/birds/src" || exit 2
 is "open" "http://hound.localhost:" "$(BROWSER=true "$hound" open e1)"
 page=$(BROWSER=true "$hound" open)
 is "everything" "${page%birds/}" "$(cd "$box" && BROWSER=true "$hound" open)"
+is "the address of a line" "r1?line=1#out" "$(BROWSER=true "$hound" open r1:1)"
 is "without a browser" "?key=" "$(BROWSER=false "$hound" open 2>&1)"
 key=$(sed 's/.*"key":"\([0-9a-f]*\)".*/\1/' "$HOUND_HOME/server.json")
 get() { curl -s -m 20 --resolve "hound.localhost:$(sed 's/.*"port":\([0-9]*\).*/\1/' "$HOUND_HOME/server.json"):127.0.0.1" -c "$box/jar" -b "$box/jar" "$@"; }
@@ -225,6 +226,8 @@ is "a stranger" "hound open" "$(get "$page")"
 is "with the key" "Folded away" "$(get -L "$page?key=$key")"
 is "from now on without it" "the split" "$(get "${page}e1")"
 is "a run" "bird,1" "$(get "${page}r1")"
+is "a line that no run has" "has not printed a line 99" "$(get "${page}r1?line=99")"
+is "a number that no line has" "bird,1" "$(get "${page}r1?line=18446744073709551615")"
 is "a file as a run found it" "made" "$(get "${page}file?of=r2&at=src%2Fmade.txt")"
 is "another name" "http://hound.localhost:" "$(curl -s -o /dev/null -w '%{redirect_url}' "$(echo "$page" | sed s/hound.localhost/127.0.0.1/)")"
 is "another site" "another site" "$(get -H 'Origin: http://evil.com' -d '["note","project","x"]' "${page}do")"
@@ -315,6 +318,16 @@ tries=0
 while [ -e "$planted" ] && [ $tries -lt 100 ]; do sleep 0.02; tries=$((tries + 1)); done
 "$hound" note project after >/dev/null
 is "planted request" "[$((before + 1))]" "[$(notes)]"
+
+# After an update the old server ends by itself, and the next command starts the new one.
+end_server
+cp "$hound" "$box/ours" && "$box/ours" show project >/dev/null
+old=$(server)
+cp "$hound" "$box/ours.next" && mv "$box/ours.next" "$box/ours"
+tries=0
+while [ "$(server)" = "$old" ] && [ $tries -lt 100 ]; do sleep 0.02; tries=$((tries + 1)); done
+is "after an update" "project." "$("$box/ours" note project "from the new one")"
+is "its server is a new one" "[new]" "[$([ "$(server)" = "$old" ] || echo new)]"
 
 if command -v sandbox-exec >/dev/null; then
     fenced() { sandbox-exec -p "(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"$1\"))" "$hound" note project "fenced" 2>&1; }

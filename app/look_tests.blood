@@ -1,5 +1,13 @@
 namespace app
 
+priv fn shown(file: str, want: u64) -> core.Screen needs { std.sys.Fs } fails { std.sys.IoError } {
+    let start = (0u64, core.Spot {})
+    let first = read_lines(file, want, mut start)?
+    // From where the last lines began, nothing looks different.
+    if want == 0 { assert read_lines(file, 0, mut start)?.text(1, 200_000) == first.text(1, 200_000) }
+    first
+}
+
 test "the last lines and one line of a long output have the numbers that a terminal would give them" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("hound look")?
@@ -10,12 +18,12 @@ test "the last lines and one line of a long output have the numbers that a termi
         for i in 0..150_000 { text.push("\r$i of 150000 █") }
         for i in 60_002..100_001 { text.push("\nline $i, long enough to fill some more of these pieces") }
         std.sys.write_text(file, text)?
-        assert text.len() > 4 * PIECE
-        let end = read_lines(file, 0)?
+        assert text.len() > 4 * BLOCK
+        let end = shown(file, 0)?
         assert end.last() == 100_000 && end.first > 90_000
         assert end.text(100_000, 100_000)[0].starts_with("line 100000,")
-        for n in [1u64, 777, 40_000, 60_000, 60_002, 99_999] { assert read_lines(file, n)?.text(n, n)[0].starts_with("line $n") }
-        assert read_lines(file, 60_001)?.text(60_001, 60_001) == ["149999 of 150000 █"]
-        assert read_lines(file, 100_001)?.last() == 100_000
+        for n in [1u64, 777, 40_000, 60_000, 60_002, 99_999] { assert shown(file, n)?.text(n, n)[0].starts_with("line $n") }
+        assert shown(file, 60_001)?.text(60_001, 60_001) == ["149999 of 150000 █"]
+        assert shown(file, 100_001)?.last() == 100_000
     }
 }

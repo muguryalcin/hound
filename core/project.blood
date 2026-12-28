@@ -3,6 +3,7 @@
 namespace core
 
 pub struct Project {
+    pub name: str = "the project"
     pub entries: Vec<Entry>
     pub threads: Vec<Thread>
     /// The entries with which chats were met: `c5` is the fifth.
@@ -131,7 +132,7 @@ pub fn Project.agreed(p: Project, n: u64) -> Option<u64> {
 pub fn Project.rewind(mut p: Project, to: u64) {
     if p.entries.len() == to { return }
     let kept = p.entries.slice(0, to)
-    p = Project.new()
+    p = Project { name: p.name.clone(), ..Project.new() }
     // They fitted before, so they fit again.
     for e in kept { p.add(e.clone()) catch { Misfit { .. } => { assert false } } }
 }

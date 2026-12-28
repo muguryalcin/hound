@@ -5,8 +5,6 @@ namespace app
 /// How long a run may have no holder before it counts as lost. Its command needs a moment to start one.
 priv const ALONE: i64 = 10_000
 
-/// How much of the output stands on the page of a run.
-priv const PRINTED: u64 = 30_000
 
 pub fn Loaded.run_dir(p: Loaded, run: core.Id) -> str { "${p.dir}/runs/$run" }
 
@@ -229,8 +227,8 @@ fn Loaded.prints(p: Loaded, saved: code.Saved, paths: Vec<str>) -> Vec<core.Kept
     all
 }
 
-/// What the page tells about a run besides the record.
-pub fn Loaded.ran(mut p: Loaded, run: core.Id) -> page.Ran needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+/// What the page tells about a run besides the record. Of what it printed the lines around one, or the last ones for 0.
+pub fn Loaded.ran(mut p: Loaded, run: core.Id, line: u64) -> page.Ran needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
     // A page that follows a run asks for this four times a second.
     let now = "$run ${p.project.entries.len()}"
     if p.differs_for != now {
@@ -244,35 +242,12 @@ pub fn Loaded.ran(mut p: Loaded, run: core.Id) -> page.Ran needs { std.sys.Env, 
     }
     let did = if p.project.state(run) == .Running { files.Files {} } else { p.did(run) }
     let read = [f.path.clone() for f in did.read if !did.late.contains(f.path)]
-    let (printed, cut) = last_printed("${p.run_dir(run)}/out") ?? ("", false)
-    page.Ran { changes: p.differs.clone(), read, late: did.late, changed: [f.path.clone() for f in did.wrote], new: [f.path.clone() for f in did.new], gone: did.gone, partly: did.partly, printed, cut }
-}
-
-/// The last lines in a file, without colours, and whether there is more. A progress bar writes one line again and
-/// again, and only the last state of it counts.
-fn last_printed(path: str) -> (str, bool) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let file = std.sys.Fs.open(path, .Read)?
-    defer std.sys.Fs.close_quiet(move file)
-    let size = std.sys.Fs.size(file)?
-    let from = size - std.num.min(size, PRINTED)
-    let raw = std.bytes.Bytes.new()
-    let _ = std.sys.Fs.read_at(file, from, PRINTED, mut raw)?
-    let (plain, at) = (std.bytes.Bytes.new(), 0u64)
-    while at < raw.len() {
-        let next = std.bytes.find_byte(raw.view_of(), at, raw.len(), 27)
-        plain.push_bytes(raw.view_of()[at..next])
-        at = if next < raw.len() { hold.sequence_end(raw.view_of(), next) ?? raw.len() } else { next }
-    }
-    let text = std.text.from_utf8_lossy(plain.view_of())
-    let lines = [after_return(l) for l in text.split("\n")]
-    // The first one began before what was read.
-    if from > 0 && lines.len() > 1 { let _ = lines.remove(0) ?? "" }
-    (std.text.join(lines, "\n").trim_end().clone(), from > 0)
-}
-
-priv fn after_return(line: str) -> str {
-    let states = line.trim_end().split("\r")
-    states[states.len() - 1].clone()
+    let screen = p.lines(run, line) ?? core.Screen.new(core.Spot {}, 1)
+    let there = line > 0 && line <= screen.last()
+    if line > 0 && !there { screen = p.lines(run, 0) ?? screen }
+    let (middle, half) = if there { (line, KEPT / 5) } else { (screen.last(), KEPT) }
+    let from = std.num.max(std.num.max(middle, half + 1) - half, screen.first)
+    page.Ran { changes: p.differs.clone(), read, late: did.late, changed: [f.path.clone() for f in did.wrote], new: [f.path.clone() for f in did.new], gone: did.gone, partly: did.partly, printed: screen.text(from, middle + half), first: from, line }
 }
 
 /// What a run did with files. Empty if nobody could see it, and only with the big ones while it is going.

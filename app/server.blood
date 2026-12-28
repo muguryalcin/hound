@@ -39,6 +39,8 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
     let lock = std.sys.Fs.open("$home/server.lock", .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move lock)
     if !take_lock(lock)? { return }
+    let program = std.sys.Process.self_path()?
+    let was = std.sys.Fs.stat(program)?
     // What we read ourselves is nothing that a run has read.
     let _ = hold.Sys.quiet(1)
     let s = Server { home: home.clone(), projects: Map.new(), folders: ["$home/mail"] }
@@ -88,7 +90,7 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
         // Three, so that a long errand doesn't hold up the others.
         for _i in 0..3 { ears.push_linear(fork { while (try errands.recv()) is .Ok(e) { let _ = jobs.send(.Done { errand: e.run() }) } }) }
         let (heard, ticks) = (0u64, 0u64)
-        while is_ours(home, lock) {
+        while is_ours(home, lock) && !(waiting.is_empty() && is_old(program, was)) {
             while heard < s.folders.len() {
                 let _ = bells.try_send(s.folders[heard].clone())
                 ears.push_linear(fork { listen(bells, jobs) })
@@ -180,6 +182,12 @@ priv fn is_ours(home: str, lock: std.os.Fd) -> bool needs { std.sys.Fs } {
         if std.sys.Fs.exists(log)? && (std.sys.Fs.stat(log)?).len > LOG_LIMIT { std.sys.Fs.close(std.sys.Fs.open(log, .Truncate)?)? }
         (std.sys.Fs.stat("$home/server.lock")?).inode == (std.sys.Fs.stat_fd(lock)?).inode
     } catch { std.sys.IoError { kind, .. } => !(kind is .NotFound) }
+}
+
+/// Whether our program was replaced or deleted. Then we end, and the next command starts what is there now.
+priv fn is_old(program: str, was: std.sys.Stat) -> bool needs { std.sys.Fs } {
+    let .Ok(is) = try std.sys.Fs.stat(program) else { return true }
+    is.inode != was.inode || is.modified != was.modified
 }
 
 /// Takes a project out of the map, so that a command which fails halfway leaves nothing behind: what isn't

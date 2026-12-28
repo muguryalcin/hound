@@ -2,7 +2,11 @@ namespace page
 
 /// Markup under construction. Whatever comes from outside is a text or the value of an attribute, and both
 /// are always escaped. The names of tags and attributes are ours, and one that isn't a plain name traps.
-struct Html { priv text: str }
+struct Html {
+    priv text: str
+    /// Where links lead that begin in another folder than the page.
+    at: str = ""
+}
 
 fn Html.new() -> Html { Html { text: "" } }
 
@@ -50,7 +54,7 @@ fn Html.put(mut h: Html, tag: str, class: str, text: str, with: Vec<(str, str)> 
     h.shut(tag)
 }
 
-fn Html.link(mut h: Html, class: str, text: str, to: str) { h.put("a", class, text, [("href", to.clone())]) }
+fn Html.link(mut h: Html, class: str, text: str, to: str) { h.put("a", class, text, [("href", "${h.at}$to")]) }
 
 priv fn is_plain(name: str) -> bool {
     for i in 0..name.len() { if !std.text.is_ascii_alnum(name.byte(i)) && name.byte(i) != '-' { return false } }

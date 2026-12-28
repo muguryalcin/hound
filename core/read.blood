@@ -96,7 +96,7 @@ pub fn Row.text(r: Row) -> str {
 
 /// What a thread is called. A run is called by its command.
 pub fn Project.title(p: Project, id: Id) -> str {
-    if p.thread(id).opened == 0 { return "the project" }
+    if p.thread(id).opened == 0 { return p.name.clone() }
     if p.is_gone(p.thread(id).opened) { return "deleted" }
     p.text(p.thread(id).opened)
 }
@@ -216,6 +216,17 @@ pub fn Project.grounds(p: Project, id: Id, after: u64 = 0) -> Vec<Id> {
         if n > after && source != .Guessed && on != id && !ids.contains(on) { ids.push(on) }
     }
     ids
+}
+
+/// Everything that a thread stands on, also through others, the closest first.
+pub fn Project.below(p: Project, id: Id) -> Vec<Id> {
+    let all = p.grounds(id)
+    let i: u64 = 0
+    while i < all.len() {
+        for on in p.grounds(all[i]) { if on != id && !all.contains(on) { all.push(on.clone()) } }
+        i += 1
+    }
+    all
 }
 
 pub fn Project.say_grounds(p: Project, id: Id, after: u64, mut out: Lines) {

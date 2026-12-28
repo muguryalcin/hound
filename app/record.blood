@@ -21,6 +21,8 @@ pub struct Loaded {
     /// What was different in the run that the page showed last, and its name with the number of entries then.
     pub differs: str = ""
     pub differs_for: str = ""
+    /// Where the last lines of an output begin: the byte and the line.
+    pub counted: Map<core.Id, (u64, core.Spot)> = Map.new()
     /// The last entry that the owner and each chat have heard of.
     priv heard: Map<str, u64>
     priv file: str
@@ -39,6 +41,7 @@ pub fn Loaded.load(home: str, name: str) -> Loaded needs { std.sys.Fs } fails { 
     let bytes = std.sys.Fs.read(file)?
     let whole = if std.bytes.rfind_byte(bytes, '\n') is .Some(at) { at + 1 } else { 0 }
     let project = read_record(file, bytes[0..whole])?
+    project.name = name.clone()
     let news = ""
     if whole < bytes.len() {
         // Only after everything else was read: a record of a newer hound stays as it is.

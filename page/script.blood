@@ -89,7 +89,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && rows[at] && !e.target.closest('button, a, summary')) $('.id', rows[at]).click()
   else if ('jk'.includes(e.key) && to) { show($('.id', to).getAttribute('href'), to); to.scrollIntoView({ block: 'nearest' }) }
 })
-$('#text .at')?.scrollIntoView({ block: 'center' })
-if ($('#out')) $('#out').scrollTop = 1e9
+if ($('li.at')) $('li.at').scrollIntoView({ block: 'center' })
+else if ($('#out')) $('#out').scrollTop = 1e9
 if ($('#aside')) follow()
 "##

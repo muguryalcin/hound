@@ -34,7 +34,8 @@ Use these words in code, commands and texts, and no others for the same things.
 | server, `hound serve` | the first command | the only one that writes the record. Keeps all projects in memory, answers commands and the page, reads chats |
 | holder, `hound hold` | `hound run` | one per run. Holds the program and writes what it prints. Outlives everything else |
 
-A crash of one role never takes another one with it. If the server can't be reached, `hound run` still runs
+A crash of one role never takes another one with it. After an update the server ends as soon as no command waits,
+and the next command starts the new one. If the server can't be reached, `hound run` still runs
 the program and says that nothing was recorded.
 
 ## On disk
@@ -217,6 +218,7 @@ requests can make the page wait, but not the commands.
 |---|---|
 | `/`, `/P/` | all projects, the first screen of one |
 | `/P/e48`, `/P/r213`, `/P/project` | a thread, a run, the project itself |
+| `/P/r213?line=41#out` | a run with what it printed around line 41. Lines count as a terminal shows them, everywhere |
 | `/P/file?at=train.py:41` | a file of the project now, with `&of=r213` as this run found it |
 | `/P/changes?since=N&of=e48` | waits until the page of `e48` would look different, 25 s at most |
 | `/P/do`, `/P/seen?e48=N` | a click as a list of words, and up to where the owner has read |

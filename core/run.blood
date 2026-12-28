@@ -50,7 +50,7 @@ pub fn Project.start(mut p: Project, call: Call, to: Id, start: Start, broken: V
         }
     }
     let past = p.runs().filter { r => script(p.started(r).command) == script(start.command) && p.ended_well(r) }
-    if past.try_pop() is .Some(r) { out.add("last time", lasted(p.took(r, call.now))) }
+    if past.try_pop() is .Some(r) && p.took(r, call.now) >= 10_000 { out.add("last time", lasted(p.took(r, call.now))) }
     p.write(call, call.by, to, .Started { id: id.clone(), run: start.clone() })?
     (id, out)
 }
@@ -80,12 +80,10 @@ pub fn Project.compared(p: Project, run: Id) -> Option<Id> {
 /// Those runs that are in the same thread as this one, else in what that builds on, the closest first.
 priv fn Project.closest(p: Project, run: Id, all: Vec<Id>) -> Vec<Id> {
     let near: Vec<Id> = [p.thread(run).parent.clone()]
-    let i: u64 = 0
-    while i < near.len() {
-        let here = all.filter { r => near[i] != Id.project() && p.path(r).contains(near[i]) }
+    near.append_move(p.below(near[0]))
+    for on in near {
+        let here = all.filter { r => on != Id.project() && p.path(r).contains(on) }
         if !here.is_empty() { return here }
-        for on in p.grounds(near[i]) { if !near.contains(on) { near.push(on.clone()) } }
-        i += 1
     }
     []
 }
@@ -115,14 +113,15 @@ pub fn Project.say_changes(p: Project, run: Id, since: Id, files: Vec<Change>, m
     }
 }
 
-/// Every difference between two runs, and whether it was mentioned in a thread or in `also`.
+/// Every difference between two runs, and whether it was mentioned in a thread or in `also`. A setting that is
+/// typed anew in the same thread is no slip: a sweep does nothing else.
 pub fn Project.told(p: Project, to: Id, run: Id, since: Id, files: Vec<Change>, also: str = "") -> Vec<(str, str, bool)> {
     // What people wrote. The commands of the runs say every setting.
     let said = words("${p.title(to)} ${std.text.join([p.entry(n).what.words() ?? "" for n in p.posts(to)], " ")} $also")
     let rows: Vec<(str, str, bool)> = []
     for (name, before, after) in settings(named(p.started(since).command), named(p.started(run).command)) {
         if before == after { continue }
-        rows.push((name.clone(), "${short(before, 24)} -> ${short(after, 24)}", is_said("$name $after", said)))
+        rows.push((name.clone(), "${short(before, 24)} -> ${short(after, 24)}", p.thread(since).parent == to || is_said("$name $after", said)))
     }
     for c in files {
         let file = std.path.file_name(c.path) ?? c.path

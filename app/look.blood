@@ -6,7 +6,8 @@ priv const BLOCK: u64 = 1_048_576
 /// How much of a file is looked at, and up to which size its content is compared.
 priv const MOST: u64 = 4_194_304
 priv const COMPARED: u64 = 67_108_864
-/// How many lines are shown before and after the one that was asked for.
+/// How many lines are there around the one that was asked for, or at the end, and how many of them are shown.
+pub const KEPT: u64 = 500
 priv const AROUND: u64 = 5
 priv const LAST: u64 = 15
 /// How many lines of a file or of a change are shown.
@@ -62,7 +63,7 @@ priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, 
         out.add("printed", "")
         return Answer { code: 0, out: out.text, printed: file }
     }
-    let screen = read_lines(file, 0)?
+    let screen = p.lines(run, 0)?
     let last = screen.last()
     let from = std.num.max(last, LAST) - LAST + 1
     out.add("printed", if from > 1 { "$last lines, all with --full. The last $LAST:" } else { core.some(last, "line") })
@@ -72,8 +73,8 @@ priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, 
 
 priv fn paths(stamps: Vec<files.Stamp>) -> Vec<str> { [f.path.clone() for f in stamps] }
 
-priv fn Loaded.show_line(p: Loaded, run: core.Id, line: u64) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
-    let screen = read_lines("${p.run_dir(run)}/out", line)?
+priv fn Loaded.show_line(mut p: Loaded, run: core.Id, line: u64) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let screen = p.lines(run, line)?
     if screen.last() < line { fail Refusal { why: "$run printed only ${core.some(screen.last(), "line")}" } }
     let out = core.Lines.new("$run:$line  ${core.short(p.project.title(run), 200)}")
     for n in p.project.posts(run) { if p.project.entry(n).what.places().contains(.Line { run: run.clone(), line }) { out.text.push("\n${p.project.tells(n)}") } }
@@ -91,13 +92,23 @@ priv fn read_piece(fd: std.os.Fd, at: u64) -> std.bytes.Bytes needs { std.sys.Fs
     bytes
 }
 
-/// The lines around one, or the last ones for 0. Everything before is only counted.
-priv fn read_lines(file: str, want: u64) -> core.Screen needs { std.sys.Fs } fails { std.sys.IoError } {
+/// The lines of a run around one, or the last ones for 0. A page asks four times a second, so those are counted
+/// from where they were the last time.
+fn Loaded.lines(mut p: Loaded, run: core.Id, want: u64) -> core.Screen needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from = if want == 0 && p.counted.get_cloned(run) is .Some(known) { known } else { (0u64, core.Spot {}) }
+    let screen = read_lines("${p.run_dir(run)}/out", want, mut from)?
+    if want == 0 { p.counted.insert(run.clone(), from) }
+    screen
+}
+
+/// Everything before the lines that somebody wants is only counted. `start` is a place to begin at, and then the
+/// one where the lines begin.
+priv fn read_lines(file: str, want: u64, mut start: (u64, core.Spot)) -> core.Screen needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(file, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
-    let (at, spot) = (0u64, core.Spot {})
-    let pieces: Vec<(u64, core.Spot)> = [(0, spot)]
-    while want == 0 || spot.line <= want + AROUND + core.HEIGHT {
+    let (at, spot) = start
+    let pieces: Vec<(u64, core.Spot)> = [start]
+    while want == 0 || spot.line <= want + KEPT + core.HEIGHT {
         let bytes = read_piece(fd, at)?
         if bytes.is_empty() { break }
         at += bytes.len()
@@ -106,8 +117,9 @@ priv fn read_lines(file: str, want: u64) -> core.Screen needs { std.sys.Fs } fai
     }
     // What came later can still go up and change what we show.
     let target = if want == 0 { spot.line } else { want }
-    while pieces.len() > 1 && pieces[pieces.len() - 1].1.line + LAST + core.HEIGHT > target { let _ = pieces.try_pop() }
-    let (from, first) = pieces[pieces.len() - 1]
+    while pieces.len() > 1 && pieces[pieces.len() - 1].1.line + KEPT + core.HEIGHT > target { let _ = pieces.try_pop() }
+    start = pieces[pieces.len() - 1]
+    let (from, first) = start
     let screen = core.Screen.new(first, 1000)
     while from < at {
         let bytes = read_piece(fd, from)?

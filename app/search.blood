@@ -159,7 +159,7 @@ priv fn Piece.look(x: Piece, query: core.Query) -> Seen needs { std.sys.Fs, hold
     // A run may be starting, and what we read isn't what it reads.
     hold.Sys.quiet_here()
     let .Ok(bytes) = try x.bytes() else { return Seen { failed: true } }
-    let lines = std.bytes.count_byte(bytes, '\n')
+    let lines = if x.place is .File { .. } { std.bytes.count_byte(bytes, '\n') } else { core.lines_in(bytes) }
     if x.place is .Whole { id } && id.kind() == .Chat { return steps(id, x.at, bytes, query) }
     // A picture or a table in a folder of files.
     if x.place is .File { .. } && std.bytes.find_byte_opt(bytes, 0) is .Some(_) { return Seen {} }

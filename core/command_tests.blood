@@ -122,8 +122,9 @@ test "what turns out wrong reaches everybody who built on it" {
     d.chat = "c2"
     assert d.type("wrong r1 '64 birds are in it twice'") == """
         r1 is marked as wrong. hound undo r1.2 takes it back
-        check again e2   y                                                                    check again, no result yet
-        check again e1   Mostly                                                               check again
+        check again e2   y
+        check again e1   Mostly
+        still right whoever looked at one of them says so: hound mark e2 "why" --as checked
         """.trim()
     d.chat = "c1"
     assert d.type("check") == "NEWS\nr1.2  wrong: 64 birds are in it twice   (codex c2). Check again: e1, e2"

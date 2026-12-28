@@ -15,8 +15,8 @@ pub struct Look {
     /// The last entry that the owner has seen in a thread.
     pub seen: Map<core.Id, u64>
     pub projects: Vec<Tab>
-    /// Long lists in full, for `?all`.
-    pub all: bool = false
+    /// Nobody reads a longer list. The rest is counted.
+    pub most: u64 = 60
     /// Changes whenever this page would. Empty means that the number of entries is enough.
     pub mark: str = ""
 }
@@ -24,8 +24,6 @@ pub struct Look {
 pub struct Tab { pub name: str, pub waiting: u64, pub running: u64, pub last: Option<core.Time> }
 
 priv const TWELVE_HOURS: i64 = 43_200_000
-/// Nobody reads a longer list. The rest is counted.
-const MOST: u64 = 60
 
 /// What is worked out from the whole project and needed all over a page.
 struct Known { waiting: Vec<u64>, doubts: Map<str, u64>, rows: Vec<core.Row>, priv at: Map<core.Id, u64> }
@@ -78,8 +76,10 @@ fn Html.head(mut h: Html, look: Look, title: str) {
     h.open("meta", "", [("name", "viewport"), ("content", "width=device-width")])
     h.put("title", "", "$title, hound")
     h.open("link", "", [("rel", "stylesheet"), ("href", "/page.css")])
-    h.put("script", "", "", [("src", "/page.js"), ("defer", "")])
+    // The page of all projects only has links, and nothing that somebody could be writing in.
+    if look.name.is_empty() { h.open("meta", "", [("http-equiv", "refresh"), ("content", "20")]) } else { h.put("script", "", "", [("src", "/page.js"), ("defer", "")]) }
     h.el("nav", "", [("id", "tabs")]) { h =>
+        if look.projects.len() > 1 { h.link(if look.name.is_empty() { "on" } else { "" }, "all", "/") }
         for t in look.projects {
             h.el("a", if t.name == look.name { "on" } else { "" }, [("href", "/${t.name}/"), ("id", "tab-${t.name}")]) { h =>
                 h.say("${t.name} ")
@@ -98,24 +98,33 @@ priv fn Look.doing(look: Look, t: Tab) -> str {
     std.text.join(parts, ", ")
 }
 
-/// All projects.
-pub fn home(look: Look) -> str {
+/// The page of all projects: of each one what needs the owner, what came out and what runs.
+pub struct Home { priv h: Html }
+
+pub fn Home.new(look: Look) -> Home {
     let h = Html.page()
     h.head(look, "projects")
-    h.el("main", "home", [("id", "main")]) { h =>
-        for t in look.projects {
-            h.el("div", "row", []) { h =>
-                h.link("id", t.name, "/${t.name}/")
-                h.put("span", "line", look.doing(t))
-            }
-        }
-    }
-    h.done()
+    h.open("main", "home", [("id", "main")])
+    Home { h }
 }
 
+pub fn Home.add(mut home: Home, p: core.Project, look: Look) {
+    let at = "/${look.name}/"
+    home.h.el("h1", "", []) { h => h.link("", look.name, at) }
+    home.h.at = at
+    let i = Inbox.of(p, look, Known.of(p))
+    home.h.group(look, "needs", "Needs you", i.needs) { h, n => h.row(p, look, p.entry(n).thread, n, false, p.entry(n).what.label()) { _ => {} } }
+    home.h.news(p, look, i, 0)
+    home.h.at = ""
+}
+
+pub fn Home.done(move home: Home) -> str { home.h.done() }
+
+/// What the first screen lists. Each number is the entry that says it best.
+priv struct Inbox { needs: Vec<u64>, broken: Vec<u64>, causes: Map<u64, Vec<core.Id>>, answers: Vec<u64>, running: Vec<u64> }
+
 /// The first screen: what needs the owner, then what they can no longer rely on, then what is new.
-pub fn inbox(p: core.Project, look: Look) -> str {
-    let k = Known.of(p)
+priv fn Inbox.of(p: core.Project, look: Look, k: Known) -> Inbox {
     let listed = p.within(core.Id.project()).filter { t => !p.is_hidden(t) }
     let shown: std.Set<core.Id> = std.Set.new()
     let waiting = k.waiting.clone()
@@ -130,28 +139,39 @@ pub fn inbox(p: core.Project, look: Look) -> str {
     let broken = causes.keys()
     broken.sort_by { a, b => std.Ord.cmp(b, a) }
     answers.sort_by { a, b => std.Ord.cmp(b, a) }
+    Inbox { needs, broken, causes, answers, running }
+}
+
+pub fn inbox(p: core.Project, look: Look) -> str {
+    let k = Known.of(p)
+    let i = Inbox.of(p, look, k)
     let first: u64 = 0
-    for of in [running.clone(), answers.clone(), broken.clone(), needs.clone()] { if !of.is_empty() { first = of[0] } }
+    for of in [i.running.clone(), i.answers.clone(), i.broken.clone(), i.needs.clone()] { if !of.is_empty() { first = of[0] } }
 
     frame(p, look, k, look.name, if first == 0 { core.Id.project() } else { p.entry(first).thread.clone() }, "") { h =>
-        h.group(look, "needs", "Needs you", needs) { h, n =>
+        h.group(look, "needs", "Needs you", i.needs) { h, n =>
             let open = k.row(p.entry(n).thread).open
             h.row(p, look, p.entry(n).thread, n, n == first, "${p.entry(n).what.label()}${if open > 1 { ", $open open" } else { "" }}") { h => h.ask(p, n) }
         }
-        h.group(look, "broken", "No longer stands", broken) { h, n =>
-            h.row(p, look, p.entry(n).thread, n, n == first, "wrong") { h =>
-                let shaky = causes.get_cloned(n) ?? []
-                for t in shaky.slice(0, std.num.min(3, shaky.len())) { h.link("bad", "$t", "$t") }
-                if shaky.len() > 3 { h.link("bad", "${shaky.len() - 3} more", "${p.entry(n).thread}") }
-            }
-        }
-        h.group(look, "answers", "New answers", answers) { h, n => h.row(p, look, p.entry(n).thread, n, n == first, "") { _ => {} } }
-        h.group(look, "running", "Running", running) { h, n => h.row(p, look, p.entry(n).thread, n, n == first, "") { _ => {} } }
+        h.news(p, look, i, first)
         h.el("section", "", [("id", "folded")]) { h =>
             h.put("h2", "", "Folded away")
             for (name, _, what) in FOLDED { if p.list(name) is .Some(ids) && !ids.is_empty() { h.link("", core.some(ids.len(), what), "project#$name") } }
         }
     }
+}
+
+/// What no longer stands, what came out and what still runs.
+priv fn Html.news(mut h: Html, p: core.Project, look: Look, i: Inbox, first: u64) {
+    h.group(look, "broken", "No longer stands", i.broken) { h, n =>
+        h.row(p, look, p.entry(n).thread, n, n == first, "wrong") { h =>
+            let shaky = i.causes.get_cloned(n) ?? []
+            for t in shaky.slice(0, std.num.min(3, shaky.len())) { h.link("bad", "$t", "$t") }
+            if shaky.len() > 3 { h.link("bad", "${shaky.len() - 3} more", "${p.entry(n).thread}") }
+        }
+    }
+    h.group(look, "answers", "New answers", i.answers) { h, n => h.row(p, look, p.entry(n).thread, n, n == first, "") { _ => {} } }
+    h.group(look, "running", "Running", i.running) { h, n => h.row(p, look, p.entry(n).thread, n, n == first, "") { _ => {} } }
 }
 
 /// The lists that the first screen only counts. The page of the project shows them.
@@ -170,18 +190,18 @@ priv fn urgency(what: core.What) -> u64 {
 
 fn Html.group(mut h: Html, look: Look, key: str, title: str, of: Vec<u64>, row: (mut Html, u64) -> ()) {
     if of.is_empty() { return }
-    h.el("section", "", [("id", key.clone())]) { h =>
-        h.put("h2", "", "$title ${of.len()}", [("id", "$key-n")])
-        let most = if look.all { of.len() } else { std.num.min(MOST, of.len()) }
+    h.el("section", key, [("id", "${h.at}$key")]) { h =>
+        h.put("h2", "", "$title ${of.len()}", [("id", "${h.at}$key-n")])
+        let most = std.num.min(look.most, of.len())
         for i in 0..most { row(mut h, of[i]) }
-        if of.len() > most { h.put("a", "rest", "${of.len() - most} more", [("id", "$key-rest"), ("href", "?all#$key")]) }
+        if of.len() > most { h.put("a", "rest", "${of.len() - most} more", [("id", "${h.at}$key-rest"), ("href", "${h.at}?all#$key")]) }
     }
 }
 
 /// One line about a thread, with one of its entries: why it is here, what it says, who and when.
 fn Html.row(mut h: Html, p: core.Project, look: Look, id: core.Id, n: u64, on: bool, why: str, act: (mut Html) -> ()) {
     let e = p.entry(n)
-    h.el("div", "row${if look.news(p, id).contains(n) { " new" } else { "" }}${if on { " on" } else { "" }}", [("id", "row-${p.name(n)}")]) { h =>
+    h.el("div", "row${if look.news(p, id).contains(n) { " new" } else { "" }}${if on { " on" } else { "" }}", [("id", "${h.at}row-${p.name(n)}")]) { h =>
         h.link("id", "$id", "$id")
         h.el("span", if e.what is .Started { "line m" } else { "line ${voice(p, n)}" }, []) { h =>
             if e.what is .Started { id: run, .. } && run != id { h.link("why", "$run", "$run") }
@@ -216,9 +236,12 @@ fn Html.ask(mut h: Html, p: core.Project, n: u64) {
     let place = "${p.name(n)}"
     if p.entry(n).what is .Asks { return h.field("answer", place, "answer") }
     for (word, say) in [("yes", if p.entry(n).what is .Mark { "yes, matters" } else { "yes" }), ("no", "no")] {
-        h.put("button", "", say, [("data-do", std.json.encode<Vec<str>>(["answer", place.clone(), word.clone()]))])
+        h.button(say, ["answer", place.clone(), word.clone()])
     }
 }
+
+/// A click that sends what somebody would type.
+fn Html.button(mut h: Html, say: str, words: Vec<str>) { h.put("button", "", say, [("data-do", std.json.encode(words))]) }
 
 /// The text of the field becomes the last word of the command, also if it begins with a dash.
 fn Html.field(mut h: Html, command: str, place: str, hint: str) {

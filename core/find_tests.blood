@@ -135,6 +135,13 @@ test "a text that was read in parts has one best line with its real number" {
     assert "${all.place}" == "r7:3" && all.counts == [3, 2]
 }
 
+test "a line of an output has the number that a terminal gives it" {
+    let text = "a\nb\n"
+    for _ in 0..500 { text.push("\x1b[2Aa\nb\n") }
+    text.push("the needle")
+    assert "${look(Place.parse("r1"), Time { ms: 0 }, text, Query.new("needle", [])).place}" == "r1:3"
+}
+
 test "the same line in a chat and its copy counts once" {
     let p = owls()?
     let query = Query.new("night photos", [])

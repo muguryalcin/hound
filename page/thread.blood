@@ -7,8 +7,7 @@ pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None
     let k = Known.of(p)
     let news = look.news(p, id)
     let whole = id == core.Id.project()
-    let title = if whole { look.name.clone() } else { p.title(id) }
-    frame(p, look, k, "$id $title", id, "$id") { h =>
+    frame(p, look, k, "$id ${p.title(id)}", id, "$id") { h =>
         h.el("header", "", [("id", "top")]) { h =>
             h.el("p", "path", []) { h =>
                 h.link("", "inbox", "./")
@@ -17,7 +16,7 @@ pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None
             }
             h.el("h1", "", []) { h =>
                 h.put("i", "", "$id ")
-                if whole { h.say(title) } else { h.title(p, id) }
+                if whole { h.say(p.name) } else { h.title(p, id) }
                 h.put("span", "d ${sign(p, k, id)}", how(p, k, id))
             }
             h.el("dl", "", []) { h =>
@@ -72,7 +71,10 @@ priv fn Html.list(mut h: Html, p: core.Project, look: Look, k: Known, key: str, 
 
 priv fn Html.brief(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
     if p.result(id) is .Some(n) { h.fact("result") { h => h.line(p, Voice.of(p, id), p.text(n)) } }
-    if k.doubts.get_cloned("$id") is .Some(n) { h.refs(p, look, "check again", [n]) }
+    if k.doubts.get_cloned("$id") is .Some(n) {
+        h.refs(p, look, "check again", [n])
+        h.fact("") { h => h.button("still right", ["mark", "$id", "still right", "--as", "checked"]) }
+    }
     let open = k.waits_in(p, [id.clone()])
     let near = p.within(id)
     near.append_cloned(above(p, id))

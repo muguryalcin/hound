@@ -14,10 +14,10 @@ pub struct Ran {
     pub gone: Vec<str> = []
     /// What of that couldn't be seen.
     pub partly: str = ""
-    /// The end of what it printed.
-    pub printed: str = ""
-    /// Whether there is more before that.
-    pub cut: bool = false
+    /// The end of what it printed, or the lines around `line`. `first` is the number of the first one here.
+    pub printed: Vec<str> = []
+    pub first: u64 = 1
+    pub line: u64 = 0
 }
 
 fn Html.facts(mut h: Html, p: core.Project, look: Look, id: core.Id, r: Ran) {
@@ -32,7 +32,7 @@ fn Html.facts(mut h: Html, p: core.Project, look: Look, id: core.Id, r: Ran) {
     ] {
         if paths.is_empty() { continue }
         h.fact(what) { h =>
-            let most = if look.all { paths.len() } else { std.num.min(MOST, paths.len()) }
+            let most = std.num.min(look.most, paths.len())
             for i in 0..most {
                 let to = link.clone()
                 std.url.encode_component(mut to, paths[i])
@@ -48,10 +48,25 @@ fn Html.facts(mut h: Html, p: core.Project, look: Look, id: core.Id, r: Ran) {
 fn Html.printed(mut h: Html, id: core.Id, r: Ran) {
     h.el("section", "", [("id", "printed")]) { h =>
         h.el("h2", "", [("id", "printed-n")]) { h =>
-            h.say(if r.printed.is_empty() { "It has printed nothing" } else if r.cut { "The last lines it printed " } else { "What it printed " })
+            h.say(r.head())
+            if r.line > 0 { h.link("", "the end", "$id"); h.say(" ") }
             if !r.printed.is_empty() { h.link("", "as a file", "$id?out") }
         }
-        h.put("pre", "", r.printed, [("id", "out")])
+        h.numbered("out", r.printed, r.first, r.line)
+    }
+}
+
+priv fn Ran.head(r: Ran) -> str {
+    if r.printed.is_empty() { return "It has printed nothing" }
+    if r.line >= r.first + r.printed.len() { return "It has not printed a line ${r.line}. This is its end " }
+    if r.line > 0 { return "What it printed around line ${r.line} " }
+    if r.first > 1 { "The last lines it printed " } else { "What it printed " }
+}
+
+/// Lines with their numbers, and one of them marked.
+priv fn Html.numbered(mut h: Html, id: str, lines: Vec<str>, first: u64, line: u64) {
+    h.el("ol", "m", [("id", id.clone()), ("start", "$first")]) { h =>
+        for i in 0..lines.len() { h.put("li", if first + i == line { "at" } else { "" }, lines[i]) }
     }
 }
 
@@ -67,10 +82,7 @@ pub fn file(look: Look, path: str, line: u64, text: str, when: str) -> str {
                 h.put("small", "", when)
             }
         }
-        h.el("ol", "m", [("id", "text")]) { h =>
-            let lines = text.lines()
-            for i in 0..lines.len() { h.put("li", if i + 1 == line { "at" } else { "" }, lines[i]) }
-        }
+        h.numbered("text", text.lines(), 1, line)
     }
     h.done()
 }

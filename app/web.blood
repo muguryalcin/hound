@@ -33,7 +33,9 @@ fn Server.address(s: Server, path: str, fenced: bool) -> Answer fails { Refusal 
     let .Some(door) = s.door else { fail Refusal { why: "the page has no port. The reason is in ${s.home}/server.log" } }
     let address = "http://${door.here()}/$path"
     if fenced { return Answer { code: 0, out: "$address\nA sandbox can't open it. Type outside: hound open\n" } }
-    Answer { code: 0, out: "$address\n", open: "$address?key=${door.key}" }
+    let end = address.find("#") ?? address.len()
+    let sign = if address.contains("?") { "&" } else { "?" }
+    Answer { code: 0, out: "$address\n", open: "${address[..end]}${sign}key=${door.key}${address[end..]}" }
 }
 
 /// Answers a browser, or remembers it until there is news.
@@ -41,7 +43,12 @@ fn Server.visit(mut s: Server, desk: u64, socket: i32, a: http.Ask) -> Option<ht
     let parts = a.path.split("/")
     let name = parts.get_cloned(1) ?? ""
     try {
-        if a.path == "/" { return .Some(http.whole("text/html", page.home(s.look("")))) }
+        if a.path == "/" {
+            let look = s.look("")
+            let home = page.Home.new(look)
+            for t in look.projects { if (try s.projects.get(t.name)) is .Ok(p) { home.add(p.project, page.Look { name: t.name.clone(), seen: p.seen(), most: 5, ..look.clone() }) } }
+            return .Some(http.whole("text/html", home.done()))
+        }
         if a.path == "/page.css" { return .Some(http.whole("text/css", page.CSS)) }
         if a.path == "/page.js" { return .Some(http.whole("text/javascript", page.JS)) }
         if parts.len() != 3 || name != plain_name(name) { return .Some(nothing(a.path)) }
@@ -82,8 +89,9 @@ priv fn Server.look(s: Server, name: str) -> page.Look needs { std.sys.Clock } {
             last: if last == 0 { .None } else { .Some(p.project.entry(last).at) }
         })
     }
-    // The list of all projects begins with the last one that did something. The tabs stay where they are.
-    if name.is_empty() { tabs.sort_by { a, b => std.Ord.cmp(ms(b.last), ms(a.last)) } } else { tabs.sort_by { a, b => std.Ord.cmp(a.name, b.name) } }
+    // The list of all projects begins with those that need the owner, then the last one that did something. The tabs
+    // of a project stay where they are.
+    if name.is_empty() { tabs.sort_by { a, b => std.Ord.cmp((b.waiting > 0, ms(b.last)), (a.waiting > 0, ms(a.last))) } } else { tabs.sort_by { a, b => std.Ord.cmp(a.name, b.name) } }
     let at = std.sys.Clock.wall()
     let seen: Map<core.Id, u64> = Map.new()
     if (try s.projects.get(name)) is .Ok(p) { seen = p.seen() }
@@ -94,7 +102,7 @@ priv fn ms(at: Option<core.Time>) -> i64 { if at is .Some(t) { t.ms } else { 0 }
 
 /// One address inside of a project.
 priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) -> http.Reply needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
-    look.all = has(a, "all")
+    if has(a, "all") { look.most = std.u64.MAX }
     if leaf.is_empty() { return http.whole("text/html", page.inbox(p.project, look)) }
     if leaf == "file" { return p.file(look, a)? }
     if leaf == "seen" && a.post {
@@ -111,7 +119,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
     // The page that swaps its parts still marks what was new when it was opened.
     if !a.word("seen").is_empty() { look.seen.insert(id.clone(), std.num.parse_u64(a.word("seen")) ?? 0) }
     look.mark = p.mark("$id")
-    http.whole("text/html", page.thread(p.project, look, id, if id.kind() == .Run { .Some(p.ran(id)) } else { .None }))
+    http.whole("text/html", page.thread(p.project, look, id, if id.kind() == .Run { .Some(p.ran(id, if core.Place.parse("$id:${a.word("line")}") is .Line { line, .. } { line } else { 0 })) } else { .None }))
 }
 
 priv fn has(a: http.Ask, word: str) -> bool { a.query.split("&").contains(word) }

@@ -120,6 +120,15 @@ test "one that runs matters more than a later one that failed" {
     assert d.start("e1", "python a.py").contains("running now r3 does the same")
 }
 
+test "what somebody types anew in the same experiment is no slip, a changed file can be one" {
+    let d = day()?
+    let (_, _) = (d.start("e1", "python train.py --lr 1"), d.start("e1", "python train.py --lr 3"))
+    let out = Lines.new("")
+    d.project.say_changes(Id.new(.Run, 4), Id.new(.Run, 3), [Change { path: "conf.yaml", how: .Edited, added: 1, removed: 1, line: .None }], [], mut out)
+    let rows = out.text.lines()
+    assert rows[2].contains("--lr") && !rows[2].contains("not mentioned") && rows[3].contains("conf.yaml") && rows[3].contains("not mentioned in e1")
+}
+
 test "a word counts as said if somebody wrote it, in the title too" {
     let d = day()?
     let _ = d.type("new 'a smaller lr' -u 'like e1, only the hard ones lose it, the training stays the same' -w x --from e1")

@@ -42,16 +42,10 @@ priv fn tally(found: [Match], query: Query) -> Vec<u64> {
     counts
 }
 
-/// Where a code of a terminal ends, such as `31m` or `2K`. It can be cut off.
-priv fn code_end(text: str) -> u64 {
-    let at = std.text.skip_bytes(text, 0, { b => b >= 0x20 && b < 0x40 })
-    if at < text.len() && text.byte(at) < 0x80 { at + 1 } else { at }
-}
-
 /// What people and agents wrote about the work. Of a question or an experiment it is on the card.
 priv fn is_told(what: What) -> bool { what is .Asked | .Own | .Understood | .Decided | .Result | .Mark | .Answered }
 
-/// The best stretch of a line: what its words weigh, how many lines are above it, and the stretch.
+/// The best stretch of a line: what its words weigh, where the line begins, and the stretch.
 priv fn passage(text: str, found: [Match], weights: [f64]) -> (f64, u64, str) {
     let best: (f64, u64, u64) = (0.0, 0, 0)
     for i in 0..found.len() {
@@ -67,21 +61,18 @@ priv fn passage(text: str, found: [Match], weights: [f64]) -> (f64, u64, str) {
     let from = std.num.max(start, best.1 - std.num.min(best.1, (90 - (best.2 - best.1)) / 2))
     if from > start { from = std.num.min(best.1, std.bytes.find_byte(text, from, best.1, ' ') + 1) }
     let to = std.bytes.find_byte(text, from, std.num.min(from + 90, text.len()), '\n')
-    let line = if from > start { "... " } else { "" }
-    let parts = text[from..text.floor_char_boundary(to)].clone().split("\x1b[")
-    // Codes of a terminal are for no reader.
-    for i in 0..parts.len() { line.push(if i == 0 { parts[i] } else { parts[i][code_end(parts[i])..parts[i].len()] }) }
-    (best.0, std.text.count(text[0..start], "\n"), line.trim())
+    let line = uncolored(text[from..text.floor_char_boundary(to)]).into_str_lossy().trim()
+    (best.0, start, if from > start { "... $line" } else { line })
 }
 
 /// Reads one long text: a command, what a run printed, a note, a step of a chat.
 pub fn look(place: Place, at: Time, text: str, query: Query) -> LongText {
     let found = scan(text, query)
     // One name or number says as much as two words, so it is enough where half of a question is needed.
-    let (score, above, line) = passage(text, found, [if w >= query.asked { 0.01 } else if plain(query.list[w]) { 1.0 } else { 2.0 } for w in 0..query.list.len()])
+    let (score, start, line) = passage(text, found, [if w >= query.asked { 0.01 } else if plain(query.list[w]) { 1.0 } else { 2.0 } for w in 0..query.list.len()])
     let there = match place {
-        .Whole { id } if id.kind() == .Run => Place.Line { run: id.clone(), line: above + 1 },
-        .File { path, print, .. } => Place.File { path: path.clone(), line: above + 1, print: print.clone() },
+        .Whole { id } if id.kind() == .Run => Place.Line { run: id.clone(), line: lines_in(text[0..start]) + 1 },
+        .File { path, print, .. } => Place.File { path: path.clone(), line: std.text.count(text[0..start], "\n") + 1, print: print.clone() },
         _ => place.clone(),
     }
     LongText { place: there, at, score, line, counts: tally(found, query) }
@@ -178,8 +169,8 @@ pub fn rank(cards: [Card], query: Query) -> Vec<Hit> {
         }
         if hit.lacks.len() == query.list.len() { continue }
         if !matches[i].is_empty() {
-            let (_, above, line) = passage(cards[i].text, matches[i], weights)
-            hit.post = .Some(cards[i].posts[above])
+            let (_, start, line) = passage(cards[i].text, matches[i], weights)
+            hit.post = .Some(cards[i].posts[std.text.count(cards[i].text[0..start], "\n")])
             hit.line = line
         }
         hits.push(hit)

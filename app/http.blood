@@ -81,7 +81,8 @@ fn Door.refuses(d: Door, a: Ask) -> Option<Reply> {
     let cookie = "hound-${d.port}=${d.key}"
     if !a.post && a.word("key") == d.key {
         // On from here without the key, so that it doesn't stay in the address.
-        return .Some(Reply { also: [("Location", "$ours${a.path}"), ("Set-Cookie", "$cookie; Path=/; Max-Age=34560000; HttpOnly; SameSite=Strict")], ..said("303 See Other", "") })
+        let rest = std.text.join(a.query.split("&").filter { w => !w.starts_with("key=") }, "&")
+        return .Some(Reply { also: [("Location", "$ours${a.path}${if rest.is_empty() { "" } else { "?$rest" }}"), ("Set-Cookie", "$cookie; Path=/; Max-Age=34560000; HttpOnly; SameSite=Strict")], ..said("303 See Other", "") })
     }
     if (a.heads.get_cloned("cookie") ?? "").split(";").any({ c => c.trim() == cookie }) { return .None }
     .Some(said("403 Forbidden", "This browser doesn't know the key of the page yet. Type in a terminal: hound open"))

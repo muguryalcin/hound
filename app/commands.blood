@@ -72,9 +72,15 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
         .Options => .Now(Answer { code: 0, out: "${p.change_options(call, by, c)?}\n" })
         .Off => .Now(Answer { code: 0, out: "${p.switch_off(by)?}\n" })
         .Open { name } => {
-            let place = if name is .Some(n) { "${p.project.named(n)?}" } else { "" }
-            if core.Id.parse(place) is .Some(id) && id.kind() == .Chat { fail Refusal { why: "there is no page for a chat yet" } }
-            .Now(s.address("${p.name}/$place", call.fenced)?)
+            let leaf = ""
+            if name is .Some(n) {
+                let place = core.Place.parse(n)
+                let thread = match place { .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => "$id", _ => n.clone() }
+                let _ = p.project.named(thread)?
+                let .Some(at) = page.address(place) else { fail Refusal { why: "there is no page for $n yet" } }
+                leaf = at
+            }
+            .Now(s.address("${p.name}/$leaf", call.fenced)?)
         }
         .Show { name, full, .. } => {
             let n = core.Numbers {}

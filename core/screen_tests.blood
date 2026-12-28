@@ -49,3 +49,12 @@ test "every way to read counts the same when a program goes up too far" {
     let end = whole.last()
     assert end == rest.last() && end == spot.last - 1 && whole.text(end - 90, end) == rest.text(end - 90, end)
 }
+
+test "a code without an end stops at its line, for every way to read" {
+    let text = "one\n\x1b]0;half a title\ntwo\nthree"
+    assert printed_lines(text) == ["one", "", "two", "three"] && Spot {}.after(text).line == 4
+}
+
+test "a move to the right ends at the edge, or small outputs would need gigabytes" {
+    assert printed_lines("\x1b[9999Cok")[0].len() == EDGE + 1
+}

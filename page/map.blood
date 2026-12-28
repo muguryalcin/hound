@@ -88,16 +88,9 @@ fn sign(p: core.Project, k: Known, id: core.Id) -> str {
 
 /// Every link on the way down from a thread, the closest first.
 fn down(p: core.Project, id: core.Id) -> Vec<(core.Id, core.Id)> {
-    let links: Vec<(core.Id, core.Id)> = []
-    let next: Vec<core.Id> = [id.clone()]
-    let i: u64 = 0
-    while i < next.len() {
-        for on in p.grounds(next[i]) {
-            links.push((next[i].clone(), on.clone()))
-            if !next.contains(on) { next.push(on.clone()) }
-        }
-        i += 1
-    }
+    let (links, all): (Vec<(core.Id, core.Id)>, Vec<core.Id>) = ([], [id.clone()])
+    all.append_move(p.below(id))
+    for from in all { for on in p.grounds(from) { links.push((from.clone(), on.clone())) } }
     links
 }
 

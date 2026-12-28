@@ -37,18 +37,17 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
 #main > section { padding: 8px 0; border-top: 1px solid var(--rule); }
 #main > section:first-child { border: 0; }
 #main h2 { padding: 0 24px 0 28px; line-height: 28px; color: var(--soft); }
-#needs h2 { color: var(--ink); }
+.needs h2 { color: var(--ink); }
 .row { position: relative; display: grid; grid-template-columns: 46px minmax(0, 1fr) auto 82px 82px; height: 28px; line-height: 28px; padding: 0 24px 0 28px; cursor: default; }
 .row.on { background: var(--pick); }
 .row > .id, .row .who, .row time, .why, .rest { color: var(--soft); }
 .why.bad { color: var(--bad); }
 .line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* What waits is read before it is answered, so it gets a second line. */
-#needs .row { height: auto; line-height: 20px; padding-top: 4px; padding-bottom: 4px; }
-#needs .line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; max-height: 40px; }
-#needs .do { align-items: start; }
+.needs .row { height: auto; line-height: 20px; padding-top: 4px; padding-bottom: 4px; }
+.needs .line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; max-height: 40px; }
+.needs .do { align-items: start; }
 .why { font-family: var(--sans); font-size: 14px; margin-right: 9px; }
-.home .row { grid-template-columns: 160px 1fr; }
 .m > .why { font-family: var(--mono); font-size: 13px; }
 .row .do { margin-left: 12px; }
 .row .do > a { margin-left: 6px; }
@@ -130,6 +129,7 @@ dd p a, .body a, #top dd a { text-decoration: underline; text-decoration-color: 
 .path { display: flex; gap: 20px; color: var(--soft); }
 .path .new { color: var(--new); font-weight: 600; }
 h1 { font-size: 21px; line-height: 30px; margin-top: 2px; }
+.home h1 { padding: 14px 24px 0 28px; }
 h1 > i { font-style: normal; color: var(--soft); }
 #top dl { grid-template-columns: 124px minmax(0, 1fr); gap: 4px 0; }
 #top dd, #top dd p { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -149,12 +149,12 @@ article.new h3 { color: var(--new); font-weight: 600; }
 .body ul, .body ol, dd ul, dd ol { padding-left: 20px; }
 blockquote { border-left: 2px solid var(--rule); padding-left: 12px; color: var(--soft); }
 #posts:empty { display: none; }
-#printed pre { margin: 0 24px 0 28px; max-height: 60vh; white-space: pre-wrap; }
+#out { margin: 0 24px 0 28px; max-height: 60vh; overflow: auto; font-size: 13px; line-height: 19px; padding: 8px 12px 8px 64px; background: var(--side); }
 #printed h2 a { text-decoration: underline; text-underline-offset: 3px; }
 #text { padding: 8px 24px 0 76px; }
-#text li { white-space: pre-wrap; padding-left: 8px; }
-#text li::marker { color: var(--soft); }
-#text li.at { background: var(--pick); }
+ol.m li { white-space: pre-wrap; padding-left: 8px; }
+ol.m li::marker { color: var(--soft); }
+ol.m li.at { background: var(--pick); }
 #top small { color: var(--soft); margin-left: 12px; }
 pre { font-size: 13px; line-height: 19px; padding: 8px 12px; background: var(--side); overflow-x: auto; }
 code { background: var(--side); }
@@ -180,7 +180,7 @@ summary > .bad { margin-left: 14px; }
   #tabs { grid-column: 1; gap: 20px; }
   #aside { position: static; height: auto; border: 0; border-top: 1px solid var(--rule); }
   #map { max-height: none; }
-  #needs .line { -webkit-line-clamp: 3; max-height: 60px; }
+  .needs .line { -webkit-line-clamp: 3; max-height: 60px; }
   article { grid-template-columns: 84px 28px minmax(0, 1fr) 148px; }
   #top dl { grid-template-columns: 112px minmax(0, 1fr); }
   #say form { padding-left: 140px; }

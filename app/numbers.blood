@@ -141,7 +141,7 @@ fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, 
             all.push(n)
         }
         c.seek(all, [p.project.started(run).command.clone() for run in runs], text)
-        p.project.seek(p.project.grounds(id), c.wanted, mut c.found)
+        p.project.seek(p.project.below(id), c.wanted, mut c.found)
         for run in runs { core.seek(p.project.title(run), c.wanted, mut c.found) }
     }
     if !c.found.all({ x => x }) && !runs.is_empty() {

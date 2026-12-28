@@ -31,27 +31,37 @@ priv fn is_letter(b: u8) -> bool { std.text.is_ascii_alnum(b) || b >= 0x80 }
 
 fn voice(p: core.Project, n: u64) -> str { if p.entry(n).by.is_owner() { "owner" } else { "" } }
 
-/// Where a name leads, if there is such a thing.
+/// The address of a place in its project. There is no page for a chat yet.
+pub fn address(place: core.Place) -> Option<str> {
+    match place {
+        .File => {
+            let link = "file?at="
+            std.url.encode_component(mut link, "$place")
+            .Some(link)
+        }
+        .Step => .None,
+        .Whole { id } | .Post { id, .. } if id.kind() == .Chat => .None,
+        .Whole => .Some("$place"),
+        .Post { id, .. } => .Some("$id#$place"),
+        .Line { run, line } => .Some("$run?line=$line#out"),
+    }
+}
+
+/// Where a name in a text leads, if there is such a thing.
 priv fn leads(p: core.Project, here: core.Id, name: str) -> Option<str> {
     let place = core.Place.parse(name)
-    match place {
+    let there = match place {
         .File { path, line, .. } => {
             // `14:41` is a time and `0.5:3` a ratio.
             let end = (std.text.rfind(path, ".") ?? path.len()) + 1
-            if line == 0 || end >= path.len() || !std.text.is_ascii_alpha(path.byte(end)) || path.contains("//") { return .None }
-            let link = "file?at="
-            std.url.encode_component(mut link, name)
-            .Some(link)
+            line > 0 && end < path.len() && std.text.is_ascii_alpha(path.byte(end)) && !path.contains("//")
         }
-        // There is no page for a chat yet.
-        .Step => .None,
-        .Whole { id } if id.kind() == .Chat => .None,
-        _ if !p.there(place) => .None,
-        .Whole { id } if p.state(id) == .Deleted => .None,
+        _ if !p.there(place) => false,
         // "The project" is a word, and "r2" is mostly a statistic.
-        .Whole { id } => if id.kind() == .Project || name == "r2" && p.thread(id).parent != here { .None } else { .Some(name.clone()) },
-        .Post { id, .. } | .Line { run: id, .. } => .Some("$id#$place"),
+        .Whole { id } => !(id.kind() is .Project | .Chat) && p.state(id) != .Deleted && (name != "r2" || p.thread(id).parent == here),
+        _ => true,
     }
+    if there { address(place) } else { .None }
 }
 
 /// A text in which every name is a link.

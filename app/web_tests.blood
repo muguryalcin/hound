@@ -41,6 +41,8 @@ test "only a browser with the key gets in, and only from our own page" {
     for heads in wrong { assert status("GET /", heads) == "403 Forbidden" }
     assert status("POST /aa/do", [host.clone(), key.clone()]) == "403 Forbidden"
     assert status("POST /aa/do?key=k3", [host.clone(), ours.clone()]) == "403 Forbidden"
+    let .Some(line) = DOOR.refuses(typed("GET /aa/r1?line=5&key=k3", [host.clone()])) else { assert false }
+    assert line.also[0].1 == "http://hound.localhost:4717/aa/r1?line=5"
     let .Some(first) = DOOR.refuses(typed("GET /aa/e1?key=k3", [host.clone()])) else { assert false }
     assert first.status == "303 See Other" && first.also[0].1 == "http://hound.localhost:4717/aa/e1" && first.also[1].1.starts_with("hound-4717=k3; ")
     // A cookie for these names would go to every server on this machine.
@@ -105,20 +107,5 @@ test "a file is shown, never run, and only from inside the project" {
         }
         for at in ["../aab", "/aab", "link", "..%2Fbb%2F.hound%2Fproject.json"] { assert s.text("/aa/file?at=$at").contains("outside of the project") }
         for at in ["/aa/file?at=nothing", "/aa/c1", "/aa/e9", "/../aa/", "/cc/"] { assert s.get(at) is .Some(r) && r.status == "404 Not Found" }
-    }
-}
-
-test "the last lines are read as a terminal shows them" {
-    provide { std.sys.MemFs } {
-        std.sys.write_text("/out", "\x1b[31mred\x1b[0m\r\n 10%\r 99%\r\n  end\n")?
-        assert last_printed("/out")? == ("red\n 99%\n  end", false)
-        std.sys.write_text("/out", "${std.text.repeat("x\n", 20_000)}end\n")?
-        let (text, cut) = last_printed("/out")?
-        assert cut && text.ends_with("x\nend") && text.len() < 30_000
-        // One line that is longer than what is read, and a bar that never ends its line.
-        std.sys.write_text("/out", std.text.repeat("x", 40_000))?
-        assert last_printed("/out")?.0.starts_with("xxx")
-        std.sys.write_text("/out", std.text.join(["\rstep $i of 3000 loss 0.1" for i in 0..3000], ""))?
-        assert last_printed("/out")? == ("step 2999 of 3000 loss 0.1", true)
     }
 }
