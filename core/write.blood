@@ -142,23 +142,35 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, runs: Vec<
     let named = [p.named(r)? for r in runs]
     let before = p.entries.len()
     let inside = p.within(id).filter { r => r.kind() == .Run }
-    let good = [r.clone() for r in inside if p.ended_well(r) && !p.is_old(id, r)]
+    let good = p.fresh(id, before + 1)
     let behind = if runs.is_empty() {
         let said = names(text).filter { r => inside.contains(r) }
         if said.is_empty() { good.clone() } else { said }
     } else { named }
     p.write_with(call, id, with)?
-    p.write(call, call.by, id, .Result { text: text.trim(), runs: behind.clone(), file: .None })?
+    let result = p.write(call, call.by, id, .Result { text: text.trim(), runs: behind.clone(), file: .None })?
     p.link_names(call, id, text)?
     let out = Lines.new("$id done")
     out.add("runs", if behind.is_empty() { "none. If it stands on a run, say so: hound done $id \"...\" --runs r213" } else { listed(behind) })
-    for row in p.rows([r.clone() for r in good if !behind.contains(r)]) { out.add("not used", row.text()) }
+    for row in p.rows(p.unused(result)) { out.add("not used", row.text()) }
     p.say_grounds(id, before, mut out)
     out.text
 }
 
-/// Whether a run was there before the last result of its experiment.
-priv fn Project.is_old(p: Project, id: Id, run: Id) -> bool { (p.result(id) ?? 0) > p.thread(run).opened }
+/// The runs of a thread that began after its last result and ended well, as it was before an entry.
+priv fn Project.fresh(p: Project, id: Id, before: u64) -> Vec<Id> {
+    let last: u64 = 0
+    for n in p.posts(id) { if n < before && p.entry(n).what is .Result { .. } { last = n } }
+    p.within(id).filter { r =>
+        r.kind() == .Run && p.thread(r).opened > last && p.posts(r).any { n => n < before && p.entry(n).what is .Ended { how: .Code(0), .. } }
+    }
+}
+
+/// The runs that a result leaves out, though they ended well since the one before.
+pub fn Project.unused(p: Project, result: u64) -> Vec<Id> {
+    let .Result { runs, .. } = p.entry(result).what else { return [] }
+    p.fresh(p.entry(result).thread, result).filter { r => !runs.contains(r) }
+}
 
 fn Project.ended_well(p: Project, run: Id) -> bool {
     for n in p.posts(run) { if p.entry(n).what is .Ended { how, .. } { return how == .Code(0) } }

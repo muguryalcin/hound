@@ -216,6 +216,7 @@ test "the overview starts with news and leaves out nothing without counting it" 
           1: hound show ideas
         """.trim()
     assert d.type("show ideas") == "e2   random channels                                                      idea"
+    assert d.type("show hidden").starts_with("e3   ")
     assert d.type("show q1").contains("\n  1 more: hound show q1 --full\n  e1   Mostly")
     assert d.type("show e9").starts_with("NO there is no e9 here")
 }

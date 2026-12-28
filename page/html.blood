@@ -1,0 +1,58 @@
+namespace page
+
+/// Markup under construction. Whatever comes from outside is a text or the value of an attribute, and both
+/// are always escaped. The names of tags and attributes are ours, and one that isn't a plain name traps.
+struct Html { priv text: str }
+
+fn Html.new() -> Html { Html { text: "" } }
+
+/// Without the first line browsers lay a page out by the rules of the nineties.
+fn Html.page() -> Html { Html { text: "<!doctype html>" } }
+
+fn Html.done(move h: Html) -> str { h.text }
+
+fn Html.open(mut h: Html, tag: str, class: str = "", with: Vec<(str, str)> = []) requires is_plain(tag) {
+    h.text.push("<$tag")
+    if !class.is_empty() { h.attribute("class", class) }
+    for (name, value) in with { h.attribute(name, value) }
+    h.text.push(">")
+}
+
+priv fn Html.attribute(mut h: Html, name: str, value: str) requires is_plain(name) {
+    h.text.push(" $name=\"")
+    h.say(value)
+    h.text.push("\"")
+}
+
+fn Html.shut(mut h: Html, tag: str) requires is_plain(tag) { h.text.push("</$tag>") }
+
+fn Html.say(mut h: Html, text: str) {
+    let from: u64 = 0
+    for i in 0..text.len() {
+        let safe = match text.byte(i) { '<' => "&lt;", '>' => "&gt;", '&' => "&amp;", '"' => "&quot;", _ => continue }
+        h.text.push(text[from..i])
+        h.text.push(safe)
+        from = i + 1
+    }
+    h.text.push(text[from..])
+}
+
+fn Html.el(mut h: Html, tag: str, class: str, with: Vec<(str, str)>, inside: (mut Html) -> ()) {
+    h.open(tag, class, with)
+    inside(mut h)
+    h.shut(tag)
+}
+
+/// An element with nothing but a text in it.
+fn Html.put(mut h: Html, tag: str, class: str, text: str, with: Vec<(str, str)> = []) {
+    h.open(tag, class, with)
+    h.say(text)
+    h.shut(tag)
+}
+
+fn Html.link(mut h: Html, class: str, text: str, to: str) { h.put("a", class, text, [("href", to.clone())]) }
+
+priv fn is_plain(name: str) -> bool {
+    for i in 0..name.len() { if !std.text.is_ascii_alnum(name.byte(i)) && name.byte(i) != '-' { return false } }
+    !name.is_empty()
+}

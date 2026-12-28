@@ -1,0 +1,227 @@
+/// The pages of a project as finished HTML. They follow from the project and from what the server knows
+/// about the owner, and hold nothing of their own.
+///
+/// Links are relative: a project is a folder, `concepts/` is its inbox, `concepts/e48` a thread,
+/// `concepts/e48?side` the part under the map and `concepts/file?at=train.py%3A41` a file.
+namespace page
+
+/// What a page needs besides the project.
+pub struct Look {
+    /// The project that is open. Empty on the page of all projects.
+    pub name: str
+    pub now: core.Time
+    /// Minutes east of Greenwich.
+    pub zone: i64
+    /// The last entry that the owner has seen in a thread.
+    pub seen: Map<core.Id, u64>
+    pub projects: Vec<Tab>
+    /// Long lists in full, for `?all`.
+    pub all: bool = false
+}
+
+pub struct Tab { pub name: str, pub waiting: u64, pub running: u64, pub last: Option<core.Time> }
+
+priv const TWELVE_HOURS: i64 = 43_200_000
+/// Nobody reads a longer list. The rest is counted.
+priv const MOST: u64 = 60
+
+/// What is worked out from the whole project and needed all over a page.
+struct Known { waiting: Vec<u64>, doubts: Map<str, u64>, rows: Vec<core.Row>, priv at: Map<core.Id, u64> }
+
+fn Known.of(p: core.Project) -> Known {
+    // Deleted ones too: others still name them.
+    let ids = [t.id.clone() for t in p.threads]
+    let at: Map<core.Id, u64> = Map.new()
+    for i in 0..ids.len() { at.insert(ids[i].clone(), i) }
+    Known { waiting: p.waiting(), doubts: p.doubts(), rows: p.rows(ids), at }
+}
+
+fn Known.row(k: Known, id: core.Id) -> view core.Row from { k } { k.rows[k.at.get(id) ?? k.rows.len()] }
+
+/// What waits in some threads, in the order it was written.
+fn Known.waits_in(k: Known, p: core.Project, ids: Vec<core.Id>) -> Vec<u64> {
+    let waits = k.waiting.filter { n => ids.contains(p.entry(n).thread) }
+    waits.sort()
+    waits
+}
+
+/// What agents wrote into a thread since the owner looked. That a program started or ended is no news.
+fn Look.news(look: Look, p: core.Project, id: core.Id) -> Vec<u64> {
+    let seen = look.seen.get_cloned(id) ?? 0
+    p.posts(id).filter { n =>
+        n > seen && !p.entry(n).by.is_owner() && p.entry(n).what
+            is .Own | .Understood | .Decided | .Note | .Result | .File | .Asks | .Mark | .Limit | .Rule
+    }
+}
+
+fn Look.said(look: Look, at: core.Time) -> str { at.said(look.now, look.zone) }
+
+/// A whole page. On the left a list, or the thread `open`. On the right the map and the chosen thread.
+/// What can change has an id, and so have all its neighbours: the script swaps by id.
+fn frame(p: core.Project, look: Look, k: Known, title: str, chosen: core.Id, open: str, main: (mut Html) -> ()) -> str {
+    let h = Html.page()
+    h.head(look, title)
+    let seen = look.seen.get_cloned(chosen) ?? 0
+    h.el("main", "", [("id", "main"), ("data-last", "${p.entries.len()}"), ("data-open", open.clone()), ("data-seen", "$seen")], main)
+    h.el("aside", "", [("id", "aside")]) { h =>
+        h.map(p, look, k, chosen)
+        h.el("section", "", [("id", "side")]) { h => h.about(p, look, k, chosen, open.is_empty()) }
+    }
+    h.done()
+}
+
+priv fn Html.head(mut h: Html, look: Look, title: str) {
+    h.open("html", "", [("lang", "en")])
+    h.open("meta", "", [("charset", "utf-8")])
+    h.open("meta", "", [("name", "viewport"), ("content", "width=device-width")])
+    h.put("title", "", "$title, hound")
+    h.open("link", "", [("rel", "stylesheet"), ("href", "/page.css")])
+    h.put("script", "", "", [("src", "/page.js"), ("defer", "")])
+    h.el("nav", "", [("id", "tabs")]) { h =>
+        for t in look.projects {
+            h.el("a", if t.name == look.name { "on" } else { "" }, [("href", "/${t.name}/"), ("id", "tab-${t.name}")]) { h =>
+                h.say("${t.name} ")
+                h.put("span", "", look.doing(t))
+            }
+        }
+        let there = std.time.at_offset(std.time.Timestamp { ns: look.now.ms * 1_000_000 }, look.zone * 60)
+        h.put("time", "", std.time.format_civil(there, "%a %e %b %H:%M"), [("id", "now")])
+    }
+}
+
+priv fn Look.doing(look: Look, t: Tab) -> str {
+    let parts: Vec<str> = []
+    if t.waiting > 0 { parts.push("${t.waiting} waiting") }
+    if t.running > 0 { parts.push("${t.running} running") } else if t.last is .Some(last) { parts.push("last ${look.said(last)}") }
+    std.text.join(parts, ", ")
+}
+
+/// All projects.
+pub fn home(look: Look) -> str {
+    let h = Html.page()
+    h.head(look, "projects")
+    h.el("main", "home", [("id", "main")]) { h =>
+        for t in look.projects {
+            h.el("div", "row", []) { h =>
+                h.link("id", t.name, "/${t.name}/")
+                h.put("span", "line", look.doing(t))
+            }
+        }
+    }
+    h.done()
+}
+
+/// The first screen: what needs the owner, then what they can no longer rely on, then what is new.
+pub fn inbox(p: core.Project, look: Look) -> str {
+    let k = Known.of(p)
+    let listed = p.within(core.Id.project()).filter { t => !p.is_hidden(t) }
+    let shown: std.Set<core.Id> = std.Set.new()
+    let waiting = k.waiting.clone()
+    waiting.sort_by { a, b => std.Ord.cmp(urgency(p.entry(a).what), urgency(p.entry(b).what)) }
+    let needs = waiting.filter { n => shown.insert(p.entry(n).thread.clone()) }
+    let causes: Map<u64, Vec<core.Id>> = Map.new()
+    for t in listed {
+        if t.kind() != .Run && k.doubts.get_cloned("$t") is .Some(n) { causes.push_entry(n, t.clone()); let _ = shown.insert(t.clone()) }
+    }
+    let answers = [n for t in listed if !shown.contains(t) && p.result(t) is .Some(n) && (look.now.ms - p.entry(n).at.ms < TWELVE_HOURS || look.news(p, t).contains(n))]
+    let running = [p.thread(t).opened for t in p.list("runs") ?? []]
+    let broken = causes.keys()
+    broken.sort_by { a, b => std.Ord.cmp(b, a) }
+    answers.sort_by { a, b => std.Ord.cmp(b, a) }
+    let first: u64 = 0
+    for of in [running.clone(), answers.clone(), broken.clone(), needs.clone()] { if !of.is_empty() { first = of[0] } }
+
+    frame(p, look, k, look.name, if first == 0 { core.Id.project() } else { p.entry(first).thread.clone() }, "") { h =>
+        h.group(look, "needs", "Needs you", needs) { h, n =>
+            let open = k.row(p.entry(n).thread).open
+            h.row(p, look, p.entry(n).thread, n, n == first, "${p.entry(n).what.label()}${if open > 1 { ", $open open" } else { "" }}") { h => h.ask(p, n) }
+        }
+        h.group(look, "broken", "No longer stands", broken) { h, n =>
+            h.row(p, look, p.entry(n).thread, n, n == first, "wrong") { h =>
+                let shaky = causes.get_cloned(n) ?? []
+                for t in shaky.slice(0, std.num.min(3, shaky.len())) { h.link("bad", "$t", "$t") }
+                if shaky.len() > 3 { h.link("bad", "${shaky.len() - 3} more", "${p.entry(n).thread}") }
+            }
+        }
+        h.group(look, "answers", "New answers", answers) { h, n => h.row(p, look, p.entry(n).thread, n, n == first, "") { _ => {} } }
+        h.group(look, "running", "Running", running) { h, n => h.row(p, look, p.entry(n).thread, n, n == first, "") { _ => {} } }
+        h.el("section", "", [("id", "folded")]) { h =>
+            h.put("h2", "", "Folded away")
+            for (name, _, what) in FOLDED { if p.list(name) is .Some(ids) && !ids.is_empty() { h.link("", core.some(ids.len(), what), "project#$name") } }
+        }
+    }
+}
+
+/// The lists that the first screen only counts. The page of the project shows them.
+const FOLDED: [(str, str, str); 3] = [("loose", "Loose runs", "loose run"), ("ideas", "Ideas", "idea"), ("hidden", "Hidden threads", "hidden thread")]
+
+/// What stops an agent comes first, then what may be wrong.
+priv fn urgency(what: core.What) -> u64 {
+    match what {
+        .Asks => 0,
+        .Mark { sign: .Mistake, .. } => 1,
+        .Mark { sign: .Request, .. } => 2,
+        .Limit | .Rule => 3,
+        _ => 4,
+    }
+}
+
+fn Html.group(mut h: Html, look: Look, key: str, title: str, of: Vec<u64>, row: (mut Html, u64) -> ()) {
+    if of.is_empty() { return }
+    h.el("section", "", [("id", key.clone())]) { h =>
+        h.put("h2", "", "$title ${of.len()}", [("id", "$key-n")])
+        let most = if look.all { of.len() } else { std.num.min(MOST, of.len()) }
+        for i in 0..most { row(mut h, of[i]) }
+        if of.len() > most { h.put("a", "rest", "${of.len() - most} more", [("id", "$key-rest"), ("href", "?all#$key")]) }
+    }
+}
+
+/// One line about a thread, with one of its entries: why it is here, what it says, who and when.
+fn Html.row(mut h: Html, p: core.Project, look: Look, id: core.Id, n: u64, on: bool, why: str, act: (mut Html) -> ()) {
+    let e = p.entry(n)
+    h.el("div", "row${if look.news(p, id).contains(n) { " new" } else { "" }}${if on { " on" } else { "" }}", [("id", "row-${p.name(n)}")]) { h =>
+        h.link("id", "$id", "$id")
+        h.el("span", if e.what is .Started { "line m" } else { "line ${voice(p, n)}" }, []) { h =>
+            if e.what is .Started { id: run, .. } && run != id { h.link("why", "$run", "$run") }
+            if !why.is_empty() { h.put("span", if is_bad(why) { "why bad" } else { "why" }, why) }
+            h.line(p, Voice.of(p, id), wish(p, look, n))
+        }
+        h.el("span", "do", [], act)
+        h.put("span", "who", p.who(hand(e.by), .Owner))
+        h.put("time", "", "${if e.what is .Started { id: run, .. } && p.state(run) == .Running { "since " } else { "" }}${look.said(e.at)}")
+    }
+}
+
+/// Only what failed or is wrong is red.
+fn is_bad(why: str) -> bool { ["wrong", "check again", "failed", "killed", "lost"].any({ word => why.starts_with(word) }) }
+
+/// Who wrote an entry down. Of a quote that nobody could check this is the agent.
+fn hand(by: core.By) -> core.By { if by is .Quoted { chat, .. } { .Agent { chat: chat.clone() } } else { by.clone() } }
+
+/// The text of an entry. A limit that waits for a yes says what it is for, and how much of the one that it
+/// would replace is used.
+fn wish(p: core.Project, look: Look, n: u64) -> str {
+    let e = p.entry(n)
+    let claim = if e.by is .Quoted { "${p.who(e.by, .Owner)}: " } else { "" }
+    let .Limit { of, most, .. } = e.what else { return if p.is_gone(n) { "deleted" } else { "$claim${p.text(n)}" } }
+    let held = p.holding(e.thread).find { m => m != n && p.entry(m).thread == e.thread && p.entry(m).what is .Limit { of: same, .. } && same == of }
+    let used = if held is .Some(m) { "${p.use_of(m, look.now)}. " } else { "" }
+    "$used$claim${p.who(hand(e.by), .Owner)} wants ${core.amount(of, most)} in ${e.thread}"
+}
+
+/// The buttons or the field with which the owner answers. They send the words that somebody would type.
+fn Html.ask(mut h: Html, p: core.Project, n: u64) {
+    let place = "${p.name(n)}"
+    if p.entry(n).what is .Asks { return h.field("answer", place, "answer") }
+    for (word, say) in [("yes", if p.entry(n).what is .Mark { "yes, matters" } else { "yes" }), ("no", "no")] {
+        h.put("button", "", say, [("data-do", std.json.encode<Vec<str>>(["answer", place.clone(), word.clone()]))])
+    }
+}
+
+/// The text of the field becomes the last word of the command.
+fn Html.field(mut h: Html, command: str, place: str, hint: str) {
+    h.el("form", "", [("data-do", std.json.encode<Vec<str>>([command.clone(), place.clone()]))]) { h =>
+        h.put("textarea", "", "", [("rows", "1"), ("placeholder", hint.clone()), ("aria-label", "$command $place")])
+        h.put("button", "", command)
+    }
+}

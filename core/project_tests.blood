@@ -219,3 +219,15 @@ test "an entry is one readable line and reads back the same" {
     assert line == r#"{"n":8,"at":"1970-01-01T00:00:08Z","in":"e31","by":{"who":"agent","chat":"c1"},"what":{"kind":"result","text":"the leak drops","runs":["r1"]}}"#
     for e in p.entries { assert std.json.decode<Entry>(std.json.encode(e))? == e }
 }
+
+test "a thread builds on what was said and on what made the files that its runs read" {
+    let p = birds()?
+    p.tell(agent(), "q9", .Opened { id: id("e41"), title: "on the new split" })?
+    p.tell(agent(), "e41", run("r3"))?
+    let before = p.entries.len()
+    for from in ["r1", "r2"] { p.tell(.Hound, "r3", .Linked { to: Place.parse(from), tie: .BuildsOn, source: .Seen })? }
+    p.tell(agent(), "e41", .Linked { to: Place.parse("e40"), tie: .BuildsOn, source: .Guessed })?
+    assert listed(p.grounds(id("e41"))) == "e31"
+    assert listed(p.grounds(id("e40"))) == "e31"
+    assert p.grounds(id("e41"), p.entries.len()).is_empty() && !p.grounds(id("e41"), before).is_empty()
+}

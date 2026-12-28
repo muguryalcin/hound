@@ -97,6 +97,7 @@ pub fn Row.text(r: Row) -> str {
 /// What a thread is called. A run is called by its command.
 pub fn Project.title(p: Project, id: Id) -> str {
     if p.thread(id).opened == 0 { return "the project" }
+    if p.is_gone(p.thread(id).opened) { return "deleted" }
     p.text(p.thread(id).opened)
 }
 
@@ -137,7 +138,7 @@ pub fn Project.text(p: Project, n: u64) -> str {
         .Tagged { word } => word.clone(),
         .Linked { to, .. } => {
             let id = match to { .Whole { id } | .Post { id, .. } => id.clone(), _ => return "$to" }
-            "$to  ${short(p.text(p.result(id) ?? p.thread(id).opened), 80)}"
+            "$to  ${short(if p.result(id) is .Some(r) { p.text(r) } else { p.title(id) }, 80)}"
         }
         .Limit { of, most, force } => "${amount(of, most)}, ${said(force)}",
         .Rule { name, force } => "$name, ${said(force)}",
@@ -176,7 +177,7 @@ pub fn lasted(ms: u64) -> str {
     if s < 60 { "${s}s" } else if s < 3600 { "${s / 60}m" } else { "${s / 3600}h${s % 3600 / 60}m" }
 }
 
-priv fn amount(of: Counted, n: u64) -> str { some(n, if of == .Hours { "hour" } else { "experiment" }) }
+pub fn amount(of: Counted, n: u64) -> str { some(n, if of == .Hours { "hour" } else { "experiment" }) }
 
 /// `3 of 5 experiments used`
 pub fn Project.use_of(p: Project, limit: u64, now: Time) -> str {
@@ -191,16 +192,39 @@ pub fn Project.where_is(p: Project, id: Id) -> str {
     if around == Id.project() { "in the project" } else { "under $around ${short(p.title(around), 60)}" }
 }
 
-/// What a thread builds on, as far as it was written after an entry.
-pub fn Project.say_grounds(p: Project, id: Id, after: u64, mut out: Lines) {
+/// What a thread builds on, as far as it was written after an entry: what somebody said, and the threads
+/// whose runs made a file that one of its own runs read.
+pub fn Project.grounds(p: Project, id: Id, after: u64 = 0) -> Vec<Id> {
     let ids: Vec<Id> = []
-    for n in p.posts(id) {
-        if n <= after { continue }
-        if p.entry(n).what is .Linked { to: .Whole { id: on } | .Post { id: on, .. }, tie: .BuildsOn, source } {
-            if source != .Guessed && !ids.contains(on) { ids.push(on.clone()) }
-        }
+    let posts = p.posts(id)
+    for t in p.thread(id).inside { if t.kind() == .Run { posts.append_move(p.posts(t)) } }
+    for n in posts {
+        let .Linked { to: .Whole { id: to } | .Post { id: to, .. }, tie: .BuildsOn, source } = p.entry(n).what else { continue }
+        let around = p.thread(to).parent
+        let on = if source == .Seen && to.kind() == .Run && around != Id.project() { around.clone() } else { to.clone() }
+        if n > after && source != .Guessed && on != id && !ids.contains(on) { ids.push(on) }
     }
-    for row in p.rows(ids) { out.add("builds on", row.text()) }
+    ids
+}
+
+pub fn Project.say_grounds(p: Project, id: Id, after: u64, mut out: Lines) {
+    for row in p.rows(p.grounds(id, after)) { out.add("builds on", row.text()) }
+}
+
+/// The threads of a list that has a name. Hidden ones are only in the list of their own.
+pub fn Project.list(p: Project, name: str) -> Option<Vec<Id>> {
+    if !["questions", "experiments", "ideas", "runs", "loose", "hidden"].any({ known => known == name }) { return .None }
+    .Some(p.within(Id.project()).filter { t =>
+        let fits = match name {
+            "questions" => t.kind() == .Question,
+            "experiments" => t.kind() == .Experiment,
+            "ideas" => t.kind() == .Experiment && p.state(t) == .Idea,
+            "runs" => t.kind() == .Run && p.state(t) == .Running,
+            "loose" => t.kind() == .Run && p.thread(t).parent == Id.project(),
+            _ => true,
+        }
+        fits && p.is_hidden(t) == (name == "hidden")
+    })
 }
 
 /// What the owner wants for this thread, and how much of their limits is used.
@@ -215,18 +239,10 @@ pub fn Project.say_holding(p: Project, call: Call, id: Id, mut out: Lines) {
 }
 
 pub fn Project.show(p: Project, call: Call, name: str, full: bool) -> str fails { Refusal } {
-    let every = p.within(Id.project()).filter { t => !p.is_hidden(t) }
-    let ids = match name {
-        "questions" => every.filter { t => t.kind() == .Question },
-        "experiments" => every.filter { t => t.kind() == .Experiment },
-        "ideas" => every.filter { t => p.state(t) == .Idea },
-        "runs" => every.filter { t => p.state(t) == .Running },
-        "waiting" => return if p.waiting().is_empty() { "nothing waits for the owner" } else { std.text.join([p.tells(n) for n in p.waiting()], "\n") },
-        "loose" => every.filter { t => t.kind() == .Run && p.thread(t).parent == Id.project() },
-        _ => {
-            if Place.parse(name) is .Post { id, n } { return p.show_post(call, p.named("$id")?, n)? }
-            return p.show_thread(call, p.named(name)?, full)
-        }
+    if name == "waiting" { return if p.waiting().is_empty() { "nothing waits for the owner" } else { std.text.join([p.tells(n) for n in p.waiting()], "\n") } }
+    let .Some(ids) = p.list(name) else {
+        if Place.parse(name) is .Post { id, n } { return p.show_post(call, p.named("$id")?, n)? }
+        return p.show_thread(call, p.named(name)?, full)
     }
     if ids.is_empty() { "no $name" } else { std.text.join([row.text() for row in p.rows(ids)], "\n") }
 }

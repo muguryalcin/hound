@@ -29,7 +29,7 @@ pub enum Command {
         runs: Vec<str>
         with: With
     }
-    /// A thread, a run or a post. Also: questions, experiments, ideas, runs, loose, waiting
+    /// A thread, a run or a post. Also: questions, experiments, ideas, runs, loose, hidden, waiting
     Show {
         @cli.Command(positional: true)
         name: str

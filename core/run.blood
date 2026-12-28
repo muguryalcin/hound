@@ -71,11 +71,7 @@ pub fn Project.compared(p: Project, run: Id) -> Option<Id> {
     let i: u64 = 0
     while i < near.len() {
         for r in like { if p.path(r).contains(near[i]) && near[i] != Id.project() { return .Some(r.clone()) } }
-        for n in p.posts(near[i]) {
-            if p.entry(n).what is .Linked { to: .Whole { id } | .Post { id, .. }, tie: .BuildsOn, source } {
-                if source != .Guessed && !near.contains(id) { near.push(id.clone()) }
-            }
-        }
+        for on in p.grounds(near[i]) { if !near.contains(on) { near.push(on.clone()) } }
         i += 1
     }
     like.get_cloned(0)

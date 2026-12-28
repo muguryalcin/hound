@@ -138,7 +138,7 @@ pub fn Project.rewind(mut p: Project, to: u64) {
 
 /// Whether a thread was taken out of the lists, or sits in one that was.
 pub fn Project.is_hidden(p: Project, id: Id) -> bool {
-    (p.path(id).find_index { t => (p.posts(t).find_index { n => p.entry(n).what is .Hidden { .. } }) is .Some(_) }) is .Some(_)
+    p.path(id).any { t => p.thread(t).posts.any { n => p.entry(n).what is .Hidden { .. } && !p.gone.contains(n) } }
 }
 
 /// Whether a thread can hold others. A run can't.
