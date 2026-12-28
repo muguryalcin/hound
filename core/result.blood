@@ -245,6 +245,8 @@ priv fn span(ids: Vec<Id>) -> str {
 priv fn Project.untold(p: Project, result: u64) -> Vec<Id> {
     let .Result { runs, .. } = p.entry(result).what else { return [] }
     let id = p.entry(result).thread
+    // The experiments in it were asked already.
+    if id.kind() == .Question { return [] }
     let last: u64 = 0
     for n in p.posts(id) { if n < result && p.entry(n).what is .Result { .. } { last = n } }
     let told: Vec<Id> = []

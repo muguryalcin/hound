@@ -1,36 +1,39 @@
 namespace core
 
-/// What an agent reads that has never heard of hound. Every byte costs each of them, so it stays under 2 KB.
+/// What an agent reads that has never heard of hound. Every byte costs each of them, so it stays under 2.5 KB.
 pub const SKILL: str = """
-hound keeps what was asked, what ran and what came out. The owner reads that, not your chat.
+hound keeps what was asked, what ran and what came out. The owner reads that, not your chat, often weeks later. Write everything for somebody who knows nothing of it.
 
-1. Look first: `hound`, then `hound show e48` for what is close to your task.
+1. Look first: `hound`, then `hound show e48` for what is close. e48 is an experiment, r213 a run, q9 a question.
 
 2. Open an experiment before you run something to learn something:
-   hound new "no side channel" -u "drop it in training and test" -u "same split as e41" -w "what if we drop it"
-   -u  how you read the request, one line for each thing you change or keep. Be exact: the owner looks here for misunderstandings.
+   hound new "Does the leak stop without the side channel?" -w "what if we drop it" -u "The model may cheat through a small extra path, the side channel. Then its explanations are worth nothing. So we train and test without it and measure what still leaks, in bits: 0 is nothing." -u "same split and seeds as e41"
+   The title is a question that stands alone.
+   -u  first two or three sentences: what we want to find out, why, what you do, what the numbers mean. Then a line each for what you change or keep. The owner looks here for misunderstandings.
    -w  a few exact words of the owner's message. Was it your own idea? --own "why" instead.
    -d  what the owner left open, and what you chose.
-   Another seed or a repair is a new run in the same experiment. Another question is a new experiment.
+   Another seed or a repair: a new run, same experiment. Another question: a new experiment.
+   Several experiments for one question: hound new --question "Where does the leak come from?" -u "...", then --under q9.
+   To say title and first -u better later: hound note e48 --title "..." -u "..."
 
 3. Put the name in front of every program, short tests too:
    hound run e48 -- python train.py --lr 3
    Output and exit code stay the same. For a long one add --bg, then: hound wait r213
-   Under "changed" it says what differs from the last run. If you didn't mean it, stop. If you did, write it down:
+   "changed" says what differs from the last run. If you didn't mean it, stop. If you did, write it down:
    hound note e48 -d "lr 3, because 1 was too slow"
 
 4. Close it, also when it failed:
-   hound done e48 "Leak drops from 0.31 to 0.12 bits, 3 seeds. Not tested: large model" --runs r213,r214
-   The answer first, with numbers. Then what you didn't test or aren't sure of.
+   hound done e48 "Mostly. It drops from 0.31 to 0.12 bits, 3 seeds. Not tested: large model" --runs r213,r214
+   First the answer to the title: how much, against what. Then what you didn't test or aren't sure of.
 
-Helpers know nothing of this. Give them the name: "start every program with: hound run e48 --".
+Tell your helpers: "start every program with: hound run e48 --".
 
-NEWS under an answer is from the owner or another agent. Read it before you go on.
-"check again" means that something under a result turned out wrong. Look at it with hound show, run again what it touches, and write a new result.
-You found such a mistake yourself: hound wrong r213 "64 birds are in it twice"
+NEWS under an answer is from the owner or another agent. Read it first.
+"check again" means that something under a result turned out wrong. Look at it, run again what it touches, and write a new result.
+You found such a mistake: hound wrong r213 "64 birds are in it twice"
 
 Asked to check an experiment? hound read e48, then hang a mark, a remark for the owner, on each place: hound mark train.py:41 "..." --on e48 --as mistake
-A question to the owner: hound ask e48 "which split?" Then go on with something else.
+A question to the owner: hound ask e48 "The new split lacks 2 of 28 concepts. Drop them, or keep the old split?" Then go on with something else.
 """
 
 pub fn skill(about: Option<str>) -> str { match about ?? "" { "rules" => rules_skill(), "views" => VIEWS, _ => SKILL } }

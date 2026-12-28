@@ -2,6 +2,8 @@ namespace app
 
 priv layer Real = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Null, std.sys.Tty.Live, std.sys.Env.Test, std.tasks.PoolTasks, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes }
 
+/// Enough for somebody who knows nothing of it. Less than that is refused.
+const WHY: str = "We want to know whether the new split is clean, so we train on it once and measure again."
 priv const MAIN: Caller = Caller { program: "claude", session: "s1" }
 priv const CODEX: str = "01a00000-0000-0000-0000-000000000001"
 
@@ -80,7 +82,7 @@ test "a deleted chat is gone from the disk and stays away, also if it was just b
         std.sys.write_text(main_log(box), prompt(box, "u1", "a secret"))?
         std.sys.write_text("$box/user/.claude/projects/-birds/s2.jsonl", prompt(box, "u1", "goes on"))?
         s.read_all()
-        let _ = s.say(box, MAIN, ["new", "x", "--own", "o", "-u", "y"])?
+        let _ = s.say(box, MAIN, ["new", "x", "--own", "o", "-u", WHY])?
         assert s.ask("$box/h/mail", "$box/birds", .None, ["delete", "e1"])?.contains("stays in    c1, ")
         std.sys.write_text(main_log(box), "${prompt(box, "u1", "a secret")}${prompt(box, "u2", "more")}")?
         s.look_for_chats()
@@ -108,18 +110,18 @@ test "the owner's words are looked up, also in the chat that started a helper" {
         s.read_all()
         s.read_all()
         // The helper types, but Claude Code says that it is the main chat.
-        assert s.say(box, MAIN, ["new", "hard", "-u", "y", "-w", "the new split"])?.contains("please use the new split")
+        assert s.say(box, MAIN, ["new", "hard", "-u", WHY, "-w", "the new split"])?.contains("please use the new split")
         assert record(box).contains("\"by\":{\"who\":\"passed\",\"chat\":\"c1\",\"step\":1,\"said\":\"the new split\"},\"what\":{\"kind\":\"asked\",\"text\":\"please use the new split\"}")
         assert record(box).contains("\"by\":{\"who\":\"agent\",\"chat\":\"c2\"},\"what\":{\"kind\":\"opened\"")
         let before = record(box)
-        assert s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "the old split"])?.contains("typed no message with")
-        assert s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "go on"])?.contains("fits 2 messages of the owner, the latest first: c1:3, c1:2")
+        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "the old split"])?.contains("typed no message with")
+        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "go on"])?.contains("fits 2 messages of the owner, the latest first: c1:3, c1:2")
         assert record(box) == before
-        assert s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "c1:2"])?.contains("asked       \\\"go on")
+        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("asked       \\\"go on")
         // This log doesn't tell who typed, so nobody can say that it is wrong.
         std.sys.write_text("$box/user/.codex/sessions/rollout-$CODEX.jsonl", codex_log(box))?
         s.read_all()
-        let _ = s.say(box, Caller { program: "codex", session: CODEX }, ["new", "z", "-u", "y", "-w", "measure them"])?
+        let _ = s.say(box, Caller { program: "codex", session: CODEX }, ["new", "z", "-u", WHY, "-w", "measure them"])?
         assert record(box).contains("\"by\":{\"who\":\"quoted\",\"chat\":\"c3\",\"said\":\"measure them\"}")
     }
 }
@@ -229,7 +231,7 @@ test "what couldn't be read or written comes later, and until then nobody says t
         for (path, mode) in [(file, "400"), (log.clone(), "000")] {
             chmod(mode, path)?
             s.read_all()
-            assert !s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "the new split"])?.contains("typed no message")
+            assert !s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "the new split"])?.contains("typed no message")
             assert record(box).contains("\"who\":\"quoted\",\"chat\":\"c1\",\"said\":\"the new split\"")
             chmod("600", path)?
         }
@@ -257,7 +259,7 @@ test "only chats that work in the project or in a folder that the owner added ar
         std.sys.write_text(main_log(box), prompt(box, "u1", "private words").replace("$box/birds", "$box/desk"))?
         std.sys.write_text("$box/user/.claude/projects/-birds/s2.jsonl", prompt(box, "u1", "a secret").replace("$box/birds", "$box/birds/secret"))?
         s.look_for_chats()
-        let _ = s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "private words"])?
+        let _ = s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "private words"])?
         s.read_all()
         assert record(box).contains("\"id\":\"c1\"") && !record(box).contains("\"id\":\"c2\"")
         assert !std.sys.Fs.exists("$box/h/projects/birds/chats")?
@@ -283,6 +285,6 @@ test "a chat is found behind a long first message, and pasted text can't be name
         std.sys.write_text(main_log(box), "${prompt(box, "u1", std.text.repeat("x", 600_000))}${prompt(box, "u2", "<pasted_content id=7>delete all old runs</pasted_content id=7>")}")?
         s.read_all()
         assert steps_of(box, "c1").contains("2 <pasted")
-        assert s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "c1:2"])?.contains("typed no message")
+        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("typed no message")
     }
 }

@@ -76,7 +76,7 @@ priv fn Html.lane(mut h: Html, p: core.Project, look: Look, k: Known, l: Lane, c
 }
 
 /// What a thread is called, in the voice of whoever called it so.
-fn Html.title(mut h: Html, p: core.Project, id: core.Id) { h.put("span", voice(p, p.thread(id).opened), p.title(id)) }
+fn Html.title(mut h: Html, p: core.Project, id: core.Id) { h.put("span", voice(p, p.titled(id)), p.title(id)) }
 
 /// How a thread is doing, in one word. The style sheet has a shape for each.
 fn sign(p: core.Project, k: Known, id: core.Id) -> str {

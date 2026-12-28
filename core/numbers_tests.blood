@@ -177,7 +177,7 @@ priv fn Desk.asks(d: Desk, c: Checked) -> str {
 test "a result is asked about what it leaves open, and about nothing else" {
     let d = day()?
     let _ = d.type("done e1 'the leak is 0.412 bits'")
-    let _ = d.type("new smaller --from e1 -u 'smaller' -w x")
+    let _ = d.type("new smaller --from e1 -u why -u 'smaller' -w x")
     d.runs("e2", "r3", "python train.py --drop hard", 0)?
     d.runs("e2", "r4", "python train.py --drop none", 1)?
     d.runs("e2", "r5", "python leak.py --fast", 1)?
@@ -202,8 +202,8 @@ test "a result is asked about what it leaves open, and about nothing else" {
 
 test "a chat is asked about the experiments it looked at since its last result" {
     let d = day()?
-    let _ = (d.type("new b -u b -w b"), d.type("done e1 'fine'"), d.type("new c -u c -w c"))
-    let _ = (d.type("new d --from e1 -u d -w d"), d.type("new later -u later -w x"), d.type("done e4 'good'"))
+    let _ = (d.type("new b -u why -u b -w b"), d.type("done e1 'fine'"), d.type("new c -u why -u c -w c"))
+    let _ = (d.type("new d --from e1 -u why -u d -w d"), d.type("new later -u why -u later -w x"), d.type("done e4 'good'"))
     let at = d.project.entries.len()
     let out = Lines.new("")
     let call = Call { by: .Agent { chat: Id.new(.Chat, 1) }, now: d.now(), zone: 180, words: [], files: [], heard: 0 }

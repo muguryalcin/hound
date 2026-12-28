@@ -111,6 +111,16 @@ test "only what the owner really said looks like the owner" {
     assert prose(p, "\"same thing\", not \"another thing\"") == "<p><span class=\"owner\">&quot;same thing&quot;</span>, not &quot;another thing&quot;</p>"
 }
 
+test "an agent's better title is not in the owner's voice, and lists show it" {
+    let s = Story.new()?
+    s.open("project", "e1", "zebra?")?
+    s.open("project", "e2", "Do cats beat dogs?")?
+    s.tell(agent(), "e1", .Titled { title: "Is the leak in the zebra layer?" })?
+    let html = thread(s.p, look(), core.Id.project())
+    assert html.contains("line \"><span class=\"why\">idea</span>Is the leak in the zebra layer?") && !html.contains("zebra?")
+    assert html.contains("line owner\"><span class=\"why\">idea</span>Do cats beat dogs?")
+}
+
 test "a thread stands on the first screen once, where it matters most" {
     let p = provide { std.sys.Host } { concepts()? }
     let html = inbox(p, Look { now: core.Time.parse("2026-12-23T05:55:00Z")?, ..look() })

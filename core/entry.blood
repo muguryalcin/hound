@@ -40,6 +40,8 @@ pub enum What {
     /// A question or an experiment begins inside this thread. As long as nobody wrote what they
     /// understood and nothing ran, an experiment is only an idea.
     Opened { id: Id, title: str }
+    /// This thread has another title from now on. What is understood next says anew what it is about.
+    Titled { title: str }
     /// A program starts inside this thread.
     Started { id: Id, run: Start }
     /// The program of this run is over.

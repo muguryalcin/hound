@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.." || exit 2
 export PATH="$HOME/.blood/bin:$PATH"
 mkdir -p build && blood build app.main -o build/hound && blood build app.hold_try -o build/hold_try || exit 1
 hound=$PWD/build/hound
+# Enough for somebody who knows nothing of it. Less than that is refused.
+why="We want to know whether it works, so we try it once and look at what hound says."
 python3 -I tests/hold.py || exit 1
 # Not in our tmp/: a checkout can be a network disk, and the owner's home is none.
 box=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/hound-test.XXXXXX")" && pwd -P) || exit 2
@@ -66,7 +68,7 @@ is "agent" '"program":"codex","session":"b2"' "$(grep '"met"' "$record")"
 session=01a00000-0000-0000-0000-000000000001
 log=$HOME/.codex/sessions/rollout-$session.jsonl
 echo '{"type":"session_meta","payload":{"id":"'$session'","cwd":"'"$box/chatty"'","originator":"codex-tui"}}' >"$log"
-(cd "$box/chatty" && CODEX_THREAD_ID=$session "$box/codex" "'$hound' new split -u read -w 'the new split'") >"$box/words" & asks=$!
+(cd "$box/chatty" && CODEX_THREAD_ID=$session "$box/codex" "'$hound' new split -u '$why' -w 'the new split'") >"$box/words" & asks=$!
 sleep 0.3
 echo '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"m1","content":[{"type":"text","text":"Please use the new split"}]}}}' >>"$log"
 wait $asks
@@ -86,7 +88,7 @@ wait $late
 is "answered later" "nothing in project waits" "$(cat "$box/late")"
 
 # A run, from the command to the record.
-"$hound" new "the split" --own "to see it" -u "read it" >/dev/null
+"$hound" new "the split" --own "to see it" -u "$why" >/dev/null
 echo "bird,1" >split.csv
 out=$("$hound" run e1 -- sh -c 'cat split.csv; echo made >made.txt; echo oops >&2; exit 3' 2>"$box/err")
 is "exit code of a run" "[3]" "[$?]"
@@ -141,7 +143,7 @@ echo old >in.txt
 "$hound" run -- sh -c 'echo new >in.txt' 2>/dev/null
 touch over
 "$hound" wait r10 >/dev/null
-"$hound" new "another split" --own "to see it" -u "read it" >/dev/null
+"$hound" new "another split" --own "to see it" -u "$why" >/dev/null
 "$hound" run e2 -- cat in.txt >/dev/null 2>&1
 is "it stands on nothing" "[]" "[$(grep '"in":"r10"' "$record" | grep '"linked"')]"
 is "r12 is over" "ok" "$("$hound" show r12)"
@@ -228,7 +230,7 @@ is "has the same record" "on feature" "$("$hound" show project 2>&1)"
 git worktree add -q "$box/owls-2" && cd "$box/owls-2" || exit 2
 is "a git worktree" "is a copy of the project owls" "$("$hound" init 2>&1)"
 # A copy for an agent. What is only there doesn't go with it.
-"$hound" new "in a copy" --own "to see it" -u "change it there" >/dev/null
+"$hound" new "in a copy" --own "to see it" -u "$why" >/dev/null
 cd "$("$hound" copy e1 2>/dev/null)" || exit 2
 is "a copy" "[$PWD]" "[$("$hound" copy e1 2>/dev/null)]"
 "$hound" run e1 -- true 2>/dev/null
@@ -257,7 +259,7 @@ is "without git or ovnfs" "a copy needs" "$(cd "$box/birds" && "$hound" copy e1 
 # A project that is a folder of its repository.
 mkdir -p "$box/mono/crow" && cd "$box/mono/crow" || exit 2
 "$hound" init >/dev/null 2>&1; git init -q .. && echo 1 >a && as add . && as commit -qm one
-"$hound" new "in a copy" --own "to see it" -u "change it there" >/dev/null
+"$hound" new "in a copy" --own "to see it" -u "$why" >/dev/null
 cd "$("$hound" copy e1 2>/dev/null)" || exit 2
 is "a copy of a folder" "hound-e1/crow]" "[$PWD]"
 "$hound" run e1 --bg -- sleep 60 2>/dev/null
@@ -297,7 +299,7 @@ kept() { git --git-dir "$HOUND_HOME/projects/birds/code.git" cat-file -e "$1" 2>
 click() { get -H "Origin: ${page%/birds/}" -d "$1" "${page}do"; }
 is "an agent can't delete" "only the owner deletes" "$(reader "delete e1 --yes")"
 mkfifo "$box/hold"
-"$hound" new "a leak" --own "to see it" -u "print it" >/dev/null
+"$hound" new "a leak" --own "to see it" -u "$why" >/dev/null
 echo "TOP SECRET" >secret.txt; print=$(git hash-object secret.txt)
 "$hound" run e3 -- cat secret.txt >/dev/null 2>&1
 rm secret.txt; "$hound" run e1 -- true 2>/dev/null
@@ -342,7 +344,7 @@ is "the same address after a restart" "$page" "$(BROWSER=true "$hound" open)"
 is "and the same key" "Folded away" "$(get "$page")"
 
 # The numbers of a run, and what a result leaves open.
-"$hound" new "the leak" --own "to see it" -u "read it" >/dev/null
+"$hound" new "the leak" --own "to see it" -u "$why" >/dev/null
 leak=$("$hound" run e4 -- sh -c 'printf "step,leak\n1,0.9\n2,0.2589\n" >leak.csv; echo "acc 0.8"' 2>&1 | sed -n 's/ started.*//p')
 is "the numbers of a run" "numbers     leak 0.2589 (first 0.9), acc 0.8" "$("$hound" show "$leak")"
 is "a plot of them" 'id="line-0-'"$leak"'"' "$(get "${page}e4")"
@@ -527,7 +529,7 @@ fi
 if command -v sandbox-exec >/dev/null; then
     rule() { mkdir -p "$box/birds/.hound/rules"; printf 'namespace rules\npub fn rule(r: hound.Run) -> hound.Verdict { %s }\n' "$2" >"$box/birds/.hound/rules/$1.blood"; }
     agrees() { printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"%s","by":{"who":"owner"},"what":{"kind":"answered","on":"%s","yes":true}}\n' "$(wc -l <"$record" | tr -d ' ')" "${1%.*}" "$1" >>"$record"; }
-    CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new rules --own 'to see them' -u 'try rules'" >"$box/out"
+    CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new rules --own 'to see them' -u '$why'" >"$box/out"
     ruled=$(sed -n 's/ opened.*//p' "$box/out")
     rule seeds 'if r.settings.contains("seed") { .Fine } else { .Broken("no seed") }'
     CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule project seeds --stop" >"$box/out" 2>&1
@@ -545,7 +547,7 @@ if command -v sandbox-exec >/dev/null; then
     "$hound" wait "$(sed -n 's/ started for.*//p' "$box/err")" >"$box/out"
     is "and at the end it knows the files" "broken rule reads: it read the split" "$(cat "$box/out")"
     is "the experiment says so too" "breaks reads" "$("$hound" show "$ruled")"
-    strict=$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new strict --own 'to see them' -u 'nothing runs here'" | sed -n 's/ opened.*//p')
+    strict=$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new strict --own 'to see them' -u '$why'" | sed -n 's/ opened.*//p')
     rule never '.Broken("nothing runs here")'
     agrees "$("$hound" rule "$strict" never --stop | sed -nE 's/.*hound answer (.*) yes/\1/p')"
     is "a move is no way around a rule" "not moved: r" "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' move $(sed -n 's/ started for.*//p' "$box/err") $strict" 2>&1)"

@@ -21,7 +21,7 @@ fn Desk.end(mut d: Desk, run: str, code: u8 = 0) fails { Misfit } {
 
 test "a limit stops the next experiment and not the ones that are counted" {
     let d = day()?
-    let _ = d.type("new b --under q1 -u b -w b")
+    let _ = d.type("new b --under q1 -u why -u b -w b")
     d.chat = ""
     let _ = d.type("limit q1 1")
     d.chat = "c1"
@@ -66,9 +66,9 @@ test "an idea and a run hold no runs" {
 
 test "a run is compared with the last one of its program, the closest first" {
     let d = day()?
-    let _ = d.type("new other -u other -w other")
+    let _ = d.type("new other -u why -u other -w other")
     d.runs("e2", "r3", "python train.py --lr 9", 0)?
-    let _ = d.type("new 'like the first' -u 'like e1, with a smaller batch' -w x")
+    let _ = d.type("new 'like the first' -u why -u 'like e1, with a smaller batch' -w x")
     let _ = d.start("e3", "python train.py --drop hard --seed 2")
     assert d.project.compared(Id.new(.Run, 4)) == .Some(Id.new(.Run, 1))
     let _ = d.start("e3", "python leak.py")
@@ -101,7 +101,7 @@ test "a run is compared with the last one of its program, the closest first" {
 
 test "a run without an experiment is no way around a limit" {
     let d = day()?
-    let _ = d.type("new b --under q1 -u b -w b")
+    let _ = d.type("new b --under q1 -u why -u b -w b")
     d.chat = ""
     let _ = d.type("limit q1 2")
     d.chat = "c1"
@@ -116,7 +116,7 @@ test "a run without an experiment is no way around a limit" {
 test "what was deleted counts for nothing" {
     let d = day()?
     d.chat = ""
-    let _ = d.type("new b --under q1 -u b")
+    let _ = d.type("new b --under q1 -u why -u b")
     let at = d.now()
     d.project.add(Entry { n: d.project.entries.len() + 1, at, thread: Id.project(), by: .Owner, what: .Deleted { on: .Whole { id: Id.new(.Experiment, 1) } } })?
     let _ = d.type("limit q1 1")
@@ -143,8 +143,8 @@ test "what somebody types anew in the same experiment is no slip, a changed file
 
 test "a folder that runs only leave files in is no setting, one that they read is" {
     let d = day()?
-    let _ = (d.type("new other -u other -w x"), d.start("e2", "python train.py --data a --out x"))
-    let _ = (d.type("new third -u third -w x"), d.start("e3", "python train.py --data b --out y"))
+    let _ = (d.type("new other -u why -u other -w x"), d.start("e2", "python train.py --data a --out x"))
+    let _ = (d.type("new third -u why -u third -w x"), d.start("e3", "python train.py --data b --out y"))
     let e = Edits { left: ["a/cache.bin", "x/model.pt"], read: ["a/1.csv"] }
     let rows = d.project.told(Id.new(.Experiment, 3), Id.new(.Run, 4), Id.new(.Run, 3), e)
     assert [r.0.clone() for r in rows] == ["--data"]
@@ -180,7 +180,7 @@ test "a program is known by its script" {
 
 test "a file that changed ties its reader to the runs of its own line of work, else perhaps to all" {
     let d = day()?
-    let _ = (d.type("new closer --from e1 -u closer -w x"), d.type("new other -u other -w x"))
+    let _ = (d.type("new closer --from e1 -u why -u closer -w x"), d.type("new other -u why -u other -w x"))
     d.runs("e2", "r3", "python train.py", 0)?
     d.runs("e3", "r4", "python plot.py", 0)?
     let runs = [Id.new(.Run, 1), Id.new(.Run, 2), Id.new(.Run, 3), Id.new(.Run, 4)]

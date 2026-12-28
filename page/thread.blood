@@ -57,7 +57,7 @@ priv fn how(p: core.Project, k: Known, id: core.Id) -> str {
 
 /// The last word about a thread: its result, or else how it was understood, or else what it is called.
 priv fn gist(p: core.Project, id: core.Id) -> u64 {
-    p.posts(id).fold(p.result(id) ?? p.thread(id).opened) { gist, n => if p.result(id) is .None && p.entry(n).what is .Understood { n } else { gist } }
+    p.posts(id).fold(p.result(id) ?? p.titled(id)) { gist, n => if p.result(id) is .None && p.entry(n).what is .Understood { n } else { gist } }
 }
 
 /// The thread that begins with an entry, or else the one it is in.
@@ -67,7 +67,7 @@ priv fn Html.list(mut h: Html, p: core.Project, look: Look, k: Known, key: str, 
     // The latest first: that is the one somebody looks for.
     let latest = ids.clone()
     latest.sort_by { a, b => std.Ord.cmp(p.thread(b).opened, p.thread(a).opened) }
-    let of = [p.result(id) ?? p.thread(id).opened for id in latest]
+    let of = [p.result(id) ?? p.titled(id) for id in latest]
     h.group(look, key, title, of) { h, n =>
         let id = about(p.entry(n))
         let how = how(p, k, id)
@@ -127,7 +127,7 @@ fn Html.about(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, f
     }
     h.el("dl", "", []) { h =>
         let says = if full && id != core.Id.project() { k.waits_in(p, [id.clone()]) } else { [] }
-        if full && gist(p, id) != p.thread(id).opened { says.push(gist(p, id)) }
+        if full && gist(p, id) != p.titled(id) { says.push(gist(p, id)) }
         for n in says {
             let e = p.entry(n)
             h.fact(e.what.label()) { h =>

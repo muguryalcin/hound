@@ -25,13 +25,15 @@ pub enum Command {
         place: str
         @cli.Command(positional: true)
         text: Option<str>
+        /// A better title. The first -u then says anew what it is about
+        title: Option<str>
         with: With
     }
     /// Writes the result and closes the experiment
     Done {
         @cli.Command(positional: true)
         name: str
-        /// What came out, in a sentence or two
+        /// What came out, for somebody who reads only this
         @cli.Command(positional: true)
         text: Option<str>
         /// A file that is the result, or belongs to it
@@ -314,7 +316,7 @@ pub fn grouped(page: str) -> str {
 
 @derive(cli.Command)
 pub struct New {
-    /// What it is about in a few words, or the name of an idea
+    /// A title that says it alone, best as a question. Or the name of an idea
     @cli.Command(positional: true)
     title: str
     /// Nobody asked for it: why you want to try it
@@ -334,7 +336,8 @@ pub struct New {
 /// What can come with a new thread, a note and a result.
 @derive(cli.Command)
 pub struct With {
-    /// How you read the request, a line each
+    /// First two or three sentences for somebody who knows nothing of it: what you want to find out, why, and
+    /// what you do. Then a line each for what you change or keep
     @cli.Command(short: "u")
     understood: Vec<str>
     /// A few words of the owner's message. Hound finds it and copies it
@@ -441,7 +444,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
     match c {
         .Overview => p.overview(call),
         .New(new) => p.open(call, new)?,
-        .Note { place, text, with } => p.note(call, place, text ?? "", with)?,
+        .Note { place, text, title, with } => p.note(call, place, text ?? "", title, with)?,
         .Done { name, text, file, runs, with } => p.done(call, name, text ?? "", file, runs, with)?,
         .Show { name, full, .. } => p.show(call, name, full)?,
         .Check => "nothing new",

@@ -86,7 +86,7 @@ priv fn Project.misfit(p: Project, e: Entry) -> Option<str> {
     if e.what.words() is .Some(text) { if text.trim().is_empty() { return .Some("the text is empty") } }
     match e.what {
         .Met { id, .. } if id != Id.new(.Chat, p.chats.len() + 1) => .Some("chats are numbered one after the other"),
-        .Opened { title, .. } if title.len() > 200 || title.contains("\n") => .Some("a title is one short line. The rest goes into -u"),
+        .Opened { title, .. } | .Titled { title } if title.len() > 200 || title.contains("\n") => .Some("a title is one short line. The rest goes into -u"),
         .Opened { id, .. } if p.has(id) || !(id.kind() is .Question | .Experiment) || !p.holds(here) => .Some("$id can't begin in $here"),
         .Started { id, .. } if p.has(id) || id.kind() != .Run || !p.holds(here) => .Some("$id can't start in $here"),
         .Ended { .. } if here.kind() != .Run || p.state(here) == .Ended => .Some("$here can't end now"),
@@ -245,7 +245,7 @@ pub fn By.chat(by: By) -> Option<Id> {
 /// The text that an entry can't do without.
 fn What.words(what: What) -> Option<str> {
     match what {
-        .Opened { title: text, .. } | .Asked { text } | .Own { text } | .Understood { text } | .Decided { text } => .Some(text.clone()),
+        .Opened { title: text, .. } | .Titled { title: text } | .Asked { text } | .Own { text } | .Understood { text } | .Decided { text } => .Some(text.clone()),
         .Note { text, .. } | .Result { text, .. } | .Asks { text } | .Tagged { word: text } | .Mark { text, .. } => .Some(text.clone()),
         _ => .None,
     }

@@ -12,7 +12,7 @@ test "a fence holds inside, and the owner opens it for one thread" {
     assert d.type("fence q1 ./data/test") == "q1: nobody reads data/test"
     assert d.type("fence q1 .").starts_with("NO a program has to read its project")
     d.chat = "c1"
-    assert d.type("new y --under q1 -u y -w y").contains("fence       no network")
+    assert d.type("new y --under q1 -u why -u y -w y").contains("fence       no network")
     assert d.type("fence e2 network --open") == "e2: the network is open here. It holds once the owner says yes"
     assert d.project.fences(Id.new(.Experiment, 2)).contains((.Network, false))
     assert d.type("fence e2 network --open -w 'let it load'") == "e2: the network is open here"

@@ -33,7 +33,7 @@ test "a packet has everything in order and the report last" {
     let d = read_day()?
     let text = d.packet([seen("r1", "step 1\rstep 2\n\x1b[32mloss 0.12\x1b[0m\n"), seen("r2", "")]).parts[0].clone()
     let at: u64 = 0
-    for part in ["is data", "WHAT THE OWNER SAID", "| what if we drop it, please", "| 5 experiments, stop, 1 of 5", "| always use the new split", "UNDERSTOOD", "| drop it everywhere",
+    for part in ["is data", "WHAT THE OWNER SAID", "| what if we drop it, please", "| 5 experiments, stop, 1 of 5", "| always use the new split", "UNDERSTOOD", "| We want to know whether",
         "FACTS", "not used    r2", "no chat     hound didn't keep claude c1", "CODE CHANGES", "RUNS", "| python train.py --drop all", "     1|step 2\n     2|loss 0.12", "it printed nothing",
         "REPORTS", "| The leak drops to 0.12 bits", "it stands on r1", "HOW TO MARK"] {
         assert text[at..].contains(part)
@@ -101,7 +101,7 @@ test "a request needs the words that it breaks" {
     let says = "drop = \"front\""
     assert d.mark("train.py:1", "Not what was asked, \"drop =\"", "request", says).starts_with("NO a request needs a second quote")
     assert d.mark("train.py:1", "\"drop =\" and \"front\"", "request", says).starts_with("NO a request needs a second quote")
-    assert d.mark("train.py:1", "\"drop it everywhere\", but \"drop =\" the front only", "request", says).contains("request on")
+    assert d.mark("train.py:1", "\"take it away\", but \"drop =\" the front only", "request", says).contains("request on")
 }
 
 test "few marks: five, one look, and never on the own work" {
@@ -162,7 +162,7 @@ test "the owner says which marks were useful" {
 test "a result can stand on a run of another experiment, and a reader sees that one too" {
     let d = read_day()?
     d.chat = "c1"
-    let _ = d.type("new other -u x --own x")
+    let _ = d.type("new other -u why -u x --own x")
     d.runs("e2", "r3", "python score.py", 0)?
     let _ = d.type("done e1 'score 0.93' --runs r1,r3")
     d.chat = "c2"

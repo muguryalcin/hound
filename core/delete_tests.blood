@@ -5,7 +5,7 @@ priv fn secrets() -> Desk fails { Misfit } {
     let d = day()?
     for line in [
         "done e1 'SECRET 0.12' --runs r1", "note e1 'SECRET note' -d 'SECRET lr' -t SECRET", "ask e1 'SECRET?'", "note r1:3 'SECRET line'"
-        "wrong SECRET.csv 'SECRET too'", "hide r2 'SECRET try'", "new 'another' -u 'like e1' --own 'to see'"
+        "wrong SECRET.csv 'SECRET too'", "hide r2 'SECRET try'", "new 'another' -u why -u 'like e1' --own 'to see'"
     ] { assert !d.type(line).starts_with("NO") }
     d.chat = ""
     let _ = d.type("answer e1.10 'SECRET yes'")

@@ -98,9 +98,27 @@ pub fn Row.text(r: Row) -> str {
 
 /// What a thread is called. A run is called by its command.
 pub fn Project.title(p: Project, id: Id) -> str {
-    if p.thread(id).opened == 0 { return p.name.clone() }
-    if p.is_gone(p.thread(id).opened) { return "deleted" }
-    p.text(p.thread(id).opened)
+    let n = p.titled(id)
+    if n == 0 { p.name.clone() } else if p.is_gone(n) { "deleted" } else { p.text(n) }
+}
+
+/// The entry that a thread has its title from.
+pub fn Project.titled(p: Project, id: Id) -> u64 {
+    p.posts(id).fold(p.thread(id).opened) { last, n => if p.entry(n).what is .Titled { .. } { n } else { last } }
+}
+
+/// The post that tells somebody who knows nothing of a thread what it is about: what was understood first,
+/// or first after a new title.
+pub fn Project.about(p: Project, id: Id) -> Option<u64> {
+    let (about, fresh): (Option<u64>, bool) = (.None, true)
+    for n in p.posts(id) {
+        match p.entry(n).what {
+            .Titled { .. } => fresh = true,
+            .Understood { .. } if fresh => { about = .Some(n); fresh = false }
+            _ => {}
+        }
+    }
+    about
 }
 
 fn Project.is_answered(p: Project, n: u64) -> bool {
@@ -128,7 +146,7 @@ pub fn Project.who(p: Project, by: By, asks: By) -> str {
 pub fn Project.text(p: Project, n: u64) -> str {
     match p.entry(n).what {
         .Met { program, id, .. } => "$program $id",
-        .Opened { title, .. } => title.clone(),
+        .Opened { title, .. } | .Titled { title } => title.clone(),
         .Started { run, .. } => std.text.join(run.command, " "),
         .Ended { how, ms, .. } => "${match how { .Code(0) => "ok", .Code(code) => "failed with $code", .Signal(s) => "killed with $s", .Stopped(_) => "stopped", .Lost => "lost" }}, ${lasted(ms)}",
         .Moved { to } => "to $to",
@@ -166,7 +184,7 @@ fn evidence(through: str, from: Id, by: Id) -> str { "$through changed while $fr
 /// The word in front of an entry.
 pub fn What.label(what: What) -> str {
     match what {
-        .Met => "met", .Opened => "opened", .Started => "run", .Ended => "ended", .Moved => "moved", .Hidden => "hidden",
+        .Met => "met", .Opened => "opened", .Titled => "title", .Started => "run", .Ended => "ended", .Moved => "moved", .Hidden => "hidden",
         .Asked => "asked", .Own => "own idea", .Understood => "understood", .Decided => "decided", .Note => "note",
         .Result => "result", .File => "file", .Asks => "question", .Answered => "answer", .Tagged => "tag",
         .Mark { sign, .. } => said(sign),
@@ -215,6 +233,8 @@ pub fn Project.where_is(p: Project, id: Id) -> str {
 /// What a thread builds on, as far as it was written after an entry: what somebody said, and the threads
 /// whose runs made a file that one of its own runs read.
 pub fn Project.grounds(p: Project, id: Id, after: u64 = 0) -> Vec<Id> {
+    // What an answer stood on that is no longer the last one says nothing about the question now.
+    let since = if id.kind() == .Question { std.num.max(after, p.result(id) ?? 0) } else { after }
     let ids: Vec<Id> = []
     let posts = p.posts(id)
     for t in p.thread(id).inside { if t.kind() == .Run { posts.append_move(p.posts(t)) } }
@@ -222,7 +242,7 @@ pub fn Project.grounds(p: Project, id: Id, after: u64 = 0) -> Vec<Id> {
         let .Linked { to: .Whole { id: to } | .Post { id: to, .. }, tie: .BuildsOn, source, .. } = p.entry(n).what else { continue }
         let around = p.thread(to).parent
         let on = if source == .Seen && to.kind() == .Run && around != Id.project() { around.clone() } else { to.clone() }
-        if n > after && source != .Guessed && on != id && !ids.contains(on) { ids.push(on) }
+        if n > since && source != .Guessed && on != id && !ids.contains(on) { ids.push(on) }
     }
     ids
 }
@@ -327,7 +347,7 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     let out = Lines.new("$id  ${short(row.title, 200)}   ${if row.end.is_empty() { said(row.state) } else { row.end }}")
     if id != Id.project() { out.text.push("\n${p.where_is(id)}${if p.is_hidden(id) { ", hidden" } else { "" }}") }
     if !row.doubt.is_empty() { out.add("check again", row.doubt) }
-    let posts = p.posts(id).filter { n => !(p.entry(n).what is .Opened | .Started | .Ended | .Met | .Tagged) && !p.is_step(n) }
+    let posts = p.posts(id).filter { n => !(p.entry(n).what is .Opened | .Started | .Ended | .Met | .Tagged) && (full || !(p.entry(n).what is .Titled)) && !p.is_step(n) }
     for i in 0..posts.len() {
         // How it began and how it ended says most.
         if !full && posts.len() > 40 && i >= 10 && i < posts.len() - 25 {

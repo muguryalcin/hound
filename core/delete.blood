@@ -124,6 +124,7 @@ priv fn What.bare(what: What) -> What {
     let text = DELETED.clone()
     match what {
         .Opened { id, .. } => .Opened { id: id.clone(), title: text },
+        .Titled { .. } => .Titled { title: text },
         .Started { id, .. } => .Started { id: id.clone(), run: Start { command: [text], host: "", code: "" } },
         .Hidden { .. } => .Hidden { why: text },
         .Asked { .. } => .Asked { text },

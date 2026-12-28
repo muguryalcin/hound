@@ -86,7 +86,7 @@ test "what the owner saw is kept, and an older page takes nothing back" {
     provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?
         let a: Option<Caller> = .Some(Caller { program: "claude", session: "1" })
-        let _ = s.ask("/h/mail", "/aa", a, ["new", "the split", "--own", "x", "-u", "y"])?
+        let _ = s.ask("/h/mail", "/aa", a, ["new", "the split", "--own", "x", "-u", WHY])?
         let _ = s.ask("/h/mail", "/aa", a, ["note", "e1", "look here"])?
         assert s.text("/aa/e1").contains("<article class=\"new\"")
         let all = lines("aa") - 1
@@ -114,7 +114,7 @@ test "a page asks for the numbers it lacks, shows them once they are read, and p
     provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?
         let a: Option<Caller> = .Some(Caller { program: "claude", session: "1" })
-        let _ = s.ask("/h/mail", "/aa", a, ["new", "the split", "--own", "x", "-u", "y"])?
+        let _ = s.ask("/h/mail", "/aa", a, ["new", "the split", "--own", "x", "-u", "We want to know whether the old split hides the leak, so we make a new one and measure again."])?
         let p = s.take("aa")?
         p.tell(core.Time { ms: 1000 }, .Hound, core.Id.new(.Experiment, 1), .Started { id: core.Id.new(.Run, 1), run: core.Start { command: ["fit"], host: "mac", code: "" } })?
         p.tell(core.Time { ms: 2000 }, .Hound, core.Id.new(.Run, 1), .Ended { how: .Code(0), ms: 1000, files: .All })?

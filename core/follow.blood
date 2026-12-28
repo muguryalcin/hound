@@ -121,7 +121,9 @@ fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>) {
         for n in p.posts(t.id) {
             match p.entry(n).what {
                 .Linked { to, tie: .BuildsOn, source, .. } if source != .Guessed => {
-                    if p.ground(to) is .Some(ground) { grounds.push(ground) }
+                    let ground = p.ground(to) ?? { continue }
+                    // Every answer to a question names what it stands on.
+                    if t.id.kind() == .Question && !claims.is_empty() { users.push_entry(ground, claims[claims.len() - 1].clone()) } else { grounds.push(ground) }
                 }
                 .Result { runs, .. } => {
                     claims.push("${p.name(n)}")

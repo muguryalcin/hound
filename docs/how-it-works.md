@@ -78,6 +78,10 @@ and a reader begins again. `seen.json` also has what each chat asked about, as `
 
 - **State.** An experiment is an idea until somebody writes what they understood or runs something. A
   thread is done when its last result came after the last thing that began in it.
+- **What it is about.** The first understood text tells somebody who comes in cold what we want to find out,
+  why, and how. An agent can't open a question or an experiment without it. After a new title the next one
+  counts. The last result of a question is its answer so far. It stands on the experiments that it names, so
+  doubt reaches it too.
 - **What holds.** Notes, limits, rules, fences and views of the owner hold for everything inside a thread.
   Every limit on the way out counts. Of rules, fences and views with one name the closest counts. An agent can propose
   a limit, rule or fence, and it holds once the owner says yes. Its view holds at once. A rule that an agent wrote needs that yes also when it came with the owner's words.
