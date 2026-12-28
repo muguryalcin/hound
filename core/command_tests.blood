@@ -92,7 +92,7 @@ test "a new experiment says what was asked, what it builds on and what holds" {
     assert d.type("new 'only the hard ones' --under q1 -u why -u 'same as e1, but only for 28 concepts' -w 'only the hard ones'") == """
         e2 opened under q1 is it the side channel?
         asked       "only the hard ones, please"
-        builds on   e1   Mostly. The leak drops to 0.12 bits
+        builds on   e1   without the side channel: Mostly. The leak drops to 0.12 bits
         limit       1 of 5 experiments used in q1
         note        always use the new split
         files       .hound/files/e2/
@@ -128,7 +128,7 @@ test "what turns out wrong reaches everybody who built on it" {
     assert d.type("wrong r1 '64 birds are in it twice'") == """
         r1 is marked as wrong. hound undo r1.2 takes it back
         check again e2   y
-        check again e1   Mostly
+        check again e1   without the side channel: Mostly
         still right whoever looked at one of them says so: hound mark e2 "why" --as checked
         """.trim()
     d.chat = "c1"
@@ -140,7 +140,7 @@ test "a wrong file reaches the runs that read it" {
     let d = day()?
     let _ = d.type("done e1 'Mostly' --runs r1")
     let say = d.type("wrong data/split.csv '64 birds are in it twice'")
-    assert say.contains("\nread by     r1\ncheck again e1   Mostly")
+    assert say.contains("\nread by     r1\ncheck again e1   without the side channel: Mostly")
     assert d.type("undo project.5") == "project.5 is taken back"
     assert !d.type("show e1").contains("check again")
     assert d.type("wrong data/split.csv@${std.text.repeat("ab", 20)} x").contains("\nread by     r1\n")
@@ -213,7 +213,7 @@ test "the overview starts with news and leaves out nothing without counting it" 
 
         OPEN QUESTIONS
           q1   is it the side channel?, 1 of 5 experiments used
-            e1   Mostly
+            e1   without the side channel: Mostly
 
         NOTES FOR THE WHOLE PROJECT
           always use the new split
@@ -223,7 +223,7 @@ test "the overview starts with news and leaves out nothing without counting it" 
         """.trim()
     assert d.type("show ideas") == "e2   random channels                                                      idea"
     assert d.type("show hidden").starts_with("e3   ")
-    assert d.type("show q1").contains("\n  1 more: hound show q1 --full\n  e1   Mostly")
+    assert d.type("show q1").contains("\n  1 more: hound show q1 --full\n  e1   without the side channel: Mostly")
     assert d.type("show e9").starts_with("NO there is no e9 here")
 }
 
@@ -231,7 +231,7 @@ test "a question keeps an answer so far, and hound asks whether it still holds" 
     let d = day()?
     assert d.type("done e1 'Mostly. The leak drops to 0.12 bits' --runs r1").ends_with("question    q1, \"is it the side channel?\", has no answer so far. If you know more now: hound done q1 \"...\"")
     assert d.type("done q1 'Mostly'") == "q1 done\nstands on   nothing yet. Name the experiments that say so: hound done q1 \"... (e41, e48)\""
-    assert d.type("done q1 'Mostly, it drops to 0.12 bits (e1)'") == "q1 done\nbuilds on   e1   Mostly. The leak drops to 0.12 bits"
+    assert d.type("done q1 'Mostly, it drops to 0.12 bits (e1)'") == "q1 done\nbuilds on   e1   without the side channel: Mostly. The leak drops to 0.12 bits"
     let _ = d.type("new 'Only the hard ones?' --under q1 -u why -w hard")
     assert d.type("done e2 'No'").ends_with("question    q1 says so far: Mostly, it drops to 0.12 bits (e1)\nIf that changes: hound done q1 \"...\"")
     // What it stands on turns out wrong, and the answer to the question has to be checked too.
@@ -264,7 +264,7 @@ test "every answer to a question stands on what it names, not on what older ones
     assert d.type("done e3 'Yes, north'").ends_with("question    q1 says so far: South (e2)\nThat has to be checked again. If that changes: hound done q1 \"...\"")
     assert d.project.doubts().contains("q1")
     // e3 was asked about r5 already.
-    assert d.type("done q1 'North (e3)'") == "q1 done\nbuilds on   e3   Yes, north"
+    assert d.type("done q1 'North (e3)'") == "q1 done\nbuilds on   e3   Does it work in the north? Yes, north"
     assert !d.project.doubts().contains("q1") && d.project.grounds(Id.new(.Question, 1)) == [Id.new(.Experiment, 3)]
     assert d.type("done q1 'South (e8)'").contains("stands on   nothing yet")
     assert !d.type("done q1 'South' --runs r4").contains("stands on")

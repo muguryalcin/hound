@@ -161,7 +161,7 @@ bird,1" "$("$hound" show r13 --full)"
 is "who read a file" "not changed since r13" "$("$hound" show split.csv)"
 echo "bird,2" >split.csv
 is "a changed file" "  changed since r13" "$("$hound" show split.csv)"
-is "what is different now" "since then  src/split.csv:1 1 -> 2   (what r13 had read)" "$("$hound" show r13)"
+is "what is different now" "since then  src/split.csv:1 1 -> 2   (read while r13 ran)" "$("$hound" show r13)"
 is "a file as a run found it" "> 1  bird,1" "$("$hound" show split.csv:1@r1)"
 "$hound" run e1 -- cat split.csv >/dev/null 2>&1
 is "what differs" "split.csv:1           1 -> 2" "$("$hound" diff r13 r14)"
@@ -211,7 +211,7 @@ is "other data" "[]" "[$("$hound" run -- cat "$box/data/all.csv" 2>&1 | grep alr
 # A later run writes what an earlier one had read, and one writes what it reads itself.
 echo "lr: 1" >conf.yaml; "$hound" run -- cat conf.yaml >/dev/null 2>&1
 "$hound" run -- sh -c 'echo "lr: 2" >conf.yaml' 2>/dev/null
-is "what a later run changed" "since then  src/conf.yaml:1 lr 1 -> 2   (what r4 had read)" "$("$hound" show r4)"
+is "what a later run changed" "since then  src/conf.yaml:1 lr 1 -> 2   (read while r4 ran)" "$("$hound" show r4)"
 "$hound" run -- sh -c 'cat conf.yaml; echo "lr: 3" >conf.yaml' >/dev/null 2>&1
 is "as the run itself left it" "nothing that r6 read has changed" "$("$hound" show r6)"
 echo "lr: 4" >conf.yaml

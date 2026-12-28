@@ -109,8 +109,9 @@ priv fn Loaded.say_later(mut p: Loaded, id: core.Id, mut out: core.Lines) needs 
             else { rows.push("$path has another content") }
         }
     }
-    let most = std.num.min(rows.len(), 6)
-    if most > 0 { out.add("since then", "${std.text.join(rows.slice(0, most), ", ")}${if rows.len() > most { " and ${rows.len() - most} more" } else { "" }}   (what $run had read)") }
+    // A long list is mostly the work of others in the same folder.
+    let most = if rows.len() > 6 { 3u64 } else { rows.len() }
+    if most > 0 { out.add("since then", "${std.text.join(rows.slice(0, most), ", ")}${if rows.len() > most { " and ${rows.len() - most} more" } else { "" }}   (read while $run ran)") }
     else if did.partly.is_empty() { out.add("since then", "nothing that $run read has changed") }
 }
 

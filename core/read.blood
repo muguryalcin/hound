@@ -77,7 +77,7 @@ fn Project.row(p: Project, id: Id, doubts: Map<str, u64>, waiting: Vec<u64>) -> 
     if !end.is_empty() && !breaks.is_empty() { end.push(", breaks ${std.text.join(breaks, ", ")}") }
     Row {
         state: p.state(id),
-        line: short(if result is .Some(n) { p.text(n) } else { title.clone() }, 90), end,
+        line: if result is .Some(n) { "${short(title, 60)}${if title.ends_with("?") { "" } else { ":" }} ${short(p.text(n), 90)}" } else { short(title, 90) }, end,
         doubt: if doubts.get_cloned("$id") is .Some(n) { p.tells(n) } else { "" },
         open: waiting.filter { n => p.entry(n).thread == id }.len(),
         id: id.clone(), title, verdict, last,
