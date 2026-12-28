@@ -348,6 +348,11 @@ is "the numbers of a run" "numbers     leak 0.2589 (first 0.9), acc 0.8" "$("$ho
 is "a plot of them" 'id="line-0-'"$leak"'"' "$(get "${page}e4")"
 is "side by side" "${page}compare?of=e1,e4" "$(BROWSER=true "$hound" open e1 e4)"
 is "their last values" '<td class="n">0.2589</td>' "$(get "${page}compare?of=e1,e4")"
+mkdir -p ../.hound/views && echo '<script>function draw(rows) {}</script>' >../.hound/views/mine.html
+is "a view of the owner" "shows mine" "$("$hound" view e4 mine)"
+mkfifo ../.hound/views/pipe.html
+is "a pipe is no view" "is no file" "$("$hound" view e4 pipe 2>&1)"
+is "its rows" "\"run\":\"$leak\"" "$(get "${page}rows?view=mine&of=e4")"
 is "a name that is none" "there is no e99" "$("$hound" open e1 e99 2>&1)"
 echo "It is 0.26 and 0.8, not 0.7" >result.md
 said=$("$hound" done e4 --file result.md)

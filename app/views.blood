@@ -1,0 +1,49 @@
+/// The owner's views: gets a page the files in `.hound/views` and the rows for them.
+namespace app
+
+/// The file of a view. In a copy of the project it is still the one of the project, because that is what the page shows.
+fn Loaded.view_file(p: Loaded, name: str) -> str fails { Refusal } {
+    if name.is_empty() || name != plain_name(name) { fail Refusal { why: "a view has a name like loss-by-rate: small letters, digits and -" } }
+    "${p.options.top}/.hound/views/$name.html"
+}
+
+fn Loaded.read_view(p: Loaded, name: str) -> str needs { std.sys.Fs } fails { Refusal } {
+    let file = p.view_file(name)?
+    // A link could lead to any file of the owner.
+    if (std.sys.Fs.resolve(file) ?? "") != "${std.sys.Fs.resolve(p.options.top) ?? ""}/.hound/views/$name.html" || !(std.sys.Fs.exists(file) ?? false) { fail Refusal { why: "there is no $file. How to write one: hound skill views" } }
+    // Reading a pipe would never end, and the server does nothing else meanwhile.
+    let is = std.sys.Fs.stat(file) catch { _ => fail Refusal { why: "$file can't be read" } }
+    if !(is.kind is .File) || is.len > TEXT { fail Refusal { why: "$file is no file, or over 1 MB" } }
+    std.sys.Fs.read_text(file) catch { _ => fail Refusal { why: "$file is no text" } }
+}
+
+/// The runs of a page with their numbers, and how many there are.
+priv fn Loaded.for_views(mut p: Loaded, of: str) -> (Vec<core.Sample>, u64) needs { std.sys.Fs } {
+    let runs = p.drawn(of)
+    (p.measured(runs), runs.len())
+}
+
+fn Loaded.framed(mut p: Loaded, id: core.Id) -> Vec<page.Framed> needs { std.sys.Fs } {
+    let names = p.project.views(id)
+    if names.is_empty() { return [] }
+    let (all, of) = p.for_views("$id")
+    let runs = core.count_runs(all, of)
+    [match try p.read_view(name) {
+        .Ok(_) => page.Framed { name: name.clone(), at: .Some(modified(p.view_file(name) ?? "")), runs: runs.clone() },
+        .Err(Refusal { why }) => page.Framed { name: name.clone(), at: .None, runs: why.clone() },
+    } for name in names]
+}
+
+fn modified(file: str) -> i64 needs { std.sys.Fs } { if (try std.sys.Fs.stat(file)) is .Ok(s) { s.modified.ns } else { 0 } }
+
+/// `view?name=loss` is the page in the frame, `rows?view=loss&of=e48` what it draws.
+fn Loaded.view(p: Loaded, name: str) -> http.Reply needs { std.sys.Fs } fails { Refusal } {
+    http.Reply { policy: http.VIEW, also: [http.NOWHERE], ..http.whole("text/html", page.view(p.read_view(name)?)) }
+}
+
+fn Loaded.rows(mut p: Loaded, name: str, of: core.Id) -> http.Reply needs { std.sys.Fs } fails { Refusal } {
+    let curves = core.curves_in(p.read_view(name)?)
+    let (all, _) = p.for_views("$of")
+    p.read_curves_of(mut all, curves)
+    http.whole("application/json", std.json.encode(p.project.view_rows(all, curves)))
+}

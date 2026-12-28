@@ -8,7 +8,7 @@ priv const WAITING: u64 = 4
 priv const PATIENCE_OF_A_PAGE: i64 = 25_000
 priv const FIRST_PORT: u16 = 4717
 /// A longer text is a download.
-priv const TEXT: u64 = 1_000_000
+const TEXT: u64 = 1_000_000
 
 /// A page that waits until something is different from `since`. `of` is the thread it shows.
 pub struct Watcher { desk: u64, socket: i32, name: str, since: str, of: str, until: i64 }
@@ -113,6 +113,8 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
         return http.said("200 OK", "")
     }
     let want = a.word("plot")
+    if leaf == "view" { return p.view(a.word("name"))? }
+    if leaf == "rows" { return p.rows(a.word("view"), p.project.named(a.word("of"))?)? }
     if leaf == "compare" {
         let ids: Vec<core.Id> = []
         // Boxes on a page send `of=e2&of=e3`.
@@ -133,7 +135,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
     if !a.word("seen").is_empty() { look.seen.insert(id.clone(), std.num.parse_u64(a.word("seen")) ?? 0) }
     look.mark = p.mark("$id")
     let shown = p.shown(leaf, "$leaf?", want)
-    http.whole("text/html", page.thread(p.project, look, id, if id.kind() == .Run { .Some(p.ran(id, if core.Place.parse("$id:${a.word("line")}") is .Line { line, .. } { line } else { 0 })) } else { .None }, .Some(shown)))
+    http.whole("text/html", page.thread(p.project, look, id, if id.kind() == .Run { .Some(p.ran(id, if core.Place.parse("$id:${a.word("line")}") is .Line { line, .. } { line } else { 0 })) } else { .None }, .Some(shown), p.framed(id)))
 }
 
 priv fn has(a: http.Ask, word: str) -> bool { a.query.split("&").contains(word) }

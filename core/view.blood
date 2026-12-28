@@ -1,0 +1,80 @@
+/// The owner's own views: one HTML file that gets the runs of a page as rows.
+namespace core
+
+/// One run as a view gets it. NaN is no JSON, so it is null.
+@derive(std.Json)
+pub struct ViewRow {
+    pub run: str
+    pub experiment: str
+    pub title: str
+    pub state: str
+    pub stands: bool
+    pub hidden: bool
+    pub settings: Map<str, str>
+    pub values: Map<str, Option<f64>> = Map.new()
+    /// Pairs of a place on the way to the right and a value. `over` says what the place is: a step, an epoch or a row.
+    pub curves: Map<str, Vec<Vec<Option<f64>>>> = Map.new()
+    pub over: Map<str, str> = Map.new()
+}
+
+pub fn Project.view_rows(p: Project, all: Vec<Sample>, curves: Vec<str>) -> Vec<ViewRow> {
+    let rows = [ViewRow { run: "${s.run}", experiment: "${s.of}", title: p.title(s.of), state: s.state.clone(), stands: s.doubt.is_empty(), hidden: s.hidden, settings: s.settings.clone() } for s in all]
+    for i in 0..all.len() { for (name, n) in all[i].numbers.entries() { rows[i].values.insert(name.clone(), if n.lost is .None && n.count > 0 { .Some(n.last.value) } else { .None }) } }
+    for name in curves {
+        let drawn = plot(all, name)
+        // One value for each run is no curve.
+        if !drawn.lines { continue }
+        for t in drawn.traces {
+            let points: Vec<Vec<Option<f64>>> = [[.Some(x), .Some(y)] for (x, y) in t.points]
+            if t.lost is .Some(x) { points.push([.Some(x), .None]) }
+            rows[t.at].curves.insert(name.clone(), points)
+            rows[t.at].over.insert(name.clone(), drawn.over.clone())
+        }
+    }
+    rows
+}
+
+/// The curves that a view asks for: `<!-- curves: loss, val_acc -->`
+pub fn curves_in(html: str) -> Vec<str> {
+    let start = "<!-- curves:"
+    let at = html.find(start) ?? { return [] }
+    let list = html[at + start.len()..(html.find_from("-->", at) ?? at + start.len())].clone()
+    [name.trim().clone() for name in list.split(",") if !name.trim().is_empty()]
+}
+
+/// The views that a thread shows, its own and those of everything around it.
+pub fn Project.views(p: Project, id: Id) -> Vec<str> { [name.clone() for n in p.holding(id) if p.entry(n).what is .View { name }] }
+
+pub fn Project.show_view(mut p: Project, call: Call, name: str, view: str) -> str fails { Refusal } {
+    let id = p.named(name)?
+    let n = p.write(call, call.owner() ?? call.by, id, .View { name: view.clone() })?
+    "${p.name(n)}: the page of $id and of everything inside shows $view"
+}
+
+/// What an agent reads before it writes one.
+pub const VIEWS: str = """
+A view is one HTML file that shows runs the way the owner wants. Write .hound/views/NAME.html (small letters, digits, -), then:
+  hound view q9 NAME -w "a few words of the owner's message"
+The page of q9 and of everything inside shows it, each with its own runs. For all runs: hound view project NAME
+hound open q9 shows it, a change of the file too. hound undo takes it off.
+
+hound calls draw(rows) at the start and after every change. A row is a run, failed and wrong ones too. Show those differently, don't drop them:
+{"run":"r7","experiment":"e4","title":"rates","state":"ok","stands":true,"hidden":false,"settings":{"--lr":"3"},"values":{"loss":0.3},"curves":{"loss":[[0,2.3],[10,0.3]]},"over":{"loss":"step"}}
+state: ok, running, failed with 1. stands: false if wrong or to check again. null: NaN.
+curves: [place, value], only for the names in the comment that have several values in a run. over: what the place is, step, epoch or row. Write that at the axis.
+
+<!-- curves: loss -->
+<table id="t"></table>
+<script>
+function draw(rows) {
+  t.innerHTML = ''
+  for (const r of rows) {
+    const line = t.insertRow()
+    for (const x of [r.run, r.settings['--lr'], r.values.loss]) line.insertCell().textContent = x?.toPrecision?.(4) ?? x ?? ''
+    if (!r.stands || r.hidden || r.state.startsWith('failed')) line.style.opacity = .5
+  }
+}
+</script>
+
+No network, library, storage or link works in it. Colours: var(--ink), --soft, --rule, --c1 to --c6.
+"""

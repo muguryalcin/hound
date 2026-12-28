@@ -213,6 +213,7 @@ g.c0:hover, g.c0:focus-within { --s: var(--ink); }
 .plot a:is(:hover, :focus-visible) text { fill: var(--ink); }
 #plots-rest { padding: 0 24px 0 28px; }
 #plots-rest a { margin-right: 6px; text-decoration: underline; text-decoration-color: var(--mid); text-underline-offset: 3px; }
+#views iframe { display: block; width: 100%; height: 0; border: 0; }
 #main #table { padding: 8px 24px 8px 28px; overflow-x: auto; }
 #table table { margin-top: 8px; white-space: nowrap; }
 .pick { width: 12px; height: 12px; accent-color: var(--soft); opacity: .45; }

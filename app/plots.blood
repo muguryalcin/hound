@@ -4,33 +4,47 @@ namespace app
 /// How often the numbers of a run that is going are read again for a page, in milliseconds.
 priv const AGAIN: i64 = 5_000
 
-/// The runs that a page shows. `of` is a thread, or several: `e2,e3,r9`. The page of the project shows none.
-priv fn Loaded.drawn(p: Loaded, of: str) -> Vec<core.Id> {
-    p.project.inside([id.clone() for word in of.split(",") if core.Id.parse(word) is .Some(id) && id != core.Id.project()])
+/// The runs that a page shows. `of` is a thread, or several: `e2,e3,r9`. The page of the project shows none, unless
+/// the owner has put a view on it.
+fn Loaded.drawn(p: Loaded, of: str) -> Vec<core.Id> {
+    p.project.inside([id.clone() for word in of.split(",") if core.Id.parse(word) is .Some(id) && (id != core.Id.project() || !p.project.views(id).is_empty())])
 }
 
-/// What is known of the numbers of these runs. `at` is the address of the page, `want` a number that it asks for.
-fn Loaded.shown(mut p: Loaded, of: str, at: str, want: str) -> page.Shown needs { std.sys.Fs } {
-    let runs = p.drawn(of)
+/// These runs, at most as many as fit on a page, with their numbers. Remembers which have to be read.
+fn Loaded.measured(mut p: Loaded, runs: Vec<core.Id>) -> Vec<core.Sample> needs { std.sys.Fs } {
     let (all, numbers): (Vec<core.Sample>, Vec<core.Numbers>) = (p.project.samples(runs), [])
     for s in mut all {
         let known = read_json<core.Numbers>("${p.run_dir(s.run)}/numbers.json") ?? core.Numbers {}
         // A run can have ended since.
-        if known.at.ms < (p.project.over(s.run) ?? core.Time { ms: 1 }).ms { s.unread = true; p.lacks.push(s.run.clone()) }
+        if known.at.ms < (p.project.over(s.run) ?? core.Time { ms: 1 }).ms {
+            s.unread = true
+            if !p.lacks.contains(s.run) { p.lacks.push(s.run.clone()) }
+        }
         numbers.push(known)
     }
     core.give_numbers(mut all, numbers)
+    all
+}
+
+/// What the plots of a page show. `at` is the address of the page, `want` a number that it asks for.
+fn Loaded.shown(mut p: Loaded, of: str, at: str, want: str) -> page.Shown needs { std.sys.Fs } {
+    let runs = if of == "project" { [] } else { p.drawn(of) }
+    let all = p.measured(runs)
     let (names, drawn): (Vec<str>, Vec<str>) = (core.all_numbers(all), [])
     if names.contains(want) { drawn.push(want.clone()) }
     // Three hundred lines weigh as much as the rest of the page three times over.
     let most = if all.len() > page.MANY { 1u64 } else { 2 }
     for name in names { if drawn.len() < most && core.weight(name) > 0 && !drawn.contains(name) { drawn.push(name.clone()) } }
+    p.read_curves_of(mut all, drawn)
+    page.Shown { all, of: runs.len(), names, drawn, at: at.clone() }
+}
+
+fn Loaded.read_curves_of(p: Loaded, mut all: Vec<core.Sample>, names: Vec<str>) needs { std.sys.Fs } {
     for s in mut all {
-        let wanted = [n.clone() for name in drawn if s.numbers.get_cloned(name) is .Some(n)]
+        let wanted = [n.clone() for name in names if s.numbers.get_cloned(name) is .Some(n)]
         if wanted.is_empty() { continue }
         s.curves = read_curves("${p.run_dir(s.run)}/points.json", wanted) ?? []
     }
-    page.Shown { all, of: runs.len(), names, drawn, at: at.clone() }
 }
 
 /// Only understands the curves that are drawn. A file can have a hundred of them, and a page three hundred files.
@@ -43,10 +57,11 @@ priv fn read_curves(file: str, wanted: Vec<core.Series>) -> Vec<core.Curve> need
     curves
 }
 
-/// When the curves of a page last changed. They are only written if they did.
+/// When the curves or the views of a page last changed. Curves are only written if they did.
 fn Loaded.drawn_at(p: Loaded, of: str) -> i64 needs { std.sys.Fs } {
     let last: i64 = 0
-    for run in p.drawn(of) { if (try std.sys.Fs.stat("${p.run_dir(run)}/points.json")) is .Ok(s) { last = std.num.max(last, s.modified.ns) } }
+    for run in p.drawn(of) { last = std.num.max(last, modified("${p.run_dir(run)}/points.json")) }
+    if core.Id.parse(of) is .Some(id) && p.project.has(id) { for name in p.project.views(id) { last = std.num.max(last, modified(p.view_file(name) ?? "")) } }
     last
 }
 

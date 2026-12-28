@@ -1,0 +1,26 @@
+namespace core
+
+test "a view gets every run, null for NaN, and only the curves it names" {
+    let (t, n, curves): (Table, Numbers, Vec<Curve>) = (Table.new("m.csv"), Numbers {}, [])
+    for line in ["step,loss,acc", "0,3,0.1", "5,2,0.1", "10,nan,0.2"] { let _ = t.take(line) }
+    t.end(true, mut n, mut curves)
+    let d = day()?
+    let all = d.project.samples([Id.new(.Run, 1)])
+    all[0].curves = curves
+    give_numbers(mut all, [n])
+    let row = std.json.encode(d.project.view_rows(all, ["loss", "nothing"])[0])
+    for part in ["\"run\":\"r1\",\"experiment\":\"e1\"", "\"stands\":true", "\"settings\":{", "\"loss\":null", "\"acc\":0.2", "\"curves\":{\"loss\":[[0", ",null]]}", "\"over\":{\"loss\":\"step\"}"] { assert row.contains(part) }
+    // One value for each run lies over the runs or a setting, and that is no curve.
+    let once = Numbers { series: [Series { file: "", name: "f1", count: 1 }] }
+    give_numbers(mut all, [once])
+    assert d.project.view_rows(all, ["f1"])[0].curves.is_empty()
+    assert curves_in("<p>\n<!-- curves: loss,  val acc ,-->") == ["loss", "val acc"] && curves_in("<!-- curves: loss").is_empty() && curves_in("").is_empty()
+}
+
+test "a view holds inside, for agents too, and the page that explains it is short" {
+    let d = day()?
+    assert d.type("view q1 rates -w 'show me the rates'") == "q1.3: the page of q1 and of everything inside shows rates"
+    assert d.project.entry(d.project.entries.len()).by.is_owner()
+    assert d.type("view e1 mine").starts_with("e1.")
+    assert d.project.views(Id.new(.Experiment, 1)) == ["mine", "rates"] && d.project.views(Id.project()).is_empty()
+    assert VIEWS.len() < 1536 && d.type("skill views") == VIEWS}

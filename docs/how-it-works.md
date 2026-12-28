@@ -80,7 +80,7 @@ and a reader begins again. `seen.json` also has what each chat asked about, as `
   thread is done when its last result came after the last thing that began in it.
 - **What holds.** Notes, limits, rules, fences and views of the owner hold for everything inside a thread.
   Every limit on the way out counts. Of rules, fences and views with one name the closest counts. An agent can propose
-  one, and it holds once the owner says yes. A rule that an agent wrote needs that yes also when it came with the owner's words.
+  a limit, rule or fence, and it holds once the owner says yes. Its view holds at once. A rule that an agent wrote needs that yes also when it came with the owner's words.
 - **Whose words.** The owner's own, or passed on by an agent from a message that hound found. Where hound
   can't look, it is a quote, and a quote is only a proposal.
 - **Doubt.** It starts at a wrong run, result or content of a file, goes to every result that stands on it,
@@ -262,6 +262,7 @@ requests can make the page wait, but not the commands.
 | `/P/r213?line=41#out` | a run with what it printed around line 41. Lines count as a terminal shows them, everywhere |
 | `/P/compare?of=e2,e3,r9` | their curves in one plot, and a row for each run |
 | `/P/e48?plot=val.loss` | the same page with the plot of this number first |
+| `/P/view?name=loss`, `/P/rows?view=loss&of=e48` | a view of the owner for the frame, and its runs as JSON |
 | `/P/file?at=train.py:41` | a file of the project now, with `&of=r213` as this run found it |
 | `/P/changes?since=N&of=e48` | waits until the page of `e48` would look different, 25 s at most |
 | `/P/do`, `/P/seen?e48=N` | a click as a list of words, and up to where the owner has read |
@@ -277,6 +278,14 @@ which of them have no such number, a gap of NaN in between, or no points because
 hidden or doesn't stand is drawn hollow, never left out. An experiment has one colour, the seventh and later ones are
 grey. The server draws finished SVG from `points.json`. While somebody looks at a run that goes on, its numbers are
 read again every 5 s, or less often if reading takes over half a second.
+
+**Views.** `.hound/views/NAME.html` is a page of the owner's own, mostly written by an agent. It stands in a frame
+without an origin and with a policy of its own: no network, no storage, no links, and nothing of the page around it or
+its key. The address is its own and no `srcdoc`, because a `srcdoc` inherits our policy and that forbids its scripts.
+Our policy lets frames show only this address, so a view can't go elsewhere and take something along. Our script sends
+it the rows, and it sends back its height. The line above it is ours. A policy doesn't stop everything: WebRTC,
+`preconnect` and `prerender` get past it. The header `Connection-Allowlist: ()` stops those, but only Chrome is known
+to have it (tried with 159): in Safari, Firefox or an older Chrome a view can still send the rows out these ways.
 
 **Who gets in.** The page lives at `http://hound.localhost:4717`. Browsers take that name for this machine, and a
 cookie goes to every port of a name, so under 127.0.0.1 other servers would get the key too. A request has to name
@@ -339,6 +348,7 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 | `search` | the texts for `hound find`, read beside the loop |
 | `files` | which files a run read and wrote |
 | `numbers` | reads the numbers of a run, and looks for those of a result |
+| `views` | the files of the owner's views and the rows for them |
 | `plots` | what the page draws of the numbers, and when they are read again |
 | `look` | `hound show` for runs, lines and files, and `hound diff` |
 | `reading` | what a reader gets: code, outputs and files |

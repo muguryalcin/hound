@@ -126,6 +126,17 @@ test "a page asks for the numbers it lacks, shows them once they are read, and p
         assert s.errands.len() == 1
         let _ = s.errands[0].clone().run()
         assert s.text("/aa/e1").contains("id=\"line-0-r1\"") && s.text("/aa/compare?of=e1&of=r1&of=e1").contains(">0.2</td>") && s.text("/aa/compare?of=e1,r1").contains("data-of=\"e1,r1\"")
+        // A view of the owner is a page of its own with no way out, and gets the same runs.
+        std.sys.Fs.make_dir_all("/aa/.hound/views")?
+        std.sys.write_text("/aa/.hound/views/last.html", "<!-- curves: loss --><p>mine")?
+        assert s.ask("/h/mail", "/aa", a, ["view", "e1", "gone"])?.contains("there is no /aa/.hound/views/gone.html") && s.ask("/h/mail", "/aa", a, ["view", "e1", "../last"])?.contains("a view has a name")
+        let _ = s.ask("/h/mail", "/aa", a, ["view", "e1", "last"])?
+        assert s.text("/aa/r1").contains("src=\"view?name=last&amp;at=") && !s.text("/aa/project").contains("<iframe")
+        assert s.get("/aa/view?name=last") is .Some(r) && r.policy.starts_with("sandbox allow-scripts; default-src 'none';") && std.text.from_utf8_lossy(r.body).ends_with("<p>mine") && r.also.contains(http.NOWHERE)
+        std.sys.write_text("/aa/.hound/views/long.html", std.text.repeat("x", 1_000_001))?
+        assert s.ask("/h/mail", "/aa", a, ["view", "e1", "long"])?.contains("over 1 MB")
+        assert s.text("/aa/rows?view=last&of=e1").contains("\"curves\":{\"loss\":[[")
+        for path in ["view?name=gone", "view?name=../../h/server", "rows?view=gone&of=e1", "rows?view=last&of=e9"] { assert s.get("/aa/$path") is .Some(r) && r.status == "404 Not Found" }
         // They are read once, and the page of the project has no plots.
         assert s.errands.len() == 1 && !s.text("/aa/project").contains("id=\"plots\"")
         for of in ["e1,e9", "", "nothing"] { assert s.get("/aa/compare?of=$of") is .Some(r) && r.status == "404 Not Found" }

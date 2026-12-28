@@ -89,6 +89,12 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
         .Init => .Now(Answer { code: 0, out: "${p.switch_on(call, by)?}\n" })
         .Options => .Now(Answer { code: 0, out: "${p.change_options(call, by, c)?}\n" })
         .Off => .Now(Answer { code: 0, out: "${p.switch_off(by)?}\n" })
+        .View { view, .. } => {
+            let _ = p.read_view(view)?
+            let answer = p.project.run(by, c)?
+            p.hears(by.by, answer.heard)
+            .Now(Answer { code: 0, out: "${answer.say}\n" })
+        }
         .Open { names } => {
             let leaf = ""
             if names.len() > 1 {

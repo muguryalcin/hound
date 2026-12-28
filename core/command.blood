@@ -208,6 +208,9 @@ pub enum Command {
         name: str
         @cli.Command(positional: true)
         view: str
+        /// For agents: a few words of the owner's message
+        @cli.Command(short: "w")
+        words: Vec<str>
     }
     /// How many experiments or hours a thread may use. Only with the owner's words
     Limit {
@@ -258,7 +261,7 @@ pub enum Command {
         @cli.Command(short: "w")
         words: Vec<str>
     }
-    /// How to work with hound, for agents. hound skill rules: how to write a rule
+    /// How to work with hound, for agents. hound skill rules: how to write a rule, hound skill views: a page of your own
     Skill {
         @cli.Command(positional: true)
         about: Option<str>
@@ -387,7 +390,7 @@ pub fn Command.quotes(c: Command) -> Vec<str> {
     match c {
         .New(new) => new.with.words.clone(),
         .Note { with, .. } | .Done { with, .. } => with.words.clone(),
-        .Answer { words, .. } | .Limit { words, .. } | .Rule { words, .. } | .Fence { words, .. } | .Options { words, .. } => words.clone(),
+        .Answer { words, .. } | .Limit { words, .. } | .Rule { words, .. } | .Fence { words, .. } | .View { words, .. } | .Options { words, .. } => words.clone(),
         _ => [],
     }
 }
@@ -453,7 +456,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Limit { name, most, hours, force, .. } => p.limit(call, name, most, hours, force)?,
         .Fence { name, what, open, .. } => p.fence(call, name, what, open)?,
         .Skill { about } => skill(about),
-        .View { name, view } => p.simple(call, name, .View { name: view.clone() }, "shows the page $view")?,
+        .View { name, view, .. } => p.show_view(call, name, view)?,
         .Run | .Find | .Diff | .Attach | .Wait | .Stop | .Read | .Mark | .Copy | .Init | .Options | .Open | .Delete | .Tidy | .Off | .Rule => {
             fail no("hound can't do this yet")
         }

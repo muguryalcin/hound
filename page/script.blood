@@ -44,6 +44,16 @@ function patch(live, was, now) {
     if (old) patch(old, own(was, n.id), n)
   })
 }
+// The views of the owner stand in frames that can't reach anything. They get rows, and say how high they are.
+const feed = async f => {
+  const rows = await fetch(f.dataset.rows).catch(() => null)
+  if (rows?.ok) f.contentWindow?.postMessage(await rows.json(), '*')
+}
+document.addEventListener('load', e => e.target.matches?.('#views iframe') && feed(e.target), true)
+addEventListener('message', e => {
+  const frame = all('#views iframe').find(f => f.contentWindow === e.source)
+  if (frame && Number.isFinite(e.data)) frame.style.height = Math.min(e.data, 3000) + 'px'
+})
 const atEnd = e => e.scrollHeight - e.scrollTop - e.clientHeight < 9
 async function follow() {
   for (;;) try {
@@ -62,6 +72,7 @@ async function follow() {
     shown = next
     sweep()
     for (const b of all('.pick')) b.checked = picked.includes(b.value)
+    all('#views iframe').forEach(feed)
     if (chosen !== lead(next)) show(all('.row .id, #map a').some(a => leads(a, chosen)) ? chosen : lead(next))
   } catch { await new Promise(r => setTimeout(r, 2000)) }
 }
@@ -100,5 +111,5 @@ document.addEventListener('keydown', e => {
 })
 if ($('li.at')) $('li.at').scrollIntoView({ block: 'center' })
 else if ($('#out')) $('#out').scrollTop = 1e9
-if ($('#aside')) follow()
+if ($('#aside')) { all('#views iframe').forEach(feed); follow() }
 "##

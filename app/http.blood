@@ -19,8 +19,13 @@ pub struct Reply {
     pub also: Vec<(str, str)> = []
 }
 
-priv const OURS: str = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+priv const OURS: str = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 pub const THEIRS: str = "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+
+/// A view of the owner has scripts, but no way out: no network, no storage, no links, and only our page around it.
+/// Our own policy keeps the frame from going anywhere else, and `NOWHERE` stops what no policy covers, such as WebRTC.
+pub const VIEW: str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+pub const NOWHERE: (str, str) = ("Connection-Allowlist", "()")
 
 priv const PATIENCE: std.time.Duration = std.time.Duration { ns: 5_000_000_000 }
 /// The longest request, and how much of an answer has to get through before the patience ends.

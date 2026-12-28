@@ -3,7 +3,7 @@ namespace page
 
 /// A question, an experiment or the project itself: what came out and what is open, then every post.
 /// Of a run also what is known besides the record.
-pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None, shown: Option<Shown> = .None) -> str {
+pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None, shown: Option<Shown> = .None, views: Vec<Framed> = []) -> str {
     let k = Known.of(p)
     let news = look.news(p, id)
     let whole = id == core.Id.project()
@@ -26,6 +26,7 @@ pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None
             }
         }
         if shown is .Some(s) { h.plots(p, s) }
+        h.views(id, views)
         if ran is .Some(r) { h.printed(id, r) }
         let inside = p.thread(id).inside.filter { t => t.kind() != .Run && p.state(t) != .Deleted && !p.is_hidden(t) }
         h.list(p, look, k, "questions", "Questions", inside.filter { t => t.kind() == .Question })

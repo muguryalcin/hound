@@ -33,4 +33,4 @@ Asked to check an experiment? hound read e48, then hang a mark, a remark for the
 A question to the owner: hound ask e48 "which split?" Then go on with something else.
 """
 
-pub fn skill(about: Option<str>) -> str { if about == .Some("rules") { rules_skill() } else { SKILL } }
+pub fn skill(about: Option<str>) -> str { match about ?? "" { "rules" => rules_skill(), "views" => VIEWS, _ => SKILL } }

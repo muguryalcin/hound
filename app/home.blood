@@ -139,7 +139,7 @@ pub fn create_project(home: str, dir: str) -> str needs { std.sys.Fs } fails { R
 }
 
 /// `My Birds (2)` becomes `my-birds-2`.
-priv fn plain_name(text: str) -> str {
+fn plain_name(text: str) -> str {
     let words = ""
     for b in std.bytes.of_str(std.text.ascii_lower_str(text)) {
         std.text.push_byte(mut words, if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { b } else { ' ' })
