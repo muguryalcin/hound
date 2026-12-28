@@ -109,7 +109,7 @@ test "the owner's words are looked up, also in the chat that started a helper" {
         s.read_all()
         // The helper types, but Claude Code says that it is the main chat.
         assert s.say(box, MAIN, ["new", "hard", "-u", "y", "-w", "the new split"])?.contains("please use the new split")
-        assert record(box).contains("\"by\":{\"who\":\"passed\",\"chat\":\"c1\",\"step\":1},\"what\":{\"kind\":\"asked\",\"text\":\"please use the new split\"}")
+        assert record(box).contains("\"by\":{\"who\":\"passed\",\"chat\":\"c1\",\"step\":1,\"said\":\"the new split\"},\"what\":{\"kind\":\"asked\",\"text\":\"please use the new split\"}")
         assert record(box).contains("\"by\":{\"who\":\"agent\",\"chat\":\"c2\"},\"what\":{\"kind\":\"opened\"")
         let before = record(box)
         assert s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "the old split"])?.contains("typed no message with")

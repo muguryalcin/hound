@@ -145,6 +145,20 @@ test "a mean over runs that differ in one setting is fine" {
     assert check(["0.6", "0.8", "0.9", "0.7"], grid, "accuracy 0.65, 0.85 and 0.75").found == [true, true, false]
 }
 
+test "a folder of its own for every run says nothing about which ones belong together" {
+    let runs: Vec<str> = ["train.py --lr 1 --seed 0 --out a", "train.py --lr 1 --seed 1 --out b", "train.py --lr 3 --seed 0 --out c", "train.py --lr 3 --seed 1 --out d"]
+    assert check(["0.6", "0.7", "0.8", "0.9"], runs, "accuracy 0.65, 0.85 and 0.75").found == [true, true, false]
+}
+
+test "what somebody works out of two numbers that are there is there too" {
+    let c = check(["0.654", "0.734"], ["train.py --k 1", "train.py --k 2"], "0.734 instead of 0.654, so 0.08 or 12.2% better, not 0.19 or 34%")
+    assert c.found == [true, true, false, false, false, false]
+    assert c.known() == [true, true, true, true, false, false]
+    // With whole numbers nearly everything would lie between two others, and what is worked out proves nothing more.
+    let far = check(["0.654", "0.734"], ["train.py --k 1", "train.py --k 2"], "0.734 and 0.654, 0.08 better, 0.574 without it, 5 of 20 epochs, 25%")
+    assert far.known() == [true, true, true, false, false]
+}
+
 test "a wrong number in a sweep isn't fine only because it lies between the others" {
     let sweep: Vec<str> = ["train.py --lr 1", "train.py --lr 2", "train.py --lr 3", "train.py --lr 4"]
     let c = check(["0.657", "0.825", "0.853", "0"], sweep, "3 is the best with accuracy 0.84")

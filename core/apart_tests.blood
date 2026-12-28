@@ -8,8 +8,8 @@ test "two runs: one line with what is the same, then what differs" {
     let d = day()?
     d.runs("e1", "r3", "python train.py --drop hard --seed 2", 0)?
     let f = Apart { equal: 7, big: ["data/all.bin"], outputs: ["out.json"], unknown: ["data/x.csv"], blind: ["r3: 2 links lead away"], changes: [
-        Change { path: "train.py", how: .Edited, added: 1, removed: 1, line: .Some(Line { n: 41, name: "batch", before: "64", after: "32" }) },
-        Change { path: "src/losses.py", how: .Edited, added: 14, removed: 3, line: .None },
+        Change { path: "train.py", how: .Edited, added: 1, removed: 1, lines: [Line { n: 41, name: "batch", before: "64", after: "32" }] },
+        Change { path: "src/losses.py", how: .Edited, added: 14, removed: 3 },
     ] }
     assert d.apart("r1", "r3", f) == """
         r1 -> r3

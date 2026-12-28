@@ -208,7 +208,7 @@ priv fn Project.facts(p: Project, id: Id, runs: Vec<Seen>, later: Vec<Change>, m
         if s.since is .None && !s.made.is_empty() { out.add("not shown", "${many(s.made)}. Read while ${s.run} was going, and changed while others were") }
         if !s.partly.is_empty() { out.add("not seen", "${s.run}: ${s.partly}") }
         let since = Lines.new("")
-        if s.since is .Some(old) { p.say_changes(s.run, old, s.changes, s.made, mut since) }
+        if s.since is .Some(old) { p.say_changes(s.run, old, Edits { files: s.changes.clone(), made: s.made.clone() }, mut since) }
         if !since.text.is_empty() { out.text.push("\n${s.run} ${since.text[1..]}") }
     }
     if !cut.is_empty() { out.add("cut outputs", "${listed(cut)}. In full: hound read ${cut[0]}") }

@@ -76,11 +76,12 @@ test "a run is compared with the last one of its program, the closest first" {
     let _ = d.start("e3", "python plot.py")
     assert d.project.compared(Id.new(.Run, 6)) == .None
     let out = Lines.new("")
-    d.project.say_changes(Id.new(.Run, 4), Id.new(.Run, 1), [
-        Change { path: "train.py", how: .Edited, added: 1, removed: 1, line: .Some(Line { n: 41, name: "batch", before: "64", after: "32" }) },
-        Change { path: "src/losses.py", how: .Edited, added: 14, removed: 3, line: .None },
-        Change { path: "new.py", how: .New, added: 9, removed: 0, line: .None },
-    ], ["out/loss.csv", "out/model.pt"], mut out)
+    let files: Vec<Change> = [
+        Change { path: "train.py", how: .Edited, added: 1, removed: 1, lines: [Line { n: 41, name: "batch", before: "64", after: "32" }] },
+        Change { path: "src/losses.py", how: .Edited, added: 14, removed: 3 },
+        Change { path: "new.py", how: .New, added: 9, removed: 0 },
+    ]
+    d.project.say_changes(Id.new(.Run, 4), Id.new(.Run, 1), Edits { files, made: ["out/loss.csv", "out/model.pt"], aside: ["notes.md", "README.md"] }, mut out)
     assert out.text == """
 
         changed     out/loss.csv and 1 more, while runs were going
@@ -90,7 +91,12 @@ test "a run is compared with the last one of its program, the closest first" {
           train.py:41               batch 64 -> 32
           src/losses.py             +14 -3                    not mentioned in e3
           new.py                    new                       not mentioned in e3
+          hound saw no run of train.py read notes.md and 1 more
         """.trim_end()
+    let same = Lines.new("")
+    let _ = d.start("e3", "python leak.py")
+    d.project.say_changes(Id.new(.Run, 7), Id.new(.Run, 5), Edits { aside: ["README.md"] }, mut same)
+    assert same.text == "\nchanged     since r5 only README.md, and hound saw no run of leak.py read that"
 }
 
 test "a run without an experiment is no way around a limit" {
@@ -130,9 +136,18 @@ test "what somebody types anew in the same experiment is no slip, a changed file
     let d = day()?
     let (_, _) = (d.start("e1", "python train.py --lr 1"), d.start("e1", "python train.py --lr 3"))
     let out = Lines.new("")
-    d.project.say_changes(Id.new(.Run, 4), Id.new(.Run, 3), [Change { path: "conf.yaml", how: .Edited, added: 1, removed: 1, line: .None }], [], mut out)
+    d.project.say_changes(Id.new(.Run, 4), Id.new(.Run, 3), Edits { files: [Change { path: "conf.yaml", how: .Edited, added: 1, removed: 1 }] }, mut out)
     let rows = out.text.lines()
     assert rows[2].contains("--lr") && !rows[2].contains("not mentioned") && rows[3].contains("conf.yaml") && rows[3].contains("not mentioned in e1")
+}
+
+test "a folder that runs only leave files in is no setting, one that they read is" {
+    let d = day()?
+    let _ = (d.type("new other -u other -w x"), d.start("e2", "python train.py --data a --out x"))
+    let _ = (d.type("new third -u third -w x"), d.start("e3", "python train.py --data b --out y"))
+    let e = Edits { left: ["a/cache.bin", "x/model.pt"], read: ["a/1.csv"] }
+    let rows = d.project.told(Id.new(.Experiment, 3), Id.new(.Run, 4), Id.new(.Run, 3), e)
+    assert [r.0.clone() for r in rows] == ["--data"]
 }
 
 test "a word counts as said if somebody wrote it, in the title too" {
@@ -140,11 +155,12 @@ test "a word counts as said if somebody wrote it, in the title too" {
     let _ = d.type("new 'a smaller lr' -u 'like e1, only the hard ones lose it, the training stays the same' -w x --from e1")
     let _ = d.start("e2", "python train.py --lr 1 --drop hard --k 3")
     let out = Lines.new("")
-    d.project.say_changes(Id.new(.Run, 3), Id.new(.Run, 1), [
-        Change { path: "train.py", how: .Edited, added: 1, removed: 1, line: .Some(Line { n: 41, name: "batch", before: "64", after: "32" }) },
-        Change { path: "train.py", how: .Edited, added: 5, removed: 1, line: .None },
-        Change { path: "stays.py", how: .New, added: 5, removed: 0, line: .None },
-    ], [], mut out)
+    let files: Vec<Change> = [
+        Change { path: "train.py", how: .Edited, added: 1, removed: 1, lines: [Line { n: 41, name: "batch", before: "64", after: "32" }] },
+        Change { path: "train.py", how: .Edited, added: 5, removed: 1 },
+        Change { path: "stays.py", how: .New, added: 5, removed: 0 },
+    ]
+    d.project.say_changes(Id.new(.Run, 3), Id.new(.Run, 1), Edits { files }, mut out)
     let silent = [l.clone() for l in out.text.lines() if l.contains("not mentioned")]
     assert silent.len() == 3 && silent[0].contains("--k") && silent[1].contains("batch 64 -> 32") && silent[2].contains("+5 -1")
 }

@@ -11,7 +11,7 @@ priv fn parse_changes(text: str) -> Vec<core.Change> {
     while items[2 * all.len()].starts_with(":") {
         let head = items[2 * all.len()]
         let how: core.How = if head.ends_with("A") { .New } else if head.ends_with("D") { .Gone } else { .Edited }
-        all.push(core.Change { path: items[2 * all.len() + 1].clone(), how, added: 0, removed: 0, line: .None })
+        all.push(core.Change { path: items[2 * all.len() + 1].clone(), how, added: 0, removed: 0 })
     }
     let at = 2 * all.len()
     for x in mut all {
@@ -35,6 +35,56 @@ priv fn parse_line(patch: str) -> Option<core.Line> {
     let (before, after) = (old[0][1..].clone(), new[0][1..].clone())
     if !values(before).contains(before) || !values(after).contains(after) { return .None }
     .Some(core.Line { n: std.num.parse_u64(lines[at].split(" ")[2][1..]) ?? 0, name: name_of(words[0]), before, after })
+}
+
+/// The settings in a patch, name by name. Nothing if one of its lines does more than give a name another value, if it
+/// went somewhere else, or if a name comes twice: in a file with sections nobody would know which one is meant.
+priv fn parse_settings(patch: str, is_json: bool) -> Vec<core.Line> {
+    let (rows, names): (Vec<core.Line>, std.Set<str>) = ([], std.Set.new())
+    let hunks = patch.split("\n@@ ")
+    for hunk in hunks.slice(1, hunks.len()) {
+        let lines = hunk.lines()
+        let n = std.num.parse_u64(lines[0].split(" ")[1].split(",")[0].replace("+", "")) ?? 0
+        let (old, new): (Map<str, Setting>, Map<str, Setting>) = (Map.new(), Map.new())
+        for line in lines.slice(1, lines.len()) {
+            let is_new = line.starts_with("+")
+            n += if is_new { 1 } else { 0 }
+            if !is_new && !line.starts_with("-") || line[1..].trim().is_empty() { continue }
+            let .Some(s) = parse_setting(line[1..].clone(), if is_new { n - 1 } else { 0 }, is_json) else { return [] }
+            if is_new && new.contains(s.name) || !is_new && old.contains(s.name) { return [] }
+            if is_new { new.insert(s.name.clone(), s) } else { old.insert(s.name.clone(), s) }
+        }
+        for (name, s) in new.entries() {
+            if !names.insert(name.clone()) { return [] }
+            let .Some(was) = old.remove(name) else { rows.push(core.Line { n: s.n, name: name.clone(), before: "nothing", after: s.value.clone() }); continue }
+            if was.value != s.value && was.front == s.front { rows.push(core.Line { n: s.n, name: name.clone(), before: was.value, after: s.value.clone() }) }
+            // Only a comma more at the end of a line of JSON changes nothing.
+            else if !is_json || was.whole != s.whole { return [] }
+        }
+        for (name, s) in old.entries() {
+            if !names.insert(name.clone()) { return [] }
+            rows.push(core.Line { n: 0, name: name.clone(), before: s.value.clone(), after: "nothing" })
+        }
+    }
+    rows
+}
+
+/// A line that gives a name a value. `front` is what stands before the name, `whole` the line without the comma of JSON.
+struct Setting { n: u64, front: str, name: str, value: str, whole: str }
+
+priv fn parse_setting(line: str, n: u64, is_json: bool) -> Option<Setting> {
+    let whole = if is_json && line.ends_with(",") { line[0..line.len() - 1].clone() } else { line.clone() }
+    let text = whole.trim().clone()
+    // "lr: float = 0.1" has a type in between.
+    let from = text.find(":") ?? text.len()
+    let equal = text.find("=") ?? text.len()
+    let end = std.num.min(from, equal)
+    let start = if from < equal && text[from..].contains(" = ") { equal } else { end }
+    if start == text.len() { return .None }
+    let (name, value) = (std.text.trim_matches(text[0..end].clone(), " \t\"'"), text[start + 1..].trim().clone())
+    let is_name = !name.is_empty() && std.bytes.of_str(name).all({ b => std.text.is_ascii_alnum(b) || b == '_' || b == '-' || b == '.' || b == '/' })
+    if !is_name || value.is_empty() { return .None }
+    .Some(Setting { n, front: whole[0..whole.find(text) ?? 0].clone(), name, value, whole })
 }
 
 /// The word that a value belongs to, from what stands in front of it.

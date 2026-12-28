@@ -598,7 +598,7 @@ fn Server.find_words(s: Server, p: Loaded, call: Call, key: str, me: core.Id, c:
                 if typed.find({ t => t.n == n && t.is_own() }) is .Some(t) { chat.Quote.Found { n, text: t.text.clone() } } else { chat.Quote.NotThere }
             } else { chat.quote(typed, said) }
             match hit {
-                .Found { n, text } => { found = .Some(core.Words { by: .Passed { chat: part.id.clone(), step: n }, text }); break }
+                .Found { n, text } => { found = .Some(core.Words { by: .Passed { chat: part.id.clone(), step: n, said: said.clone() }, text }); break }
                 .Several { ns } => {
                     let names = std.text.join(["${part.id}:$n" for n in ns.slice(0, std.num.min(ns.len(), 5))], ", ")
                     fail Refusal { why: "\"$said\" fits ${ns.len()} messages of the owner, the latest first: $names. Quote more words in a row, or name the message: -w ${part.id}:${ns[0]}" }

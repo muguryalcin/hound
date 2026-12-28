@@ -98,7 +98,7 @@ pub fn Project.say_apart(p: Project, a: Id, b: Id, f: Apart) -> str fails { Refu
     for (label, before, after) in [("folder", old.folder(), new.folder()), ("machine", old.host.clone(), new.host.clone())] {
         if before == after { same.push(label.clone()) } else { rows.push((label.clone(), "", "$before -> $after")) }
     }
-    for c in f.changes { let (place, change) = c.row(); rows.push(("code", place, change)) }
+    for c in f.changes { for (place, change, _) in c.rows() { rows.push(("code", place.clone(), change.clone())) } }
     for path in f.big { rows.push(("big files", path.clone(), "another content")) }
     if f.equal > 0 { same.push(if f.changes.is_empty() && f.outputs.is_empty() { "all ${some(f.equal, "file")} of the code" } else { "${f.equal} other files" }) }
     if !same.is_empty() { out.add("same", std.text.join(same, ", ")) }
@@ -114,6 +114,6 @@ pub fn Project.say_apart(p: Project, a: Id, b: Id, f: Apart) -> str fails { Refu
     if !f.unknown.is_empty() { out.add("not known", "what was in these when they were read: ${counted(f.unknown)}") }
     for why in f.blind { out.add("not seen", why) }
     if first.len() + second.len() > 2 { out.add("compared", "the files and numbers of $x and $y") }
-    if f.changes.any({ c => c.line is .None && c.how == .Edited }) { out.add("one file", "hound diff $a $b FILE") }
+    if f.changes.any({ c => c.lines.is_empty() && c.how == .Edited }) { out.add("one file", "hound diff $a $b FILE") }
     out.text
 }

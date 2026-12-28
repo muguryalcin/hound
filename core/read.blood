@@ -113,7 +113,8 @@ fn Project.is_answered(p: Project, n: u64) -> bool {
 /// Who wrote something, in the words of whoever asks.
 pub fn Project.who(p: Project, by: By, asks: By) -> str {
     match by {
-        .Owner | .Passed { .. } => "owner",
+        .Owner => "owner",
+        .Passed { chat, step, .. } => "owner in $chat:$step",
         .Quoted { chat, .. } => "owner, says $chat",
         .Agent { chat } => {
             if asks.chat() is .Some(me) { if me == chat { return "you" } }
@@ -303,6 +304,24 @@ fn Project.show_post(p: Project, call: Call, id: Id, n: u64) -> str fails { Refu
     "$id.$n ${e.what.label()}, ${p.who(e.by, call.by)}, ${e.at.said(call.now, call.zone)}$gone\n${p.text(posts[n - 1])}"
 }
 
+/// A post as its thread shows it. Of the owner's message the line that was quoted, because it can be about ten other
+/// things, and of what was understood and what came out more than the first line.
+fn Project.brief(p: Project, n: u64) -> str {
+    let (e, text) = (p.entry(n), p.text(n).trim())
+    if e.what is .Asked && e.by is .Passed { said, .. } {
+        for line in text.lines() {
+            let at = line.lower().find(said.lower()) ?? continue
+            return if at < 100 { short(line, 300) } else { "... ${short(line[line.floor_char_boundary(at)..], 300)}" }
+        }
+        return "\"${short(said, 300)}\""
+    }
+    if !(e.what is .Understood | .Decided | .Result) { return short(text, if p.asks(n) { 300 } else { 160 }) }
+    let lines = text.lines()
+    let some = [short(line, 300) for line in lines.slice(0, std.num.min(lines.len(), 6))]
+    if lines.len() > 6 { some.push("...") }
+    std.text.join(some, "\n${wide("", 12)}")
+}
+
 fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     let row = p.rows([id.clone()])[0].clone()
     let out = Lines.new("$id  ${short(row.title, 200)}   ${if row.end.is_empty() { said(row.state) } else { row.end }}")
@@ -316,7 +335,7 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
             continue
         }
         let e = p.entry(posts[i])
-        let text = if full { p.text(posts[i]) } else { short(p.text(posts[i]), if p.asks(posts[i]) { 300 } else { 160 }) }
+        let text = if full { p.text(posts[i]) } else { p.brief(posts[i]) }
         let line = "$text   (${p.who(e.by, call.by)}, ${e.at.said(call.now, call.zone)})"
         if full { out.text.push("\n${wide("${p.name(posts[i])}", 8)}${wide(e.what.label(), 12)}$line") } else { out.add(e.what.label(), line) }
     }

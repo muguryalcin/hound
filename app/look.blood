@@ -10,6 +10,9 @@ priv const COMPARED: u64 = 67_108_864
 pub const KEPT: u64 = 500
 priv const AROUND: u64 = 5
 priv const LAST: u64 = 15
+
+/// To compare more files than this would hold up everybody else.
+priv const MANY: u64 = 200
 /// How many lines of a file or of a change are shown.
 priv const CUT: u64 = 200
 
@@ -30,7 +33,11 @@ pub fn Loaded.show(mut p: Loaded, call: Call, by: core.Call, name: str, full: bo
                 Answer { code: 0, out: "$name${excerpt(name, c.read(print, "", MOST + 1)?, line, full, c.whole(print))?}" }
             }
             .File { path, line, .. } => Answer { code: 0, out: p.show_file(call, path, line, full)? },
-            _ => Answer { code: 0, out: p.project.show(by, name, full)? },
+            _ => {
+                let out = core.Lines.new(p.project.show(by, name, full)?)
+                if core.Id.parse(name) is .Some(id) && id.kind() == .Experiment { p.say_later(id, mut out)? }
+                Answer { code: 0, out: out.text }
+            }
         }
     } catch {
         code.GitError { text } => fail Refusal { why: text }
@@ -49,6 +56,7 @@ priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, 
         p.say_since(run, since, call.top, mut out)
         if out.text.len() == before { out.add("changed", "nothing that hound can see since $since") }
     }
+    p.say_later(run, mut out)?
     numbers.say(run, full, mut out)
     let did = p.did(run)
     let seen = [("read", paths(did.read)), ("read late", did.late.clone()), ("changed", paths(did.wrote)), ("new", paths(did.new)), ("deleted", did.gone.clone())]
@@ -73,7 +81,40 @@ priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, 
     Answer { code: 0, out: out.text }
 }
 
-priv fn paths(stamps: Vec<files.Stamp>) -> Vec<str> { [f.path.clone() for f in stamps] }
+/// What has changed until now of all that the last run behind a thread read, where it ran. Whoever compares with it
+/// doesn't have to find out what it really ran with.
+priv fn Loaded.say_later(mut p: Loaded, id: core.Id, mut out: core.Lines) needs { Machine } fails { code.GitError, std.sys.IoError } {
+    let runs = p.project.behind(id) catch { core.Refusal { .. } => return }
+    let run = runs[runs.len() - 1]
+    let (did, start) = (p.did(run), p.project.started(run))
+    let top = if start.copy.is_empty() { p.options.top.clone() } else { start.copy.clone() }
+    if did.read.is_empty() || start.code.is_empty() || !std.sys.Fs.exists(top)? { return }
+    let left: Map<str, files.Stamp> = Map.new()
+    for f in did.made() { left.insert(f.path.clone(), f.clone()) }
+    let touched = [f.path.clone() for f in did.read if files.stamp_of(top, f.path) != .Some(left.get_cloned(f.path) ?? f.clone())]
+    let rows: Vec<str> = []
+    p.open_code()?
+    if touched.len() > MANY { rows.push("${touched.len()} of ${did.read.len()} files have another time") }
+    else if !touched.is_empty() && p.code is .Some(c) {
+        let now = c.save(top)?
+        let (was, is) = (p.prints(code.Saved { tree: start.code.clone(), big: did.big }, touched), p.prints(now, touched))
+        let all = c.changes(start.code, now.tree)?
+        for path in touched {
+            let (old, new) = (was.find { k => k.path == path }, is.find { k => k.path == path })
+            if files.stamp_of(top, path).is_none() { rows.push("$path is gone") }
+            else if left.contains(path) || old.is_none() || new.is_none() { rows.push("$path has another time, and hound kept no content of it") }
+            // Another time can still be the same content, as after a checkout.
+            else if old == new { continue }
+            else if all.find({ f => f.path == path }) is .Some(f) { for (place, change, _) in f.rows() { rows.push("$place $change") } }
+            else { rows.push("$path has another content") }
+        }
+    }
+    let most = std.num.min(rows.len(), 6)
+    if most > 0 { out.add("since then", "${std.text.join(rows.slice(0, most), ", ")}${if rows.len() > most { " and ${rows.len() - most} more" } else { "" }}   (what $run had read)") }
+    else if did.partly.is_empty() { out.add("since then", "nothing that $run read has changed") }
+}
+
+fn paths(stamps: Vec<files.Stamp>) -> Vec<str> { [f.path.clone() for f in stamps] }
 
 priv fn Loaded.show_line(mut p: Loaded, run: core.Id, line: u64) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     let screen = p.lines(run, line)?

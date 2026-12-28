@@ -159,9 +159,11 @@ bird,1" "$("$hound" show r13 --full)"
 is "who read a file" "not changed since r13" "$("$hound" show split.csv)"
 echo "bird,2" >split.csv
 is "a changed file" "  changed since r13" "$("$hound" show split.csv)"
+is "what is different now" "since then  src/split.csv:1 1 -> 2   (what r13 had read)" "$("$hound" show r13)"
 is "a file as a run found it" "> 1  bird,1" "$("$hound" show split.csv:1@r1)"
 "$hound" run e1 -- cat split.csv >/dev/null 2>&1
 is "what differs" "split.csv:1           1 -> 2" "$("$hound" diff r13 r14)"
+is "and nothing now" "since then  nothing that r14 read has changed" "$("$hound" show r14)"
 data() { "$hound" "$@" --json | python3 -c "import json, sys; print(eval(sys.argv[1], {'d': json.load(sys.stdin)}))" "$look"; }
 look="d['started']['what']['id'], d['files']['read'][0]['path']"; is "a run as data" "('r14', 'src/split.csv')" "$(data show r14)"
 look="d['birds']['threads'][0]['row']['id']"; is "a search as data" "e1" "$(data find split)"
@@ -174,12 +176,14 @@ is "with both runs" "  changed       r11 " "$("$hound" show in.txt | grep -B9 r1
 "$hound" run -- sh -c 'echo lr=1 >params.txt' 2>/dev/null
 "$hound" run -- cat params.txt >/dev/null 2>&1
 echo lr=2 >params.txt
+echo later >notes.md
 yes | head -c 800000 >grow.txt
 "$hound" run -- cat params.txt >/dev/null 2>&1
 yes | head -c 5000000 >grow.txt
 chmod +x split.csv
 "$hound" run -- cat params.txt >/dev/null 2>&1
 is "changed by hand" "params.txt:1          lr 1 -> 2" "$("$hound" diff r16 r17)"
+is "what no run reads is only named" "hound saw no run of cat read src/notes.md" "$("$hound" show r17)"
 is "big in one of them" "big files   src/grow.txt" "$("$hound" diff r17 r18)"
 is "and alone" "too big to be kept" "$("$hound" diff r17 r18 grow.txt)"
 is "only the mode" "new mode 100755" "$("$hound" diff r17 r18 split.csv)"
@@ -202,6 +206,14 @@ is "is watched" "\"read\":[{\"path\":\"$box/data/all.csv\"" "$(cat "$HOUND_HOME/
 is "the same data" "ran already" "$("$hound" run -- cat "$box/data/all.csv" 2>&1)"
 echo "bird,2" >"$box/data/all.csv"
 is "other data" "[]" "[$("$hound" run -- cat "$box/data/all.csv" 2>&1 | grep already)]"
+# A later run writes what an earlier one had read, and one writes what it reads itself.
+echo "lr: 1" >conf.yaml; "$hound" run -- cat conf.yaml >/dev/null 2>&1
+"$hound" run -- sh -c 'echo "lr: 2" >conf.yaml' 2>/dev/null
+is "what a later run changed" "since then  src/conf.yaml:1 lr 1 -> 2   (what r4 had read)" "$("$hound" show r4)"
+"$hound" run -- sh -c 'cat conf.yaml; echo "lr: 3" >conf.yaml' >/dev/null 2>&1
+is "as the run itself left it" "nothing that r6 read has changed" "$("$hound" show r6)"
+echo "lr: 4" >conf.yaml
+is "and changed after it" "src/conf.yaml has another time, and hound kept no content of it" "$("$hound" show r6)"
 is "all projects, the last one first" "fish " "$(cd "$box" && "$hound" 2>&1 | head -1)"
 # A branch without project.json, and a git worktree, are the same project.
 mkdir "$box/owls" && cd "$box/owls" || exit 2

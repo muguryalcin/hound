@@ -30,8 +30,8 @@ priv fn read(d: Desk, tree: str, path: str) -> str needs { std.sys.Process } fai
 }
 
 priv fn said(x: core.Change) -> str {
-    let line = match x.line { .Some(l) => "${l.name} ${l.before} -> ${l.after}", .None => "no" }
-    "${x.path} ${x.how} +${x.added} -${x.removed}: $line"
+    let lines = std.text.join(["${l.name} ${l.before} -> ${l.after}" for l in x.lines], ", ")
+    "${x.path} ${x.how} +${x.added} -${x.removed}: ${if lines.is_empty() { "no" } else { lines }}"
 }
 
 test "save takes the files as they are and leaves the owner's git alone" {
@@ -240,6 +240,35 @@ test "a line is shown when one value in it is new" {
                 let a = d.c.save(d.top)?.tree
                 std.sys.write_text("${d.top}/f", "$new\n")?
                 assert said(d.c.changes(a, d.c.save(d.top)?.tree)?[0]) == "f How.Edited +1 -1: $want"
+            }
+        }?
+    }
+}
+
+test "settings are compared name by name, and anything else is only counted" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            let cases = [
+                ("lr: 0.1|k: 3|old: 1", "lr: 0.1|k: 4", "k 3 -> 4, old 1 -> nothing"),
+                ("LR = 0.1|size: int = 3", "LR = 0.2|size: int = 4|", "LR 0.1 -> 0.2, size 3 -> 4"),
+                ("a: 1|b:|  c: 1", "a: 2|b:|  c: 2|  d:", "no"),
+                ("x = 1|def f():|  return 1", "x = 2|def f():|  return 2", "no"),
+                ("[a]|k = 1|[b]|k = 1", "[a]|k = 2|[b]|k = 3", "no"),
+                ("x = 1|k = 1", "x = 1,|k = 2", "x 1 -> 1,, k 1 -> 2"),
+                // What went somewhere else, and what isn't surely a comment
+                ("a:|  lr: 1|  k: 3|b:|  m: 1", "a:|  k: 4|b:|  m: 1|  lr: 1", "no"),
+                ("lr = 1|k = 1|if fast:|  a = 1", "k = 2|if fast:|  lr = 1|  a = 1", "no"),
+                ("#define LR 1|k = 1", "#define LR 9|k = 2", "no"),
+                ("lr: 1|k: 3", "lr: 1\r|k: 4\r", "no"),
+                ("{|  'decay': 0.0005|}", "{|  'decay': 0.03,|  'log': 20|}", "decay 0.0005 -> 0.03, log nothing -> 20"),
+                ("{|'x': 1,|'a': {|'c': 2|}|}", "{|'a': {|'x': 1,|'c': 3|}|}", "no"),
+            ]
+            for (old, new, want) in cases {
+                let file = "${d.top}/${if old.starts_with("{") { "f.json" } else { "f" }}"
+                std.sys.write_text(file, old.replace("|", "\n"))?
+                let a = d.c.save(d.top)?.tree
+                std.sys.write_text(file, new.replace("|", "\n"))?
+                assert said(d.c.changes(a, d.c.save(d.top)?.tree)?[0]).ends_with(": $want")
             }
         }?
     }

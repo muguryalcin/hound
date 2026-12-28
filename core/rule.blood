@@ -123,7 +123,8 @@ pub fn Project.case(p: Project, run: Id, changes: Option<Vec<Change>>, read: Opt
         let was = if p.compared(run) is .Some(r) { bare(p.started(r).command) } else { bare(start.command) }
         let rows = [Differs { name: name.clone(), from: from.clone(), to: to.clone() } for (name, from, to) in settings(was, bare(start.command)) if from != to]
         for c in all {
-            rows.push(if c.line is .Some(l) { Differs { name: "${c.path}:${l.n} ${l.name}".trim(), from: l.before.clone(), to: l.after.clone() } } else { Differs { name: c.path.clone(), from: "", to: c.row().1 } })
+            if c.lines.is_empty() { rows.push(Differs { name: c.path.clone(), from: "", to: c.rows()[0].1.clone() }) }
+            for l in c.lines { rows.push(Differs { name: "${c.at(l)} ${l.name}".trim(), from: l.before.clone(), to: l.after.clone() }) }
         }
         differs = .Some(rows)
     }

@@ -28,7 +28,7 @@ fn Trial.run(t: Trial, name: str, code: Option<code.Code>) -> str needs { std.sy
 /// What a rule sees of a run.
 fn Loaded.case(p: Loaded, run: core.Id, top: str) -> core.Case needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
     let (changes, read, made): (Option<Vec<core.Change>>, Option<Vec<str>>, Option<Vec<str>>) = (.Some([]), .None, .None)
-    if p.project.compared(run) is .Some(since) { changes = p.edits(run, since, top).map { move e => e.0 } }
+    if p.project.compared(run) is .Some(since) { changes = p.edits(run, since, top).map { move e => e.files } }
     let did: Option<files.Files> = try read_json("${p.run_dir(run)}/files.json")
     if did is .Some(d) && d.partly.is_empty() { read = .Some([f.path.clone() for f in d.read]); made = .Some([f.path.clone() for f in d.made()]) }
     p.project.case(run, changes, read, made)

@@ -246,6 +246,18 @@ test "a project in one line: when, what waits, what runs" {
     assert Project.new().stands(d.now(), 180).starts_with("new ")
 }
 
+test "of a long message the owner's quoted words are shown, and all of what was understood" {
+    let d = day()?
+    let long = "1. yes\n2. no, that is\nThere is a lot more to say about the page, about colours, and about what I would like to see when I open it in the morning. But we should test whether they help. So do that first."
+    let by = By.Passed { chat: Id.new(.Chat, 1), step: 40, said: "we should Test whether" }
+    let n = d.project.entries.len()
+    d.project.add(Entry { n: n + 1, at: d.now(), thread: Id.new(.Experiment, 1), by, what: .Asked { text: long } })?
+    d.project.add(Entry { n: n + 2, at: d.now(), thread: Id.new(.Experiment, 1), by: .Agent { chat: Id.new(.Chat, 1) }, what: .Understood { text: "one\ntwo" } })?
+    let said = d.type("show e1")
+    assert said.contains("asked       ... we should test whether they help. So do that first.   (owner in c1:40, ")
+    assert said.contains("understood  one\n            two   (you, ")
+}
+
 test "a thread shows who said what, and what came out" {
     let d = day()?
     d.runs("e1", "r3", "python train.py --lr 9", 1)?
@@ -253,7 +265,7 @@ test "a thread shows who said what, and what came out" {
     assert d.type("show e1") == """
         e1  without the side channel   done
         under q1 is it the side channel?
-        asked       what if we drop it, please   (owner, 07:31)
+        asked       what if we drop it, please   (owner in c1:12, 07:31)
         understood  drop it everywhere   (you, 07:31)
         decided     left out r2   (you, 07:40)
         result      Mostly   (you, 07:40)

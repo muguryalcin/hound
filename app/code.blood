@@ -13,6 +13,8 @@ pub struct Saved { pub tree: str, pub big: Vec<core.Kept> }
 
 /// Nothing points at our trees, so git must never clean up.
 priv const CONFIG: str = "[core]\n\tquotePath = false\n[gc]\n\tauto = 0\n\tpruneExpire = never\n"
+/// Up to so many changed lines are looked at one by one.
+priv const FEW: u64 = 16
 /// These win over every .gitattributes in a project, so files are stored byte for byte.
 priv const ATTRIBUTES: str = "* -text -eol -ident -filter -working-tree-encoding\n"
 
@@ -90,17 +92,30 @@ priv fn is_behind_link(top: str, path: str) -> bool needs { std.sys.Fs } fails {
 
 pub fn Code.changes(c: Code, old: str, new: str) -> Vec<core.Change> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
     let all = parse_changes(c.diff(["-z", "--raw", "--numstat", old.clone(), new.clone()])?)
-    // One git for all of them. More than a thousand names could be too long for a command line.
-    let small = [x.path.clone() for x in all if x.how == .Edited && x.added == 1 && x.removed == 1]
-    small.truncate(1000)
-    if small.is_empty() { return all }
-    let args: Vec<str> = ["-U0", "--word-diff=porcelain", "--word-diff-regex=[^$BETWEEN]+|[[:blank:]\r]", old.clone(), new.clone(), "--"]
-    args.append_cloned(small)
-    let patches: Map<str, str> = Map.new()
+    // One word of a long line can be all that is different. With a few lines more every one has to be a setting.
+    let one = [x.path.clone() for x in all if x.how == .Edited && x.added == 1 && x.removed == 1]
+    let few = [x.path.clone() for x in all if x.how == .Edited && x.added + x.removed > 0 && x.added + x.removed <= FEW && !one.contains(x.path)]
+    let words = c.patches(old, new, ["--word-diff=porcelain", "--word-diff-regex=[^$BETWEEN]+|[[:blank:]\r]"], one)?
+    let lines = c.patches(old, new, [], few)?
+    for x in mut all {
+        let head = "a/${x.path} b/${x.path}"
+        if words.get_cloned(head) is .Some(patch) { if parse_line(patch) is .Some(line) { x.lines = [line] } }
+        if lines.get_cloned(head) is .Some(patch) { x.lines = parse_settings(patch, x.path.ends_with(".json")) }
+    }
+    all
+}
+
+/// What git says about each of these files. One git for all of them.
+priv fn Code.patches(c: Code, old: str, new: str, how: Vec<str>, paths: Vec<str>) -> Map<str, str> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    let (patches, args): (Map<str, str>, Vec<str>) = (Map.new(), ["-U0"])
+    if paths.is_empty() { return patches }
+    args.append_cloned(how)
+    args.append_cloned([old.clone(), new.clone(), "--"])
+    // More names could be too long for a command line.
+    args.append_cloned(paths.slice(0, std.num.min(paths.len(), 1_000)))
     // Every line of a file has a sign in front, so this is always the head of the next one.
     for patch in "\n${c.diff(args)?}".split("\ndiff --git ") { patches.insert(patch[0..patch.find("\n") ?? 0].clone(), patch.clone()) }
-    for x in mut all { if patches.get_cloned("a/${x.path} b/${x.path}") is .Some(patch) { x.line = parse_line(patch) } }
-    all
+    patches
 }
 
 pub fn Code.patch(c: Code, old: str, new: str, path: str) -> str needs { std.sys.Process } fails { GitError, std.sys.IoError } {

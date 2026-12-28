@@ -73,20 +73,28 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
 
 /// What is different from an earlier run. Outputs of runs are only named.
 fn Loaded.say_since(p: Loaded, run: core.Id, since: core.Id, top: str, mut say: core.Lines) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let (files, made) = p.edits(run, since, top) ?? ([], [])
-    p.project.say_changes(run, since, files, made, mut say)
+    p.project.say_changes(run, since, p.edits(run, since, top) ?? core.Edits {}, mut say)
 }
 
-/// The files that are different in the code of two runs, and the names of those that are outputs. None if one wasn't saved.
-fn Loaded.edits(p: Loaded, run: core.Id, since: core.Id, top: str) -> Option<(Vec<core.Change>, Vec<str>)> needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let (old, new) = (p.project.started(since).code, p.project.started(run).code)
+/// What is different between two runs besides their commands. None if the code of one wasn't saved.
+fn Loaded.edits(p: Loaded, run: core.Id, since: core.Id, top: str) -> Option<core.Edits> needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let (old, start) = (p.project.started(since).code, p.project.started(run))
     let .Some(c) = p.code else { return .None }
-    if old.is_empty() || new.is_empty() { return .None }
-    let files = c.changes(old, new) ?? return .None
+    if old.is_empty() || start.code.is_empty() { return .None }
+    let (was, e) = (p.did(since), core.Edits {})
+    e.left = paths(was.made())
+    e.left.append_move(paths(p.did(run).made()))
+    e.read = paths(was.read)
+    e.read.append_move(paths(p.did(run).read))
     // What the earlier run had read itself is no output, but its data or settings.
-    let read = set_of(p.did(since).read.map { f => f.path.clone() })
-    let made = [f.path.clone() for f in files if p.is_output(f.path, top) && !read.contains(f.path)]
-    .Some(([f.clone() for f in files if !made.contains(f.path)], made))
+    let read = set_of(paths(was.read))
+    let (known, seen) = p.reads.get_cloned(core.script(start.command)) ?? (Set.new(), false)
+    for f in c.changes(old, start.code) ?? return .None {
+        if p.is_output(f.path, top) && !read.contains(f.path) { e.made.push(f.path.clone()) }
+        else if !seen || !core.is_by_hand(f.path) || known.contains(f.path) || start.names(f.path) { e.files.push(f.clone()) }
+        else { e.aside.push(f.path.clone()) }
+    }
+    .Some(e)
 }
 
 /// Whether everything is as a run found and left it. If hound couldn't see all of that, it claims nothing.
@@ -188,6 +196,10 @@ priv fn set_of(names: Vec<str>) -> std.Set<str> {
 
 priv fn Loaded.remember(mut p: Loaded, run: core.Id, did: files.Files) {
     for f in did.made() { if !core.is_by_hand(f.path) { p.writers.push_entry(f.key(), run.clone()) } }
+    let program = core.script(p.project.started(run).command)
+    let (known, seen) = p.reads.remove(program) ?? (Set.new(), false)
+    for f in did.read { if core.is_by_hand(f.path) { let _ = known.insert(f.path.clone()) } }
+    p.reads.insert(program, (known, seen || !did.read.is_empty() && did.partly.is_empty()))
 }
 
 /// Every run that was going when a file was read that had changed while these were. Nobody can know more about

@@ -17,6 +17,9 @@ pub struct Loaded {
     pub code: Option<code.Code> = .None
     /// The runs that left a file as it is, by its stamp. More than one if they were going at the same time.
     pub writers: Map<str, Vec<core.Id>> = Map.new()
+    /// What people write by hand and the runs of a program were seen to read, and whether one of them was seen in full.
+    pub reads: Map<str, (Set<str>, bool)> = Map.new()
+    /// Whether these two are filled.
     pub knows_writers: bool = false
     /// What was different in the run that the page showed last, and its name with the number of entries then.
     pub differs: str = ""

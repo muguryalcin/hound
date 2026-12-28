@@ -134,6 +134,7 @@ fn Loaded.delete(mut p: Loaded, by: core.Call, name: str, yes: bool, seen: Optio
     for path in paths { std.sys.Fs.remove_tree(path)? }
     p.rewrite()?
     p.writers = Map.new()
+    p.reads = Map.new()
     p.knows_writers = false
     p.differs_for = ""
     gone.say.text = "deleted ${gone.say.text}"

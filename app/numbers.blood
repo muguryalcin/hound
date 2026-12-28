@@ -50,7 +50,7 @@ priv fn Look.search(e: Look) -> Hits needs { std.sys.Fs, std.os.Libc } {
     for l in e.left {
         if !(each_line("${l.dir}/out", { line => core.seek(line, e.wanted, mut found); true }) ?? false) { missed.push("what ${l.run} printed") }
         for f in l.files {
-            if core.is_by_hand(f.path) || found.all({ x => x }) { continue }
+            if core.is_by_hand(f.path) && !core.is_settings(f.path) || found.all({ x => x }) { continue }
             let (there, text) = (found.clone(), true)
             let same = l.lines(f, mut missed, { line =>
                 text = std.bytes.find_byte_opt(line, 0) is .None
@@ -144,7 +144,7 @@ fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, 
         p.project.seek(p.project.below(id), c.wanted, mut c.found)
         for run in runs { core.seek(p.project.title(run), c.wanted, mut c.found) }
     }
-    if !c.found.all({ x => x }) && !runs.is_empty() {
+    if !c.known().all({ x => x }) && !runs.is_empty() {
         // Only ends and extremes are kept of a column, and other files can hold numbers too.
         let key = "$id ${call.typed.ms} ${std.text.join([w.text.clone() for w in c.wanted], " ")}"
         let state = s.hits.get_cloned(key)
@@ -153,13 +153,19 @@ fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, 
             for i in 0..c.found.len() { c.found[i] = c.found[i] || more.found[i] }
             c.missed = more.missed.clone()
         } else {
-            if state is .None { s.send(key, Look { left: [s.left(p, run) for run in runs], wanted: c.wanted.clone() }) }
+            if state is .None {
+                let left = [s.left(p, run) for run in runs]
+                for l in mut left { l.files.append_move(p.did(l.run).read.filter { f => core.is_settings(f.path) }) }
+                s.send(key, Look { left, wanted: c.wanted.clone() })
+            }
             if call.at.ms - call.typed.ms < 4 * READING { return .None }
             c.missed.push("all files, that takes longer than ${4 * READING / 1000}s")
         }
     }
     if p.project.step(id, runs) is .Some((old, new)) {
-        c.changes = [(name.clone(), change.clone()) for (name, change, known) in p.project.told(id, new, old, (p.edits(new, old, call.top) ?? ([], [])).0, text) if !known]
+        let rows = p.project.told(id, new, old, p.edits(new, old, call.top) ?? core.Edits {}, text)
+        for (name, change, _) in rows { core.seek("$name $change", c.wanted, mut c.found) }
+        c.changes = [(name.clone(), change.clone()) for (name, change, known) in rows if !known]
         c.runs = .Some((old, new))
     }
     .Some(c)

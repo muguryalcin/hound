@@ -88,6 +88,21 @@ pub fn seek(text: [u8], wanted: Vec<Wanted>, mut found: Vec<bool>) {
     }
 }
 
+/// Which numbers were found, or are what lies between two that were found: 0.08 for 0.654 and 0.734, or 12%.
+pub fn Checked.known(c: Checked) -> Vec<bool> {
+    // Between an accuracy and a count lies nothing.
+    let from = [c.wanted[i].clone() for i in 0..c.wanted.len() if c.found[i] && c.wanted[i].text.contains(".")]
+    [c.found[i] || from.any({ a => from.any { b => c.wanted[i].lies_between(a, b) } }) for i in 0..c.wanted.len()]
+}
+
+priv fn Wanted.lies_between(w: Wanted, a: Wanted, b: Wanted) -> bool {
+    // Both are rounded, so what is between them is less exact.
+    let (apart, slack) = (std.f64.abs(a.value - b.value), a.slack + b.slack)
+    if apart <= slack { return false }
+    if w.text.ends_with("%") { return std.f64.abs(100.0 * apart / b.value - w.value) <= w.slack + 100.0 * slack / b.value }
+    std.f64.abs(apart - w.value) <= w.slack + slack
+}
+
 /// Looks at what came out of other experiments.
 pub fn Project.seek(p: Project, ids: Vec<Id>, wanted: Vec<Wanted>, mut found: Vec<bool>) {
     for on in ids { if p.result(on) is .Some(n) { seek(p.text(n), wanted, mut found) } }
@@ -97,10 +112,15 @@ pub fn Project.seek(p: Project, ids: Vec<Id>, wanted: Vec<Wanted>, mut found: Ve
 priv fn alike(commands: Vec<Vec<str>>) -> Vec<Vec<u64>> {
     let (all, names, groups): (Vec<Map<str, str>>, Vec<str>, Vec<Vec<u64>>) = ([named(words) for words in commands], [], [])
     for one in all { for name in one.keys_view() { if !names.contains(name) { names.push(name.clone()) } } }
+    // A seed or a folder that no other run has says nothing about which ones belong together.
+    let own = names.filter { name =>
+        let values: std.Set<str> = std.Set.new()
+        all.all { one => values.insert(value(one, name)) }
+    }
     for name in names {
         let rests: Map<str, Vec<u64>> = Map.new()
         for i in 0..all.len() {
-            let parts = ["$k=$is" for (k, _, is) in settings(all[i], all[i]) if k != name]
+            let parts = ["$k=$is" for (k, _, is) in settings(all[i], all[i]) if k != name && !own.contains(k)]
             parts.sort()
             let key = std.text.join(parts, "\n")
             let group = rests.get_cloned(key) ?? []
@@ -194,8 +214,8 @@ pub fn Project.say_checked(p: Project, call: Call, result: u64, c: Checked, mut 
 }
 
 priv fn Project.say_missing(p: Project, id: Id, runs: Vec<Id>, c: Checked, mut out: Lines) {
-    if runs.is_empty() || c.found.all({ x => x }) { return }
-    let (found, said): (Vec<bool>, Vec<str>) = (c.found.clone(), [])
+    let (found, said): (Vec<bool>, Vec<str>) = (c.known(), [])
+    if runs.is_empty() || found.all({ x => x }) { return }
     let others = p.within(Id.project()).filter { on => on != id && on.kind() == .Experiment }
     others.sort_by { a, b => std.Ord.cmp(b.number(), a.number()) }
     for on in others {

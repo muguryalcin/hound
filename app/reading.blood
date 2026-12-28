@@ -68,15 +68,13 @@ priv fn Loaded.look_at(p: Loaded, call: Call, run: core.Id) -> core.Seen needs {
     }
     seen.unsaved = read.filter { f => !saved.contains(f) }
     if start.code.is_empty() || old.is_empty() { return seen }
-    let named = [std.path.normalize(std.path.join(start.dir, word)) for word in start.command]
-    read.append_cloned(named)
     for f in c.changes(old, start.code)? {
-        if since is .None && !read.contains(f.path) { continue }
+        if since is .None && !read.contains(f.path) && !start.names(f.path) { continue }
         if p.is_output(f.path, call.top) { seen.made.push(f.path.clone()) } else { seen.changes.push(f.clone()) }
     }
     // The program itself first, then what was edited, the biggest change first.
     seen.changes.sort_by { a, b =>
-        let (x, y) = (rank(a, named), rank(b, named))
+        let (x, y) = (rank(a, start), rank(b, start))
         if x == y { std.Ord.cmp(b.added + b.removed, a.added + a.removed) } else { std.Ord.cmp(x, y) }
     }
     let first = [f.path.clone() for f in seen.changes.slice(0, std.num.min(seen.changes.len(), MOST_NAMES))]
@@ -90,7 +88,7 @@ priv fn Loaded.look_at(p: Loaded, call: Call, run: core.Id) -> core.Seen needs {
     seen
 }
 
-priv fn rank(f: core.Change, named: Vec<str>) -> u64 { if named.contains(f.path) { 0 } else if f.how == .Edited { 1 } else { 2 } }
+priv fn rank(f: core.Change, start: core.Start) -> u64 { if start.names(f.path) { 0 } else if f.how == .Edited { 1 } else { 2 } }
 
 /// What is different in the folder now from the last run behind the result.
 priv fn Loaded.changed_later(p: Loaded, id: core.Id) -> Vec<core.Change> needs { Machine } fails { code.GitError, std.sys.IoError } {
