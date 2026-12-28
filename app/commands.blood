@@ -7,8 +7,12 @@ pub bundle Machine = { hold.Machine, std.sys.Env, std.tasks.Tasks }
 
 /// A refused command leaves nothing behind, the server sees to that.
 pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> Reply needs { Machine } fails { Refusal, core.Refusal, core.Misfit, std.sys.IoError } {
-    let by = p.facts(call, c)?
+    let .Some(by) = s.facts(mut p, call, c)? else { return .Later }
     match c {
+        .Show { name, full, steps } if steps || core.Place.parse(name) is .Step || core.Place.parse(name) is .Whole { id } && id.kind() == .Chat => {
+            let say = p.show_steps(by, name, full)?
+            .Now(Answer { code: 0, out: p.tell_news(by, c, say) })
+        }
         .Run { words, because, .. } => {
             let (names, command) = ([w.path.display_safe() for w in words if !w.after_double_dash], c.program())
             if names.len() > 1 || command.is_empty() { fail Refusal { why: "put -- in front of the program: hound run e48 -- python train.py" } }
@@ -46,7 +50,7 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             if query.list.is_empty() { fail Refusal { why: "say what you look for with names, settings or error texts: hound find dropout --also p=0.1,overfit" } }
             let key = "${by.by.chat() ?? core.Id.project()} ${call.top} ${call.fenced} ${call.typed.ms} ${std.text.join(words, " ")} ${std.text.join(also, " ")} $chats $all"
             let search = Search { query, home: s.home.clone(), name: p.name.clone(), top: call.top.clone(), chats, all, fenced: call.fenced, asker: call.caller.clone(), by: by.clone() }
-            let .Some(found) = s.found(key, search)? else { return .Later }
+            let .Some(found) = s.searched(key, search)? else { return .Later }
             .Now(Answer { code: 0, out: p.tell_news(by, c, found) })
         }
         .Read { name, part, end } => .Now(Answer { code: 0, out: p.tell_news(by, c, p.read(call, by, name, part, end)?) }),
@@ -87,14 +91,16 @@ priv fn Loaded.tell_news(mut p: Loaded, by: core.Call, c: core.Command, move say
     if answer.say.is_empty() { "" } else { "${answer.say.trim_start()}\n" }
 }
 
-/// Everything that the core has to know about a command.
-priv fn Loaded.facts(mut p: Loaded, call: Call, c: core.Command) -> core.Call needs { Machine } fails { Refusal, core.Misfit, std.sys.IoError } {
-    let by = p.author(call)?
-    let words: Vec<core.Words> = []
-    for said in c.quotes() {
-        // Until hound can read the chats, it can only believe the agent.
-        let from = if by is .Agent { chat } { core.By.Quoted { chat: chat.clone(), said: said.clone() } } else { core.By.Owner }
-        words.push(core.Words { by: from, text: said.clone() })
+/// Everything that the core has to know about a command, or nothing if it has to wait for a chat.
+priv fn Server.facts(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> Option<core.Call> needs { Machine } fails { Refusal, core.Misfit, std.sys.IoError } {
+    let (by, words) = (core.By.Owner, [core.Words { by: .Owner, text: said.clone() } for said in c.quotes()])
+    if call.caller is .Some(caller) {
+        if s.is_asking(call, caller) { return .None }
+        let (typist, ids) = (s.typist(p, caller, call.args), p.met())
+        let id = s.meet(mut p, typist, mut ids)?
+        by = .Agent { chat: id.clone() }
+        let .Some(found) = s.find_words(p, call, typist, id, c)? else { return .None }
+        words = found
     }
     let looked: Vec<core.Looked> = []
     for f in c.files() {
@@ -106,21 +112,8 @@ priv fn Loaded.facts(mut p: Loaded, call: Call, c: core.Command) -> core.Call ne
         looked.push(core.Looked { named: f.path.clone(), path, print, runs })
     }
     let used = if c is .Wrong { name, .. } { p.used(p.project.runs_behind(core.Place.parse(name))) } else { [] }
-    core.Call { by, now: call.at, zone: zone_at(call.at), words, files: looked, used, heard: p.heard(by) }
+    .Some(core.Call { by, now: call.at, zone: zone_at(call.at), words, files: looked, used, heard: p.heard(by) })
 }
 
 /// Minutes east of Greenwich.
 fn zone_at(at: core.Time) -> i64 needs { std.sys.Clock } { (std.sys.Clock.zone_offset(std.time.Timestamp { ns: at.ms * 1_000_000 }) ?? 0) / 60 }
-
-/// Gives a chat its name when hound meets it for the first time.
-priv fn Loaded.author(mut p: Loaded, call: Call) -> core.By fails { core.Misfit } {
-    let .Some(caller) = call.caller else { return .Owner }
-    for n in p.project.chats {
-        if p.project.entry(n).what is .Met { id, program, session, .. } {
-            if program == caller.program && session == caller.session { return .Agent { chat: id.clone() } }
-        }
-    }
-    let chat = p.project.next(.Chat)
-    p.tell(call.at, .Hound, core.Id.project(), .Met { id: chat.clone(), program: caller.program.clone(), session: caller.session.clone(), parent: .None })?
-    .Agent { chat }
-}

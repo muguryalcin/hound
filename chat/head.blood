@@ -1,0 +1,15 @@
+/// Where a chat works and who started it.
+namespace chat
+
+pub struct Head { pub dir: str, pub parent: str }
+
+/// Codex and pi say it in the first line of a log, Claude Code in one of the first. Only Codex and pi name the
+/// parent here: Codex by its id, pi by its file.
+pub fn read_head(lines: Vec<str>) -> Option<Head> {
+    for line in lines {
+        let doc = std.json.Doc.parse(line) catch { std.json.Bad { .. } => continue }
+        let dir = first(doc.root(), ["cwd", "payload.cwd"])
+        if !dir.is_empty() { return .Some(Head { dir, parent: first(doc.root(), ["payload.parent_thread_id", "parentSession"]) }) }
+    }
+    .None
+}

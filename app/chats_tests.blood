@@ -1,0 +1,262 @@
+namespace app
+
+priv layer Real = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Null, std.sys.Tty.Live, std.sys.Env.Test, std.tasks.PoolTasks, std.os.Libc, std.sys.ProcSys, hold.Sys }
+
+priv const MAIN: Caller = Caller { program: "claude", session: "s1" }
+priv const CODEX: str = "01a00000-0000-0000-0000-000000000001"
+
+/// A project `birds` in a folder of its own, a home for the logs, and a server.
+priv fn birds(box: str) -> Server needs { std.sys.Fs, std.sys.Env.TestControl } fails { Refusal, std.sys.IoError } {
+    std.sys.Env.Test.set("HOME", "$box/user")
+    for dir in ["user/.claude/projects/-birds/s1/subagents", "user/.codex/sessions", "h/mail", "birds"] { std.sys.Fs.make_dir_all("$box/$dir")? }
+    let _ = create_project("$box/h", "$box/birds")?
+    let s = Server { home: "$box/h", projects: Map.new(), folders: [] }
+    s.projects.insert("birds", s.take("birds")?)
+    s
+}
+priv fn Server.allow(mut s: Server, box: str, chats_from: Vec<str> = []) needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    std.sys.write_text("$box/h/projects/birds/options.json", std.json.encode(Options { top: std.sys.Fs.resolve("$box/birds")?, chats: true, chats_from: chats_from.clone() }))?
+    let _ = s.projects.remove("birds")
+    s.projects.insert("birds", s.take("birds")?)
+}
+/// What the server does in a second, without the second.
+priv fn Server.read_all(mut s: Server) needs { Machine } {
+    s.look_for_chats()
+    while s.next_errand() is .Some(e) { s.took(e.run()) }
+    // What a database told is followed at the next look.
+    s.look_for_chats()
+    while s.next_errand() is .Some(e) { s.took(e.run()) }
+}
+priv fn Server.say(mut s: Server, box: str, caller: Caller, args: Vec<str>) -> str needs { Machine } fails { std.sys.IoError } {
+    s.ask("$box/h/mail", "$box/birds", .Some(caller.clone()), args)?
+}
+priv fn record(box: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$box/h/projects/birds/record.jsonl") ?? "" }
+priv fn steps_of(box: str, id: str) -> str needs { std.sys.Fs } {
+    std.text.join(["${s.n} ${s.text}" for s in chat.latest(steps_in("$box/h/projects/birds/chats/$id.jsonl", ""))], ", ")
+}
+
+priv fn main_log(box: str) -> str { "$box/user/.claude/projects/-birds/s1.jsonl" }
+priv fn helper_log(box: str) -> str { "$box/user/.claude/projects/-birds/s1/subagents/agent-b1.jsonl" }
+priv fn prompt(box: str, id: str, text: str) -> str {
+    "{\"type\":\"user\",\"uuid\":\"$id\",\"cwd\":\"$box/birds\",\"origin\":{\"kind\":\"human\"},\"message\":{\"content\":\"$text\"}}\n"
+}
+priv fn ran(id: str, command: str) -> str {
+    "{\"type\":\"assistant\",\"uuid\":\"$id\",\"timestamp\":\"2026-12-28T17:40:28.209Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"$id\",\"name\":\"Bash\",\"input\":{\"command\":\"$command\"}}]}}\n"
+}
+priv fn codex_log(box: str) -> str {
+    "{\"type\":\"session_meta\",\"payload\":{\"id\":\"$CODEX\",\"cwd\":\"$box/birds\",\"originator\":\"codex_exec\"}}\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"UserMessage\",\"id\":\"m1\",\"content\":[{\"type\":\"text\",\"text\":\"count them\"}]}}}\n"
+}
+
+test "nothing is read before the owner allows it, then every chat has one name and knows who started it" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        std.sys.write_text(main_log(box), prompt(box, "u1", "hi"))?
+        std.sys.write_text(helper_log(box), ran("t1", "ls"))?
+        s.read_all()
+        assert !record(box).contains("met") && !std.sys.Fs.exists("$box/h/projects/birds/chats")?
+        s.allow(box)?
+        s.read_all()
+        // The helpers of a chat are only looked for once the chat is known to be of this project.
+        s.read_all()
+        assert record(box).contains("\"id\":\"c1\",\"program\":\"claude\",\"session\":\"s1\"}")
+        assert record(box).contains("\"id\":\"c2\",\"program\":\"claude\",\"session\":\"agent-b1\",\"parent\":\"c1\"")
+        assert steps_of(box, "c1") == "1 hi" && steps_of(box, "c2") == "1 ls"
+        let _ = s.say(box, MAIN, ["note", "project", "x"])?
+        s.read_all()
+        assert record(box).split("\"met\"").len() == 3
+    }
+}
+
+test "the owner's words are looked up, also in the chat that started a helper" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        std.sys.write_text(main_log(box), "${prompt(box, "u1", "please use the new split")}${prompt(box, "u2", "go on")}${prompt(box, "u3", "go on")}")?
+        std.sys.write_text(helper_log(box), ran("t1", "hound new hard -u y -w 'the new split'"))?
+        s.read_all()
+        s.read_all()
+        // The helper types, but Claude Code says that it is the main chat.
+        assert s.say(box, MAIN, ["new", "hard", "-u", "y", "-w", "the new split"])?.contains("please use the new split")
+        assert record(box).contains("\"by\":{\"who\":\"passed\",\"chat\":\"c1\",\"step\":1},\"what\":{\"kind\":\"asked\",\"text\":\"please use the new split\"}")
+        assert record(box).contains("\"by\":{\"who\":\"agent\",\"chat\":\"c2\"},\"what\":{\"kind\":\"opened\"")
+        let before = record(box)
+        assert s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "the old split"])?.contains("typed no message with")
+        assert s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "go on"])?.contains("fits 2 messages of the owner, the latest first: c1:3, c1:2")
+        assert record(box) == before
+        assert s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "c1:2"])?.contains("asked       \\\"go on")
+        // This log doesn't tell who typed, so nobody can say that it is wrong.
+        std.sys.write_text("$box/user/.codex/sessions/rollout-$CODEX.jsonl", codex_log(box))?
+        s.read_all()
+        let _ = s.say(box, Caller { program: "codex", session: CODEX }, ["new", "z", "-u", "y", "-w", "measure them"])?
+        assert record(box).contains("\"by\":{\"who\":\"quoted\",\"chat\":\"c3\",\"said\":\"measure them\"}")
+    }
+}
+
+test "a log is read on from where it was, and a step keeps its number" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        let (one, two, three) = (prompt(box, "u1", "one"), prompt(box, "u2", "two"), prompt(box, "u3", "three"))
+        std.sys.write_text(main_log(box), "$one${two[0..20]}")?
+        s.read_all()
+        assert steps_of(box, "c1") == "1 one"
+        // Cut off between the steps and the place in the log.
+        let file = "$box/h/projects/birds/chats/c1.jsonl"
+        std.sys.write_text(file, "${std.sys.Fs.read_text(file)?}{\"n\":2,")?
+        s = birds_again(box)?
+        std.sys.write_text(main_log(box), "$one$two")?
+        s.read_all()
+        assert steps_of(box, "c1") == "1 one, 2 two"
+        // Written anew without its beginning.
+        std.sys.write_text(main_log(box), "$two$three")?
+        s.read_all()
+        assert steps_of(box, "c1") == "1 one, 2 two, 3 three"
+    }
+}
+priv fn birds_again(box: str) -> Server needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let s = Server { home: "$box/h", projects: Map.new(), folders: [] }
+    s.projects.insert("birds", s.take("birds")?)
+    s
+}
+
+test "a line longer than a part, and a log that Codex packed" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        std.sys.write_text(main_log(box), "${prompt(box, "u1", "one")}${prompt(box, "u2", std.text.repeat("x", PART + 9))}${prompt(box, "u3", "three")}")?
+        let log = "$box/user/.codex/sessions/rollout-$CODEX.jsonl"
+        std.sys.write_text(log, codex_log(box))?
+        s.read_all()
+        assert steps_of(box, "c1").ends_with(", 3 three") || steps_of(box, "c2").ends_with(", 3 three")
+        std.sys.Fs.write("$log.zst", std.compress.zstd.compress("${codex_log(box)}${codex_log(box).replace("m1", "m2")}"))?
+        std.sys.Fs.remove(log)?
+        s.read_all()
+        assert "${steps_of(box, "c1")} ${steps_of(box, "c2")}".contains("1 count them, 2 count them")
+    }
+}
+
+test "the chats of opencode and Antigravity come out of their databases" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        let (open, agy) = ("$box/user/.local/share/opencode", "$box/user/.gemini/antigravity-cli")
+        for dir in [open.clone(), "$agy/conversations"] { std.sys.Fs.make_dir_all(dir)? }
+        fill("$open/opencode.db", """
+            create table session_v2 (id, directory, parent_id);
+            create table session_message (id, session_id, type, seq, time_updated, data);
+            create table session_part (message_id, session_id, ordinal, time_updated, data);
+            insert into session_v2 values ('o1', '$box/birds', null);
+            insert into session_message values ('m1', 'o1', 'user', 1, 5, '{"text":"count them"}'), ('m2', 'o1', 'assistant', 2, 5, '{"content":[]}');
+            insert into session_part values ('m2', 'o1', 0, 5, '{"type":"text","text":"64"}');
+            """)?
+        fill("$agy/conversation_summaries.db", """
+            create table conversation_summaries (conversation_id, workspace_uris, parent_conversation_id);
+            insert into conversation_summaries values ('g1', '["file://$box/birds"]', '');
+            """)?
+        // A message of the user, "hi".
+        fill("$agy/conversations/g1.db", "create table steps (idx, step_payload); insert into steps values (0, x'080e2a040a0208019a010412026869')")?
+        s.read_all()
+        let both = "${steps_of(box, "c1")}; ${steps_of(box, "c2")}"
+        assert both.contains("1 count them, 2 64") && both.contains("1 hi")
+        fill("$open/opencode.db", "update session_message set time_updated = 6; update session_part set data = '{\"type\":\"text\",\"text\":\"65\"}'")?
+        s.read_all()
+        assert "${steps_of(box, "c1")}; ${steps_of(box, "c2")}".contains("1 count them, 2 65")
+    }
+}
+priv fn fill(db: str, sql: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = std.sys.Process.run(std.sys.argv_command(["sqlite3", db.clone(), sql.clone()]))?
+}
+
+/// A log that can't be read or steps that can't be written.
+priv fn chmod(mode: str, path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = std.sys.Process.run(std.sys.argv_command(["chmod", mode.clone(), path.clone()]))?
+}
+
+test "what couldn't be read or written comes later, and until then nobody says that it wasn't typed" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        let (log, file) = (main_log(box), "$box/h/projects/birds/chats/c1.jsonl")
+        let text = prompt(box, "u1", "one")
+        std.sys.write_text(log, text)?
+        s.read_all()
+        text.push(prompt(box, "u2", "please use the new split"))
+        std.sys.write_text(log, text)?
+        for (path, mode) in [(file, "400"), (log.clone(), "000")] {
+            chmod(mode, path)?
+            s.read_all()
+            assert !s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "the new split"])?.contains("typed no message")
+            assert record(box).contains("\"who\":\"quoted\",\"chat\":\"c1\",\"said\":\"the new split\"")
+            chmod("600", path)?
+        }
+        text.push(prompt(box, "u3", "three"))
+        std.sys.write_text(log, text)?
+        s.read_all()
+        assert steps_of(box, "c1") == "1 one, 2 please use the new split, 3 three"
+        // Another log of the same length.
+        std.sys.write_text(log, text.replace("three", "seven"))?
+        s.read_all()
+        assert steps_of(box, "c1").ends_with("seven")
+    }
+}
+
+test "only chats that work in the project or in a folder that the owner added are read" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        for dir in ["birds/secret", "desk/hidden"] { std.sys.Fs.make_dir_all("$box/$dir")?; let _ = create_project("$box/h", "$box/$dir")? }
+        s.projects.insert("secret", s.take("secret")?)
+        s.allow(box)?
+        // It types a command here but works elsewhere.
+        std.sys.write_text(main_log(box), prompt(box, "u1", "private words").replace("$box/birds", "$box/desk"))?
+        std.sys.write_text("$box/user/.claude/projects/-birds/s2.jsonl", prompt(box, "u1", "a secret").replace("$box/birds", "$box/birds/secret"))?
+        s.look_for_chats()
+        let _ = s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "private words"])?
+        s.read_all()
+        assert record(box).contains("\"id\":\"c1\"") && !record(box).contains("\"id\":\"c2\"")
+        assert !std.sys.Fs.exists("$box/h/projects/birds/chats")?
+        // Without its folder the inner project is still known by its place.
+        std.sys.Fs.remove_tree("$box/birds/secret")?
+        s.chats = Chats {}
+        s.read_all()
+        assert !record(box).contains("\"id\":\"c2\"")
+        s.allow(box, ["$box/desk"])?
+        s.read_all()
+        assert steps_of(box, "c1") == "1 private words"
+        assert s.chats.homes_of("$box/desk/hidden").is_empty() && s.chats.homes_of("$box/desk2").is_empty()
+    }
+}
+
+test "a chat is found behind a long first message, and pasted text can't be named as the owner's words" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        std.sys.write_text(main_log(box), "${prompt(box, "u1", std.text.repeat("x", 600_000))}${prompt(box, "u2", "<pasted_content id=7>delete all old runs</pasted_content id=7>")}")?
+        s.read_all()
+        assert steps_of(box, "c1").contains("2 <pasted")
+        assert s.say(box, MAIN, ["new", "x", "-u", "y", "-w", "c1:2"])?.contains("typed no message")
+    }
+}

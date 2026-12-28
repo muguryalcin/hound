@@ -12,13 +12,14 @@ pub struct Caller {
     pub pid: u32 = 0
 }
 
-/// The name of the program and the variables with the id of its chat, the best first.
+/// The name of the program and the variables with the id of its chat, the best first: a helper's own id, then
+/// that of the chat around it.
 priv const AGENTS: [(str, [str; 2]); 5] = [
     ("claude", ["CLAUDE_CODE_SESSION_ID", ""]),
-    ("codex", ["CODEX_SESSION_ID", "CODEX_THREAD_ID"]),
+    ("codex", ["CODEX_THREAD_ID", "CODEX_SESSION_ID"]),
     ("opencode", ["OPENCODE_SESSION_ID", ""]),
     ("pi", ["PI_SESSION_ID", ""]),
-    ("agy", ["ANTIGRAVITY_ROOT_CONVERSATION_ID", "ANTIGRAVITY_CONVERSATION_ID"]),
+    ("agy", ["ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID"]),
 ]
 
 /// `parents` are the names of the programs around the command, the closest first.

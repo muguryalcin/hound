@@ -24,6 +24,8 @@ pub struct Call {
     pub fenced: bool
     /// What `hound init` made before the project was there.
     pub made: Vec<str> = []
+    /// The words of the command.
+    pub args: Vec<str> = []
 }
 
 @derive(Eq, std.Json)

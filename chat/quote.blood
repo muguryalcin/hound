@@ -28,6 +28,9 @@ pub fn quote(steps: Vec<Step>, words: str) -> Quote {
     if hits.is_empty() { .NotThere } else if hits.len() == 1 || same { .Found { n: hits[0].0.n, text: hits[0].0.text.clone() } } else { .Several { ns: [h.0.n for h in hits] } }
 }
 
+/// Whether a message has anything that the owner didn't paste.
+pub fn Step.is_own(s: Step) -> bool { s.kind == .Typed && !own(s.text).trim().is_empty() }
+
 /// What the owner pasted into a message was written by somebody else, and could hold an end mark without the id.
 priv fn own(text: str) -> str {
     let (kept, at) = ("", 0u64)

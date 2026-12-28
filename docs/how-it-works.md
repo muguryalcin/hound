@@ -50,7 +50,7 @@ the program and says that nothing was recorded.
     code.git                   the exact code of every run and every kept file, stored once each
     reads/c7-e48.json          the parts that a reader is reading, until the end of the reading
     runs/r213/                 out, out.idx, end.json, files.json, and in, a pipe for messages to the holder
-    chats/c5.jsonl             the steps of a chat
+    chats/c5.jsonl, c5.json    the steps of a chat, and how far its log is read
 concepts/.hound/               in the project
   project.json                 the name. In git, so that copies know where they belong
   rules/  views/               the owner's own. In git
@@ -75,8 +75,8 @@ and a reader begins again.
 - **What holds.** Notes, limits, rules and views of the owner hold for everything inside a thread. Every
   limit on the way out counts. Of rules and views with one name the closest counts. An agent can propose
   one, and it holds once the owner says yes.
-- **Whose words.** The owner's own, or passed on by an agent from a message that hound found. What hound
-  can't find is a quote, and a quote is only a proposal.
+- **Whose words.** The owner's own, or passed on by an agent from a message that hound found. Where hound
+  can't look, it is a quote, and a quote is only a proposal.
 - **Doubt.** It starts at a wrong run, result or content of a file, goes to every result that stands on it,
   and stops where somebody checked since. Links go to a result, not to an experiment, so an old result can
   be wrong while the new one is fine.
@@ -98,7 +98,8 @@ Commands travel as files, because files also work from inside a sandbox, where s
 The most important line of an answer comes first. What is left out is counted. `--json` gives the same as data.
 
 **Who called.** The agent programs set variables with the id of their chat. If two are set, the closest agent
-among the parent processes counts. No agent anywhere means the owner.
+among the parent processes counts. No agent anywhere means the owner. Claude Code gives its helpers the id of
+the main chat. If hound reads the chats, the one whose last calls hold the command typed it.
 
 ## A run
 
@@ -187,9 +188,24 @@ their own, everything else is a download. Links and `..` are followed first, and
 
 ## A chat
 
-The server looks at the logs of the agent programs and turns new lines into numbered steps: typed, told,
-said, ran, edited, looked, helper, other. A number never changes. Lines that no reader understands are
-counted and shown. Only what the owner really typed counts as their words.
+Only if the owner switched it on for the project, the server looks once a second at the logs of the agent
+programs and turns new lines into numbered steps: typed, told, said, ran, edited, looked, helper, other. A
+number never changes. `hound show c5` counts the lines that no reader understands. Only what the owner really
+typed counts as their words.
+
+- **Which chats.** Those whose folder is in the project, a copy or a worktree, or in one that the owner added
+  (`hound options --chats-from FOLDER`), and their helpers. Each gets its number when hound finds it. A chat from elsewhere
+  that types a command here gets a number too, but it is never read, and its `-w` stays a quote.
+- **Reading.** Beside the loop, one part of 8 MB after the other, the chat that changed last first. The
+  steps are written before the place in the log, so a crash in between repeats a part with the same numbers.
+  Databases are asked beside the loop too, with the program `sqlite3`, read only.
+- **Words.** `-w` is looked up in the chat that typed the command, then in the one that started it, for up to a
+  second. If the owner typed it nowhere, or in several messages, the command is refused and says what to do. It
+  stays a quote if the chat isn't read or its program doesn't tell who typed. In a helper only what the owner typed
+  straight into it counts, and only Claude Code tells that.
+
+Known limits: a command inside a script file or behind an alias counts as typed by the main chat. Long outputs
+that Claude Code keeps in files of their own are only named, and it deletes them after about 30 days.
 
 ## A reading
 

@@ -45,6 +45,8 @@ pub enum Command {
         name: str
         /// Every post in full
         full: bool
+        /// What the chats did that worked on it. One in full: hound show c5:120
+        steps: bool
     }
     /// News for this chat, and nothing else
     Check
@@ -217,6 +219,10 @@ pub enum Command {
     Options {
         /// on or off: read the chats about this project. Only with the owner's words
         chats: Option<str>
+        /// Chats that work in this other folder belong to the project too. Only with the owner's words
+        chats_from: Vec<str>
+        /// Don't read the chats of this folder any more
+        no_chats_from: Vec<str>
         /// A folder outside of the project whose files are watched too
         data: Vec<str>
         /// Don't watch this folder any more
@@ -366,7 +372,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .New(new) => p.open(call, new)?,
         .Note { place, text, with } => p.note(call, place, text ?? "", with)?,
         .Done { name, text, runs, with } => p.done(call, name, text, runs, with)?,
-        .Show { name, full } => p.show(call, name, full)?,
+        .Show { name, full, .. } => p.show(call, name, full)?,
         .Check => "nothing new",
         .Ask { name, question } => p.ask(call, name, question)?,
         .Answer { place, answer, .. } => p.answer(call, place, answer)?,

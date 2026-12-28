@@ -44,6 +44,17 @@ test "Claude Code: only a human origin is typed" {
     assert steps[0].source == 0 && steps[1].source == 123
 }
 
+test "a helper hears its owner only when they type straight into it" {
+    let r = Reader.new(.Claude, true)
+    let steps: Vec<Step> = []
+    for line in [r#"{"type":"user","uuid":"a","origin":{"kind":"human"},"message":{"content":"your task"}}"#,
+        r#"{"type":"attachment","uuid":"b","isSidechain":true,"attachment":{"origin":{"kind":"human"},"prompt":"stop"}}"#] { steps.append_move(r.feed(line)) }
+    r = Reader.new(.Codex, true)
+    for line in [r#"{"type":"session_meta","payload":{"originator":"codex-tui"}}"#,
+        r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"i","content":[{"type":"text","text":"go"}]}}}"#] { steps.append_move(r.feed(line)) }
+    assert short(steps) == ["1 Told Agent your task", "2 Typed Owner stop", "1 Told Agent go"]
+}
+
 test "Claude Code: a result comes back as the same step, also for calls inside a script" {
     let steps = read(.Claude, [
         r#"{"type":"assistant","uuid":"a","message":{"content":[{"type":"thinking","thinking":"x"},{"type":"text","text":"I look"}]}}"#,

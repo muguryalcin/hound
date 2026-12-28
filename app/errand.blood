@@ -1,0 +1,33 @@
+/// What takes too long for the server's loop is done beside it.
+namespace app
+
+/// It comes back with what it brought.
+pub enum Errand {
+    /// The next part of a chat's log.
+    Read { part: Part }
+    /// All chats of a database.
+    List { program: chat.Program, db: str, logs: Vec<Log> }
+    Search { key: str, search: Search }
+    Found { key: str, said: std.Result<str, Refusal> }
+}
+
+fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, hold.Sys } {
+    match move e {
+        .Read { part } => { part.read(); .Read { part } }
+        .List { program, db, logs } => {
+            logs = chats_in(program, db) catch {
+                Refusal { why } => { std.sys.Stdio.eprintln(why); [] }
+                std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln(io_text(path, kind)); [] }
+            }
+            .List { program, db, logs }
+        }
+        .Search { key, search } => {
+            let said: std.Result<str, Refusal> = try { .Ok(search.run()?) } catch {
+                Refusal { why } => .Err(Refusal { why })
+                std.sys.IoError { path, kind } => .Err(Refusal { why: io_text(path, kind) })
+            }
+            .Found { key, said }
+        }
+        .Found { key, said } => .Found { key, said }
+    }
+}

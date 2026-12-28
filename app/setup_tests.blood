@@ -115,6 +115,10 @@ test "only the owner lets hound read the chats, and their words are kept" {
         for wrong in ["/birds/src", "/", "/none"] { assert !s.type("/birds", ["options", "--data", wrong.clone()])?.contains("since") }
         assert s.type("/birds", ["options", "--no-data", "/data"])?.contains("no folder outside")
         assert (read_options(s.home, "birds")?).log.len() == 4
+        assert s.type("/birds", ["options", "--chats-from", "/data"], true)?.contains("only the owner decides")
+        assert s.type("/birds", ["options", "--chats-from", "/data"])?.contains("chats from  /data, since ")
+        assert (read_options(s.home, "birds")?).chats_from == ["/data"]
+        assert !s.type("/birds", ["options", "--no-chats-from", "/data"])?.contains("chats from")
     }
 }
 

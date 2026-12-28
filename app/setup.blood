@@ -43,7 +43,7 @@ pub fn Server.set_up(mut s: Server, dir: str) -> Vec<str> needs { std.sys.Fs } f
     made
 }
 
-priv fn holds(folder: str, place: str) -> bool { folder == "/" || "$place/".starts_with("$folder/") }
+fn holds(folder: str, place: str) -> bool { folder == "/" || "$place/".starts_with("$folder/") }
 
 fn Loaded.switch_on(mut p: Loaded, call: Call, by: core.Call) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     if call.top != p.options.top {
@@ -105,30 +105,45 @@ fn Loaded.switch_off(mut p: Loaded, by: core.Call) -> str needs { std.sys.Fs } f
 }
 
 fn Loaded.change_options(mut p: Loaded, call: Call, by: core.Call, c: core.Command) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
-    let .Options { chats, data, no_data, .. } = c else { assert false }
+    let .Options { chats, chats_from, no_chats_from, data, no_data, .. } = c else { assert false }
     let (new, whats) = (p.options.clone(), Vec.new<str>())
+    if (chats.is_some() || !chats_from.is_empty() || !no_chats_from.is_empty()) && by.owner() is .None {
+        fail Refusal { why: "only the owner decides which chats hound reads. Ask them, then pass on their answer: the same command with -w \"a few words of it\"" }
+    }
     if chats is .Some(word) {
         if word != "on" && word != "off" { fail Refusal { why: "--chats is on or off" } }
-        if by.owner() is .None { fail Refusal { why: "only the owner decides whether hound reads the chats. Ask them, then pass on their answer: hound options --chats $word -w \"a few words of it\"" } }
         if new.chats != (word == "on") { new.chats = word == "on"; whats.push("chats $word") }
     }
+    for name in chats_from {
+        let folder = p.outside(call.dir, name)?
+        if !new.chats_from.contains(folder) { new.chats_from.push(folder.clone()); whats.push("chats from $folder") }
+    }
+    for name in no_chats_from { whats.push("no chats from ${take_out(mut new.chats_from, call.dir, name)?}") }
     for name in data {
-        let folder = std.sys.Fs.resolve(std.path.join(call.dir, name))?
-        if (std.sys.Fs.stat(folder)?).kind != .Dir { fail Refusal { why: "$folder is no folder" } }
-        if holds(p.options.top, folder) { fail Refusal { why: "$folder is in the project, so it is watched already" } }
-        if holds(folder, p.options.top) || holds(folder, p.dir) { fail Refusal { why: "$folder holds more than data. Name the folder with the data in it" } }
+        let folder = p.outside(call.dir, name)?
         if !new.data.contains(folder) { new.data.push(folder.clone()); whats.push("data $folder") }
     }
-    for name in no_data {
-        // The folder itself may be gone.
-        let folder = std.path.normalize(std.path.join(call.dir, name))
-        let real = std.sys.Fs.resolve(folder) ?? folder.clone()
-        if !new.data.contains(real) { fail Refusal { why: "$real isn't watched. hound options shows what is" } }
-        new.data.retain { d => d != real }
-        whats.push("no data $real")
-    }
+    for name in no_data { whats.push("no data ${take_out(mut new.data, call.dir, name)?}") }
     if !whats.is_empty() { p.change(by, whats, new)? }
     p.say_options(by, "on").text
+}
+
+/// A folder that somebody adds to the project.
+priv fn Loaded.outside(p: Loaded, dir: str, name: str) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let folder = std.sys.Fs.resolve(std.path.join(dir, name))?
+    if (std.sys.Fs.stat(folder)?).kind != .Dir { fail Refusal { why: "$folder is no folder" } }
+    if holds(p.options.top, folder) { fail Refusal { why: "$folder is in the project already" } }
+    if holds(folder, p.options.top) || holds(folder, p.dir) { fail Refusal { why: "$folder holds too much, also this project. Name a folder further inside" } }
+    folder
+}
+
+priv fn take_out(mut from: Vec<str>, dir: str, name: str) -> str needs { std.sys.Fs } fails { Refusal } {
+    // The folder itself may be gone.
+    let folder = std.path.normalize(std.path.join(dir, name))
+    let real = std.sys.Fs.resolve(folder) ?? folder.clone()
+    if !from.contains(real) { fail Refusal { why: "$real isn't one of them. hound options shows all" } }
+    from.retain { d => d != real }
+    real
 }
 
 /// Writes the new options down together with who wanted them.
@@ -150,6 +165,7 @@ priv fn Options.since(o: Options, by: core.Call, what: str) -> str {
 priv fn Loaded.say_options(p: Loaded, by: core.Call, state: str) -> core.Lines {
     let out = core.Lines.new("hound is $state in the project ${p.name}, ${p.options.top}${p.options.since(by, "on")}")
     out.add("chats", if p.options.chats { "on${p.options.since(by, "chats on")}" } else { "off${p.options.since(by, "chats off")}. Only the owner decides that: hound options --chats on" })
+    for d in p.options.chats_from { out.add("chats from", "$d${p.options.since(by, "chats from $d")}") }
     for d in p.options.data { out.add("data", "$d${p.options.since(by, "data $d")}") }
     if p.options.data.is_empty() { out.add("data", "no folder outside of the project is watched. To add one: hound options --data FOLDER") }
     out

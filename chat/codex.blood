@@ -14,7 +14,7 @@ priv fn codex(mut r: Reader, row: std.json.DocNode, mut out: Vec<Step>) {
             if string(p, "id") != r.session { return }
             // In these three a person types. `codex exec` and others can be driven by a script.
             r.asker = match string(p, "originator") { "codex-tui" | "codex_cli_rs" | "Codex Desktop" => .Owner, _ => .Unsure }
-            if p.get("source") is .Some(source) && source.get("subagent").is_some() { r.asker = .Agent }
+            if r.helper || p.get("source") is .Some(source) && source.get("subagent").is_some() { r.asker = .Agent }
         }
         "task_started" => match string(p, "turn_attribution.turn_trigger") { "" | "user" => r.scripted = false, _ => r.scripted = true }, // Older files don't say it.
         "item_completed" => if p.get("item") is .Some(item) { codex_item(mut r, item, at, mut out) },

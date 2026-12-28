@@ -40,11 +40,12 @@ priv fn blocks(mut r: Reader, row: std.json.DocNode, agent: bool, id: str, m: st
     }
 }
 
-/// `origin` is the only sign of the owner that holds. `turnOrigin` is also "human" on summaries.
+/// `origin` is the only sign of the owner that holds. `turnOrigin` is also "human" on summaries. What the owner types
+/// straight into a helper is always an attachment.
 priv fn claude_prompt(mut r: Reader, row: std.json.DocNode, about: std.json.DocNode, text: str, mut out: Vec<Step>) {
-    let (made, helper) = (yes(about, "isMeta") || yes(row, "isCompactSummary"), yes(row, "isSidechain"))
+    let (made, helper) = (yes(about, "isMeta") || yes(row, "isCompactSummary"), r.helper || yes(row, "isSidechain"))
     let origin = string(about, "origin.kind")
-    let who: Who = if origin == "human" && !made && !helper { .Owner }
+    let who: Who = if origin == "human" && !made && (!helper || string(row, "type") == "attachment") { .Owner }
         else if origin == "peer" || origin == "coordinator" || (helper && !made) { .Agent }
         else if string(row, "promptSource") == "sdk" { .Unsure } else { .Program }
     prompt(mut r, string(row, "uuid"), who, text, time(row), mut out)

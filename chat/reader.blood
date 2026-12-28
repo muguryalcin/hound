@@ -12,21 +12,47 @@ pub struct Reader {
     pub steps: u64 = 0
     /// Lines that this reader doesn't understand, by type.
     pub odd: Map<str, u64> = Map.new()
+    /// Another agent started this chat.
+    priv helper: bool = false
     /// Who writes the prompts from now on, when they don't say so one by one.
     priv asker: Who = .Unsure
     /// Codex: the chat's own id, whether a program started this turn, and where a helper's copy of its parent ends.
     priv session: str = ""
     priv scripted: bool = false
     priv start: u64 = 0
+    /// The last commands that speak of hound, to know who typed one.
+    priv calls: Vec<Step> = []
     /// Calls that wait for their result.
     priv open: Map<str, Step> = Map.new()
-    /// Only for databases, where a row can still change after it was read.
+    /// For databases, where a row can still change after it was read, and for a file that was written anew.
     priv given: Map<str, Given> = Map.new()
 }
 @derive(Copy, Eq, std.Json) priv struct Given { n: u64, print: u64, done: bool }
 
-/// `helper` says that another agent started this chat. Only databases need it, files say it themselves.
-pub fn Reader.new(program: Program, helper: bool) -> Reader { Reader { program, asker: if helper { .Agent } else { .Unsure } } }
+/// `helper` says that another agent started this chat. Not every log says it itself.
+pub fn Reader.new(program: Program, helper: bool) -> Reader { Reader { program, helper, asker: if helper { .Agent } else { .Unsure } } }
+/// Starts over with a log that was written anew. A step that is known by its key keeps its number.
+pub fn Reader.again(r: Reader, steps: Vec<Step>) -> Reader {
+    let new = Reader.new(r.program, r.helper)
+    new.steps = r.steps
+    for s in steps { new.given.insert(s.key.clone(), Given { n: s.n, print: 0, done: false }) }
+    new
+}
+/// Whether one of the last calls typed this command, and when: 2 if it holds all of the words, 1 if it still runs and
+/// holds the first one, as with a variable. A script can go on after its call has an answer, so finished ones count.
+pub fn Reader.typed(r: Reader, args: Vec<str>) -> (u64, core.Time) {
+    let best = (0u64, core.Time { ms: 0 })
+    let words = [bare(a) for a in args]
+    for step in r.calls {
+        let text = bare(step.text)
+        let fits: u64 = if words.all({ w => std.text.contains(text, w) }) { 2 }
+            else if r.open.contains(step.key) && std.text.contains(text, words[0]) { 1 } else { continue }
+        best = std.num.max(best, (fits, step.at ?? core.Time { ms: 0 }))
+    }
+    best
+}
+/// Without what a shell or a script puts around words.
+priv fn bare(text: str) -> str { std.text.from_utf8_lossy([b for b in std.bytes.of_str(text) if std.text.is_ascii_alnum(b) || b >= 0x80]) }
 /// Takes the next full line of a file, without its newline.
 pub fn Reader.feed(mut r: Reader, line: str) -> Vec<Step> {
     let out: Vec<Step> = []
@@ -49,13 +75,19 @@ priv fn blank(r: Reader, key: str, kind: Kind, who: Who, text: str, at: Option<c
 }
 priv fn add(mut r: Reader, move step: Step, mut out: Vec<Step>) {
     if step.text.is_empty() && step.output.is_none() { return }
+    if r.given.get_cloned(step.key) is .Some(old) { return out.push(Step { n: old.n, ..step }) }
     r.steps += 1
     out.push(Step { n: r.steps, ..step })
 }
 /// A call whose result comes later. Its text is never empty, so `add` leaves out none.
 priv fn call(mut r: Reader, key: str, tool: str, input: std.json.DocNode, at: Option<core.Time>, mut out: Vec<Step>) {
     add(mut r, blank(r, key, kind_of(tool), .Agent, call_text(tool, input), at), mut out)
-    r.open.insert(key.clone(), out[out.len() - 1].clone())
+    let step = out[out.len() - 1].clone()
+    if step.kind == .Ran && std.text.contains(step.text, "hound") {
+        r.calls.push(step.clone())
+        if r.calls.len() > 5 { r.calls = r.calls.slice(1, 6) }
+    }
+    r.open.insert(key.clone(), step)
 }
 /// A step of a row. If the row was read before, the step keeps its number and only comes again when it changed.
 priv fn put(mut r: Reader, move step: Step, mut out: Vec<Step>) {

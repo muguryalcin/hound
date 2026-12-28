@@ -11,6 +11,8 @@ pub struct Options {
     pub top: str
     /// Whether hound reads the chats of this project.
     pub chats: bool
+    /// Other folders whose chats belong to this project too.
+    @std.Json(omit_empty) pub chats_from: Vec<str> = []
     /// Folders outside of the project whose files are watched too.
     @std.Json(omit_empty) pub data: Vec<str> = []
     pub off: bool = false

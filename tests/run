@@ -25,6 +25,12 @@ echo '{"name":"birds"}' | tee "$box/birds/.hound/project.json" >"$box/copy/.houn
 echo '{"name":"new"}' >"$box/new/.hound/project.json"
 printf '{"top":"%s","chats":false}' "$box/birds" >"$HOUND_HOME/projects/birds/options.json"
 echo '{"format":1}' >"$record"
+# The logs of agents that the server may read are ours too.
+export HOME="$box/user"
+mkdir -p "$HOUND_HOME/projects/chatty" "$box/chatty/.hound" "$HOME/.codex/sessions"
+echo '{"name":"chatty"}' >"$box/chatty/.hound/project.json"
+printf '{"top":"%s","chats":true}' "$box/chatty" >"$HOUND_HOME/projects/chatty/options.json"
+echo '{"format":1}' >"$HOUND_HOME/projects/chatty/record.jsonl"
 cd "$box/birds/src" || exit 2
 
 # A server that doesn't move. The command gives up after a second, so it runs beside everything else.
@@ -52,6 +58,18 @@ is "unknown project" "hound init" "$(cd "$box/new" && "$hound" show project 2>&1
 echo 'int system(const char *); int main(int c, char **v) { return system(v[1]) != 0; }' | cc -x c - -o "$box/codex"
 CODEX_SESSION_ID=b2 "$box/codex" "'$hound' note project hi" >/dev/null
 is "agent" '"program":"codex","session":"b2"' "$(grep '"met"' "$record")"
+
+# The owner's words come out of the log of the chat, also if they get there a moment after the command.
+session=01a00000-0000-0000-0000-000000000001
+log=$HOME/.codex/sessions/rollout-$session.jsonl
+echo '{"type":"session_meta","payload":{"id":"'$session'","cwd":"'"$box/chatty"'","originator":"codex-tui"}}' >"$log"
+(cd "$box/chatty" && CODEX_THREAD_ID=$session "$box/codex" "'$hound' new split -u read -w 'the new split'") >"$box/words" & asks=$!
+sleep 0.3
+echo '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"m1","content":[{"type":"text","text":"Please use the new split"}]}}}' >>"$log"
+wait $asks
+is "the owner's words" 'asked       "Please use the new split"' "$(cat "$box/words")"
+is "a step of a chat" "c1:1 typed, owner
+Please use the new split" "$(cd "$box/chatty" && "$hound" show c1:1)"
 
 # An answer can come later, and a command that was killed while it waited does no harm.
 question=$("$hound" ask project "which split?" | sed -nE 's/^asked as (project\.[0-9]+).*/\1/p')
