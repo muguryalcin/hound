@@ -1,0 +1,147 @@
+/// Names of things. They are short, typed by hand and never change.
+namespace core
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Project, Question, Experiment, Run, Chat }
+
+/// The name of a thread, `project`, `q9`, `e48` or `r213`, or of a chat, `c5`.
+@derive(Eq, Hash)
+pub struct Id { priv text: str }
+
+impl std.Show for Id {
+    fn show(x: Id, mut s: str) { s.push(x.text) }
+}
+
+pub fn Id.project() -> Id { Id { text: "project" } }
+
+pub fn Id.new(kind: Kind, n: u64) -> Id {
+    match kind {
+        .Project => Id.project(),
+        .Question => Id { text: "q$n" },
+        .Experiment => Id { text: "e$n" },
+        .Run => Id { text: "r$n" },
+        .Chat => Id { text: "c$n" },
+    }
+}
+
+pub fn Id.parse(text: str) -> Option<Id> {
+    if text == "project" { return .Some(Id.project()) }
+    for kind in ["q", "e", "r", "c"] {
+        if text.starts_with(kind) { if digits(text[1..text.len()]) is .Some(_) { return .Some(Id { text: text.clone() }) } }
+    }
+    .None
+}
+
+pub fn Id.kind(id: Id) -> Kind {
+    match id.text.byte(0) {
+        'q' => .Question,
+        'e' => .Experiment,
+        'r' => .Run,
+        'c' => .Chat,
+        _ => .Project,
+    }
+}
+
+pub fn Id.number(id: Id) -> u64 { digits(id.text[1..id.text.len()]) ?? 0 }
+
+/// A place that somebody can point at.
+@derive(Eq)
+pub enum Place {
+    /// `e48`, all of it
+    Whole { id: Id }
+    /// `e48.7`, the seventh post of a thread
+    Post { id: Id, n: u64 }
+    /// `r213:41`, a line that a run printed
+    Line { run: Id, line: u64 }
+    /// `c5:213`, a step of a chat
+    Step { chat: Id, n: u64 }
+    /// `src/loss.py:41@3fa9c1e`. Line 0 is the whole file. `print` is the content it had, because the
+    /// same path can hold something else tomorrow. In the record it has all 40 characters.
+    File { path: str, line: u64, print: str }
+}
+
+impl std.Show for Place {
+    fn show(x: Place, mut s: str) {
+        match x {
+            .Whole { id } => s.push("$id"),
+            .Post { id, n } => s.push("$id.$n"),
+            .Line { run, line } => s.push("$run:$line"),
+            .Step { chat, n } => s.push("$chat:$n"),
+            .File { path, line, print } => {
+                s.push(path)
+                if line > 0 { s.push(":$line") }
+                if !print.is_empty() { s.push("@$print") }
+            }
+        }
+    }
+}
+
+/// Anything that is no other name is a file, so a file called `e48` is written `./e48`.
+pub fn Place.parse(text: str) -> Place {
+    if Id.parse(text) is .Some(id) { return .Whole { id } }
+    if split(text, ".") is .Some(p) {
+        if Id.parse(p.0) is .Some(id) { if id.kind() != .Chat { return .Post { id, n: p.1 } } }
+    }
+    if split(text, ":") is .Some(p) {
+        if Id.parse(p.0) is .Some(id) {
+            if id.kind() == .Run { return .Line { run: id, line: p.1 } }
+            if id.kind() == .Chat { return .Step { chat: id, n: p.1 } }
+        }
+    }
+    let parts = text.split("@")
+    let print = if parts.len() > 1 && is_print(parts[parts.len() - 1]) { parts[parts.len() - 1].clone() } else { "" }
+    let file = if print.is_empty() { text.clone() } else { text[0..text.len() - print.len() - 1].clone() }
+    match split(file, ":") {
+        .Some(p) => .File { path: p.0.clone(), line: p.1, print },
+        .None => .File { path: file, line: 0, print },
+    }
+}
+
+/// `e48.7` at the last dot: `e48` and 7.
+priv fn split(text: str, at: str) -> Option<(str, u64)> {
+    let parts = text.split(at)
+    if parts.len() < 2 { return .None }
+    let last = parts[parts.len() - 1].clone()
+    let .Some(n) = digits(last) else { return .None }
+    .Some((text[0..text.len() - last.len() - 1].clone(), n))
+}
+
+/// A number as we write it: from 1, without zeros in front.
+priv fn digits(text: str) -> Option<u64> {
+    if text.is_empty() || text.len() > 15 || text.byte(0) == '0' { return .None }
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return .None }
+    }
+    .Some(std.num.parse_u64(text) ?? 0)
+}
+
+priv fn is_print(text: str) -> bool {
+    if text.len() < 7 { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+impl std.Json for Id {
+    fn to_json(x: Id, mut out: [u8], mut at: u64) { std.Json.to_json(x.text, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Id fails { std.json.Bad } { Id.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Id fails { std.json.Bad } {
+        let start = at
+        let .Some(id) = Id.parse(std.Json.from_json_at<str>(bytes, mut at, depth)?) else {
+            fail std.json.Bad { at: start, expected: "a name", found: .Str }
+        }
+        id
+    }
+    fn absent() -> Id fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a name", found: .Missing } }
+}
+
+impl std.Json for Place {
+    fn to_json(x: Place, mut out: [u8], mut at: u64) { std.Json.to_json("$x", mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Place fails { std.json.Bad } { Place.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Place fails { std.json.Bad } {
+        Place.parse(std.Json.from_json_at<str>(bytes, mut at, depth)?)
+    }
+    fn absent() -> Place fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a place", found: .Missing } }
+}

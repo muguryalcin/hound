@@ -1,0 +1,221 @@
+namespace core
+
+/// Writes a record down in few words. Every entry comes one second after the last.
+priv fn Project.tell(mut p: Project, move by: By, thread: str, move what: What) fails { Misfit } {
+    let n = p.entries.len() + 1
+    p.add(Entry { n, at: Time { ms: n.to_i64() * 1000 }, thread: id(thread), by, what })?
+}
+
+priv fn id(text: str) -> Id { Id.parse(text) ?? Id.project() }
+
+priv const SPLIT: str = "3fa9c1e0aa3fa9c1e0aa3fa9c1e0aa3fa9c1e0aa"
+
+priv fn agent() -> By { .Agent { chat: id("c1") } }
+
+priv fn run(name: str) -> What {
+    .Started { id: id(name), run: Start { command: ["python", "train.py"], host: "mac", code: "" } }
+}
+
+priv fn ended(code: u8, ms: u64) -> What { .Ended { how: .Code(code), ms, files: .No } }
+
+priv fn result(text: str, runs: Vec<str>) -> What {
+    .Result { text: text.clone(), runs: [id(r) for r in runs], file: .None }
+}
+
+priv fn mark(sign: Sign, place: str) -> What { .Mark { sign, on: Place.parse(place), text: "64 birds are in it twice" } }
+
+/// What `hound link` writes for an agent.
+priv fn Project.builds_on(p: Project, place: str) -> What {
+    .Linked { to: p.exact(Place.parse(place)), tie: .BuildsOn, source: .Said }
+}
+
+priv fn Project.refuses(mut p: Project, move by: By, thread: str, move what: What) -> bool {
+    let before = p.entries.len()
+    let refused = try { p.tell(by, thread, what)?; false } catch { Misfit { .. } => true }
+    refused && p.entries.len() == before
+}
+
+/// q9 with e31 and e40 inside. e31 has two runs, and its result e31.3 stands on the first. e40 builds on it.
+priv fn birds() -> Project fails { Misfit } {
+    let p = Project.new()
+    p.tell(.Hound, "project", .Met { id: id("c1"), program: "claude", session: "5c01233b", parent: .None })?
+    p.tell(.Owner, "project", .Opened { id: id("q9"), title: "is it the side channel?" })?
+    p.tell(agent(), "q9", .Opened { id: id("e31"), title: "without it" })?
+    p.tell(agent(), "e31", run("r1"))?
+    p.tell(.Hound, "r1", ended(0, 90_000))?
+    p.tell(agent(), "e31", run("r2"))?
+    p.tell(.Hound, "r2", ended(0, 90_000))?
+    p.tell(agent(), "e31", result("the leak drops", ["r1"]))?
+    p.tell(agent(), "q9", .Opened { id: id("e40"), title: "only the hard ones" })?
+    p.tell(agent(), "e40", p.builds_on("e31"))?
+    p
+}
+
+priv fn doubted(p: Project) -> str {
+    let names = ["$who" for who in p.doubts().keys()]
+    names.sort()
+    std.text.join(names, " ")
+}
+
+test "threads sit inside threads and know the way out" {
+    let p = birds()?
+    assert std.text.join(["$t" for t in p.path(id("r1"))], " ") == "r1 e31 q9 project"
+    assert std.text.join(["$t" for t in p.within(id("q9"))], " ") == "e31 e40 r1 r2"
+    assert "${p.next(.Experiment)} ${p.next(.Run)} ${p.next(.Question)} ${p.next(.Chat)}" == "e41 r3 q10 c2"
+}
+
+test "a moved thread is inside its new parent only, and never inside itself" {
+    let p = birds()?
+    p.tell(agent(), "r2", .Moved { to: id("e40") })?
+    assert "${p.thread(id("r2")).parent}" == "e40"
+    assert p.thread(id("e31")).inside.len() == 1
+    assert p.refuses(agent(), "q9", .Moved { to: id("e40") })
+}
+
+test "what doesn't fit the record is refused and leaves nothing behind" {
+    let p = birds()?
+    assert p.refuses(agent(), "e99", .Decided { text: "x" })
+    assert p.refuses(agent(), "q9", .Opened { id: id("e31"), title: "again" })
+    assert p.refuses(agent(), "r1", .Opened { id: id("e41"), title: "inside a run" })
+    assert p.refuses(agent(), "r1", .Moved { to: id("e99") })
+    assert p.refuses(agent(), "e40", mark(.Wrong, "e77.5"))
+    assert p.refuses(agent(), "e40", mark(.Look, "c2:14"))
+    assert p.refuses(agent(), "e40", result("0.71", ["r99"]))
+    assert p.refuses(agent(), "e40", result("0.71", ["e31"]))
+    assert p.refuses(.Hound, "r1", ended(0, 1))
+    assert p.refuses(.Hound, "project", .Met { id: id("c1"), program: "codex", session: "019b", parent: .None })
+    assert p.refuses(.Agent { chat: id("c2") }, "e40", .Decided { text: "x" })
+    assert p.refuses(agent(), "e40", mark(.Wrong, "e31"))
+    assert p.refuses(agent(), "e40", mark(.Wrong, "data/split.csv@3fa9c1e"))
+    assert p.refuses(agent(), "e31", .Deleted { on: Place.parse("e31.3") })
+    assert p.refuses(.Owner, "q9", .Deleted { on: Place.parse("q9.1") })
+}
+
+test "a result closes a thread until something new begins in it or moves into it" {
+    let p = birds()?
+    assert p.state(id("e31")) == .Done
+    p.tell(agent(), "e31", run("r3"))?
+    assert p.state(id("e31")) == .Open
+    p.tell(agent(), "r3", .Understood { text: "a note in a run changes nothing" })?
+    assert p.state(id("r3")) == .Running
+    p.tell(.Hound, "r3", .Ended { how: .Lost, ms: 5, files: .Partly })?
+    assert p.state(id("r3")) == .Ended
+    p.tell(agent(), "e31", result("still drops", ["r1", "r3"]))?
+    assert p.state(id("e31")) == .Done
+    p.tell(agent(), "e40", .Moved { to: id("e31") })?
+    assert p.state(id("e31")) == .Open
+}
+
+test "an experiment is an idea until somebody understood it or ran something" {
+    let p = birds()?
+    p.tell(agent(), "q9", .Opened { id: id("e41"), title: "random channels" })?
+    p.tell(.Owner, "e41", .Answered { on: Place.parse("e41"), yes: .Some(true) })?
+    assert p.state(id("e41")) == .Idea
+    p.tell(agent(), "e41", .Understood { text: "same as e31" })?
+    assert p.state(id("e41")) == .Open
+}
+
+test "what the owner said holds for everything inside, and every limit on the way out" {
+    let p = birds()?
+    p.tell(.Owner, "project", .Limit { of: .Experiments, most: 50, force: .Tell })?
+    p.tell(.Owner, "q9", .Limit { of: .Experiments, most: 9, force: .Tell })?
+    p.tell(.Passed { chat: id("c1"), step: 12 }, "q9", .Limit { of: .Experiments, most: 5, force: .Stop })?
+    p.tell(.Owner, "project", .Note { text: "everything on the CPU", on: .None })?
+    p.tell(agent(), "q9", .Note { text: "I think it is the data", on: .None })?
+    p.tell(.Owner, "project", .Rule { name: "seeds", force: .Reason })?
+    p.tell(.Owner, "q9", .Rule { name: "seeds", force: .Tell })?
+    let held = p.holding(id("e40"))
+    assert held.len() == 4
+    assert p.entry(held[0]).what == .Rule { name: "seeds", force: .Tell }
+    assert p.entry(held[1]).what == .Limit { of: .Experiments, most: 5, force: .Stop }
+    assert p.entry(held[2]).what is .Note { .. }
+    assert p.entry(held[3]).what == .Limit { of: .Experiments, most: 50, force: .Tell }
+}
+
+test "an agent can't set, loosen or take back a limit of the owner, only propose one" {
+    let p = birds()?
+    let looser = By.Quoted { chat: id("c1"), said: "take as many as you like" }
+    p.tell(looser, "q9", .Limit { of: .Experiments, most: 900, force: .Tell })?
+    assert p.holding(id("e40")).is_empty()
+    p.tell(.Owner, "q9", .Answered { on: Place.parse("q9.3"), yes: .Some(true) })?
+    assert p.holding(id("e40")).len() == 1
+    assert p.refuses(agent(), "q9", .TakenBack { post: 3 })
+    p.tell(.Owner, "q9", .Limit { of: .Experiments, most: 5, force: .Stop })?
+    p.tell(.Owner, "q9", .Answered { on: Place.parse("q9.3"), yes: .Some(true) })?
+    assert "${p.name(p.holding(id("e40"))[0])}" == "q9.3"
+    p.tell(.Owner, "q9", .TakenBack { post: 6 })?
+    p.tell(.Owner, "q9", .TakenBack { post: 4 })?
+    assert "${p.name(p.holding(id("e40"))[0])}" == "q9.5"
+    p.tell(.Owner, "q9", .Deleted { on: Place.parse("q9.5") })?
+    assert p.holding(id("e40")).is_empty()
+}
+
+test "a limit counts experiments that ran, not crashed starts" {
+    let p = birds()?
+    let now = Time { ms: 3_600_000 }
+    assert p.used(id("q9"), .Experiments, now) == 1
+    p.tell(agent(), "e40", run("r3"))?
+    p.tell(.Hound, "r3", ended(1, 2_000))?
+    assert p.used(id("q9"), .Experiments, now) == 1
+    p.tell(agent(), "e40", run("r4"))?
+    assert p.used(id("q9"), .Experiments, now) == 2
+    assert p.used(id("e31"), .Hours, now) == 180_000
+    assert p.used(id("e40"), .Hours, Time { ms: 0 }) == 2_000
+}
+
+test "a wrong run casts doubt on what stands on it and on nothing else" {
+    let p = birds()?
+    p.tell(agent(), "r2", mark(.Wrong, "r2:41"))?
+    assert doubted(p) == ""
+    p.tell(agent(), "r1", mark(.Wrong, "r1"))?
+    assert doubted(p) == "e31 e31.3 e40"
+}
+
+test "a wrong file reaches the runs that read that content, wherever it was marked" {
+    let p = birds()?
+    p.tell(.Hound, "r1", .Linked { to: Place.parse("data/split.csv@${SPLIT}"), tie: .BuildsOn, source: .Seen })?
+    p.tell(agent(), "e40", mark(.Wrong, "data/split.csv@7${SPLIT[1..40]}"))?
+    assert doubted(p) == ""
+    p.tell(agent(), "e40", mark(.Wrong, "data/split.csv@${SPLIT}"))?
+    assert doubted(p) == "e31 e31.3 e40 r1"
+    p.tell(agent(), "e40", .TakenBack { post: 3, why: "they were there only once" })?
+    assert doubted(p) == ""
+}
+
+test "a check clears what it names, not the old result under a new one" {
+    let p = birds()?
+    p.tell(agent(), "r1", mark(.Wrong, "r1"))?
+    p.tell(agent(), "e31", mark(.Checked, "src/loss.py:41"))?
+    assert doubted(p) == "e31 e31.3 e40"
+    p.tell(agent(), "e31", result("without the wrong run the leak stays", ["r2"]))?
+    p.tell(agent(), "e31", mark(.Checked, "e31.5"))?
+    assert doubted(p) == "e31.3 e40"
+    p.tell(agent(), "e40", mark(.Checked, "e40"))?
+    assert doubted(p) == "e31.3"
+}
+
+test "threads that build on each other don't send the doubt around for ever" {
+    let p = birds()?
+    p.tell(agent(), "e31", p.builds_on("e40"))?
+    p.tell(agent(), "e31", mark(.Wrong, "e31.3"))?
+    p.tell(agent(), "e40", mark(.Wrong, "e40"))?
+    assert doubted(p) == "e31 e31.3 e40"
+}
+
+test "what stands on a result that is gone has to be checked, a guessed link carries no doubt" {
+    for gone in [What.TakenBack { post: 3 }, .Deleted { on: Place.parse("e31.3") }, .Deleted { on: Place.parse("e31") }] {
+        let p = birds()?
+        p.tell(.Hound, "q9", .Opened { id: id("e41"), title: "random channels" })?
+        p.tell(.Hound, "e41", .Linked { to: Place.parse("e31.3"), tie: .BuildsOn, source: .Guessed })?
+        p.tell(.Owner, "e31", gone.clone())?
+        assert doubted(p) == "e40"
+        assert (p.state(id("e31")) == .Deleted) == (gone == .Deleted { on: Place.parse("e31") })
+    }
+}
+
+test "an entry is one readable line and reads back the same" {
+    let p = birds()?
+    let line = std.json.encode(p.entry(8))
+    assert line == r#"{"n":8,"at":"1970-01-01T00:00:08Z","in":"e31","by":{"who":"agent","chat":"c1"},"what":{"kind":"result","text":"the leak drops","runs":["r1"]}}"#
+    for e in p.entries { assert std.json.decode<Entry>(std.json.encode(e))? == e }
+}

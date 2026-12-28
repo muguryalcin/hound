@@ -1,0 +1,121 @@
+/// What follows from the entries when somebody asks: what holds for a thread, how much of a limit is used,
+/// and what has to be checked again. None of it is ever written down.
+namespace core
+
+/// What holds for a thread, its own and that of everything around it. Every limit on the way out holds.
+/// Of the rules with one name the closest holds, and what the owner said or agreed to later replaces what
+/// they said before. Their notes on the threads around it hold too.
+pub fn Project.holding(p: Project, id: Id) -> Vec<u64> {
+    let held: Vec<u64> = []
+    let seen: std.Set<str> = std.Set.new()
+    for around in p.path(id) {
+        let posts: Vec<(u64, u64)> = []
+        for n in p.posts(around) {
+            if p.entry(n).what is .View { .. } { posts.push((n, n)) } else if p.agreed(n) is .Some(since) { posts.push((since, n)) }
+        }
+        posts.sort_by { a, b => std.Ord.cmp(b.0, a.0) }
+        for (_, n) in posts {
+            let key = match p.entry(n).what {
+                .Limit { of, .. } => "limit $around $of",
+                .Rule { name, .. } => "rule $name",
+                .View { name } => "view $name",
+                .Note { .. } if around != id => "note $n",
+                _ => continue,
+            }
+            if seen.insert(key) { held.push(n) }
+        }
+    }
+    held
+}
+
+/// How long a run took, or takes until now, in milliseconds.
+pub fn Project.took(p: Project, run: Id, now: Time) -> u64 {
+    for n in p.posts(run) { if p.entry(n).what is .Ended { ms, .. } { return ms } }
+    std.num.max(now.ms - p.entry(p.thread(run).opened).at.ms, 0).to_u64()
+}
+
+/// Whether a run counts as a try. A program that crashed within a minute doesn't.
+priv fn Project.counts(p: Project, run: Id) -> bool {
+    for n in p.posts(run) {
+        if p.entry(n).what is .Ended { how, ms, .. } { return how == .Code(0) || ms >= 60_000 }
+    }
+    true
+}
+
+/// How much of a limit is used up inside a thread: experiments that ran, or milliseconds.
+pub fn Project.used(p: Project, id: Id, of: Counted, now: Time) -> u64 {
+    let used: u64 = 0
+    for t in p.within(id) {
+        used += match (of, t.kind()) {
+            (.Hours, .Run) => p.took(t, now),
+            (.Experiments, .Experiment) => {
+                if (p.thread(t).inside.find_index { r => r.kind() == .Run && p.counts(r) }) is .Some(_) { 1 } else { 0 }
+            }
+            _ => 0,
+        }
+    }
+    used
+}
+
+/// The exact thing that somebody means now with `e31`: its last result, if it has one. What stands in the
+/// record has to stay true when the experiment is made again.
+pub fn Project.exact(p: Project, place: Place) -> Place {
+    if place is .Whole { id } { if p.has(id) { if p.result(id) is .Some(n) { return p.name(n) } } }
+    place.clone()
+}
+
+/// What others can stand on, and what can be wrong: a run, a result, a content of a file, or a thread that
+/// has no result yet. Everything else is only a thought.
+pub fn Project.ground(p: Project, place: Place) -> Option<str> {
+    match place {
+        .Whole { id } if p.has(id) => .Some("$id"),
+        .Line { run, .. } => .Some("$run"),
+        .Post { id, n } if p.entry(p.thread(id).posts[n - 1]).what is .Result { .. } => .Some("$place"),
+        .File { print, .. } if !print.is_empty() => .Some("@$print"),
+        _ => .None,
+    }
+}
+
+/// What has to be checked again, each with the entry that says what is wrong. The names are threads,
+/// `e40`, and single results, `e40.3`. A thread is as doubtful as its last result.
+///
+/// The doubt starts at what is marked wrong and at results that were taken back or deleted. It goes from a
+/// run or a file to the results that name it, from a result to the threads that build on it and their
+/// results, and it stops where somebody has checked since.
+pub fn Project.doubts(p: Project) -> Map<str, u64> {
+    let users: Map<str, Vec<str>> = Map.new()
+    let checked: Map<str, u64> = Map.new()
+    let wrong = [(by, "${p.name(n)}") for (n, by) in p.gone.entries() if p.entry(n).what is .Result]
+    for t in p.threads {
+        let grounds: Vec<str> = []
+        let claims: Vec<str> = []
+        for n in p.posts(t.id) {
+            match p.entry(n).what {
+                .Linked { to, tie: .BuildsOn, source } if source != .Guessed => {
+                    if p.ground(to) is .Some(ground) { grounds.push(ground) }
+                }
+                .Result { runs, .. } => {
+                    claims.push("${p.name(n)}")
+                    for run in runs { users.push_entry("$run", "${p.name(n)}") }
+                }
+                .Mark { sign: .Checked, on, .. } => if p.ground(on) is .Some(ground) { checked.insert(ground, n) },
+                .Mark { sign: .Wrong, on, .. } => if p.ground(on) is .Some(ground) { wrong.push((n, ground)) },
+                _ => {}
+            }
+        }
+        if claims.is_empty() { claims.push("${t.id}") } else { users.push_entry(claims[claims.len() - 1].clone(), "${t.id}") }
+        for ground in grounds { for claim in claims { users.push_entry(ground.clone(), claim.clone()) } }
+    }
+    let doubts: Map<str, u64> = Map.new()
+    for (n, start) in wrong {
+        let seen: std.Set<str> = std.Set.new()
+        let next: Vec<str> = [start.clone()]
+        while next.len() > 0 {
+            let ground = next.pop() ?? ""
+            if (checked.get_cloned(ground) ?? 0) > n || !seen.insert(ground.clone()) { continue }
+            if ground != start { doubts.insert(ground.clone(), std.num.max(n, doubts.get_cloned(ground) ?? 0)) }
+            next.append_cloned(users.get_cloned(ground) ?? [])
+        }
+    }
+    doubts
+}

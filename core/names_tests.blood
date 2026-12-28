@@ -1,0 +1,27 @@
+namespace core
+
+test "every name reads back as it was written" {
+    for text in ["project", "q9", "e48", "r213", "c5", "e48.7", "project.12", "r213:41", "c5:213", "src/loss.py",
+        "src/loss.py:41", "src/loss.py:41@3fa9c1e", "data/split.csv@3fa9c1e0", "me@home.txt", "über/split.csv"] {
+        assert "${Place.parse(text)}" == text
+        assert std.json.decode<Place>(std.json.encode(Place.parse(text)))? == Place.parse(text)
+    }
+}
+
+test "what looks like a name but is none is a file" {
+    for text in ["e0", "e048", "e", "x9", "e48.", "e48:7", "c5.7", "cafe.py", "notes.7z", "e48/plan.md", ""] {
+        assert Place.parse(text) is .File
+    }
+}
+
+test "a thread knows its kind and number" {
+    let .Some(id) = Id.parse("e48") else { fail std.NotFound {} }
+    assert id.kind() == .Experiment
+    assert id.number() == 48
+    assert "${Id.new(.Run, 213)}" == "r213"
+}
+
+test "a wrong name in the record is refused" {
+    assert std.json.decode<Id>("\"e48\"")?.number() == 48
+    assert try { let _ = std.json.decode<Id>("\"banana\"")?; false } catch { std.json.Bad { .. } => true }
+}

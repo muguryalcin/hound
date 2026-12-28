@@ -1,0 +1,6 @@
+namespace app
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("nothing here yet")
+    1
+}

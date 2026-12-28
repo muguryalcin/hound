@@ -1,0 +1,51 @@
+#!/bin/sh
+# Everything that has to hold before a change gets in. GitHub runs the same file.
+#   ./check          all of it
+#   ./check --fast   without the tests that start the whole program
+cd "$(dirname "$0")" || exit 2
+export PATH="$HOME/.blood/bin:$PATH" BLOOD_JOBS="${BLOOD_JOBS:-4}"
+out=$(mktemp) || exit 2
+trap 'rm -f "$out"' EXIT
+failed=0
+
+step() {
+    name=$1
+    shift
+    start=$(date +%s)
+    if "$@" >"$out" 2>&1; then
+        printf 'ok    %-7s %ss\n' "$name" $(($(date +%s) - start))
+    else
+        failed=1
+        printf 'FAIL  %s\n' "$name"
+        head -c 8000 "$out"
+    fi
+}
+
+lint() {
+    # blood lint is content with advice. We are not.
+    found=$(blood lint --dead) && case $found in "ok: 0 lint findings"*) return 0 ;; esac
+    echo "$found" | sed '/^only tests use it/,/^total/d'
+    return 1
+}
+
+words() {
+    # The owner reads all of it: no long dashes, no curly quotes.
+    ! LC_ALL=C git grep -nIP --untracked '\xe2\x80[\x93\x94\x9c\x9d]' -- . ':!*/package.lock'
+}
+
+rules() {
+    size=$(wc -c <AGENTS.md)
+    [ "$size" -le 4500 ] || { echo "AGENTS.md has $size bytes, 4500 are allowed: cut a line or turn one into a check"; return 1; }
+}
+
+# Shell functions can't go through ./slot, so the whole check takes one place.
+if [ -z "${HOUND_IN_SLOT:-}" ]; then exec ./slot ./check "$@"; fi
+step types blood check
+[ $failed -eq 0 ] || exit 1 # the rest would only repeat it
+step lint lint
+step tests blood test
+step build sh -c 'mkdir -p build && blood build app.main -o build/hound'
+step words words
+step rules rules
+if [ "${1:-}" != --fast ] && [ -x tests/run ]; then step whole tests/run; fi
+exit $failed

@@ -1,0 +1,6 @@
+// Everything that can be decided from data. It has no access to files, clock or network,
+// and the compiler refuses code that asks for it.
+Package {
+    name: "core"
+    caps: []
+}
