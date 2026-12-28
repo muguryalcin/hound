@@ -1,0 +1,89 @@
+/// Who called: an agent program with its chat, or nobody, and then it was the owner.
+namespace app
+
+@derive(Eq, Show, std.Json)
+pub struct Caller {
+    /// `unsure` if it was one of several and nothing tells which. Then `session` names all of them. Also
+    /// `unsure` if it sits in a sandbox and can't see any.
+    pub program: str
+    /// The agent's own id of the chat. Empty if it didn't say.
+    pub session: str
+}
+
+/// The name of the program and the variables with the id of its chat, the best first.
+priv const AGENTS: [(str, [str; 2]); 5] = [
+    ("claude", ["CLAUDE_CODE_SESSION_ID", ""]),
+    ("codex", ["CODEX_SESSION_ID", "CODEX_THREAD_ID"]),
+    ("opencode", ["OPENCODE_SESSION_ID", ""]),
+    ("pi", ["PI_SESSION_ID", ""]),
+    ("agy", ["ANTIGRAVITY_ROOT_CONVERSATION_ID", "ANTIGRAVITY_CONVERSATION_ID"]),
+]
+
+/// `parents` are the names of the programs around the command, the closest first.
+pub fn find_caller(vars: Map<str, str>, parents: Vec<str>) -> Option<Caller> {
+    let said: Vec<Caller> = []
+    for agent in AGENTS {
+        for name in agent.1 {
+            if vars.get_view(name) is .Some(session) {
+                said.push(Caller { program: agent.0.clone(), session: session.to_owned() })
+                break
+            }
+        }
+    }
+    // Variables are inherited, so an agent that another one started carries both.
+    for parent in parents {
+        for agent in AGENTS {
+            if parent == agent.0 {
+                for c in said { if c.program == parent { return .Some(c.clone()) } }
+                return .Some(Caller { program: parent.clone(), session: "" })
+            }
+        }
+    }
+    if said.len() < 2 { return said.get_cloned(0) }
+    .Some(Caller { program: "unsure", session: std.text.join(["${c.program}:${c.session}" for c in said], " ") })
+}
+
+pub fn read_caller() -> Option<Caller> needs { std.sys.Env, std.sys.Fs, std.sys.Process, Processes } {
+    let vars: Map<str, str> = Map.new()
+    for agent in AGENTS {
+        for name in agent.1 {
+            if std.sys.Env.var(name) is .Some(value) { if !value.is_empty() { vars.insert(name.clone(), value) } }
+        }
+    }
+    let parents: Vec<str> = []
+    let pid = std.sys.Process.pid()
+    while parent_of(pid) is .Some(p) && parents.len() < 64 {
+        parents.push(p.name.clone())
+        pid = p.parent
+    }
+    find_caller(vars, parents)
+}
+
+priv struct Program { name: str, parent: u32 }
+
+priv extern service Processes {
+    fn info(pid: i32, flavor: i32, arg: u64, @ptr mut out: [u8], size: i32) -> i32 = "proc_pidinfo"
+}
+
+/// `ps` can't do this: it isn't allowed inside a sandbox.
+priv fn parent_of(pid: u32) -> Option<Program> needs { std.sys.Fs, Processes } {
+    if pid < 2 { return .None }
+    if std.os.target() is .MacOs {
+        // struct proc_bsdinfo: the parent is at 16, the name of the program at 48.
+        let info = Vec.filled<u8>(136, 0)
+        if Processes.info(pid.to_i32(), 3, 0, mut info, 136) != 136 { return .None }
+        let end = std.bytes.find_byte(info, 48, 64, 0)
+        let parent = info[16].to_u32() + info[17].to_u32() * 256 + info[18].to_u32() * 65_536
+        return .Some(Program { name: std.text.from_utf8_lossy(info[48..end]), parent })
+    }
+    parse_stat(std.sys.Fs.read_text("/proc/$pid/stat") ?? "")
+}
+
+/// `812 (python3) S 811 ...`. The name can hold spaces and brackets itself.
+pub fn parse_stat(text: str) -> Option<Program> {
+    let .Some(open) = std.bytes.find_byte_opt(text, '(') else { return .None }
+    let .Some(close) = std.bytes.rfind_byte(text, ')') else { return .None }
+    let rest = text[close + 1..text.len()].trim().split(" ")
+    if close < open || rest.len() < 2 { return .None }
+    .Some(Program { name: text[open + 1..close].clone(), parent: (std.num.parse_u64(rest[1]) ?? 0).to_u32() })
+}

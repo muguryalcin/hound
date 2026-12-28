@@ -1,0 +1,48 @@
+/// Stands in for the real commands until `core` has them, so that the way there and back can be tested.
+namespace app
+
+pub fn run(mut project: Loaded, call: Call, args: Vec<str>) -> Reply {
+    try {
+        if args.len() == 3 && args[0] == "note" {
+            let by = project.author(call)?
+            let id = project.named(args[1])?
+            project.tell(call.at, by, id.clone(), .Note { text: args[2].clone(), on: .None })?
+            return .Now(Answer { code: 0, out: "$id.${project.project.thread(id).posts.len()}\n" })
+        }
+        if args.len() == 2 && args[0] == "show" {
+            let id = project.named(args[1])?
+            let out = ""
+            for n in project.project.posts(id) {
+                if project.project.entry(n).what is .Note { text, .. } { out.push("${project.project.name(n)} $text\n") }
+            }
+            return .Now(Answer { code: 0, out })
+        }
+        if args.len() == 3 && args[0] == "wait" {
+            let _ = project.author(call)?
+            let id = project.named(args[1])?
+            if project.project.posts(id).len() < (std.num.parse_u64(args[2]) ?? 0) { return .Later }
+            return .Now(Answer { code: 0, out: "$id has ${args[2]}\n" })
+        }
+        .Now(Answer { code: 2, err: "type: hound note NAME \"TEXT\", hound show NAME, or: hound wait NAME POSTS\n" })
+    } catch {
+        Refusal { why } => .Now(Answer { code: 1, err: "$why\n" })
+        core.Misfit { why, .. } => .Now(Answer { code: 1, err: "$why\n" })
+    }
+}
+
+priv fn Loaded.named(p: Loaded, name: str) -> core.Id fails { Refusal } {
+    if core.Id.parse(name) is .Some(id) { if p.project.has(id) { return id } }
+    fail Refusal { why: "there is no $name" }
+}
+
+priv fn Loaded.author(mut p: Loaded, call: Call) -> core.By fails { core.Misfit } {
+    let .Some(caller) = call.caller else { return .Owner }
+    for n in p.project.chats {
+        if p.project.entry(n).what is .Met { id, program, session, .. } {
+            if program == caller.program && session == caller.session { return .Agent { chat: id.clone() } }
+        }
+    }
+    let chat = p.project.next(.Chat)
+    p.tell(call.at, .Hound, core.Id.project(), .Met { id: chat.clone(), program: caller.program.clone(), session: caller.session.clone(), parent: .None })?
+    .Agent { chat }
+}

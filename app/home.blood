@@ -1,0 +1,109 @@
+/// Where hound keeps its things, and which project a folder belongs to.
+namespace app
+
+/// What hound can't do. The text says what to type instead.
+@derive(Eq, Show)
+pub struct Refusal { pub why: str }
+
+@derive(Eq, std.Json)
+pub struct Options {
+    /// The project's own folder. Copies of it are other folders with the same name in `project.json`.
+    pub top: str
+    /// Whether hound reads the chats of this project.
+    pub chats: bool
+}
+
+@derive(std.Json)
+priv struct ProjectFile { name: str }
+
+pub struct Found {
+    pub name: str
+    /// The folder with `.hound` in it: the project's own, or that of a copy.
+    pub top: str
+}
+
+/// Always a full path, because the server lives in another folder than the command.
+pub fn home_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    if std.sys.Env.var("HOUND_HOME") is .Some(dir) { if !dir.is_empty() { return std.sys.Fs.resolve(dir)? } }
+    let .Some(home) = std.sys.home_dir() else { fail Refusal { why: "there is no HOME. Set HOUND_HOME to a folder" } }
+    std.sys.Fs.resolve(std.path.join(home, ".hound"))?
+}
+
+/// Makes a folder that only the owner can look into, if it isn't there.
+pub fn make_private(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(dir)? {
+        // Another command may be faster.
+        std.sys.Fs.create_dir_mode(dir, 0o700) catch { e => if !std.sys.Fs.exists(dir)? { fail e } }
+    }
+}
+
+pub fn find_project(dir: str) -> Found needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let top = std.sys.Fs.resolve(dir)?
+    while !std.sys.Fs.exists("$top/.hound/project.json")? {
+        top = std.path.parent(top) catch {
+            NotFound { .. } => fail Refusal { why: "$dir is in no project. Go to the top of the project and run: hound init" }
+        }
+    }
+    let file = "$top/.hound/project.json"
+    let name = (read_json<ProjectFile>(file)?).name
+    // The file can come from a stranger's repository, and the name becomes a folder of ours.
+    if name.is_empty() || name != plain_name(name) {
+        fail Refusal { why: "$file: a name has only small letters, numbers and single dashes" }
+    }
+    Found { name, top }
+}
+
+pub fn read_options(home: str, name: str) -> Options needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let file = "$home/projects/$name/options.json"
+    if !std.sys.Fs.exists(file)? {
+        fail Refusal { why: "hound doesn't know the project $name yet. Go to its top folder and run: hound init" }
+    }
+    read_json<Options>(file)?
+}
+
+/// Makes both sides of a new project and returns its name. The options come last, because they are what
+/// makes a project known: after a crash in the middle the same call finishes the work.
+priv fn create_project(home: str, dir: str) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let top = std.sys.Fs.resolve(dir)?
+    let ours = "$top/.hound"
+    let name = ""
+    if std.sys.Fs.exists("$ours/project.json")? {
+        name = (find_project(top)?).name
+        if std.sys.Fs.exists("$home/projects/$name/options.json")? {
+            fail Refusal { why: "$top already belongs to the project $name. Another project needs another name in $ours/project.json" }
+        }
+    } else {
+        let base = plain_name(std.path.file_name(top) ?? "")
+        if base.is_empty() { base = "project" }
+        name = base.clone()
+        let n: u64 = 2
+        while std.sys.Fs.exists("$home/projects/$name")? {
+            name = "$base-$n"
+            n += 1
+        }
+        std.sys.Fs.make_dir_all(ours)?
+        std.sys.write_text("$ours/project.json", "${std.json.encode(ProjectFile { name: name.clone() })}\n")?
+    }
+    if !std.sys.Fs.exists("$ours/.gitignore")? { std.sys.write_text("$ours/.gitignore", "/files/\n/mail/\n")? }
+    let theirs = "$home/projects/$name"
+    std.sys.Fs.make_dir_all(theirs)?
+    if !std.sys.Fs.exists("$theirs/record.jsonl")? { std.sys.write_text("$theirs/record.jsonl", FORMAT_LINE)? }
+    std.sys.write_text("$theirs/options.json", std.json.encode(Options { top, chats: false }))?
+    name
+}
+
+/// `My Birds (2)` becomes `my-birds-2`.
+priv fn plain_name(text: str) -> str {
+    let words = ""
+    for b in std.bytes.of_str(std.text.ascii_lower_str(text)) {
+        std.text.push_byte(mut words, if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { b } else { ' ' })
+    }
+    std.text.join([w.clone() for w in words.split(" ") if !w.is_empty()], "-")
+}
+
+pub fn read_json<T: std.Json>(file: str) -> T needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(file)?
+    std.json.decode_bytes<T>(bytes) catch { e => fail Refusal { why: "$file is broken: ${e.format_in(bytes)}" } }
+}
+
+pub fn io_text(path: str, kind: std.sys.IoKind) -> str { "$path: ${kind.message()}" }

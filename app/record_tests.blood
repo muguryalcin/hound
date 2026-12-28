@@ -1,0 +1,55 @@
+namespace app
+
+priv const MET: str = "{\"n\":1,\"at\":\"2026-12-28T17:40:28.209Z\",\"in\":\"project\",\"by\":{\"who\":\"owner\"},\"what\":{\"kind\":\"note\",\"text\":\"64 birds\"}}\n"
+
+/// Loads a record with this text: how many entries it has, or why it was refused.
+priv fn loaded(text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/h/projects/birds")?
+    std.sys.write_text("/h/projects/birds/options.json", "{\"top\":\"/birds\",\"chats\":false}")?
+    std.sys.write_text("/h/projects/birds/record.jsonl", text)?
+    try { let l = Loaded.load("/h", "birds")?; "${l.project.entries.len()} ${l.news}" } catch {
+        Refusal { why } => why
+        std.sys.IoError { path, kind } => io_text(path, kind)
+    }
+}
+
+priv fn on_disk() -> str needs { std.sys.Fs } { std.sys.Fs.read_text("/h/projects/birds/record.jsonl") ?? "" }
+
+test "a torn last line is cut off and reported" {
+    provide { std.sys.MemFs } {
+        assert loaded("$FORMAT_LINE$MET{\"n\":2,\"at")?.starts_with("1 the last line of")
+        assert on_disk() == "$FORMAT_LINE$MET"
+        assert loaded(on_disk())? == "1 "
+    }
+}
+
+test "what can't be understood stays as it is" {
+    provide { std.sys.MemFs } {
+        for c in [
+            ("{\"format\":2}\n{\"new\":1}\n{\"to", "newer hound"),
+            ("$FORMAT_LINE$MET{\"n\":2}\n$MET", "line 3: it can't be read"),
+            ("$FORMAT_LINE$MET$MET", "line 3: expected entry 2"),
+            ("", "line 1: this is no record"),
+            ("$MET", "line 1: this is no record"),
+        ] {
+            assert loaded(c.0)?.contains(c.1)
+            assert on_disk() == c.0
+        }
+    }
+}
+
+test "entries are on the disk after a flush" {
+    provide { std.sys.MemFs } {
+        let _ = loaded(FORMAT_LINE)?
+        let l = Loaded.load("/h", "birds")?
+        l.tell(core.Time.parse("2026-12-28T17:40:28.209Z")?, .Owner, core.Id.project(), .Note { text: "64 birds", on: .None })?
+        assert on_disk() == FORMAT_LINE
+        l.flush()?
+        l.flush()?
+        assert on_disk() == "$FORMAT_LINE$MET"
+        l.tell(core.Time.parse("2026-12-28T17:40:28.209Z")?, .Owner, core.Id.project(), .Note { text: "65 birds", on: .None })?
+        std.sys.write_text("/h/projects/birds/record.jsonl", "somebody else")?
+        assert (try { l.flush()?; "" } catch { Refusal { why } => why, std.sys.IoError { path, .. } => path }).contains("changed by another program")
+        assert on_disk() == "somebody else"
+    }
+}

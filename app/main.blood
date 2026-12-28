@@ -1,6 +1,13 @@
 namespace app
 
-pub fn main() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("nothing here yet")
-    1
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks, Pipes, Processes } {
+        try {
+            let args = std.os.args()
+            if args.len() == 1 && args[0] == "serve" { serve()?; 0 } else { ask(args)? }
+        } catch {
+            Refusal { why } => { std.sys.Stdio.eprintln("hound: $why"); 1 }
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("hound: ${io_text(path, kind)}"); 1 }
+        }
+    }
 }

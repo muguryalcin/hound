@@ -1,7 +1,8 @@
 Package {
     name: "app"
     entry: "app.main"
-    // std.sys.Fs doesn't tell access times, std.os.Libc does.
-    ffi: Ffi {}
+    // The symbols are for the bell and for who called. std.os.Libc needs a line here too: std.sys.Fs doesn't
+    // tell access times.
+    ffi: Ffi { symbols: ["mkfifo", "proc_pidinfo"] }
     deps: [Dep { name: "core" }]
 }

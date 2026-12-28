@@ -1,0 +1,77 @@
+namespace app
+
+/// Two projects, `aa` and `bb`, in folders of these names.
+priv fn two_projects() -> Server needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    for dir in ["/h/mail", "/aa", "/bb"] { std.sys.Fs.make_dir_all(dir)? }
+    for dir in ["/aa", "/bb"] {
+        let _ = create_project("/h", dir)?
+        std.sys.Fs.make_dir_all("$dir/.hound/mail")?
+    }
+    Server { home: "/h", projects: Map.new(), folders: [] }
+}
+
+/// Sends a command as a client would and returns the text of the answer, or `later`.
+priv fn Server.ask(mut s: Server, folder: str, dir: str, caller: Option<Caller>, args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let held = put_mail(folder, "1.json", std.json.encode(Request { args: args.clone(), dir: dir.clone(), caller: caller.clone() }))?
+    defer std.sys.Fs.close_quiet(move held)
+    let waiting: Vec<Letter> = Vec.new_linear()
+    defer waiting.drain_with { move l => l.close() }
+    s.deliver(folder, mut waiting)
+    if !waiting.is_empty_linear() { return "later" }
+    let text = std.sys.Fs.read_text("$folder/1.reply") ?? ""
+    std.sys.Fs.remove("$folder/1.reply")?
+    text
+}
+
+priv fn lines(name: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read_text("/h/projects/$name/record.jsonl") ?? "").lines().len() }
+
+test "a sandbox can't write into another project by changing the name in its own" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Null } {
+        let s = two_projects()?
+        std.sys.write_text("/aa/.hound/project.json", "{\"name\":\"bb\"}")?
+        for dir in ["/aa", "/bb"] {
+            assert s.ask("/aa/.hound/mail", dir, .None, ["note", "project", "x"])?.contains("only works in its own project")
+        }
+        assert lines("bb") == 1
+    }
+}
+
+test "only outside a sandbox nobody means the owner" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Null } {
+        let s = two_projects()?
+        assert s.ask("/aa/.hound/mail", "/aa", .None, ["note", "project", "x"])?.contains("project.2")
+        let record = std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?
+        assert record.contains("\"program\":\"unsure\"") && !record.contains("owner")
+        assert s.ask("/h/mail", "/aa", .None, ["note", "project", "x"])?.contains("project.3")
+        assert std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?.contains("owner")
+    }
+}
+
+test "a record that changed outside is read again before the next command" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Null } {
+        let s = two_projects()?
+        let file = "/h/projects/aa/record.jsonl"
+        assert s.ask("/h/mail", "/aa", .None, ["note", "project", "one"])?.contains("project.1")
+        let text = std.sys.Fs.read_text(file)?
+        let entry = text.lines()[1].replace("\"n\":1", "\"n\":2")
+        std.sys.write_text(file, "$text$entry\n")?
+        assert s.ask("/h/mail", "/aa", .None, ["note", "project", "three"])?.contains("project.3")
+        assert (Loaded.load("/h", "aa")?).project.entries.len() == 3
+        std.sys.Fs.remove(file)?
+        assert s.ask("/h/mail", "/aa", .None, ["note", "project", "four"])?.contains("\"code\":1")
+        assert !std.sys.Fs.exists(file)?
+    }
+}
+
+test "a command that is refused or has to wait leaves nothing in the record" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Null } {
+        let s = two_projects()?
+        // Both would write down first that they met a new chat.
+        let new = Caller { program: "codex", session: "b2" }
+        assert s.ask("/h/mail", "/aa", .Some(new.clone()), ["note", "e99", "x"])?.contains("there is no e99")
+        assert s.ask("/h/mail", "/aa", .Some(new.clone()), ["wait", "project", "9"])? == "later"
+        assert lines("aa") == 1
+        assert s.ask("/h/mail", "/aa", .Some(new), ["note", "project", "x"])?.contains("project.2")
+        assert lines("aa") == 3
+    }
+}

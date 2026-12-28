@@ -1,0 +1,150 @@
+#!/bin/sh
+# Starts the real program with a home of its own and goes the whole way: command, mail, server, record.
+cd "$(dirname "$0")/.." || exit 2
+export PATH="$HOME/.blood/bin:$PATH"
+mkdir -p build && blood build app.main -o build/hound || exit 1
+hound=$PWD/build/hound
+# Not in our tmp/: a checkout can be a network disk, and the owner's home is none.
+box=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/hound-test.XXXXXX")" && pwd -P) || exit 2
+export HOUND_HOME="$box/home"
+
+record=$HOUND_HOME/projects/birds/record.jsonl
+server() { lsof -t "${1:-$HOUND_HOME}/server.lock" 2>/dev/null; }
+end_server() { for pid in $(server "$1"); do kill -9 "$pid"; while kill -0 "$pid" 2>/dev/null; do sleep 0.01; done; done; }
+trap 'end_server; end_server "$box/stuck"; kill $churn 2>/dev/null; rm -rf "${box:?}"' EXIT
+
+failed=0
+# is NAME WANTED FOUND: FOUND has to contain WANTED
+is() { case $3 in *"$2"*) ;; *) failed=1; printf 'FAIL %s\n  wanted: %s\n  found:  %s\n' "$1" "$2" "$3" ;; esac; }
+notes() { grep -c '"kind":"note"' "$record"; }
+count() { echo "[$(server | wc -l | tr -d ' ')]"; }
+
+mkdir -p "$HOUND_HOME/projects/birds" "$box/birds/.hound" "$box/birds/src" "$box/new/.hound" "$box/copy/.hound"
+echo '{"name":"birds"}' | tee "$box/birds/.hound/project.json" >"$box/copy/.hound/project.json"
+echo '{"name":"new"}' >"$box/new/.hound/project.json"
+printf '{"top":"%s","chats":false}' "$box/birds" >"$HOUND_HOME/projects/birds/options.json"
+echo '{"format":1}' >"$record"
+cd "$box/birds/src" || exit 2
+
+# A server that doesn't move. The command gives up after 5 s, so it runs beside everything else.
+mkdir -p "$box/stuck"
+cp -R "$HOUND_HOME/projects" "$box/stuck/"
+HOUND_HOME=$box/stuck "$hound" show project >/dev/null
+kill -STOP "$(server "$box/stuck")"
+HOUND_HOME=$box/stuck "$hound" note project "stuck" >/dev/null 2>"$box/stuck.err" & stuck=$!
+
+# The first command finds no server and starts one.
+is "first command" "project." "$("$hound" note project "64 birds" 2>&1)"
+is "show" "64 birds" "$("$hound" show project 2>&1)"
+is "one server" "[1]" "$(count)"
+is "it is nobody's child" "[1]" "[$(ps -o ppid= -p "$(server)" | tr -d ' ')]"
+is "private mail" drwx------ "$(ls -ld "$HOUND_HOME/mail")"
+
+"$hound" show e9 >"$box/out" 2>"$box/err"
+is "exit code" "[1]" "[$?]"
+is "errors go to the error output" "there is no e9" "$(cat "$box/err")"
+is "and only there" "[]" "[$(cat "$box/out")]"
+is "no project" "hound init" "$(cd "$box" && "$hound" show project 2>&1)"
+is "unknown project" "hound init" "$(cd "$box/new" && "$hound" show project 2>&1)"
+
+# An agent is known by the program around the command. Whatever runs this test is further away.
+echo 'int system(const char *); int main(int c, char **v) { return system(v[1]) != 0; }' | cc -x c - -o "$box/codex"
+CODEX_SESSION_ID=b2 "$box/codex" "'$hound' note project hi" >/dev/null
+is "agent" '"program":"codex","session":"b2"' "$(grep '"met"' "$record")"
+
+# An answer can come later, and a command that was killed while it waited does no harm.
+posts=$("$hound" note project one | cut -d. -f2)
+"$hound" wait project $((posts + 1)) >"$box/late" & late=$!
+"$hound" wait project 9999 >/dev/null & given_up=$!
+"$hound" show project >/dev/null
+is "still waits" "[]" "[$(cat "$box/late")]"
+kill $given_up
+"$hound" note project two >/dev/null
+wait $late
+is "answered later" "project has" "$(cat "$box/late")"
+
+# Two programs at once, and nothing is lost or mixed up.
+before=$(notes)
+pids=
+for who in a b; do (for i in 1 2 3 4 5 6 7 8 9 10; do "$hound" note project "$who$i" >/dev/null; done) & pids="$pids $!"; done
+wait $pids
+is "two at once" "[$((before + 20))]" "[$(notes)]"
+
+# Many commands without a server: all but one server give up, and all get their answer.
+end_server
+before=$(notes)
+pids=
+for i in 1 2 3 4 5 6 7 8; do "$hound" note project "start $i" >/dev/null & pids="$pids $!"; done
+wait $pids
+is "eight at once" "[$((before + 8))]" "[$(notes)]"
+tries=0
+while [ "$(count)" != "[1]" ] && [ $tries -lt 100 ]; do sleep 0.02; tries=$((tries + 1)); done
+is "leave one server" "[1]" "$(count)"
+
+# Mail that comes and goes while a server starts doesn't stop it.
+end_server
+echo '#include <stdio.h>
+int main(void) {
+    char a[20], b[20];
+    for (int i = 0;; i = (i + 1) % 90) {
+        sprintf(a, "%d.reply", i); sprintf(b, "%d.reply", i + 90);
+        if (rename(a, b)) rename(b, a);
+    }
+}' | cc -x c - -o "$box/churn"
+for i in $(seq 0 89); do : >"$HOUND_HOME/mail/$i.reply"; done
+(cd "$HOUND_HOME/mail" && exec "$box/churn") & churn=$!
+tries=0
+while [ ! -e "$HOUND_HOME/mail/90.reply" ] && [ $tries -lt 500 ]; do sleep 0.01; tries=$((tries + 1)); done
+is "start in a busy folder" "project." "$("$hound" note project busy 2>&1)"
+is "it was busy" "[yes]" "[$(kill $churn && echo yes)]"
+wait $churn 2>/dev/null
+
+# Killed in the middle: what was answered is in the record, and every command ends.
+: >"$box/said"
+(for i in $(seq 1 60); do "$hound" note project "kill $i"; done) >"$box/said" 2>"$box/lost" &
+loop=$!
+while [ "$(wc -l <"$box/said")" -lt 15 ]; do sleep 0.01; done
+end_server
+wait $loop
+is "each has an answer or is reported" "[60]" "[$(($(wc -l <"$box/said") + $(grep -c 'maybe not' "$box/lost")))]"
+"$hound" show project >"$box/shown"
+is "no answered note is missing" "[]" "[$(while read -r name; do grep -qF "$name kill" "$box/shown" || echo "$name"; done <"$box/said")]"
+
+end_server
+printf '{"n":99' >>"$record"
+is "torn line" "was torn" "$("$hound" show project 2>&1 >/dev/null)"
+is "reported once" "[]" "[$("$hound" show project 2>&1 >/dev/null)]"
+
+# A request that nobody waits for came with a repository or was left behind. It is not run.
+before=$(notes)
+planted=$box/birds/.hound/mail/1-1.json
+printf '{"args":["note","project","planted"],"dir":"%s","caller":null}' "$box/birds" >"$planted"
+tries=0
+while [ -e "$planted" ] && [ $tries -lt 100 ]; do sleep 0.02; tries=$((tries + 1)); done
+"$hound" note project after >/dev/null
+is "planted request" "[$((before + 1))]" "[$(notes)]"
+
+if command -v sandbox-exec >/dev/null; then
+    fenced() { sandbox-exec -p "(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"$1\"))" "$hound" note project "fenced" 2>&1; }
+    is "from a sandbox" "project." "$(fenced "$box/birds")"
+    is "a copy in a sandbox" "outside the sandbox" "$(cd "$box/copy" && fenced "$box/copy")"
+    is "a sandbox that may write nothing" "may write neither" "$(fenced "$box/nowhere")"
+    end_server
+    is "no server from a sandbox" "outside the sandbox once" "$(fenced "$box/birds")"
+    is "nothing stays behind" "[]" "[$(ls "$box/birds/.hound/mail" | grep json)]"
+    is "and none was started" "[0]" "$(count)"
+fi
+
+# Without its folder a server ends by itself.
+"$hound" show project >/dev/null
+pid=$(server)
+mv "$HOUND_HOME" "$box/gone"
+tries=0
+while kill -0 "$pid" 2>/dev/null && [ $tries -lt 100 ]; do sleep 0.02; tries=$((tries + 1)); done
+is "a server without a folder ends" "[gone]" "[$(kill -0 "$pid" 2>/dev/null || echo gone)]"
+
+tries=0
+while kill -0 $stuck 2>/dev/null && [ $tries -lt 80 ]; do sleep 0.1; tries=$((tries + 1)); done
+is "a server that is stuck" "nothing was recorded" "$(cat "$box/stuck.err")"
+is "and its mail" "[]" "[$(ls "$box/stuck/mail" | grep json)]"
+exit $failed

@@ -1,0 +1,164 @@
+/// The only one that writes records. One loop takes one job after the other, so nothing here needs a lock.
+namespace app
+
+priv const TICK: std.time.Duration = std.time.Duration { ns: 250_000_000 }
+priv const LOG_LIMIT: u64 = 1_000_000
+
+pub enum Job {
+    /// Something may have come into this mail folder.
+    Mail { folder: str }
+    Tick
+}
+
+pub struct Server {
+    home: str
+    projects: Map<str, Loaded>
+    folders: Vec<str>
+}
+
+pub fn serve() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, Pipes } fails { Refusal, std.sys.IoError } {
+    let home = home_dir()?
+    for dir in [home.clone(), "$home/mail", "$home/projects"] { make_private(dir)? }
+    let lock = std.sys.Fs.open("$home/server.lock", .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move lock)
+    if !take_lock(lock)? { return }
+    let s = Server { home: home.clone(), projects: Map.new(), folders: ["$home/mail"] }
+    for e in std.sys.Fs.list("$home/projects")? {
+        try { s.projects.insert(e.name.clone(), s.take(e.name)?) } catch {
+            Refusal { why } => std.sys.Stdio.eprintln(why)
+            std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
+        }
+    }
+    let waiting: Vec<Letter> = Vec.new_linear()
+    defer waiting.drain_with { move l => l.close() }
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new(64)
+    defer std.sync.Channel.release(move jobs)
+    let bells: std.sync.Channel<str> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move bells)
+    scope {
+        let ears = Vec.new_linear()
+        // If the line is full, the next tick finds the mail.
+        ears.push_linear(fork { while true { let _ = jobs.try_send(.Tick); std.sys.Clock.sleep(TICK) } })
+        let heard: u64 = 0
+        while is_ours(home, lock) {
+            while heard < s.folders.len() {
+                let _ = bells.try_send(s.folders[heard].clone())
+                ears.push_linear(fork { listen(bells, jobs) })
+                heard += 1
+            }
+            match jobs.recv() ?? .Tick {
+                .Mail { folder } => s.deliver(folder, mut waiting),
+                .Tick => {
+                    let again = std.mem.replace(mut waiting, Vec.new_linear())
+                    for l in move again { s.handle(l, mut waiting) }
+                    for folder in s.folders.clone() { s.deliver(folder, mut waiting) }
+                }
+            }
+        }
+        // The ears never stop listening.
+        std.sys.Process.exit(0)
+        ears.drain_with { move e => e.cancel() }
+    }
+}
+
+/// A command that looks whether a server lives holds the lock for a moment, so one try isn't enough.
+priv fn take_lock(lock: std.os.Fd) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    for _i in 0..20 {
+        try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?; return true } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+            e => fail e
+        }
+    }
+    false
+}
+
+/// Takes one folder and turns its bell into jobs. Without a bell the clock has to do.
+priv fn listen(bells: std.sync.Channel<str>, jobs: std.sync.Channel<Job>) needs { std.sys.Fs, std.sys.Stdio, Pipes } {
+    let .Ok(folder) = try bells.recv() else { return }
+    try {
+        let bell = hang_bell(folder)?
+        defer std.sys.Fs.close_quiet(move bell)
+        let rung = std.bytes.Bytes.new()
+        while std.sys.Fs.read_some(bell, mut rung)? > 0 {
+            rung.clear()
+            let _ = jobs.try_send(.Mail { folder: folder.clone() })
+        }
+    } catch { e => std.sys.Stdio.eprintln(io_text(e.path, e.kind)) }
+}
+
+/// Whether our lock file is still the one in the folder. If somebody deleted the folder, the next command
+/// starts another server, and this one must not go on. Keeps the log short as well.
+priv fn is_ours(home: str, lock: std.os.Fd) -> bool needs { std.sys.Fs } {
+    try {
+        let log = "$home/server.log"
+        if std.sys.Fs.exists(log)? && (std.sys.Fs.stat(log)?).len > LOG_LIMIT { std.sys.Fs.close(std.sys.Fs.open(log, .Truncate)?)? }
+        (std.sys.Fs.stat("$home/server.lock")?).inode == (std.sys.Fs.stat_fd(lock)?).inode
+    } catch { std.sys.IoError { kind, .. } => !(kind is .NotFound) }
+}
+
+/// Takes a project out of the map, so that a command which fails halfway leaves nothing behind: what isn't
+/// put back is loaded again. Knows the mail folder even if the record can't be read, so that a sandbox gets
+/// the reason.
+priv fn Server.take(mut s: Server, name: str) -> Loaded needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let folder = "${(read_options(s.home, name)?).top}/.hound/mail"
+    if !s.folders.contains(folder) {
+        s.folders.push(folder.clone())
+        // The project's disk may be away. Its folder is looked at again at every tick.
+        make_private(folder) ?? ()
+    }
+    if move s.projects.remove(name) is .Some(p) { if p.is_current()? { return p } }
+    Loaded.load(s.home, name)?
+}
+
+pub fn Server.deliver(mut s: Server, folder: str, mut waiting: Vec<Letter>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    for id in list_mail(folder) ?? [] {
+        match move (try open_letter(folder, id)) {
+            .Ok(l) => s.handle(l, mut waiting),
+            .Err(e) => std.sys.Stdio.eprintln(io_text(e.path, e.kind)),
+        }
+    }
+}
+
+priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    if !l.is_waiting() { l.close(); return }
+    let reply = try { s.answer(l)? } catch {
+        Refusal { why } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
+        std.sys.IoError { path, kind } => Reply.Now(Answer { code: 1, err: "hound: ${io_text(path, kind)}\n" })
+    }
+    match reply {
+        .Later => waiting.push_linear(l)
+        .Now(answer) => {
+            send_reply(l.folder, l.id, answer) catch { e => std.sys.Stdio.eprintln(io_text(e.path, e.kind)) }
+            l.close()
+        }
+    }
+}
+
+priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refusal, std.sys.IoError } {
+    let asked = std.json.decode<Request>(l.text) catch {
+        _ => fail Refusal { why: "the server is of another version. End it, the next command starts a new one: kill ${std.sys.Process.pid()}" }
+    }
+    let found = find_project(asked.dir)?
+    let fenced = l.folder != "${s.home}/mail"
+    // The sandbox may write `project.json`, so only our own options tell whose folder this is.
+    let top = (read_options(s.home, found.name)?).top
+    if fenced && (found.top != top || l.folder != "$top/.hound/mail") { fail Refusal { why: "from inside a sandbox hound only works in its own project" } }
+    let caller = asked.caller
+    // A sandbox can hide the agent around it.
+    if fenced && caller is .None { caller = .Some(Caller { program: "unsure", session: "" }) }
+    let p = s.take(found.name)?
+    let before = p.project.entries.len()
+    let at = core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }
+    let reply = run(mut p, Call { at, caller, dir: asked.dir, top: found.top, fenced }, asked.args)
+    if !(reply is .Now(answer) && answer.code == 0) { p.rewind(before) }
+    p.flush() catch {
+        std.sys.IoError { path, kind } => fail Refusal { why: "nothing was recorded. ${io_text(path, kind)}" }
+        e => fail e
+    }
+    if reply is .Now(answer) && !p.news.is_empty() {
+        reply = .Now(Answer { code: answer.code, out: answer.out.clone(), err: "hound: ${p.news}\n${answer.err}" })
+        p.news = ""
+    }
+    s.projects.insert(found.name, p)
+    reply
+}
