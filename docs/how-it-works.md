@@ -48,7 +48,7 @@ the program and says that nothing was recorded.
     record.jsonl               the record, one entry per line
     seen.json                  what the owner and each chat have already seen
     code.git                   the exact code of every run and every kept file, stored once each
-    runs/r213/                 start.json, out, out.idx, end.json, files.json, lock
+    runs/r213/                 out, out.idx, end.json, files.json, and in, a pipe for messages to the holder
     chats/c5.jsonl             the steps of a chat
 concepts/.hound/               in the project
   project.json                 the name. In git, so that copies know where they belong
@@ -100,7 +100,7 @@ among the parent processes counts. No agent anywhere means the owner.
 
 ## A run
 
-1. The server checks limits and rules, saves the code, gives out the name and writes `start.json`.
+1. The server checks limits and rules, saves the code, and gives out the name.
 2. The command starts the holder itself, so the program gets the caller's own variables, folder, input and
    permissions. The holder leaves the caller completely (new session, second fork), then starts the program.
    What is a terminal at the caller becomes a terminal, everything else becomes a pipe.
@@ -108,10 +108,19 @@ among the parent processes counts. No agent anywhere means the owner.
    and `hound attach` read these files at their own pace, so a slow reader never stops the program.
 4. The command passes the output through and ends with the program's exit code. Lines of hound itself go to
    the error output.
-5. The holder writes `end.json`. If it is gone without one, the run is lost. `lock` tells whether it lives.
+5. The holder writes `end.json`. If it is gone without one, the run is lost. `in` tells whether it lives:
+   without a holder nobody can open it for writing.
 
 When the caller is killed, the holder waits three seconds. If the agent is still there, it meant the program,
 and the program is stopped. If the agent is gone too, the program goes on. Ctrl-C always goes to the program.
+
+On a disk that is full at the start, the program runs without being recorded, and the command says so. If the
+disk fills up later, the program goes on, what can't be written is lost, and `end.json` counts it as `missing`.
+
+Known limits:
+
+- `hound run x &` and then `fg`: what is typed after that never reaches the program.
+- `hound stop` doesn't reach a child that began a session of its own, and doesn't say so.
 
 Only a command from inside a sandbox is different: there the server starts the holder, outside, with a fence of
 our own that allows writing in the project and no network.

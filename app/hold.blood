@@ -1,0 +1,534 @@
+namespace app.hold
+
+// The holder of one run, and the ways to follow it. Output travels only through the files, so
+// nobody who reads slowly can stop the program.
+//
+// out.idx has 16 bytes for each step: microseconds since 1970 (u64), a number (u32), a kind (u32).
+//   1, 2  so many bytes of output or error output came. They are the next ones in out
+//   3     the terminal has this size now, rows + 65536 * columns. Only runs in a terminal have it
+//   4     from here on the terminal of this process answers what the program asks, 0 is the caller
+// in is a pipe with a name, for messages to the holder: a letter, how many of the next six bytes
+// count, the six bytes. So a message never arrives in pieces.
+
+pub extern service Sys {
+    fn hear(signals: [u8]) -> i32 fails { std.os.Errno } = "hold_hear"
+    fn leave(words: [u8], bell: i32) -> i32 fails { std.os.Errno } = "hold_leave"
+    fn run(words: [u8]) = "hold_run"
+    fn start(words: [u8], @ptr mut from: [i32]) -> i32 fails { std.os.Errno } = "hold_start"
+    fn ended(pid: i32) -> i32 = "hold_ended"
+    fn alone(terminal: i32) -> i32 = "hold_alone"
+    fn mkfifo(@ptr path: [u8], mode: u32) -> i32 fails { std.os.Errno } = "mkfifo"
+    fn cut(file: i32, length: u64) = "hold_cut"
+    fn foreground(terminal: i32) -> i32 = "tcgetpgrp"
+    fn group() -> i32 = "getpgrp"
+}
+
+/// How a run ended. missing counts bytes of output that could not be written down, say on a full disk.
+/// Without a holder nobody knows how: that is lost.
+@derive(Copy, Eq, Show, std.Json)
+pub struct End {
+    pub how: core.Exit = .Lost
+    pub ms: u64 = 0
+    pub at: core.Time = core.Time { ms: 0 }
+    pub missing: u64 = 0
+}
+
+// The signals and their numbers are the same on macOS and Linux.
+const INT: u8 = 2
+const QUIT: u8 = 3
+const KILL: u8 = 9
+const TERM: u8 = 15
+const HUP: u8 = 1
+const WINCH: u8 = 28
+const CHLD: u8 = if std.os.linux() { 17 } else { 20 }
+const CHUNK: u64 = 65536
+
+// How a program is stopped, five seconds between one and the next.
+const STOP: [u8; 3] = [INT, TERM, KILL]
+
+/// What a terminal would say to this sequence, or nothing if the program asks nothing.
+fn answer(sequence: str) -> Option<str> {
+    match sequence {
+        "\x1b[c" | "\x1b[0c" => .Some("\x1b[?62;22c")
+        "\x1b[>c" | "\x1b[>0c" => .Some("\x1b[>0;0;0c")
+        "\x1b[5n" => .Some("\x1b[0n")
+        "\x1b[6n" => .Some("\x1b[1;1R")
+        "\x1b[?u" => .Some("\x1b[?0u")
+        "\x1b[>q" | "\x1b[>0q" => .Some("\x1bP>|hound\x1b\\")
+        s if s.starts_with("\x1b]10;?") => .Some("\x1b]10;rgb:ffff/ffff/ffff\x1b\\")
+        s if s.starts_with("\x1b]11;?") => .Some("\x1b]11;rgb:0000/0000/0000\x1b\\")
+        s if s.starts_with("\x1bP+q") => .Some("\x1bP0+r\x1b\\")
+        s if s.starts_with("\x1bP$$q") => .Some("\x1bP0$$r\x1b\\")
+        s if s.starts_with("\x1b[?") && s.ends_with("$$p") => .Some("${s[0..s.len() - 2]};0$$y")
+        _ => .None
+    }
+}
+
+/// Where the sequence that begins at from ends, or nothing if the rest of it has not come yet.
+fn sequence_end(bytes: [u8], from: u64) -> Option<u64> {
+    if from + 1 >= bytes.len() { return .None }
+    let kind = bytes[from + 1]
+    if kind != '[' && kind != ']' && kind != 'P' { return .Some(from + 2) }
+    for i in from + 2..bytes.len() {
+        let b = bytes[i]
+        if kind == '[' && b >= 0x40 { return .Some(i + 1) }
+        if kind != '[' && (b == 7 || b == '\\' && bytes[i - 1] == 27) { return .Some(i + 1) }
+    }
+    .None
+}
+
+/// Takes the questions out of what a program printed. What may be the first half of one stays in bytes.
+fn questions(mut bytes: std.bytes.Bytes, mut answers: std.bytes.Bytes) -> std.bytes.Bytes {
+    let rest = std.bytes.Bytes.new()
+    let at: u64 = 0
+    loop {
+        let next = std.bytes.find_byte(bytes.view_of(), at, bytes.len(), 27)
+        rest.push_bytes(bytes.view_of()[at..next])
+        at = next
+        if at == bytes.len() { break }
+        // A longer one is a picture or a copied text, not a question.
+        let end = sequence_end(bytes.view_of(), at) ?? if bytes.len() - at > 4096 { bytes.len() } else { break }
+        let sequence = bytes.view_of()[at..end]
+        let reply = answer(std.text.from_utf8_slice(sequence) ?? "")
+        if reply is .Some(text) { answers.push_str(text) } else { rest.push_bytes(sequence) }
+        at = end
+    }
+    bytes.consume(at)
+    rest
+}
+
+fn message(kind: u8, rest: [u8]) -> Vec<u8> {
+    let all: Vec<u8> = []
+    let at: u64 = 0
+    loop {
+        let n = std.num.min(rest.len() - at, 6)
+        all.push_bytes([kind, n.to_u8()])
+        all.push_bytes(rest[at..at + n])
+        while all.len() % 8 != 0 { all.push(0) }
+        at += n
+        if at == rest.len() { return all }
+    }
+}
+
+fn u32_bytes(x: u32) -> Vec<u8> {
+    let all: Vec<u8> = []
+    all.push_u32_le(x)
+    all
+}
+
+fn words(command: [str]) -> Vec<u8> {
+    let all: Vec<u8> = []
+    for word in command {
+        all.push_bytes(std.bytes.of_str(word))
+        all.push(0)
+    }
+    all
+}
+
+pub bundle Machine = { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Tty, std.os.Libc, std.sys.ProcSys, Sys }
+
+/// Waits until one of these can be read, or written if it says so. -1 is none.
+fn wait(fds: [(i32, bool)], timeout: i32) -> std.os.PollBatch needs { std.os.Libc } {
+    let batch = std.os.poll_batch(-1, 0)
+    for i in 0..fds.len() {
+        let (fd, write) = fds[i]
+        batch.items[i] = std.os.PollFd { fd, events: if write { std.os.POLLIN | std.os.POLLOUT } else { std.os.POLLIN }, revents: 0 }
+    }
+    let _ = std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(fds.len()), timeout) ?? 0
+    batch
+}
+
+/// The size of a terminal: rows + 65536 * columns, as the kernel keeps it.
+fn window(terminal: i32) -> u32 needs { std.os.Libc } {
+    try {
+        let size = std.os.term_winsize(terminal)?
+        size.rows.to_u32() | size.cols.to_u32() << 16
+    } catch { std.os.Errno { .. } => 0 }
+}
+
+struct Run {
+    pid: i32
+    /// Its output, its error output, its terminal, and our own hold on the terminal. -1 is none.
+    from: [i32; 4]
+    /// The channel of the caller that the terminal stands for.
+    screen: u32
+    /// To the caller, -1 once that is gone.
+    bell: i32
+    out: i32
+    idx: i32
+    /// How long out and out.idx are.
+    kept: u64 = 0
+    noted: u64 = 0
+    missing: u64 = 0
+    /// Whose terminal answers, 0 is the caller's.
+    typist: i32 = 0
+    /// Typed, but the program has not read it yet.
+    typed: std.bytes.Bytes = std.bytes.Bytes.new()
+    asked: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// How far we are in STOP, and when the next step is due.
+    step: u64 = 0
+    due: Option<u64> = .None
+}
+
+/// Writes a step down. What fails is counted and taken back, so that out and out.idx agree.
+fn Run.note(mut r: Run, bytes: [u8], number: u32, kind: u32) needs { Machine } {
+    let step = std.bytes.Bytes.new()
+    step.push_u64_le((std.sys.Clock.wall().ns / 1000).to_u64())
+    step.push_u32_le(number)
+    step.push_u32_le(kind)
+    try {
+        std.os.write_raw_all(r.out, bytes)?
+        std.os.write_raw_all(r.idx, step.view_of())?
+        r.kept += bytes.len()
+        r.noted += step.len()
+    } catch {
+        std.os.Errno { .. } => {
+            Sys.cut(r.out, r.kept)
+            Sys.cut(r.idx, r.noted)
+            r.missing += bytes.len()
+        }
+    }
+}
+
+fn Run.close(mut r: Run, channel: u64) needs { Machine } {
+    std.sys.close_raw(r.from[channel])
+    r.from[channel] = -1
+}
+
+/// Writes down what waits in a channel. At most 1 MB, or a child that never stops hides the end.
+fn Run.take(mut r: Run, channel: u64, mut buffer: Vec<u8>) needs { Machine } {
+    for _ in 0..16 {
+        if r.from[channel] < 0 { return }
+        let n = std.sys.read_raw(r.from[channel], mut buffer) catch {
+            std.os.Errno { code } => if code == std.os.EAGAIN { return } else { 0 }
+        }
+        if n == 0 { return r.close(channel) }
+        let bytes = buffer.view_of()[0..n]
+        if r.typist != 0 && std.sys.ProcSys.kill(r.typist, 0) != 0 {
+            r.typist = 0
+            r.note([], 0, 4)
+        }
+        r.note(bytes, n.to_u32(), if channel == 2 { r.screen } else { channel.to_u32() + 1 })
+        if channel == 2 && r.typist == 0 && r.bell < 0 {
+            r.asked.push_bytes(bytes)
+            let _ = questions(mut r.asked, mut r.typed)
+        }
+    }
+}
+
+fn Run.obey(mut r: Run, m: [u8]) needs { Machine } {
+    let number = std.bytes.load_u32_le(m, 2)
+    match m[0] {
+        'k' if r.from[2] >= 0 => r.typed.push_bytes(m[2..2 + m[1].to_u64()])
+        's' => { let _ = std.sys.ProcSys.kill(- r.pid, m[2].to_i32()) }
+        'c' => r.close(m[2].to_u64() - 1)
+        'q' if r.step == 0 => {
+            r.step = 1
+            r.due = .Some(0)
+        }
+        'a' => {
+            r.typist = number.to_i32()
+            r.note([], number, 4)
+        }
+        'w' if r.from[2] >= 0 => {
+            let size = std.os.SockValue { bytes: [0; 128] }
+            size.put_u32_le(0, number)
+            let _ = std.os.Libc.ioctl(r.from[2], if std.os.linux() { 0x5414 } else { 0x80087467 }, mut size) ?? 0
+            r.note([], number, 3)
+        }
+        _ => {}
+    }
+}
+
+/// The role hold: holds one program until it and everybody who writes to its channels are done.
+pub fn keep(dir: str, agent: i32, bell: i32, command: [str]) -> u8 needs { Machine } fails { std.sys.IoError, std.os.Errno } {
+    let began = std.sys.Clock.now()
+    let out = std.os.into_raw(std.sys.Fs.open("$dir/out", .Append)?)
+    let idx = std.os.into_raw(std.sys.Fs.open("$dir/out.idx", .Append)?)
+    let _ = Sys.mkfifo(words(["$dir/in"]), 0o600)?
+    let buffer: Vec<u8> = Vec.filled(CHUNK, 0)
+    // On a full disk this fails now, while the command can still run the program without us.
+    std.os.write_raw_all(out, buffer.view_of())?
+    Sys.cut(out, 0)
+    let inbox = std.os.into_raw(std.os.open("$dir/in", std.os.O_RDWR | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?)
+    std.sys.close_on_exec(bell)?
+    std.os.fcntl_nonblocking(bell, true)?
+    let heard = Sys.hear([CHLD])?
+    let from: [i32; 4] = [-1; 4]
+    let pid = Sys.start(words(command), mut from)?
+    let r = Run { pid, from, screen: if from[0] < 0 { 1 } else { 2 }, bell, out, idx }
+    if from[2] >= 0 { r.note([], window(from[2]), 3) }
+    let farewell = std.bytes.Bytes.new()
+    let ended = false
+    loop {
+        if r.bell >= 0 {
+            let _ = std.os.Libc.write(r.bell, "\n") ?? 0
+            farewell.consume((std.os.Libc.write(r.bell, farewell.view_of()) ?? 0).to_u64())
+        }
+        if r.from[2] >= 0 { r.typed.consume((std.os.Libc.write(r.from[2], r.typed.view_of()) ?? 0).to_u64()) }
+        let now = std.sys.Clock.now()
+        if r.due is .Some(due) && now >= due {
+            // Nobody asked us to stop it, only the caller is gone: stop it if the agent is still there.
+            let go = r.step > 0 || agent > 0 && std.sys.ProcSys.kill(agent, 0) == 0
+            r.step = std.num.max(r.step, 1)
+            // The signal fails once nobody is left in the group.
+            let more = go && std.sys.ProcSys.kill(- pid, STOP[r.step - 1].to_i32()) == 0 && r.step < 3
+            r.due = if more { .Some(now + 5_000_000_000) } else { .None }
+            r.step = if go { r.step + 1 } else { 0 }
+            continue
+        }
+        if ended && r.from[0] < 0 && r.from[1] < 0 && r.from[2] < 0 && (farewell.is_empty() || r.bell < 0) && r.due is .None { return 0 }
+        let timeout = if r.due is .Some(due) { ((due - now) / 1_000_000 + 1).to_i32() } else if ended && r.from[2] >= 0 { 100 } else { -1 }
+        let ready = wait([(r.from[0], false), (r.from[1], false), (r.from[2], !r.typed.is_empty()), (heard, false), (inbox, false), (r.bell, !farewell.is_empty())], timeout)
+        for channel in 0..3 { if ready.items[channel].revents != 0 { r.take(channel, mut buffer) } }
+        if ready.items[3].revents != 0 {
+            let _ = std.sys.read_raw(heard, mut buffer) ?? 0
+            let status = if ended { -1 } else { Sys.ended(pid) }
+            if status >= 0 {
+                ended = true
+                if r.step == 0 { r.due = .None }
+                for channel in 0..3 { r.take(channel, mut buffer) }
+                r.close(3)
+                let how: core.Exit = if status < 256 { .Code(status.to_u8()) } else { .Signal((status - 256).to_u8()) }
+                let end = End { how, ms: (std.sys.Clock.now() - began) / 1_000_000, at: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, missing: r.missing }
+                farewell.push_str(std.json.encode(end))
+                // If this fails, the caller still hears it.
+                let _ = std.sys.Fs.write_atomic("$dir/end.json", farewell.view_of()) ?? ()
+            }
+        }
+        if ended && r.from[2] >= 0 && Sys.alone(r.from[2]) == 1 {
+            r.take(2, mut buffer)
+            r.close(2)
+        }
+        if ready.items[4].revents != 0 {
+            for i in 0..(std.sys.read_raw(inbox, mut buffer) ?? 0) / 8 { r.obey(buffer.view_of()[i * 8..i * 8 + 8]) }
+        }
+        // The caller says nothing here, so there is only its end to read.
+        if (ready.items[5].revents & ~std.os.POLLOUT) != 0 {
+            std.sys.close_raw(r.bell)
+            r.bell = -1
+            if !ended && r.step == 0 { r.due = .Some(std.sys.Clock.now() + 3_000_000_000) }
+        }
+    }
+}
+
+/// Starts the holder of a run from the command's side. The run belongs to nobody but itself afterwards.
+/// agent is the process that asked, 0 if it was the owner. Hand the answer to follow. If nothing can be
+/// held or written, the command becomes the program: hound is no reason not to run it.
+pub fn start(dir: str, agent: i32, command: [str]) -> i32 needs { Machine } fails { std.os.Errno, std.sys.IoError } {
+    let (mine, theirs) = std.os.unix_pair()?
+    let bell = std.os.into_raw(move mine)
+    let end = std.os.into_raw(move theirs)
+    let all = words([std.sys.Process.self_path()?, "hold", "$dir", "$agent", "$end"])
+    all.push_bytes(words(command))
+    let left = Sys.leave(all, end) ?? -1
+    std.sys.close_raw(end)
+    let ready: [u8; 1] = [0]
+    if left < 0 || std.sys.read_raw(bell, mut ready)? == 0 {
+        std.sys.Stdio.eprintln("hound: the program runs without being recorded")
+        Sys.run(words(command))
+    }
+    bell
+}
+
+/// Somebody who looks at a run: its caller, or an attached terminal.
+struct View {
+    dir: str
+    out: i32
+    idx: i32
+    /// Where messages to the holder go.
+    door: i32
+    /// What the caller hears from the holder, -1 for others.
+    bell: i32
+    /// Our process id if we are attached, 0 for the caller.
+    me: i32
+    heard: i32
+    typing: bool
+    seen: u64 = 0
+    shown: u64 = 0
+    typist: i32 = 0
+    closed: [bool; 2] = [false; 2]
+    asked: std.bytes.Bytes = std.bytes.Bytes.new()
+    told: str = ""
+    quit: Option<u8> = .None
+}
+
+fn View.say(v: View, kind: u8, rest: [u8]) needs { Machine } {
+    let _ = std.os.write_raw_all(v.door, message(kind, rest)) ?? ()
+}
+
+/// Hears signals, typing and the holder.
+fn View.listen(mut v: View, timeout: i32) needs { Machine } {
+    let ready = wait([(v.heard, false), (if v.typing { 0 } else { -1 }, false), (v.bell, false)], timeout)
+    let bytes: [u8; 255] = [0; 255]
+    if ready.items[0].revents != 0 {
+        for i in 0..std.sys.read_raw(v.heard, mut bytes) ?? 0 {
+            match bytes[i] {
+                WINCH => v.say('w', u32_bytes(window(0)))
+                INT | QUIT if v.me == 0 => v.say('s', [bytes[i]])
+                INT | QUIT => { v.quit = .Some(0) }
+                other => { v.quit = .Some(128 + other) }
+            }
+        }
+    }
+    if ready.items[1].revents != 0 {
+        let n = std.sys.read_raw(0, mut bytes) ?? 0
+        v.typing = n > 0
+        if v.me != 0 && leaves(bytes[0..n]) { v.quit = .Some(0) } else if n > 0 { v.say('k', bytes[0..n]) }
+    }
+    if ready.items[2].revents != 0 {
+        let n = std.sys.read_raw(v.bell, mut bytes) ?? 0
+        v.told.push((std.text.from_utf8_slice(bytes[0..n]) ?? "").trim())
+        if n == 0 { v.bell = -1 }
+    }
+}
+
+/// ctrl-\, also the way it comes from keyboards in the newer mode.
+fn leaves(typed: [u8]) -> bool { std.bytes.rfind_byte(typed, 28).is_some() || (std.text.from_utf8_slice(typed) ?? "").contains("\x1b[92;5u") }
+
+fn View.put(mut v: View, bytes: [u8], kind: u64) needs { Machine } {
+    let at: u64 = 0
+    while at < bytes.len() && !v.closed[kind - 1] && v.quit is .None {
+        let n: i64 = std.os.Libc.write(kind.to_i32(), bytes[at..]) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EAGAIN {
+                    let _ = wait([(kind.to_i32(), true)], 100)
+                } else if code != std.os.EINTR {
+                    // Whoever read it is gone. The program of a caller has to notice, as in yes | head.
+                    v.closed[kind - 1] = true
+                    if v.me == 0 { v.say('c', [kind.to_u8()]) } else { v.quit = .Some(0) }
+                }
+                0
+            }
+        }
+        at += n.to_u64()
+        v.listen(0)
+    }
+}
+
+/// Passes on so many bytes of out.
+fn View.pass(mut v: View, count: u64, kind: u64) needs { Machine } {
+    let end = v.shown + count
+    while v.shown < end && v.quit is .None {
+        let bytes = std.bytes.Bytes.new()
+        let n = bytes.read_at(v.out, v.shown, std.num.min(end - v.shown, CHUNK)) ?? 0
+        if n == 0 { return }
+        v.shown += n
+        if v.typist != v.me {
+            v.asked.push_bytes(bytes.view_of())
+            let nobody = std.bytes.Bytes.new()
+            bytes = questions(mut v.asked, mut nobody)
+        }
+        v.put(bytes.view_of(), kind)
+    }
+}
+
+/// Passes on everything that has been written down so far.
+fn View.show(mut v: View) needs { Machine } {
+    while v.quit is .None {
+        let steps = std.bytes.Bytes.new()
+        let n = (steps.read_at(v.idx, v.seen, CHUNK) ?? 0) / 16
+        if n == 0 { return }
+        v.seen += n * 16
+        let count: u64 = 0
+        let last: u32 = 1
+        for i in 0..n {
+            let number = std.bytes.load_u32_le(steps.view_of(), i * 16 + 8)
+            let kind = std.bytes.load_u32_le(steps.view_of(), i * 16 + 12)
+            if kind != last {
+                v.pass(count, last.to_u64())
+                count = 0
+            }
+            if kind <= 2 {
+                last = kind
+                count += number.to_u64()
+            }
+            if kind == 4 {
+                v.typist = number.to_i32()
+                // Each terminal has its own size.
+                if v.typing && v.typist == v.me { v.say('w', u32_bytes(window(0))) }
+            }
+        }
+        v.pass(count, last.to_u64())
+    }
+}
+
+/// The end, once there is one.
+fn View.end(v: View) -> Option<End> needs { Machine } {
+    let text = if v.me == 0 { v.told.clone() } else { std.sys.Fs.read_text("${v.dir}/end.json") ?? "" }
+    try { .Some(std.json.decode<End>(text)?) } catch {
+        std.json.Bad { .. } => if v.me == 0 && v.bell < 0 || v.me != 0 && lost(v.dir) { .Some(End {}) } else { .None }
+    }
+}
+
+/// Looks at a run until it ends or the viewer leaves, and returns the exit code.
+fn watch(dir: str, bell: i32, me: i32) -> u8 needs { Machine } fails { std.sys.IoError, std.os.Errno } {
+    let out = std.os.into_raw(std.sys.Fs.open("$dir/out", .Read)?)
+    let idx = std.os.into_raw(std.sys.Fs.open("$dir/out.idx", .Read)?)
+    let first = std.bytes.Bytes.new()
+    let terminal = first.read_at(idx, 0, 16)? == 16 && std.bytes.load_u32_le(first.view_of(), 12) == 3
+    let typing = terminal && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) && Sys.foreground(0) == Sys.group()
+    // Without raw mode there is nothing to put back when we are told to end.
+    let signals = [INT, QUIT, WINCH, TERM, HUP]
+    let heard = Sys.hear(signals[0..if typing { 5 } else { 2 }])?
+    let v = View { dir: dir.clone(), out, idx, door: door(dir), bell, me, heard, typing }
+    let keyboard = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move keyboard) }
+    let before: Option<std.sys.TtyMode> = if typing { .Some(std.sys.Tty.raw_mode(keyboard)?) } else { .None }
+    if me != 0 && typing { v.say('a', u32_bytes(me.to_u32())) }
+    let end = loop {
+        let end = v.end()
+        v.show()
+        if end.is_some() || v.quit.is_some() { break end }
+        // Only the caller with nothing to do yet is sure to be woken.
+        v.listen(if v.bell >= 0 && v.told.is_empty() { -1 } else { 20 })
+    }
+    if before is .Some(mode) {
+        if me != 0 {
+            v.say('a', u32_bytes(0))
+            // What a program may have switched on: another screen, the mouse, keys, a hidden cursor.
+            std.sys.Stdio.write_out("\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[<u\x1b[?25h\x1b[0m")?
+        }
+        std.sys.Tty.restore(keyboard, mode)?
+    }
+    if v.quit is .Some(code) { return code }
+    let e = end ?? End {}
+    if e.missing > 0 { std.sys.Stdio.eprintln("hound: ${e.missing} bytes of output are lost, they could not be written to $dir") }
+    match e.how {
+        .Code(code) => code
+        .Signal(number) => 128 + number
+        .Lost => {
+            std.sys.Stdio.eprintln("hound: the holder of this run is gone, nobody knows how it ended")
+            125
+        }
+    }
+}
+
+/// Passes the output of a run that start began to our own channels, and returns its exit code. A signal
+/// counts as 128 and its number, as in a shell.
+pub fn follow(dir: str, bell: i32) -> u8 needs { Machine } fails { std.sys.IoError, std.os.Errno } { watch(dir, bell, 0)? }
+
+/// Lets this terminal look into a run and type. ctrl-\ leaves, and the run goes on.
+pub fn attach(dir: str) -> u8 needs { Machine } fails { std.sys.IoError, std.os.Errno } { watch(dir, -1, std.sys.Process.pid().to_i32())? }
+
+/// The way to the holder from outside, or -1 if there is none.
+fn door(dir: str) -> i32 needs { Machine } {
+    std.sys.Process.ignore_sigpipe()
+    try { std.os.into_raw(std.os.open("$dir/in", std.os.O_WRONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?) } catch { std.os.Errno { .. } => -1 }
+}
+
+/// Asks the holder to end the program and its whole group: interrupt, 5 s later terminate, 5 s later
+/// kill. Returns at once, and says whether there was a holder.
+pub fn stop(dir: str) -> bool needs { Machine } {
+    let holder = door(dir)
+    defer std.sys.close_raw(holder)
+    (std.os.Libc.write(holder, message('q', [])) ?? 0) > 0
+}
+
+/// Whether the holder is gone without an end. Also true in the moment before the holder has begun.
+pub fn lost(dir: str) -> bool needs { Machine } {
+    // The holder first: it writes the end before it goes.
+    let holder = door(dir)
+    std.sys.close_raw(holder)
+    holder < 0 && !(std.sys.Fs.exists("$dir/end.json") ?? false)
+}

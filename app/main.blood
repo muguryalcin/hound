@@ -1,9 +1,10 @@
 namespace app
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { std.tasks.PoolTasks, Pipes, Processes } {
+    provide { std.tasks.PoolTasks, Pipes, Processes, std.os.Libc, std.sys.ProcSys, hold.Sys } {
         try {
             let args = std.os.args()
+            if args.len() > 1 && args[0].starts_with("hold") { return holding(args)? }
             if args.len() == 1 && args[0] == "serve" { serve()?; 0 } else { ask(args)? }
         } catch {
             Refusal { why } => { std.sys.Stdio.eprintln("hound: $why"); 1 }
@@ -11,3 +12,22 @@ pub fn main() -> u8 needs { std.sys.Host } {
         }
     }
 }
+
+fn holding(args: Vec<str>) -> u8 needs { hold.Machine } fails { std.sys.IoError } {
+    try {
+        match args[0] {
+            "hold" => hold.keep(args[1], to_number(args[2]), to_number(args[3]), args.view_of()[4..])?
+            // Until hound run, attach and stop are there. AGENT is a process id or --:
+            // hound hold-test DIR AGENT COMMAND, hound hold-attach DIR, hound hold-stop DIR
+            "hold-test" => hold.follow(args[1], hold.start(args[1], to_number(args[2]), args.view_of()[3..])?)?
+            "hold-attach" => hold.attach(args[1])?
+            "hold-stop" => if hold.stop(args[1]) { 0 } else { 1 }
+            _ => 2
+        }
+    } catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, args[1])
+        _ => ?
+    }
+}
+
+fn to_number(text: str) -> i32 { (std.num.parse_u64(text) ?? 0).to_i32() }

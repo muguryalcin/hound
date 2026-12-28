@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.." || exit 2
 export PATH="$HOME/.blood/bin:$PATH"
 mkdir -p build && blood build app.main -o build/hound || exit 1
 hound=$PWD/build/hound
+python3 -I tests/hold.py || exit 1
 # Not in our tmp/: a checkout can be a network disk, and the owner's home is none.
 box=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/hound-test.XXXXXX")" && pwd -P) || exit 2
 export HOUND_HOME="$box/home"
