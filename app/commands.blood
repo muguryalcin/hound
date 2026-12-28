@@ -1,40 +1,94 @@
-/// Stands in for the real commands until `core` has them, so that the way there and back can be tested.
+/// Hands every command to its part. The core decides, this file gets it what is outside: files, chats and
+/// programs.
 namespace app
 
-pub fn run(mut project: Loaded, call: Call, args: Vec<str>) -> Reply {
-    try {
-        if args.len() == 3 && args[0] == "note" {
-            let by = project.author(call)?
-            let id = project.named(args[1])?
-            project.tell(call.at, by, id.clone(), .Note { text: args[2].clone(), on: .None })?
-            return .Now(Answer { code: 0, out: "$id.${project.project.thread(id).posts.len()}\n" })
+/// What the server needs from the world outside.
+pub bundle Machine = { hold.Machine, std.sys.Env, std.tasks.Tasks }
+
+/// A refused command leaves nothing behind, the server sees to that.
+pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, args: Vec<str>) -> Reply needs { Machine } fails { Refusal, core.Refusal, core.Misfit, std.sys.IoError } {
+    let c = cli.parse<core.Command>(args) catch { u => { let _ = cli.show(move u); fail other_version() } }
+    let by = p.facts(call, c)?
+    match c {
+        .Run { words, because, .. } => {
+            let (names, command) = ([w.path.display_safe() for w in words if !w.after_double_dash], c.program())
+            if names.len() > 1 || command.is_empty() { fail Refusal { why: "put -- in front of the program: hound run e48 -- python train.py" } }
+            let answer = s.start(mut p, call, by, names.get_cloned(0) ?? "", command, because ?? "")?
+            let news = p.tell_news(by, c, "")
+            .Now(Answer { err: "${answer.err}$news", ..answer })
         }
-        if args.len() == 2 && args[0] == "show" {
-            let id = project.named(args[1])?
-            let out = ""
-            for n in project.project.posts(id) {
-                if project.project.entry(n).what is .Note { text, .. } { out.push("${project.project.name(n)} $text\n") }
+        .Wait { name } => {
+            let id = p.project.named(name)?
+            if id.kind() == .Run {
+                if p.project.state(id) == .Running { return .Later }
+                return .Now(Answer { code: 0, out: p.tell_news(by, c, p.project.show(by, name, false)?) })
             }
-            return .Now(Answer { code: 0, out })
+            if p.project.waiting().any({ n => p.project.path(p.project.entry(n).thread).contains(id) }) { return .Later }
+            .Now(Answer { code: 0, out: p.tell_news(by, c, "nothing in $id waits for the owner") })
         }
-        if args.len() == 3 && args[0] == "wait" {
-            let _ = project.author(call)?
-            let id = project.named(args[1])?
-            if project.project.posts(id).len() < (std.num.parse_u64(args[2]) ?? 0) { return .Later }
-            return .Now(Answer { code: 0, out: "$id has ${args[2]}\n" })
+        .Stop { run } => {
+            let id = p.a_run(run)?
+            if p.project.state(id) == .Running {
+                let _ = hold.stop(p.run_dir(id))
+                return .Later
+            }
+            if p.project.over(id) is .Some(end) && end.ms < call.typed.ms { fail Refusal { why: "$run is over already. Look at it with: hound show $run" } }
+            p.tell(call.at, by.by.clone(), id, .Note { text: "stopped", on: .None })?
+            .Now(Answer { code: 0, out: p.tell_news(by, c, "$run is stopped") })
         }
-        .Now(Answer { code: 2, err: "type: hound note NAME \"TEXT\", hound show NAME, or: hound wait NAME POSTS\n" })
-    } catch {
-        Refusal { why } => .Now(Answer { code: 1, err: "$why\n" })
-        core.Misfit { why, .. } => .Now(Answer { code: 1, err: "$why\n" })
+        .Attach { run } => {
+            let id = p.a_run(run)?
+            if p.project.state(id) != .Running { fail Refusal { why: "$run is over. Look at it with: hound show $run" } }
+            .Now(Answer { code: 0, run: p.run_dir(id) })
+        }
+        _ => {
+            let answer = p.project.run(by, c)?
+            if c is .New { .. } {
+                let id = p.project.threads[p.project.threads.len() - 1].id
+                std.sys.Fs.make_dir_all("${call.top}/.hound/files/$id")?
+            }
+            p.hears(by.by, answer.heard)
+            .Now(Answer { code: 0, out: "${answer.say}\n" })
+        }
     }
 }
 
-priv fn Loaded.named(p: Loaded, name: str) -> core.Id fails { Refusal } {
-    if core.Id.parse(name) is .Some(id) { if p.project.has(id) { return id } }
-    fail Refusal { why: "there is no $name" }
+priv fn Loaded.a_run(p: Loaded, name: str) -> core.Id fails { Refusal, core.Refusal } {
+    let id = p.project.named(name)?
+    if id.kind() != .Run { fail Refusal { why: "$name is no run. hound show runs lists what is running" } }
+    id
 }
 
+/// What is new for this chat, under what a command says.
+priv fn Loaded.tell_news(mut p: Loaded, by: core.Call, c: core.Command, move say: str) -> str needs { std.sys.Fs } {
+    let answer = p.project.with_news(by, c, say)
+    p.hears(by.by, answer.heard)
+    if answer.say.is_empty() { "" } else { "${answer.say.trim_start()}\n" }
+}
+
+/// Everything that the core has to know about a command.
+priv fn Loaded.facts(mut p: Loaded, call: Call, c: core.Command) -> core.Call needs { Machine } fails { Refusal, core.Misfit, std.sys.IoError } {
+    let by = p.author(call)?
+    let words: Vec<core.Words> = []
+    for said in c.quotes() {
+        // Until hound can read the chats, it can only believe the agent.
+        let from = if by is .Agent { chat } { core.By.Quoted { chat: chat.clone(), said: said.clone() } } else { core.By.Owner }
+        words.push(core.Words { by: from, text: said.clone() })
+    }
+    let looked: Vec<core.Looked> = []
+    for f in c.files() {
+        let path = std.text.strip_prefix(std.path.normalize(std.path.join(call.dir, f.path)), "${call.top}/") ?? f.path
+        p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+        let print = if !f.print.is_empty() { f.print.clone() } else if p.code is .Some(git) { git.now("${call.top}/$path") } else { "" }
+        if print.is_empty() { continue }
+        let runs = p.project.runs().filter { r => p.did(r).read.any({ f => f.path == path }) && p.print(r, path) == print }
+        looked.push(core.Looked { named: f.path.clone(), path, print, runs })
+    }
+    let zone = (std.sys.Clock.zone_offset(std.time.Timestamp { ns: call.at.ms * 1_000_000 }) ?? 0) / 60
+    core.Call { by, now: call.at, zone, words, files: looked, heard: p.heard(by) }
+}
+
+/// Gives a chat its name when hound meets it for the first time.
 priv fn Loaded.author(mut p: Loaded, call: Call) -> core.By fails { core.Misfit } {
     let .Some(caller) = call.caller else { return .Owner }
     for n in p.project.chats {

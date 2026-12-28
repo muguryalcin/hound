@@ -63,7 +63,8 @@ pub enum What {
     Answered { on: Place, @std.Json(omit_empty) yes: Option<bool>, @std.Json(omit_empty) text: str = "" }
     Tagged { word: str }
     Mark { sign: Sign, on: Place, text: str }
-    Linked { to: Place, tie: Tie, source: Source }
+    /// `through` names the files if hound saw it.
+    Linked { to: Place, tie: Tie, source: Source, @std.Json(omit_empty) through: str = "" }
 
     /// These three hold for everything inside the thread.
     Limit { of: Counted, most: u64, force: Force }
@@ -104,9 +105,10 @@ pub enum Tie { BuildsOn, Disagrees, SeeAlso }
 @std.Json(rename_all: "snake_case")
 pub enum Source {
     Said
-    /// A run read a file that another run wrote, or one that is marked wrong.
+    /// A file changed while an earlier run was going and was read while this one was, or it is marked wrong.
     Seen
-    /// A model suggests it. It counts for nothing until somebody says so.
+    /// The same, but it can well have been another run or program, or a model suggests it. It counts for nothing
+    /// until somebody says so.
     Guessed
 }
 
@@ -120,7 +122,7 @@ pub enum Counted { Experiments, Hours }
 pub enum Force { Tell, Reason, Stop }
 
 /// A file as it was at one moment. `print` is the name of its content in the saved code.
-@derive(Eq, std.Json)
+@derive(Eq, Show, std.Json)
 pub struct Kept { pub path: str, pub print: str, @std.Json(omit_empty) pub head: str = "" }
 
 @derive(Eq, std.Json)

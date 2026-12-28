@@ -1,23 +1,53 @@
 /// The side of the command: sends it to the server, waits and prints the answer.
 namespace app
 
-priv const LOST: str = "the server of hound stopped while it worked on this. Maybe it was recorded, maybe not. Look with: hound show"
-/// How long a request may lie there before a server takes it.
-priv const PATIENCE: u64 = 5_000_000_000
+priv const LOST: str = "the server of hound stopped while it worked on this, for example because the disk is full. Maybe it was recorded, maybe not. Look with: hound show"
+/// How many seconds a request may lie there before a server takes it. The first save of a big project takes
+/// some. HOUND_PATIENCE is another number.
+priv const PATIENCE: u64 = 60
 
 /// Returns the exit code.
-pub fn ask(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, Processes } fails { Refusal, std.sys.IoError } {
-    let answer = send(args)?
+pub fn ask(args: Vec<str>) -> u8 needs { Machine, Processes } fails { Refusal, std.sys.IoError, std.os.Errno } {
+    // Here, so that help and typing mistakes need neither a server nor a project.
+    let command = cli.parse<core.Command>(args) catch {
+        u => {
+            let code = u.code
+            let text = cli.show(move u)
+            if code == 0 { let _ = std.sys.Stdio.write_out_or_broken_pipe(text)? } else { std.sys.Stdio.write_err_bytes(text)? }
+            return code
+        }
+    }
+    let caller = read_caller()
+    let answer = send(command, args, caller) catch {
+        // hound is never the reason that a program doesn't run.
+        Refusal { why } if command is .Run { .. } => { run_alone(command, why)?; return 125 }
+        std.sys.IoError { path, kind } if command is .Run { .. } => { run_alone(command, io_text(path, kind))?; return 125 }
+        e => fail e
+    }
     // Whoever reads us may have seen enough, as in `hound show e48 | head`.
     let _ = std.sys.Stdio.write_out_or_broken_pipe(answer.out)?
     if !answer.err.is_empty() { std.sys.Stdio.write_err_bytes(answer.err)? }
-    answer.code
+    if answer.run.is_empty() { return answer.code }
+    let .Run { bg, .. } = command else { return hold.attach(answer.run)? }
+    // Nobody waits for a run in the background, so its holder needs no agent to look for.
+    let agent = if caller is .Some(c) && !bg { c.pid.to_i32() } else { 0 }
+    let bell = hold.start(answer.run, agent, command.program())?
+    if bg { std.sys.close_raw(bell); return 0 }
+    hold.follow(answer.run, bell)?
 }
 
-priv fn send(args: Vec<str>) -> Answer needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, Processes } fails { Refusal, std.sys.IoError } {
+/// Becomes the program.
+priv fn run_alone(command: core.Command, why: str) needs { std.sys.Env, std.sys.Stdio, std.sys.ProcSys } fails { std.os.Errno } {
+    std.sys.Stdio.eprintln("hound: $why\nhound: the program runs anyway, without being recorded")
+    let words: Vec<str> = ["env"]
+    words.append_move(command.program())
+    std.sys.exec_replace("/usr/bin/env", words, std.sys.Env.snapshot())?
+}
+
+priv fn send(command: core.Command, args: Vec<str>, caller: Option<Caller>) -> Answer needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refusal, std.sys.IoError } {
     let home = home_dir()?
     let dir = std.sys.Fs.resolve(".")?
-    let text = std.json.encode(Request { args: args.clone(), dir: dir.clone(), caller: read_caller() })
+    let text = std.json.encode(Request { args: args.clone(), dir: dir.clone(), caller: caller.clone() })
     let id = "${std.sys.Clock.wall().ns}-${std.sys.Process.pid()}"
     let folder = "$home/mail"
     let fenced = false
@@ -26,7 +56,9 @@ priv fn send(args: Vec<str>) -> Answer needs { std.sys.Env, std.sys.Fs, std.sys.
         make_private(folder)?
         put_mail(folder, "$id.json", text)?
     } catch {
-        std.sys.IoError { .. } => {
+        std.sys.IoError { path, kind } => {
+            // Only a sandbox forbids this. A run couldn't be kept from in there either.
+            if command is .Run { .. } || !(kind is .Denied | .NotPermitted) { fail std.sys.IoError { path, kind } }
             fenced = true
             folder = "${fenced_top(home, dir)?}/.hound/mail"
             try { make_private(folder)?; put_mail(folder, "$id.json", text)? } catch {
@@ -36,6 +68,7 @@ priv fn send(args: Vec<str>) -> Answer needs { std.sys.Env, std.sys.Fs, std.sys.
     }
     defer std.sys.Fs.close_quiet(move held)
     ring_bell(folder) ?? ()
+    let patience = (std.num.parse_u64(std.sys.Env.var("HOUND_PATIENCE") ?? "") ?? PATIENCE) * 1_000_000_000
     let began = std.sys.Clock.now()
     let looked: u64 = 0
     let started = false
@@ -53,10 +86,10 @@ priv fn send(args: Vec<str>) -> Answer needs { std.sys.Env, std.sys.Fs, std.sys.
                 started = true
             }
             // Who can remove the request knows that nobody took it.
-            if (waited > PATIENCE || (fenced && !alive)) && (try std.sys.Fs.remove("$folder/$id.json")).is_ok() {
+            if (waited > patience || (fenced && !alive)) && (try std.sys.Fs.remove("$folder/$id.json")).is_ok() {
                 fail Refusal { why: if fenced {
                     "nothing was recorded, because no server of hound looks into this project. Run any hound command in it outside the sandbox once, for example: hound show project"
-                } else { "nothing was recorded, because the server of hound doesn't answer. The reason may be at the end of $home/server.log. Try again, or end it first: kill -9 $(lsof -t '$home/server.lock')" } }
+                } else { "nothing was recorded, because the server of hound is busy or hangs. Try again. If that doesn't help, look at the end of $home/server.log and end it: kill $(lsof -t '$home/server.lock')" } }
             }
         }
         // Short at first, because most answers take a few milliseconds, then easy on the battery.

@@ -1,0 +1,183 @@
+/// Starting a run and writing down its end. The core decides whether it may start, and the program itself is
+/// held by `hold` at the side of the command.
+namespace app
+
+/// How long a run may have no holder before it counts as lost. Its command needs a moment to start one.
+priv const ALONE: i64 = 10_000
+
+pub fn Loaded.run_dir(p: Loaded, run: core.Id) -> str { "${p.dir}/runs/$run" }
+
+/// Takes a run into the record and gets everything ready. If hound itself can't do a part of it, it says so
+/// and the program runs anyway.
+fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: str, command: Vec<str>, because: str) -> Answer
+    needs { Machine } fails { core.Refusal, std.sys.IoError } {
+    let to = if name.is_empty() { core.Id.project() } else { p.project.named(name)? }
+    let (saved, trouble, began) = (code.Saved { tree: "", big: [] }, "", std.sys.Clock.wall().ns)
+    try {
+        p.open_code()?
+        if p.code is .Some(c) { saved = c.save(call.top)? }
+    } catch {
+        code.GitError { text } => { trouble = text }
+        std.sys.IoError { path, kind } => { trouble = io_text(path, kind) }
+    }
+    let start = core.Start {
+        command: command.clone(), code: saved.tree.clone(), because: because.clone(), host: std.sys.Env.hostname() ?? ""
+        dir: std.text.strip_prefix(call.dir, "${call.top}/") ?? "", copy: if call.top == p.options.top { "" } else { call.top.clone() }
+    }
+    p.know_writers()
+    let twin: Option<core.Id> = .None
+    for r in p.project.alike(start, 5) { if twin is .None && s.is_same(p, r, call.top, saved) { twin = .Some(r.clone()) } }
+    // The first save of a big project takes seconds, and a run doesn't begin before it.
+    let ready = core.Call { now: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, ..by.clone() }
+    let (run, say) = p.project.start(ready, to, start, [], twin)?
+    if !trouble.is_empty() { say.add("not saved", "the code of this run: $trouble") }
+    if p.project.compared(run) is .Some(since) { p.say_since(run, since, call.top, mut say) }
+    let dir = p.run_dir(run)
+    let now = std.sys.Clock.wall().ns
+    // It has to see whether reading moves the access times. On Linux the save has moved them too.
+    let before = files.arm([call.top.clone()], now, if hold.Sys.quiet(0) == 0 { now } else { began }, mut s.running, mut s.disks)
+    let _ = hold.Sys.quiet(1)
+    before.dir = dir.clone()
+    before.big = saved.big
+    s.running.push(before)
+    s.save_notes()?
+    Answer { code: 0, err: "${say.text}\n", run: dir }
+}
+
+/// The server can end at any time, and what was read before can't be seen again.
+priv fn Server.save_notes(mut s: Server) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for b in mut s.running {
+        if !b.unsaved { continue }
+        b.unsaved = false
+        files.save(b)?
+    }
+}
+
+/// What is different from an earlier run. Outputs of runs are only named.
+fn Loaded.say_since(p: Loaded, run: core.Id, since: core.Id, top: str, mut say: core.Lines) needs { std.sys.Process, std.os.Libc } {
+    let (old, new) = (p.project.started(since).code, p.project.started(run).code)
+    let files = if p.code is .Some(c) && !old.is_empty() && !new.is_empty() { c.changes(old, new) ?? [] } else { [] }
+    let made = [f.path.clone() for f in files if p.is_output(f.path, top)]
+    p.project.say_changes(run, since, [f.clone() for f in files if !made.contains(f.path)], made, mut say)
+}
+
+/// Whether everything is as a run found and left it. If hound couldn't see all of that, it claims nothing.
+priv fn Server.is_same(mut s: Server, p: Loaded, run: core.Id, top: str, now: code.Saved) -> bool needs { Machine } {
+    let dir = p.run_dir(run)
+    let did = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { files.look(mut s.running, i) } else { p.did(run) }
+    if !did.partly.is_empty() || did.made().any({ f => files.stamp_of(top, f.path) != .Some(f.clone()) }) { return false }
+    let touched = [f.path.clone() for f in did.read if files.stamp_of(top, f.path) != .Some(f.clone())]
+    if touched.is_empty() { return true }
+    // Another time can still be the same content, as after a checkout. What git ignores has none here.
+    let was = p.prints(code.Saved { tree: p.project.started(run).code, big: did.big }, touched)
+    was.len() == touched.len() && was == p.prints(now, touched)
+}
+
+/// Writes down the runs of this project that are over.
+fn Server.book(mut s: Server, mut p: Loaded) needs { Machine } fails { Refusal, std.sys.IoError } {
+    let now = core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }
+    let i = 0
+    while i < s.running.len() {
+        let dir = s.running[i].dir.clone()
+        let .Ok(name) = try std.text.strip_prefix(dir, "${p.dir}/runs/") else { i += 1; continue }
+        let run = p.project.named(name) catch { core.Refusal { .. } => { let _ = s.running.remove(i) ?? files.Before {}; continue } }
+        let since = p.project.entry(p.project.thread(run).opened).at
+        let over = std.sys.Fs.exists("$dir/end.json")?
+        if !over && (now.ms - since.ms < ALONE || !hold.lost(dir)) { i += 1; continue }
+        let end = if over { read_json<hold.End>("$dir/end.json")? } else { hold.End { at: now, ms: (now.ms - since.ms).to_u64() } }
+        // Without a start it may be written down already: the server ended in this moment.
+        let did = if s.running[i].since == 0 { p.did(run) } else {
+            if over { s.running[i].end = (std.sys.Fs.stat("$dir/end.json")?).modified.ns }
+            files.look(mut s.running, i)
+        }
+        if !over { did.partly = "${if did.partly.is_empty() { "" } else { "${did.partly}; " }}nobody saw its end, so later changes can be among these" }
+        let before = s.running.remove(i) ?? files.Before {}
+        s.save_notes()?
+        p.know_writers()
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text("$dir/files.json", std.json.encode(did))?
+        let going: Vec<(core.Id, i64)> = []
+        for b in s.running {
+            if b.tops.get_cloned(0) != before.tops.get_cloned(0) { continue }
+            if core.Id.parse(std.path.file_name(b.dir) ?? "") is .Some(other) { going.push((other, b.since)) }
+        }
+        p.end_run(run, end, did, going) catch { core.Misfit { why } => fail Refusal { why } }
+    }
+}
+
+/// `going` are the runs that haven't ended in the same folder, and since when.
+priv fn Loaded.end_run(mut p: Loaded, run: core.Id, end: hold.End, did: files.Files, going: Vec<(core.Id, i64)>) needs { Machine } fails { core.Misfit } {
+    p.tell(end.at, .Hound, run.clone(), .Ended { how: end.how, ms: end.ms, files: if did.partly.is_empty() { .All } else { .Partly } })?
+    if end.missing > 0 { p.tell(end.at, .Hound, run.clone(), .Note { text: "${end.missing} bytes of what it printed are missing, the disk was full", on: .None })? }
+    p.link_files(run, end.at, did, going)?
+}
+
+/// Ties a run to earlier ones by the files that changed while those were going and were read while this one
+/// was. It also stands on a content that is marked wrong.
+priv fn Loaded.link_files(mut p: Loaded, run: core.Id, at: core.Time, did: files.Files, going: Vec<(core.Id, i64)>) needs { Machine } fails { core.Misfit } {
+    let late: std.Set<str> = std.Set.new()
+    for path in did.late { let _ = late.insert(path.clone()) }
+    // By the runs that can have made them, because a data set has thousands of files.
+    let through: Map<str, Vec<str>> = Map.new()
+    for f in did.read {
+        if core.is_by_hand(f.path) { continue }
+        let makers = [("$r") for r in p.writers.get_cloned(f.key()) ?? []]
+        for (other, since) in going { if f.changed >= since { makers.push("$other") } }
+        if !makers.is_empty() { through.push_entry("${if late.contains(f.path) { "late" } else { "" }} ${std.text.join(makers, " ")}", f.path.clone()) }
+    }
+    let told: Vec<core.Id> = []
+    for sure in [true, false] {
+        for (key, paths) in through.entries() {
+            let (likely, one) = p.project.makers(run, [core.Id.parse(name) ?? run.clone() for name in key.split(" ") if name.starts_with("r")])
+            if sure != (one && !key.starts_with("late")) { continue }
+            for r in likely {
+                if told.contains(r) { continue }
+                told.push(r.clone())
+                p.tell(at, .Hound, run.clone(), .Linked { to: .Whole { id: r.clone() }, tie: .BuildsOn, source: if sure { .Seen } else { .Guessed }, through: core.some_files(paths) })?
+            }
+        }
+    }
+    for e in p.project.entries.clone() {
+        if p.project.is_gone(e.n) { continue }
+        if e.what is .Mark { sign: .Wrong, on: .File { path, print, .. }, .. } {
+            if did.read.any({ f => f.path == path }) && p.print(run, path) == print {
+                p.tell(at, .Hound, run.clone(), .Linked { to: .File { path: path.clone(), line: 0, print: print.clone() }, tie: .BuildsOn, source: .Seen })?
+            }
+        }
+    }
+    p.remember(run, did)
+}
+
+priv fn Loaded.remember(mut p: Loaded, run: core.Id, did: files.Files) {
+    for f in did.made() { if !core.is_by_hand(f.path) { p.writers.push_entry(f.key(), run.clone()) } }
+}
+
+/// Finds out which runs made which files, when that matters for the first time.
+priv fn Loaded.know_writers(mut p: Loaded) needs { std.sys.Fs } {
+    if p.knows_writers { return }
+    for r in p.project.runs() { p.remember(r, p.did(r)) }
+    p.knows_writers = true
+}
+
+/// Whether a file is still as a run left it. Then nobody has to say a word about it.
+priv fn Loaded.is_output(p: Loaded, path: str, top: str) -> bool needs { std.os.Libc } {
+    files.stamp_of(top, path) is .Some(f) && p.writers.contains(f.key())
+}
+
+/// The content that a file had when a run started, or nothing if hound didn't keep track of it.
+pub fn Loaded.print(p: Loaded, run: core.Id, path: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let found = p.prints(code.Saved { tree: p.project.started(run).code, big: p.did(run).big }, [path.clone()])
+    if found.is_empty() { "" } else { found[0].print.clone() }
+}
+
+/// The contents of those files that hound kept track of.
+priv fn Loaded.prints(p: Loaded, saved: code.Saved, paths: Vec<str>) -> Vec<core.Kept> needs { std.sys.Process } {
+    let all = saved.big.filter { k => paths.contains(k.path) }
+    if p.code is .Some(c) { all.append_move(c.prints(saved.tree, paths) ?? []) }
+    all
+}
+
+/// What a run did with files. Empty if nobody could see it.
+pub fn Loaded.did(p: Loaded, run: core.Id) -> files.Files needs { std.sys.Fs } {
+    read_json<files.Files>("${p.run_dir(run)}/files.json") ?? files.Files {}
+}

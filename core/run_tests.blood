@@ -6,7 +6,8 @@ fn Desk.start(mut d: Desk, name: str, command: str, code: str = "", because: str
     let call = Call { by, now: d.now(), zone: 180, words: [], files: [], heard: 0 }
     try {
         let start = Start { command: command.split(" "), host: "mac", code: code.clone(), because: because.clone() }
-        d.project.start(call, Id.parse(name) ?? Id.project(), start, broken)?.1.text.clone()
+        let twin = d.project.alike(start, 5).find { r => d.project.started(r).code == code }
+        d.project.start(call, Id.parse(name) ?? Id.project(), start, broken, twin)?.1.text.clone()
     } catch { Refusal { say } => "NO $say" }
 }
 
@@ -46,7 +47,7 @@ test "hound says when just this ran before or is running" {
     d.end("r3")?
     d.end("r4", 1)?
     let again = d.start("e1", "python train.py --lr 3", "a")
-    assert again.contains("\nran already r4 did exactly this for e1, ") && again.contains(": failed with 1, 7m")
+    assert again.contains("\nran already r4 did the same for e1, ") && again.contains(": failed with 1, 7m. The files that it read and wrote are as they were")
     assert !d.start("e1", "python train.py --lr 3", "b").contains("ran already")
 }
 
@@ -73,9 +74,10 @@ test "a run is compared with the last one of its program, the closest first" {
         Change { path: "train.py", how: .Edited, added: 1, removed: 1, line: .Some(Line { n: 41, name: "batch", before: "64", after: "32" }) },
         Change { path: "src/losses.py", how: .Edited, added: 14, removed: 3, line: .None },
         Change { path: "new.py", how: .New, added: 9, removed: 0, line: .None },
-    ], mut out)
+    ], ["out/loss.csv", "out/model.pt"], mut out)
     assert out.text == """
 
+        changed     out/loss.csv and 1 more, while runs were going
         changed     since r1 for e1
           --drop                    all -> hard               not mentioned in e3
           --seed                    nothing -> 2              not mentioned in e3
@@ -127,7 +129,7 @@ test "a word counts as said if somebody wrote it, in the title too" {
         Change { path: "train.py", how: .Edited, added: 1, removed: 1, line: .Some(Line { n: 41, name: "batch", before: "64", after: "32" }) },
         Change { path: "train.py", how: .Edited, added: 5, removed: 1, line: .None },
         Change { path: "stays.py", how: .New, added: 5, removed: 0, line: .None },
-    ], mut out)
+    ], [], mut out)
     let silent = [l.clone() for l in out.text.lines() if l.contains("not mentioned")]
     assert silent.len() == 3 && silent[0].contains("--k") && silent[1].contains("batch 64 -> 32") && silent[2].contains("+5 -1")
 }
@@ -143,4 +145,25 @@ test "a program is known by its script" {
     for line in same { assert script(line.replace("|", " ").split(" ")) == "train.py" }
     assert script("python -m birds.train --lr 3".split(" ")) == "birds.train"
     assert script("make data".split(" ")) == "make data" && script("./fit --fast".split(" ")) == "./fit"
+}
+
+test "a file that changed ties its reader to the runs of its own line of work, else perhaps to all" {
+    let d = day()?
+    let _ = (d.type("new closer --from e1 -u closer -w x"), d.type("new other -u other -w x"))
+    d.runs("e2", "r3", "python train.py", 0)?
+    d.runs("e3", "r4", "python plot.py", 0)?
+    let runs = [Id.new(.Run, 1), Id.new(.Run, 2), Id.new(.Run, 3), Id.new(.Run, 4)]
+    assert d.project.makers(runs[2], [runs[0].clone(), runs[3].clone()]) == ([runs[0].clone()], true)
+    assert d.project.makers(runs[3], [runs[0].clone(), runs[1].clone()]) == ([runs[0].clone(), runs[1].clone()], true)
+    assert d.project.makers(runs[3], [runs[0].clone(), runs[2].clone()]) == ([runs[0].clone(), runs[2].clone()], false)
+    let what = What.Linked { to: .Whole { id: runs[0].clone() }, tie: .BuildsOn, source: .Guessed, through: "out.csv" }
+    d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: runs[3].clone(), by: .Hound, what })?
+    let say = d.type("wrong r1 'the seed was fixed'")
+    assert say.contains("\nperhaps     e3   (out.csv changed while r1 was going and was read while r4 was). If so: hound link e3 r1")
+    assert !d.type("show e3").contains("check again") && d.type("show e3").contains("\nperhaps     builds on r1 of e1: ")
+}
+
+test "people and agents write programs, settings and notes, programs write the rest" {
+    assert ["a/train.py", "conf/Base.YAML", "notes.md"].all({ path => is_by_hand(path) })
+    assert !["out/loss.csv", "model.pt", "out/log.txt", "result.json"].any({ path => is_by_hand(path) })
 }

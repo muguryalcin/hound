@@ -14,14 +14,20 @@ pub struct Server {
     home: str
     projects: Map<str, Loaded>
     folders: Vec<str>
+    /// The runs that haven't ended, of all projects, because two of them can watch the same file.
+    running: Vec<files.Before> = []
+    /// Which disks keep the time when a file was read.
+    disks: Map<u64, bool> = Map.new()
 }
 
-pub fn serve() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, Pipes } fails { Refusal, std.sys.IoError } {
+pub fn serve() needs { Machine, Pipes } fails { Refusal, std.sys.IoError } {
     let home = home_dir()?
     for dir in [home.clone(), "$home/mail", "$home/projects"] { make_private(dir)? }
     let lock = std.sys.Fs.open("$home/server.lock", .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move lock)
     if !take_lock(lock)? { return }
+    // What we read ourselves is nothing that a run has read.
+    let _ = hold.Sys.quiet(1)
     let s = Server { home: home.clone(), projects: Map.new(), folders: ["$home/mail"] }
     for e in std.sys.Fs.list("$home/projects")? {
         try { s.projects.insert(e.name.clone(), s.take(e.name)?) } catch {
@@ -47,8 +53,13 @@ pub fn serve() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, 
                 heard += 1
             }
             match jobs.recv() ?? .Tick {
-                .Mail { folder } => s.deliver(folder, mut waiting),
+                .Mail { folder } => {
+                    s.deliver(folder, mut waiting)
+                    // A holder rings too when its run is over.
+                    s.watch_runs()
+                }
                 .Tick => {
+                    s.watch_runs()
                     let again = std.mem.replace(mut waiting, Vec.new_linear())
                     for l in move again { s.handle(l, mut waiting) }
                     for folder in s.folders.clone() { s.deliver(folder, mut waiting) }
@@ -107,10 +118,33 @@ priv fn Server.take(mut s: Server, name: str) -> Loaded needs { std.sys.Fs } fai
         make_private(folder) ?? ()
     }
     if move s.projects.remove(name) is .Some(p) { if p.is_current()? { return p } }
-    Loaded.load(s.home, name)?
+    let p = Loaded.load(s.home, name)?
+    for run in p.project.runs() {
+        let dir = p.run_dir(run)
+        if p.project.state(run) != .Running || s.running.any({ b => b.dir == dir }) { continue }
+        s.running.push(files.load("$dir/files.json") ?? files.Before { dir })
+    }
+    p
 }
 
-pub fn Server.deliver(mut s: Server, folder: str, mut waiting: Vec<Letter>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+/// Writes down the runs that ended since the last look, also if nobody asks.
+priv fn Server.watch_runs(mut s: Server) needs { Machine } {
+    let names = s.projects.keys_view().to_vec()
+    for name in names {
+        if !s.running.any({ b => b.dir.starts_with("${s.home}/projects/$name/") }) { continue }
+        try {
+            let p = s.take(name)?
+            s.book(mut p)?
+            p.flush()?
+            s.projects.insert(name.clone(), p)
+        } catch {
+            Refusal { why } => std.sys.Stdio.eprintln(why)
+            std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
+        }
+    }
+}
+
+pub fn Server.deliver(mut s: Server, folder: str, mut waiting: Vec<Letter>) needs { Machine } {
     for id in list_mail(folder) ?? [] {
         match move (try open_letter(folder, id)) {
             .Ok(l) => s.handle(l, mut waiting),
@@ -119,7 +153,7 @@ pub fn Server.deliver(mut s: Server, folder: str, mut waiting: Vec<Letter>) need
     }
 }
 
-priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) needs { Machine } {
     if !l.is_waiting() { l.close(); return }
     let reply = try { s.answer(l)? } catch {
         Refusal { why } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
@@ -128,15 +162,23 @@ priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) n
     match reply {
         .Later => waiting.push_linear(l)
         .Now(answer) => {
-            send_reply(l.folder, l.id, answer) catch { e => std.sys.Stdio.eprintln(io_text(e.path, e.kind)) }
+            send_reply(l.folder, l.id, answer) catch {
+                // Whoever waits only notices if we are gone. Everything that counts is on the disk.
+                e => { std.sys.Stdio.eprintln(io_text(e.path, e.kind)); std.sys.Process.exit(1) }
+            }
             l.close()
         }
     }
 }
 
-priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refusal, std.sys.IoError } {
+/// The command already understood its own words, so it can only be older or newer than we are.
+fn other_version() -> Refusal needs { std.sys.Process } {
+    Refusal { why: "the server is of another version. End it, the next command starts a new one: kill ${std.sys.Process.pid()}" }
+}
+
+priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { Machine } fails { Refusal, std.sys.IoError } {
     let asked = std.json.decode<Request>(l.text) catch {
-        _ => fail Refusal { why: "the server is of another version. End it, the next command starts a new one: kill ${std.sys.Process.pid()}" }
+        _ => fail other_version()
     }
     let found = find_project(asked.dir)?
     let fenced = l.folder != "${s.home}/mail"
@@ -147,16 +189,22 @@ priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { std.sys.Fs, std
     // A sandbox can hide the agent around it.
     if fenced && caller is .None { caller = .Some(Caller { program: "unsure", session: "" }) }
     let p = s.take(found.name)?
+    // First what ended, so that a `done` right after a `run` knows how it went.
+    s.book(mut p)?
     let before = p.project.entries.len()
     let at = core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }
-    let reply = run(mut p, Call { at, caller, dir: asked.dir, top: found.top, fenced }, asked.args)
-    if !(reply is .Now(answer) && answer.code == 0) { p.rewind(before) }
+    let call = Call { at, typed: l.sent(), caller, dir: asked.dir, top: found.top, fenced }
+    let reply = try { s.run(mut p, call, asked.args)? } catch {
+        Refusal { why } | core.Refusal { say: why } | core.Misfit { why, .. } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
+        std.sys.IoError { path, kind } => Reply.Now(Answer { code: 1, err: "hound: ${io_text(path, kind)}\n" })
+    }
+    if !(reply is .Now(answer) && answer.code == 0) { p.project.rewind(before) }
     p.flush() catch {
         std.sys.IoError { path, kind } => fail Refusal { why: "nothing was recorded. ${io_text(path, kind)}" }
         e => fail e
     }
     if reply is .Now(answer) && !p.news.is_empty() {
-        reply = .Now(Answer { code: answer.code, out: answer.out.clone(), err: "hound: ${p.news}\n${answer.err}" })
+        reply = .Now(Answer { err: "hound: ${p.news}\n${answer.err}", ..answer.clone() })
         p.news = ""
     }
     s.projects.insert(found.name, p)

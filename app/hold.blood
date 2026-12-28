@@ -19,6 +19,7 @@ pub extern service Sys {
     fn alone(terminal: i32) -> i32 = "hold_alone"
     fn mkfifo(@ptr path: [u8], mode: u32) -> i32 fails { std.os.Errno } = "mkfifo"
     fn cut(file: i32, length: u64) = "hold_cut"
+    fn quiet(on: i32) -> i32 = "hold_quiet"
     fn foreground(terminal: i32) -> i32 = "tcgetpgrp"
     fn group() -> i32 = "getpgrp"
 }
@@ -294,6 +295,8 @@ pub fn keep(dir: str, agent: i32, bell: i32, command: [str]) -> u8 needs { Machi
                 farewell.push_str(std.json.encode(end))
                 // If this fails, the caller still hears it.
                 let _ = std.sys.Fs.write_atomic("$dir/end.json", farewell.view_of()) ?? ()
+                // The server writes it down before somebody else uses the same files.
+                app.ring_bell(std.path.normalize("$dir/../../../../mail")) ?? ()
             }
         }
         if ended && r.from[2] >= 0 && Sys.alone(r.from[2]) == 1 {
@@ -311,6 +314,13 @@ pub fn keep(dir: str, agent: i32, bell: i32, command: [str]) -> u8 needs { Machi
         }
     }
 }
+
+/// Whether these are the words that `start` gives to a holder: hold DIR AGENT BELL COMMAND...
+pub fn is_role(args: Vec<str>) -> bool { args.len() >= 4 && args[0] == "hold" }
+pub fn role(args: Vec<str>) -> u8 needs { Machine } fails { std.sys.IoError, std.os.Errno } {
+    keep(args[1], number(args[2]), number(args[3]), args.view_of()[4..])?
+}
+fn number(text: str) -> i32 { (std.num.parse_u64(text) ?? 0).to_i32() }
 
 /// Starts the holder of a run from the command's side. The run belongs to nobody but itself afterwards.
 /// agent is the process that asked, 0 if it was the owner. Hand the answer to follow. If nothing can be

@@ -14,6 +14,8 @@ pub struct Request {
 /// What a command knows about where it comes from.
 pub struct Call {
     pub at: core.Time
+    /// When it was typed. A command that has to wait is tried again and again.
+    pub typed: core.Time
     pub caller: Option<Caller>
     /// The folder it was typed in, and the top of the project or of the copy around it.
     pub dir: str
@@ -27,6 +29,9 @@ pub struct Answer {
     pub code: u8
     @std.Json(omit_empty) pub out: str = ""
     @std.Json(omit_empty) pub err: str = ""
+    /// The folder of a run. The command starts or attaches to it itself, because only there a program gets
+    /// the caller's own variables, folder, input and terminal.
+    @std.Json(omit_empty) pub run: str = ""
 }
 
 /// What a command told is only kept if its answer has the code 0.
@@ -73,6 +78,9 @@ pub fn open_letter(folder: str, id: str) -> Letter needs { std.sys.Fs } fails { 
     let text = std.text.from_utf8_lossy((std.sys.Fs.read_regular_bounded_fd(fd, 64_000_000)?).view_of())
     Letter { folder: folder.clone(), id: id.clone(), text, fd }
 }
+
+/// When it was sent: the name begins with it.
+pub fn Letter.sent(l: Letter) -> core.Time { core.Time { ms: (std.num.parse_i64(l.id[0..l.id.find("-") ?? 0].clone()) ?? 0) / 1_000_000 } }
 
 /// Whether somebody still waits for the answer.
 pub fn Letter.is_waiting(l: Letter) -> bool needs { std.sys.Fs } { is_held(l.fd) ?? false }

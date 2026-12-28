@@ -17,7 +17,7 @@ fn Project.place(p: Project, call: Call, text: str) -> Place fails { Refusal } {
     let place = p.exact(Place.parse(text))
     if place is .File { path, line, print } {
         if !print.is_empty() { return place }
-        for f in call.files { if f.path == path { return .File { path: path.clone(), line, print: f.print.clone() } } }
+        for f in call.files { if f.named == path { return .File { path: f.path.clone(), line, print: f.print.clone() } } }
         fail no("there is no $text here. hound find WORDS searches")
     }
     place
@@ -131,7 +131,7 @@ pub fn Project.note(mut p: Project, call: Call, place: str, text: str, with: Wit
         p.link_names(call, id, text)?
     }
     if p.entries.len() == before { fail no("there is nothing to write: hound note $place \"...\"") }
-    let out = Lines.new("written into $id")
+    let out = Lines.new("written as ${p.name(before + 1)}")
     p.say_grounds(id, before, mut out)
     out.text
 }
@@ -228,6 +228,14 @@ pub fn Project.wrong(mut p: Project, call: Call, name: str, why: str) -> str fai
         if Id.parse(who) is .Some(t) { if t.kind() != .Run { shaken.push(t) } }
     }
     for row in p.rows(shaken) { out.add("check again", row.text()) }
+    // Whoever knows why it is wrong can tell best whether these are too.
+    for e in p.entries {
+        if e.what is .Linked { to: .Whole { id: from }, source: .Guessed, .. } && !p.is_gone(e.n) && p.path(from).contains(id) && !(on is .File) {
+            let around = p.thread(e.thread).parent
+            let who = if around == Id.project() { e.thread.clone() } else { around }
+            out.add("perhaps", "$who${p.evidence(e)}. If so: hound link $who $from")
+        }
+    }
     out.text
 }
 
@@ -251,17 +259,26 @@ pub fn Project.undo(mut p: Project, call: Call, post: str, why: str) -> str fail
 
 pub fn Project.limit(mut p: Project, call: Call, name: str, most: u64, hours: bool, force: str) -> str fails { Refusal } {
     let id = p.named(name)?
-    let of: Counted = if hours { .Hours } else { .Experiments }
-    for (word, f) in [("tell", Force.Tell), ("reason", .Reason), ("stop", .Stop)] {
-        if word != force { continue }
-        let n = p.write(call, call.owner() ?? call.by, id, .Limit { of, most, force: f })?
-        let waits = if p.agreed(n) is .None { ". It holds once the owner says yes" } else { "" }
-        return "$id: ${p.use_of(n, call.now)}$waits"
-    }
-    fail no("$force is no strength. There are tell, reason and stop")
+    let n = p.write(call, call.owner() ?? call.by, id, .Limit { of: if hours { .Hours } else { .Experiments }, most, force: strength(force)? })?
+    "$id: ${p.use_of(n, call.now)}${p.waits(n)}"
 }
 
-/// One entry in one thread, and one line as the answer.
+pub fn Project.rule(mut p: Project, call: Call, name: str, rule: str, force: str) -> str fails { Refusal } {
+    let n = p.write(call, call.owner() ?? call.by, p.named(name)?, .Rule { name: rule.clone(), force: strength(force)? })?
+    "$name: the rule $rule holds, $force${p.waits(n)}"
+}
+
+priv fn strength(text: str) -> Force fails { Refusal } {
+    match text {
+        "tell" => .Tell
+        "reason" => .Reason
+        "stop" => .Stop
+        _ => fail no("$text is no strength. There are tell, reason and stop")
+    }
+}
+
+priv fn Project.waits(p: Project, n: u64) -> str { if p.agreed(n) is .None { ". It holds once the owner says yes" } else { "" } }
+
 /// A move can't be a way around a limit.
 pub fn Project.move_to(mut p: Project, call: Call, name: str, to: str) -> str fails { Refusal } {
     let say = p.simple(call, name, .Moved { to: p.named(to)? }, "is now in $to")?
@@ -273,6 +290,7 @@ pub fn Project.move_to(mut p: Project, call: Call, name: str, to: str) -> str fa
     say
 }
 
+/// One entry in one thread, and one line as the answer.
 pub fn Project.simple(mut p: Project, call: Call, name: str, move what: What, say: str) -> str fails { Refusal } {
     p.write(call, call.by, p.named(name)?, what)?
     "$name $say"

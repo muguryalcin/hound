@@ -31,7 +31,7 @@ fn Desk.type(mut d: Desk, line: str) -> str {
     try {
         let c = cli.parse<Command>(args)?
         for text in c.quotes() { said.push(Words { by: .Passed { chat: Id.new(.Chat, 1), step: 12 }, text: "${text}, please" }) }
-        let files = [Looked { path: f.path.clone(), print: std.text.repeat("ab", 20), runs: [Id.new(.Run, 1)] } for f in c.files() if f.path != "gone.csv"]
+        let files = [Looked { named: f.path.clone(), path: f.path.clone(), print: std.text.repeat("ab", 20), runs: [Id.new(.Run, 1)] } for f in c.files() if f.path != "gone.csv"]
         let heard = d.heard.get_cloned(d.chat) ?? d.project.entries.len()
         let answer = d.project.run(Call { by, now: d.now(), zone: 180, words: said, files, heard }, c)?
         d.heard.insert(d.chat.clone(), answer.heard)
@@ -110,7 +110,7 @@ test "names in a text are links, ranges and statistics are not" {
     assert listed(names("like e41, but e41 and (q9) with r213. e1 to e7, e1-e7 are none")) == "e41, q9, r213"
     let d = day()?
     let _ = d.type("new x -u 'like e1, not like e99, r2 = 0.93' -w 'x'")
-    assert d.type("note e2 -d 'e1 again'") == "written into e2"
+    assert d.type("note e2 -d 'e1 again'") == "written as e2.4"
     let show = d.type("show e2")
     assert show.contains("builds on   e1  without the side channel") && !show.contains("builds on   r2")
 }
@@ -148,7 +148,7 @@ test "news that didn't fit comes with the next command" {
     for text in ["one", "two", "three"] { let _ = d.type("note e1 $text") }
     d.chat = "c1"
     assert d.type("note q1 x") == """
-        written into q1
+        written as q1.3
 
         NEWS
         e1.6  note: one   (codex c2)

@@ -88,7 +88,7 @@ priv fn is_behind_link(top: str, path: str) -> bool needs { std.sys.Fs } fails {
     !dir.is_empty() && (std.sys.Fs.lstat("$top/$dir")?.kind is .Symlink || is_behind_link(top, dir)?)
 }
 
-pub fn Code.changes(c: Code, old: str, new: str) -> Vec<Change> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+pub fn Code.changes(c: Code, old: str, new: str) -> Vec<core.Change> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
     let all = parse_changes(c.diff(["-z", "--raw", "--numstat", old.clone(), new.clone()])?)
     for x in mut all {
         if x.how != .Edited || x.added != 1 || x.removed != 1 { continue }
@@ -104,6 +104,19 @@ pub fn Code.patch(c: Code, old: str, new: str, path: str) -> str needs { std.sys
 /// A file of a saved state. With an empty `path`, `tree` is the print of a kept file.
 pub fn Code.read(c: Code, tree: str, path: str) -> Vec<u8> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
     c.git(c.dir, ["cat-file", "blob", if path.is_empty() { tree.clone() } else { "$tree:$path" }], c.ours(c.dir, ""), "")?
+}
+
+/// The name of the content that a file has now. Empty if there is none.
+pub fn Code.now(c: Code, path: str) -> str needs { std.sys.Process } {
+    (c.text(c.dir, ["hash-object", "--no-filters", "--", path.clone()], c.ours(c.dir, ""), "") ?? "").trim()
+}
+/// The contents of these files in a saved state. Those that aren't in it are left out.
+pub fn Code.prints(c: Code, tree: str, paths: Vec<str>) -> Vec<core.Kept> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    let args: Vec<str> = ["ls-tree", "-z", tree.clone(), "--"]
+    args.append_cloned(paths)
+    // MODE blob PRINT<tab>PATH
+    let items = c.text(c.dir, args, c.ours(c.dir, ""), "")?.split("\0")
+    [core.Kept { path: x[53..].clone(), print: x[12..52].clone() } for x in items if x.len() > 53]
 }
 
 /// Stores a file of any size.

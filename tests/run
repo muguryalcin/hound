@@ -2,7 +2,7 @@
 # Starts the real program with a home of its own and goes the whole way: command, mail, server, record.
 cd "$(dirname "$0")/.." || exit 2
 export PATH="$HOME/.blood/bin:$PATH"
-mkdir -p build && blood build app.main -o build/hound || exit 1
+mkdir -p build && blood build app.main -o build/hound && blood build app.hold_try -o build/hold_try || exit 1
 hound=$PWD/build/hound
 python3 -I tests/hold.py || exit 1
 # Not in our tmp/: a checkout can be a network disk, and the owner's home is none.
@@ -27,12 +27,12 @@ printf '{"top":"%s","chats":false}' "$box/birds" >"$HOUND_HOME/projects/birds/op
 echo '{"format":1}' >"$record"
 cd "$box/birds/src" || exit 2
 
-# A server that doesn't move. The command gives up after 5 s, so it runs beside everything else.
+# A server that doesn't move. The command gives up after a second, so it runs beside everything else.
 mkdir -p "$box/stuck"
 cp -R "$HOUND_HOME/projects" "$box/stuck/"
 HOUND_HOME=$box/stuck "$hound" show project >/dev/null
 kill -STOP "$(server "$box/stuck")"
-HOUND_HOME=$box/stuck "$hound" note project "stuck" >/dev/null 2>"$box/stuck.err" & stuck=$!
+HOUND_PATIENCE=1 HOUND_HOME=$box/stuck "$hound" note project "stuck" >/dev/null 2>"$box/stuck.err" & stuck=$!
 
 # The first command finds no server and starts one.
 is "first command" "project." "$("$hound" note project "64 birds" 2>&1)"
@@ -54,15 +54,69 @@ CODEX_SESSION_ID=b2 "$box/codex" "'$hound' note project hi" >/dev/null
 is "agent" '"program":"codex","session":"b2"' "$(grep '"met"' "$record")"
 
 # An answer can come later, and a command that was killed while it waited does no harm.
-posts=$("$hound" note project one | cut -d. -f2)
-"$hound" wait project $((posts + 1)) >"$box/late" & late=$!
-"$hound" wait project 9999 >/dev/null & given_up=$!
+question=$("$hound" ask project "which split?" | sed -nE 's/^asked as (project\.[0-9]+).*/\1/p')
+"$hound" wait project >"$box/late" & late=$!
+"$hound" wait project >/dev/null & given_up=$!
 "$hound" show project >/dev/null
 is "still waits" "[]" "[$(cat "$box/late")]"
 kill $given_up
-"$hound" note project two >/dev/null
+"$hound" answer "$question" "the new one" -w "the new one" >/dev/null || kill $late
 wait $late
-is "answered later" "project has" "$(cat "$box/late")"
+is "answered later" "nothing in project waits" "$(cat "$box/late")"
+
+# A run, from the command to the record.
+"$hound" new "the split" --own "to see it" -u "read it" >/dev/null
+echo "bird,1" >split.csv
+out=$("$hound" run e1 -- sh -c 'cat split.csv; echo made >made.txt; echo oops >&2; exit 3' 2>"$box/err")
+is "exit code of a run" "[3]" "[$?]"
+is "what it printed" "[bird,1]" "[$out]"
+is "what hound says about it" "r1 started for e1
+oops" "$(cat "$box/err")"
+is "how it ended" "failed with 3" "$("$hound" show r1)"
+"$hound" run e1 -- cat made.txt >/dev/null 2>&1
+is "it read what the first one wrote" "r2 " "$("$hound" show e1)"
+is "so it builds on that" '"in":"r2","by":{"who":"hound"},"what":{"kind":"linked","to":"r1","tie":"builds_on","source":"seen","through":"src/made.txt"' "$(grep '"linked"' "$record")"
+is "the same again" "ran already r2 did the same" "$("$hound" run e1 -- cat made.txt 2>&1 >/dev/null)"
+echo other >made.txt
+is "not the same again" "[]" "[$("$hound" run e1 -- cat made.txt 2>&1 >/dev/null | grep already)]"
+"$hound" run e1 --bg -- sleep 60 2>/dev/null
+is "in the background" "r5   sleep 60" "$("$hound" show runs)"
+is "attach" "[0]" "[$("$hound" attach r5 </dev/null >/dev/null & sleep 0.2; kill $!; echo $?)]"
+is "stop" "r5 is stopped" "$("$hound" stop r5)"
+is "only what is running" "r5 is over already" "$("$hound" stop r5 2>&1)"
+
+# A run goes on without a server, and the next one writes down how it ended.
+"$hound" run e1 --bg -- sh -c 'sleep 0.5; echo x >late.txt' 2>/dev/null
+end_server
+sleep 0.7
+is "ended without a server" "ok, 0.5s" "$("$hound" show r6)"
+is "and its files are known" '"new":[{"path":"src/late.txt"' "$(cat "$HOUND_HOME/projects/birds/runs/r6/files.json")"
+
+# Data that git ignores counts too when hound says that a run is the same again.
+mkdir data; echo "data/" >.gitignore; echo 1 >data/x.csv
+"$hound" run e1 -- cat data/x.csv >/dev/null 2>&1
+is "the same data" "ran already r7" "$("$hound" run e1 -- cat data/x.csv 2>&1 >/dev/null)"
+echo 2 >data/x.csv
+is "other data" "[]" "[$("$hound" run e1 -- cat data/x.csv 2>&1 >/dev/null | grep already)]"
+
+# Two at once: r10 has read the old file, and r11 writes a new one while r10 goes on. r12 reads the new one.
+echo old >in.txt
+"$hound" run e1 --bg -- sh -c 'cat in.txt; while ! test -e over; do sleep 0.05; done' 2>/dev/null
+"$hound" run -- sh -c 'echo new >in.txt' 2>/dev/null
+touch over
+"$hound" wait r10 >/dev/null
+"$hound" new "another split" --own "to see it" -u "read it" >/dev/null
+"$hound" run e2 -- cat in.txt >/dev/null 2>&1
+is "it stands on nothing" "[]" "[$(grep '"in":"r10"' "$record" | grep '"linked"')]"
+is "r12 is over" "ok" "$("$hound" show r12)"
+is "one of the two" "(src/in.txt changed while r10 was going and was read while r12 was)" "$("$hound" show e2 | grep '^perhaps  *builds on r10 of e1')"
+
+# hound is never the reason that a program doesn't run.
+is "no home" "[hi]" "[$(HOUND_HOME=/dev/null/x "$hound" run -- echo hi 2>/dev/null)]"
+if [ "$(uname)" = Darwin ]; then
+    is "in a sandbox" "[hi]" "[$(sandbox-exec -p "(version 1) (allow default) (deny file-write* (subpath \"$HOUND_HOME\"))" "$hound" run -- echo hi 2>/dev/null)]"
+fi
+is "help needs no project" "Usage: hound new" "$(cd "$box" && "$hound" new --help)"
 
 # Two programs at once, and nothing is lost or mixed up.
 before=$(notes)
@@ -108,8 +162,8 @@ while [ "$(wc -l <"$box/said")" -lt 15 ]; do sleep 0.01; done
 end_server
 wait $loop
 is "each has an answer or is reported" "[60]" "[$(($(wc -l <"$box/said") + $(grep -c 'maybe not' "$box/lost")))]"
-"$hound" show project >"$box/shown"
-is "no answered note is missing" "[]" "[$(while read -r name; do grep -qF "$name kill" "$box/shown" || echo "$name"; done <"$box/said")]"
+"$hound" show project --full >"$box/shown"
+is "no answered note is missing" "[]" "[$(while read -r _ _ name; do grep -q "^$name  *note  *kill" "$box/shown" || echo "$name"; done <"$box/said")]"
 
 end_server
 printf '{"n":99' >>"$record"

@@ -8,6 +8,8 @@ pub struct Caller {
     pub program: str
     /// The agent's own id of the chat. Empty if it didn't say.
     pub session: str
+    /// The process of the agent, 0 if nobody can tell.
+    pub pid: u32 = 0
 }
 
 /// The name of the program and the variables with the id of its chat, the best first.
@@ -50,13 +52,16 @@ pub fn read_caller() -> Option<Caller> needs { std.sys.Env, std.sys.Fs, std.sys.
             if std.sys.Env.var(name) is .Some(value) { if !value.is_empty() { vars.insert(name.clone(), value) } }
         }
     }
-    let parents: Vec<str> = []
+    let (parents, pids): (Vec<str>, Vec<u32>) = ([], [])
     let pid = std.sys.Process.pid()
     while parent_of(pid) is .Some(p) && parents.len() < 64 {
         parents.push(p.name.clone())
+        pids.push(pid)
         pid = p.parent
     }
-    find_caller(vars, parents)
+    let .Some(caller) = find_caller(vars, parents) else { return .None }
+    if (try parents.index_of(caller.program)) is .Ok(i) { caller.pid = pids[i] }
+    .Some(caller)
 }
 
 priv struct Program { name: str, parent: u32 }

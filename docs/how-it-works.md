@@ -62,7 +62,7 @@ A torn last line is cut off at the start and reported. Nothing in it changes lat
 can delete: the entries keep their places, names and links, and lose their texts. The first line is
 `{"format":1}`. A hound that is older than a record leaves it alone and asks for an update.
 
-`seen.json` is not part of the record and may be lost. Then everything is news again.
+`seen.json` is not part of the record and may be lost. Then nobody hears again what they missed.
 
 ## What follows from the record
 
@@ -86,8 +86,8 @@ Commands travel as files, because files also work from inside a sandbox, where s
 1. The command writes `mail/ID.json` with `{args, dir, caller, ...}` and waits for `mail/ID.reply`. It tries
    `~/.hound/mail/` first. If it may not write there, it sits in a sandbox and uses `.hound/mail/` of the
    project. So the folder tells the server whether a caller was fenced in, and nobody can lie about it.
-2. The server takes one command after the other. It first catches up with runs that have ended, so that a
-   `done` right after a `run` knows its end. The page puts its clicks into the same line, as the owner.
+2. The server takes one command after the other. A command waits a minute for its turn, or `HOUND_PATIENCE` seconds. It first writes down which runs have ended, so that a
+   `done` right after a `run` knows how it went. The page puts its clicks into the same line, as the owner.
 3. `app` gathers what the command needs from outside: the changed code, a chat message, a file.
 4. `core` decides. It gets the project and plain data, and returns the entries to write and the answer,
    or a refusal that says what to type instead.
@@ -100,7 +100,8 @@ among the parent processes counts. No agent anywhere means the owner.
 
 ## A run
 
-1. The server checks limits and rules, saves the code, and gives out the name.
+1. The server saves the code, checks limits and rules, gives out the name, and says what is different from the
+   last run of the same program. Of files that changed while runs were going it only gives the names.
 2. The command starts the holder itself, so the program gets the caller's own variables, folder, input and
    permissions. The holder leaves the caller completely (new session, second fork), then starts the program.
    What is a terminal at the caller becomes a terminal, everything else becomes a pipe.
@@ -108,8 +109,10 @@ among the parent processes counts. No agent anywhere means the owner.
    and `hound attach` read these files at their own pace, so a slow reader never stops the program.
 4. The command passes the output through and ends with the program's exit code. Lines of hound itself go to
    the error output.
-5. The holder writes `end.json`. If it is gone without one, the run is lost. `in` tells whether it lives:
-   without a holder nobody can open it for writing.
+5. The holder writes `end.json` and rings the server's bell. If it is gone without one, the run is lost. `in`
+   tells whether it lives: without a holder nobody can open it for writing.
+6. The server writes down the end, also of runs that ended while there was no server, and what the run builds on:
+   earlier runs that were going when a file changed that was read during this one.
 
 When the caller is killed, the holder waits three seconds. If the agent is still there, it meant the program,
 and the program is stopped. If the agent is gone too, the program goes on. Ctrl-C always goes to the program.
@@ -122,12 +125,24 @@ Known limits:
 - `hound run x &` and then `fg`: what is typed after that never reaches the program.
 - `hound stop` doesn't reach a child that began a session of its own, and doesn't say so.
 
-Only a command from inside a sandbox is different: there the server starts the holder, outside, with a fence of
-our own that allows writing in the project and no network.
+**The same again.** An earlier run of the same command in the same folder did the same if every file that it read
+or wrote is as it was. hound only says so and starts the run. If it couldn't see all of them, it says nothing.
+
+A command from inside a sandbox can't write into `~/.hound`, so its program runs without being recorded, and
+the command says so.
 
 **Files.** Before a run the server sets the access time of the project's files to before their last change.
-After it, a newer access time means read, a changed file means written. It can't say who read a file.
-The real last access is lost, so keep hound away from disks that are cleaned by access time.
+After it, a newer access time means read, a changed file means written, until the end of the run. The real last
+access is lost, so keep hound away from disks that are cleaned by access time. A file written through mapped memory
+is only seen if the program flushes it. What hound reads itself leaves the access times alone on a Mac. On Linux
+reads during a save count for nobody.
+
+**Who used a file, nobody can see.** So hound never says it. It says "out/a.csv changed while r1 was going and was
+read while r2 was". A read counts for the runs in their first minute, when programs read their files, and later only
+for the one that began last. A link says "perhaps" and carries no doubt if the read came later than that, or if runs
+of several experiments were going when the file changed and none of them is in the reader's own line of work.
+`hound wrong` lists those links. Programs, settings and notes are never taken for the output of a run, because people
+and agents write them all the time. A run that waits for a file of another one isn't linked to it: `hound link` says it.
 
 **Code.** `code.git` is a git repository of our own. The owner's index, branches and commits stay untouched.
 What git ignores is left out. An untracked file over 1 MB is named with its content but not kept.
@@ -146,7 +161,9 @@ counted and shown. Only what the owner really typed counts as their words.
 | `home` | folders, options, which project a folder belongs to |
 | `record` | loads and appends `record.jsonl` |
 | `caller`, `mail`, `client` | who called, the files between command and server, the command's side |
-| `server` | the line of commands, catching up, the clock |
+| `server` | the line of commands and the clock |
+| `commands` | hands every command to its part, and gets `core` the facts it needs |
+| `runs` | the start and the end of a run, and what it builds on |
 | `code` | saved code and what changed between two states of it |
 | `hold` | the holder, and following a run |
 | `files` | which files a run read and wrote |

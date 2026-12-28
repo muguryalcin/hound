@@ -9,6 +9,16 @@ pub enum Command {
     Overview
     /// Opens an experiment, or starts an idea from the list
     New(New)
+    /// Starts a program and keeps everything about it: hound run e48 -- python train.py
+    Run {
+        /// What it is for. Then -- and the program with all its words
+        @cli.Command(positional: true, value_name: "NAME -- PROGRAM")
+        words: Vec<cli.RawOperand>
+        /// Return at once. The run goes on
+        bg: bool
+        /// Why it has to run although a limit or a rule is against it
+        because: Option<str>
+    }
     /// Writes into a thread, or a comment on a post, a run or a line of it
     Note {
         @cli.Command(positional: true)
@@ -38,6 +48,43 @@ pub enum Command {
     }
     /// News for this chat, and nothing else
     Check
+    /// Searches everything: threads first, then commands, outputs and files
+    Find {
+        @cli.Command(positional: true)
+        words: Vec<str>
+        /// Other words for the same: names, settings, error texts
+        @cli.Command(delimiter: ",")
+        also: Vec<str>
+        /// Also in chats
+        chats: bool
+        /// In all projects
+        all: bool
+    }
+    /// What is different between two runs or experiments
+    Diff {
+        @cli.Command(positional: true)
+        a: str
+        @cli.Command(positional: true)
+        b: str
+        /// Shows how this file changed
+        @cli.Command(positional: true)
+        file: Option<str>
+    }
+    /// Looks into a running program and types into it
+    Attach {
+        @cli.Command(positional: true)
+        run: str
+    }
+    /// Waits until a run is over, or until the owner has answered everything in a thread
+    Wait {
+        @cli.Command(positional: true)
+        name: str
+    }
+    /// Stops a run
+    Stop {
+        @cli.Command(positional: true)
+        run: str
+    }
     /// A question to the owner. Go on with something else until the answer is there
     Ask {
         @cli.Command(positional: true)
@@ -55,6 +102,28 @@ pub enum Command {
         /// For agents: a few words of the owner's message
         @cli.Command(short: "w")
         words: Vec<str>
+    }
+    /// What a fresh reader needs to check an experiment
+    Read {
+        @cli.Command(positional: true)
+        name: str
+        /// Long ones come in parts
+        @cli.Command(default: "1")
+        part: u64
+        /// You are done reading
+        end: bool
+    }
+    /// Hangs a mark on a line, a run, a post or a file: hound mark train.py:41 "..." --on e48 --as request
+    Mark {
+        @cli.Command(positional: true)
+        place: str
+        /// What the owner should know, with a quote from the place
+        @cli.Command(positional: true)
+        text: str
+        /// The experiment that you read
+        on: Option<str>
+        /// mistake, decision, request, look or checked
+        r#as: str
     }
     /// Marks something as wrong and shows what stands on it
     Wrong {
@@ -101,6 +170,32 @@ pub enum Command {
         @cli.Command(positional: true, default: "")
         why: str
     }
+    /// Makes a copy of the project's folder for an agent that changes code
+    Copy {
+        /// What it is for
+        @cli.Command(positional: true)
+        name: str
+    }
+    /// Lets a rule of .hound/rules hold here. Only with the owner's words
+    Rule {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        rule: str
+        /// tell, reason or stop
+        @cli.Command(default: "stop")
+        force: str
+        /// For agents: a few words of the owner's message
+        @cli.Command(short: "w")
+        words: Vec<str>
+    }
+    /// Shows a page of .hound/views here and in everything inside
+    View {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        view: str
+    }
     /// How many experiments or hours a thread may use. Only with the owner's words
     Limit {
         @cli.Command(positional: true)
@@ -116,6 +211,32 @@ pub enum Command {
         @cli.Command(short: "w")
         words: Vec<str>
     }
+    /// Switches hound on in this folder
+    Init {
+        /// Also read the chats about this project
+        chats: bool
+    }
+    /// What is switched on in this project
+    Options {
+        /// on or off: read the chats about this project
+        chats: Option<str>
+        /// A folder outside of the project whose files are watched too
+        data: Vec<str>
+    }
+    /// How to work with hound, for agents
+    Skill
+    /// Opens the page
+    Open {
+        @cli.Command(positional: true)
+        name: Option<str>
+    }
+    /// Deletes a post, or a thread with everything in it. Asks the owner on the page first
+    Delete {
+        @cli.Command(positional: true)
+        place: str
+    }
+    /// Switches hound off in this project. Asks the owner on the page first
+    Off
 }
 
 @derive(cli.Command)
@@ -171,7 +292,7 @@ pub struct Call {
 pub struct Words { pub by: By, pub text: str }
 
 /// A file with the content that was named, or the one it has now, and the runs that read just this.
-pub struct Looked { pub path: str, pub print: str, pub runs: Vec<Id> }
+pub struct Looked { pub named: str, pub path: str, pub print: str, pub runs: Vec<Id> }
 
 /// What a command says, and the last entry that the chat has heard of with it.
 pub struct Answer { pub say: str, pub heard: u64 }
@@ -180,12 +301,18 @@ pub struct Answer { pub say: str, pub heard: u64 }
 @derive(Eq, Show)
 pub struct Refusal { pub say: str }
 
+/// The program in `hound run e48 -- python train.py`, or nothing.
+pub fn Command.program(c: Command) -> Vec<str> {
+    let .Run { words, .. } = c else { return [] }
+    [std.text.from_utf8_lossy(w.path.view_of()) for w in words if w.after_double_dash]
+}
+
 /// What has to be looked up in the chat before the command can run.
 pub fn Command.quotes(c: Command) -> Vec<str> {
     match c {
         .New(new) => new.with.words.clone(),
         .Note { with, .. } | .Done { with, .. } => with.words.clone(),
-        .Answer { words, .. } | .Limit { words, .. } => words.clone(),
+        .Answer { words, .. } | .Limit { words, .. } | .Rule { words, .. } => words.clone(),
         _ => [],
     }
 }
@@ -197,7 +324,8 @@ pub fn Command.files(c: Command) -> Vec<Kept> {
 }
 
 /// Runs a command. What it wants to keep is added to the project, and the caller has to write down
-/// everything that was added. A refused command adds nothing.
+/// everything that was added. A refused command adds nothing. What needs more than facts, such as starting
+/// a program, is in `app`.
 pub fn Project.run(mut p: Project, call: Call, c: Command) -> Answer fails { Refusal } {
     let before = p.entries.len()
     let say = p.answer_to(call, c) catch {
@@ -206,6 +334,11 @@ pub fn Project.run(mut p: Project, call: Call, c: Command) -> Answer fails { Ref
             fail Refusal { say }
         }
     }
+    p.with_news(call, c, say)
+}
+
+/// Puts what is new for this chat next to an answer.
+pub fn Project.with_news(p: Project, call: Call, c: Command, move say: str) -> Answer {
     let news = p.news(call)
     let most = match c { .Check => news.len(), .Overview => 10, _ => 2 }
     let heard = p.entries.len()
@@ -237,5 +370,10 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Hide { name, why } => p.simple(call, name, .Hidden { why: why.clone() }, "is hidden, hound show $name still finds it")?,
         .Undo { post, why } => p.undo(call, post, why)?,
         .Limit { name, most, hours, force, .. } => p.limit(call, name, most, hours, force)?,
+        .Rule { name, rule, force, .. } => p.rule(call, name, rule, force)?,
+        .View { name, view } => p.simple(call, name, .View { name: view.clone() }, "shows the page $view")?,
+        .Run | .Find | .Diff | .Attach | .Wait | .Stop | .Read | .Mark | .Copy | .Init | .Options | .Skill | .Open | .Delete | .Off => {
+            fail no("hound can't do this yet")
+        }
     }
 }

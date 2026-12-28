@@ -1,28 +1,17 @@
 /// Reads what git says about the difference between two saved states.
 namespace app.code
 
-@derive(Copy, Eq, Show)
-pub enum How { New, Edited, Gone }
-
-/// `added` and `removed` count lines. Both are 0 if only the mode or something that isn't text changed.
-@derive(Eq)
-pub struct Change { pub path: str, pub how: How, pub added: u64, pub removed: u64, pub line: Option<Line> }
-
-/// Line `n` differs in one value only: "batch 64 -> 32". `name` is the word in front, or empty.
-@derive(Eq)
-pub struct Line { pub n: u64, pub name: str, pub before: str, pub after: str }
-
 /// What stands between two values, as a bracket expression would have it.
 priv const BETWEEN: str = "][ \t\r\"'=:,;(){}<>*&|!"
 
 /// First ":MODES PRINTS HOW", PATH for every file, then "ADDED<tab>REMOVED<tab>PATH" in the same order.
-priv fn parse_changes(text: str) -> Vec<Change> {
+priv fn parse_changes(text: str) -> Vec<core.Change> {
     let items = text.split("\0")
-    let all: Vec<Change> = []
+    let all: Vec<core.Change> = []
     while items[2 * all.len()].starts_with(":") {
         let head = items[2 * all.len()]
-        let how: How = if head.ends_with("A") { .New } else if head.ends_with("D") { .Gone } else { .Edited }
-        all.push(Change { path: items[2 * all.len() + 1].clone(), how, added: 0, removed: 0, line: .None })
+        let how: core.How = if head.ends_with("A") { .New } else if head.ends_with("D") { .Gone } else { .Edited }
+        all.push(core.Change { path: items[2 * all.len() + 1].clone(), how, added: 0, removed: 0, line: .None })
     }
     let at = 2 * all.len()
     for x in mut all {
@@ -35,7 +24,7 @@ priv fn parse_changes(text: str) -> Vec<Change> {
 }
 
 /// After "@@" git writes the words of the line: " same", "-old", "+new", and "~" at its end.
-priv fn parse_line(patch: str) -> Option<Line> {
+priv fn parse_line(patch: str) -> Option<core.Line> {
     let lines = patch.split("\n")
     let .Some(at) = lines.find_index { l => l.starts_with("@@ ") } else { return .None }
     let words = lines.slice(at + 1, lines.len())
@@ -45,7 +34,7 @@ priv fn parse_line(patch: str) -> Option<Line> {
     if old.len() != 1 || new.len() != 1 || words.any({ w => w.starts_with("@@ ") }) { return .None }
     let (before, after) = (old[0][1..].clone(), new[0][1..].clone())
     if !values(before).contains(before) || !values(after).contains(after) { return .None }
-    .Some(Line { n: std.num.parse_u64(lines[at].split(" ")[2][1..]) ?? 0, name: name_of(words[0]), before, after })
+    .Some(core.Line { n: std.num.parse_u64(lines[at].split(" ")[2][1..]) ?? 0, name: name_of(words[0]), before, after })
 }
 
 /// The word that a value belongs to, from what stands in front of it.

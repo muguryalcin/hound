@@ -1,8 +1,8 @@
-"""The holder and everybody who follows a run, through the real program."""
+"""The holder and everybody who follows a run, without a server. tests/run goes the whole way."""
 import fcntl, json, os, pty, resource, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time, unittest
 from concurrent.futures import ThreadPoolExecutor
 
-HOUND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "hound")
+HOLD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "hold_try")
 PIPE = subprocess.PIPE
 
 
@@ -74,7 +74,7 @@ class Hold(unittest.TestCase):
         self.count += 1
         self.dir = f"{self.home}/r{self.count}"
         os.mkdir(self.dir)
-        return [HOUND, "hold-test", self.dir, str(agent), *command]
+        return [HOLD, "run", self.dir, str(agent), *command]
 
     def holder(self):
         return int(until(lambda: subprocess.run(["pgrep", "-f", f"hold {self.dir} "], stdout=PIPE).stdout))
@@ -185,11 +185,11 @@ class Hold(unittest.TestCase):
     def test_stop_goes_on_to_kill(self):
         p = subprocess.Popen(self.held("sh", "-c", "trap '' INT TERM; echo up; while :; do sleep 0.1; done"), stdout=PIPE)
         p.stdout.readline()
-        self.assertEqual(subprocess.run([HOUND, "hold-stop", self.dir]).returncode, 0)
+        self.assertEqual(subprocess.run([HOLD, "stop", self.dir]).returncode, 0)
         self.assertEqual(p.wait(20), 137)
         p.stdout.close()
         self.assertGreater(ended(self.dir)["ms"], 9900)
-        until(lambda: subprocess.run([HOUND, "hold-stop", self.dir]).returncode == 1)
+        until(lambda: subprocess.run([HOLD, "stop", self.dir]).returncode == 1)
 
     def test_attach_types_and_leaves(self):
         ask = "import os,time,tty\ntty.setraw(0)\nos.write(1,b'old\\x1b[c ')\nprint(repr(os.read(0,99)),end=' ',flush=True)\nwhile (k:=os.read(0,99))!=b'q': print('key',repr(k),end=' ',flush=True)"
@@ -198,7 +198,7 @@ class Hold(unittest.TestCase):
         first.type(b"\x1b[?1;2c")
         first.see(b"1;2c")
         for key in (b"a", b"b"):
-            s = Screen([HOUND, "hold-attach", self.dir])
+            s = Screen([HOLD, "attach", self.dir])
             s.see(b"1;2c")
             s.type(key)
             s.see(b"key b'" + key)
@@ -225,7 +225,7 @@ class Hold(unittest.TestCase):
         os.kill(self.holder(), signal.SIGKILL)
         _, err = p.communicate(timeout=20)
         self.assertEqual((p.returncode, b"is gone" in err), (125, True))
-        self.assertEqual(subprocess.run([HOUND, "hold-attach", self.dir], stdin=subprocess.DEVNULL, capture_output=True).returncode, 125)
+        self.assertEqual(subprocess.run([HOLD, "attach", self.dir], stdin=subprocess.DEVNULL, capture_output=True).returncode, 125)
 
     def full(self, size, *command):
         """Files can't grow beyond this size, which is what a full disk looks like to the holder."""
@@ -252,7 +252,7 @@ class Hold(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout), (3, b"out\n"))
         self.assertIn(b"err\n", r.stderr)
         self.assertIn(b"without being recorded", r.stderr)
-        r = subprocess.run([HOUND, "hold-test", self.home + "/no-folder", "--", "echo", "hi"], stdout=PIPE, stderr=PIPE)
+        r = subprocess.run([HOLD, "run", self.home + "/no-folder", "--", "echo", "hi"], stdout=PIPE, stderr=PIPE)
         self.assertEqual((r.returncode, r.stdout), (0, b"hi\n"))
 
     def test_slow_reader(self):
@@ -266,7 +266,7 @@ class Hold(unittest.TestCase):
         go = self.home + "/go"
         p = subprocess.Popen(self.held("sh", "-c", f"while [ ! -e {go} ]; do echo line; sleep 0.02; done; exit 4"), stdout=PIPE)
         p.stdout.readline()
-        look = [HOUND, "hold-attach", self.dir]
+        look = [HOLD, "attach", self.dir]
         r = subprocess.run(f"{' '.join(look)} | head -1", shell=True, stdin=subprocess.DEVNULL, stdout=PIPE, timeout=20)
         self.assertEqual(r.stdout, b"line\n")
         with subprocess.Popen(look, stdin=subprocess.DEVNULL, stdout=PIPE) as looks:
@@ -280,7 +280,7 @@ class Hold(unittest.TestCase):
     def test_size_comes_back_after_an_attach(self):
         first = Screen(self.held("sh", "-c", "trap 'stty size' WINCH; echo up; while :; do sleep 0.05; done"))
         first.see(b"up")
-        s = Screen([HOUND, "hold-attach", self.dir], size=(20, 50))
+        s = Screen([HOLD, "attach", self.dir], size=(20, 50))
         s.see(b"20 50")
         s.type(b"\x1c")
         s.end()

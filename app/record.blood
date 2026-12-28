@@ -11,9 +11,18 @@ pub struct Loaded {
     pub project: core.Project
     /// What went wrong while loading. The next answer says it once.
     pub news: str
+    /// Where hound keeps its things about this project.
+    pub dir: str
+    /// Opened when it is needed for the first time.
+    pub code: Option<code.Code> = .None
+    /// The runs that left a file as it is, by its stamp. More than one if they were going at the same time.
+    pub writers: Map<str, Vec<core.Id>> = Map.new()
+    pub knows_writers: bool = false
+    /// The last entry that the owner and each chat have heard of.
+    priv heard: Map<str, u64>
     priv file: str
-    /// Entries that are in the project but not on the disk yet.
-    priv unsaved: str
+    /// How many entries are on the disk.
+    priv saved: u64
     /// The file as we know it.
     priv size: u64
     priv changed: std.time.Timestamp
@@ -36,7 +45,8 @@ pub fn Loaded.load(home: str, name: str) -> Loaded needs { std.sys.Fs } fails { 
         changed = (std.sys.Fs.stat_fd(fd)?).modified
         news = "the last line of $file was torn and is cut off. It was never answered"
     }
-    Loaded { name: name.clone(), options, project, news, file, unsaved: "", size: whole, changed }
+    let heard: Map<str, u64> = read_json("$home/projects/$name/seen.json") ?? Map.new()
+    Loaded { name: name.clone(), options, news, dir: "$home/projects/$name", heard, file, saved: project.entries.len(), project, size: whole, changed }
 }
 
 pub fn read_record(file: str, bytes: [u8]) -> core.Project fails { Refusal } {
@@ -68,11 +78,23 @@ priv fn broken(file: str, line: u64, why: str) -> Refusal {
 
 /// Adds an entry. It is on the disk after `flush`, which the server calls before the answer goes out.
 pub fn Loaded.tell(mut l: Loaded, at: core.Time, move by: core.By, move thread: core.Id, move what: core.What) fails { core.Misfit } {
-    let entry = core.Entry { n: l.project.entries.len() + 1, at, thread, by, what }
-    let line = std.json.encode(entry)
-    l.project.add(entry)?
-    l.unsaved.push(line)
-    l.unsaved.push("\n")
+    l.project.add(core.Entry { n: l.project.entries.len() + 1, at, thread, by, what })?
+}
+
+/// Up to where this chat, or the owner, knows everything. A new chat has nothing to catch up with.
+pub fn Loaded.heard(l: Loaded, by: core.By) -> u64 { l.heard.get_cloned(name_of(by)) ?? l.project.entries.len() }
+
+pub fn Loaded.hears(mut l: Loaded, by: core.By, all: u64) needs { std.sys.Fs } {
+    if l.heard.get_cloned(name_of(by)) == .Some(all) { return }
+    l.heard.insert(name_of(by), all)
+    // If this is lost, nobody hears again what they missed. It stays in the record.
+    std.sys.write_text("${l.dir}/seen.json", std.json.encode(l.heard)) ?? ()
+}
+
+priv fn name_of(by: core.By) -> str { if by.chat() is .Some(chat) { "$chat" } else { "owner" } }
+
+pub fn Loaded.open_code(mut l: Loaded) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { code.GitError, std.sys.IoError } {
+    if l.code is .None { l.code = .Some(code.Code.open("${l.dir}/code.git")?) }
 }
 
 /// Whether the file is still as we left it. Somebody can repair or restore it while the server runs.
@@ -81,21 +103,17 @@ pub fn Loaded.is_current(l: Loaded) -> bool needs { std.sys.Fs } fails { std.sys
     now.len == l.size && now.modified.ns == l.changed.ns
 }
 
-/// Forgets what was told since the project had this many entries.
-pub fn Loaded.rewind(mut l: Loaded, to: u64) {
-    l.project.rewind(to)
-    l.unsaved = ""
-}
-
 /// All entries of one command get to the disk together or not at all. After a failure the project in
 /// memory knows more than the record, so it has to be loaded again.
 pub fn Loaded.flush(mut l: Loaded) needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
-    if l.unsaved.is_empty() { return }
+    let text = ""
+    for i in l.saved..l.project.entries.len() { text.push("${std.json.encode(l.project.entries[i])}\n") }
+    if text.is_empty() { return }
     if !l.is_current()? { fail Refusal { why: "${l.file} was changed by another program in this moment. Try again" } }
     let fd = std.sys.Fs.open(l.file, .Append)?
     defer std.sys.Fs.close_quiet(move fd)
     try {
-        std.sys.Fs.write_all(fd, l.unsaved)?
+        std.sys.Fs.write_all(fd, text)?
         std.sys.Fs.sync(fd, .Ordered)?
     } catch {
         e => {
@@ -104,7 +122,7 @@ pub fn Loaded.flush(mut l: Loaded) needs { std.sys.Fs } fails { Refusal, std.sys
             fail e
         }
     }
-    l.size += l.unsaved.len()
+    l.size += text.len()
     l.changed = (std.sys.Fs.stat_fd(fd)?).modified
-    l.unsaved = ""
+    l.saved = l.project.entries.len()
 }

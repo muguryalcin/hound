@@ -15,6 +15,7 @@
 #include <unistd.h>
 #ifdef __APPLE__
 #include <libproc.h>
+#include <sys/resource.h>
 #include <util.h>
 #else
 #include <pty.h>
@@ -28,6 +29,17 @@ static int tube(int *ends) {
     fcntl(ends[0], F_SETFD, FD_CLOEXEC);
     fcntl(ends[1], F_SETFD, FD_CLOEXEC);
     return fcntl(ends[0], F_SETFL, O_NONBLOCK);
+}
+
+// Whether files that we and our children read keep the time of their last access. Linux has no such thing,
+// then this isn't 0.
+int hold_quiet(int on) {
+#ifdef __APPLE__
+    return setiopolicy_np(IOPOL_TYPE_VFS_ATIME_UPDATES, IOPOL_SCOPE_PROCESS, on ? IOPOL_ATIME_UPDATES_OFF : IOPOL_ATIME_UPDATES_DEFAULT);
+#else
+    (void)on;
+    return -1;
+#endif
 }
 
 // Takes back what is behind this length. Under a file size limit macOS looks at the old position, even

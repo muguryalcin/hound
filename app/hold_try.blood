@@ -1,0 +1,18 @@
+/// The holder alone, without a server and a record, for tests/hold.py. AGENT is a process id or --.
+/// run DIR AGENT COMMAND, attach DIR, stop DIR
+namespace app.hold_try
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.os.Libc, std.sys.ProcSys, app.hold.Sys } {
+        let args = std.os.args()
+        try {
+            if app.hold.is_role(args) { return app.hold.role(args)? }
+            match args[0] {
+                "run" => app.hold.follow(args[1], app.hold.start(args[1], (std.num.parse_u64(args[2]) ?? 0).to_i32(), args.view_of()[3..])?)?
+                "attach" => app.hold.attach(args[1])?
+                "stop" => if app.hold.stop(args[1]) { 0 } else { 1 }
+                _ => 2
+            }
+        } catch { std.sys.IoError { .. } | std.os.Errno { .. } => 2 }
+    }
+}

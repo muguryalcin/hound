@@ -29,7 +29,7 @@ priv fn read(d: Desk, tree: str, path: str) -> str needs { std.sys.Process } fai
     std.text.from_utf8_lossy(d.c.read(tree, path)?)
 }
 
-priv fn said(x: Change) -> str {
+priv fn said(x: core.Change) -> str {
     let line = match x.line { .Some(l) => "${l.name} ${l.before} -> ${l.after}", .None => "no" }
     "${x.path} ${x.how} +${x.added} -${x.removed}: $line"
 }
