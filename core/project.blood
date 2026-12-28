@@ -24,7 +24,8 @@ pub struct Thread {
     pub inside: Vec<Id>
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
 pub enum State { Idea, Open, Done, Running, Ended, Deleted }
 
 /// An entry that doesn't fit the ones before it.
@@ -72,31 +73,39 @@ pub fn Project.add(mut p: Project, move e: Entry) fails { Misfit } {
     p.entries.push(move e)
 }
 
-/// Why an entry can't be the next one.
+/// Why an entry can't be the next one. People and agents read this.
 priv fn Project.misfit(p: Project, e: Entry) -> Option<str> {
+    let here = e.thread
     if e.n != p.entries.len() + 1 { return .Some("expected entry ${p.entries.len() + 1}") }
-    if !p.has(e.thread) { return .Some("there is no ${e.thread}") }
+    if !p.has(here) { return .Some("there is no $here") }
     let places = e.what.places()
     if e.by.chat() is .Some(chat) { places.push(.Whole { id: chat }) }
     for place in places { if !p.there(place) { return .Some("there is no $place") } }
-    let wrong = match e.what {
-        .Met { id, .. } => id != Id.new(.Chat, p.chats.len() + 1),
-        .Opened { id, .. } => p.has(id) || !(id.kind() is .Question | .Experiment) || !p.holds(e.thread),
-        .Started { id, .. } => p.has(id) || id.kind() != .Run || !p.holds(e.thread),
-        .Ended { .. } => e.thread.kind() != .Run || p.state(e.thread) == .Ended,
-        .Moved { to } => !p.holds(to) || p.path(to).contains(e.thread),
-        .Result { runs, .. } => runs.find_index { r => r.kind() != .Run } is .Some(_),
-        .Mark { sign: .Wrong, on, .. } | .Linked { to: on, tie: .BuildsOn, .. } => p.ground(on) is .None || p.exact(on) != on,
-        .Answered { on, .. } => !(on is .Whole { id } | .Post { id, .. } && id == e.thread),
-        .TakenBack { post, .. } => !p.can_go(e.thread, post) || !(e.by.is_owner() || p.agreed(p.thread(e.thread).posts[post - 1]) is .None),
-        .Deleted { on } => e.by != .Owner || match on {
-            .Post { id, n } => !p.can_go(id, n),
-            .Whole { id } => id == Id.project(),
-            _ => true,
-        },
-        _ => false,
+    if e.what.words() is .Some(text) { if text.trim().is_empty() { return .Some("the text is empty") } }
+    match e.what {
+        .Met { id, .. } if id != Id.new(.Chat, p.chats.len() + 1) => .Some("chats are numbered one after the other"),
+        .Opened { title, .. } if title.len() > 200 || title.contains("\n") => .Some("a title is one short line. The rest goes into -u"),
+        .Opened { id, .. } if p.has(id) || !(id.kind() is .Question | .Experiment) || !p.holds(here) => .Some("$id can't begin in $here"),
+        .Started { id, .. } if p.has(id) || id.kind() != .Run || !p.holds(here) => .Some("$id can't start in $here"),
+        .Ended { .. } if here.kind() != .Run || p.state(here) == .Ended => .Some("$here can't end now"),
+        .Moved { to } if !p.holds(to) || p.path(to).contains(here) => .Some("$here can't be inside $to"),
+        .Result { runs, .. } if !are_runs(runs) => .Some("a result stands on runs"),
+        .Mark { sign: .Wrong, on, .. } | .Linked { to: on, tie: .BuildsOn, .. } if p.ground(on) is .None => {
+            .Some("$on can't be wrong or built on. That works for runs, results, files and experiments")
+        }
+        .Mark { sign: .Wrong, on, .. } | .Linked { to: on, tie: .BuildsOn, .. } if p.exact(on) != on => .Some("name the result, ${p.exact(on)}"),
+        .Linked { to: .Whole { id } | .Post { id, .. }, .. } if id == here => .Some("$here can't be linked to itself"),
+        .Answered { on, .. } if !(on is .Whole { id } | .Post { id, .. } && id == here) => .Some("$on isn't in $here"),
+        .TakenBack { post, .. } if !p.can_go(here, post) => {
+            .Some("$here.$post can't be taken back. That works for notes, results, marks, links and the like")
+        }
+        .TakenBack { post, .. } if !e.by.is_owner() && p.agreed(p.thread(here).posts[post - 1]) is .Some(_) => {
+            .Some("$here.$post is the owner's. Only they can take it back")
+        }
+        .Deleted { .. } if e.by != .Owner => .Some("only the owner deletes"),
+        .Deleted { on } if !(on is .Whole { id } && id != Id.project() || on is .Post { id, n } && p.can_go(id, n)) => .Some("$on can't be deleted"),
+        _ => .None,
     }
-    if wrong { .Some("this doesn't fit ${e.thread}") } else { .None }
 }
 
 /// Whether a post can be taken back or deleted alone. What began, ended or moved can't.
@@ -116,6 +125,20 @@ pub fn Project.agreed(p: Project, n: u64) -> Option<u64> {
         }
     }
     since
+}
+
+/// Forgets everything after an entry, as if it had never been added.
+pub fn Project.rewind(mut p: Project, to: u64) {
+    if p.entries.len() == to { return }
+    let kept = p.entries.slice(0, to)
+    p = Project.new()
+    // They fitted before, so they fit again.
+    for e in kept { p.add(e.clone()) catch { Misfit { .. } => { assert false } } }
+}
+
+/// Whether a thread was taken out of the lists, or sits in one that was.
+pub fn Project.is_hidden(p: Project, id: Id) -> bool {
+    (p.path(id).find_index { t => (p.posts(t).find_index { n => p.entry(n).what is .Hidden { .. } }) is .Some(_) }) is .Some(_)
 }
 
 /// Whether a thread can hold others. A run can't.
@@ -145,6 +168,8 @@ priv fn Project.at(p: Project, id: Id) -> u64 { p.index.get(id) ?? p.threads.len
 pub fn Project.thread(p: Project, id: Id) -> view Thread from { p } { p.threads[p.at(id)] }
 
 pub fn Project.entry(p: Project, n: u64) -> view Entry from { p } { p.entries[n - 1] }
+
+pub fn Project.is_gone(p: Project, n: u64) -> bool { p.gone.contains(n) }
 
 /// The posts of a thread that nobody took back or deleted.
 pub fn Project.posts(p: Project, id: Id) -> Vec<u64> { [n for n in p.thread(id).posts if !p.gone.contains(n)] }
@@ -208,6 +233,20 @@ pub fn By.chat(by: By) -> Option<Id> {
         .Passed { chat, .. } | .Quoted { chat, .. } | .Agent { chat } => .Some(chat.clone()),
         .Owner | .Hound => .None,
     }
+}
+
+/// The text that an entry can't do without.
+fn What.words(what: What) -> Option<str> {
+    match what {
+        .Opened { title: text, .. } | .Asked { text } | .Own { text } | .Understood { text } | .Decided { text } => .Some(text.clone()),
+        .Note { text, .. } | .Result { text, .. } | .Asks { text } | .Tagged { word: text } | .Mark { text, .. } => .Some(text.clone()),
+        _ => .None,
+    }
+}
+
+priv fn are_runs(ids: Vec<Id>) -> bool {
+    for id in ids { if id.kind() != .Run { return false } }
+    true
 }
 
 /// Every place that an entry speaks of.

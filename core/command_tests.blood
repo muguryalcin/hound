@@ -1,0 +1,241 @@
+namespace core
+
+/// A project in which commands are typed. Every line is one command, a minute after the last.
+priv struct Desk { project: Project, chat: str, heard: Map<str, u64> }
+
+priv fn Desk.new() -> Desk fails { Misfit } {
+    let d = Desk { project: Project.new(), chat: "", heard: Map.new() }
+    d.keep(.Met { id: Id.new(.Chat, 1), program: "claude", session: "5c01233b", parent: .None })?
+    d.keep(.Met { id: Id.new(.Chat, 2), program: "codex", session: "019b", parent: .None })?
+    d.chat = "c1"
+    d
+}
+
+priv fn Desk.keep(mut d: Desk, move what: What) fails { Misfit } {
+    let n = d.project.entries.len() + 1
+    d.project.add(Entry { n, at: d.now(), thread: Id.project(), by: .Hound, what })?
+}
+
+priv fn Desk.now(d: Desk) -> Time { Time { ms: 1_798_000_000_000 + d.project.entries.len().to_i64() * 60_000 } }
+
+/// What `hound` answers to a line. Whatever `-w` quotes is found in the chat, with a "please" behind it.
+priv fn Desk.type(mut d: Desk, line: str) -> str {
+    let args: Vec<str> = []
+    let said: Vec<Words> = []
+    let quote = false
+    for part in line.split("'") {
+        if quote { args.push(part.clone()) } else { for word in part.split(" ") { if !word.is_empty() { args.push(word.clone()) } } }
+        quote = !quote
+    }
+    let by = if Id.parse(d.chat) is .Some(chat) { By.Agent { chat } } else { By.Owner }
+    try {
+        let c = cli.parse<Command>(args)?
+        for text in c.quotes() { said.push(Words { by: .Passed { chat: Id.new(.Chat, 1), step: 12 }, text: "${text}, please" }) }
+        let files = [Looked { path: f.path.clone(), print: std.text.repeat("ab", 20), runs: [Id.new(.Run, 1)] } for f in c.files() if f.path != "gone.csv"]
+        let heard = d.heard.get_cloned(d.chat) ?? d.project.entries.len()
+        let answer = d.project.run(Call { by, now: d.now(), zone: 180, words: said, files, heard }, c)?
+        d.heard.insert(d.chat.clone(), answer.heard)
+        answer.say
+    } catch {
+        Refusal { say } => "NO $say",
+        u => "USAGE ${cli.show(u)}",
+    }
+}
+
+priv fn Desk.runs(mut d: Desk, thread: str, run: str, command: str, code: u8) fails { Misfit } {
+    let id = Id.parse(run) ?? Id.project()
+    for what in [What.Started { id: id.clone(), run: Start { command: command.split(" "), host: "mac", code: "" } }, .Ended { how: .Code(code), ms: 372_000, files: .All }] {
+        let n = d.project.entries.len() + 1
+        let to = if what is .Started { Id.parse(thread) ?? Id.project() } else { id.clone() }
+        d.project.add(Entry { n, at: d.now(), thread: to, by: .Hound, what: what.clone() })?
+    }
+}
+
+/// q1 with a limit, and e1 with two good runs and a result that stands on the first.
+priv fn day() -> Desk fails { Misfit } {
+    let d = Desk.new()?
+    d.chat = ""
+    let _ = d.type("new 'is it the side channel?' --question")
+    let _ = d.type("limit q1 5")
+    let _ = d.type("note project 'always use the new split'")
+    d.chat = "c1"
+    let _ = d.type("new 'without the side channel' --under q1 -u 'drop it everywhere' -w 'what if we drop it'")
+    d.runs("e1", "r1", "python train.py --drop all", 0)?
+    d.runs("e1", "r2", "python leak.py --random", 0)?
+    d
+}
+
+test "an agent says how it reads the request and whose idea it was" {
+    let d = day()?
+    assert d.type("new x -w 'try x'").starts_with("NO say how you read the request")
+    assert d.type("new x -u 'try x'").starts_with("NO whose idea is it?")
+    assert d.type("new x -u 'try x' --own 'e1 looked odd'").starts_with("e2 opened")
+    assert d.type("new 'later' --idea").starts_with("e3 opened")
+    assert d.type("new e3 -u 'now' -w 'go on'").starts_with("e3 opened")
+    assert d.type("new e3 -u 'now' -w 'go on'").starts_with("NO e3 is no idea that waits")
+    d.chat = ""
+    assert d.type("new 'my own' ").starts_with("e4 opened")
+}
+
+test "a new experiment says what was asked, what it builds on and what holds" {
+    let d = day()?
+    assert d.type("done e1 'Mostly. The leak drops to 0.12 bits' --runs r1") == """
+        e1 done
+        runs        r1
+        not used    r2   python leak.py --random                                              ok, 6m
+        """.trim()
+    assert d.type("new 'only the hard ones' --under q1 -u 'same as e1, but only for 28 concepts' -w 'only the hard ones'") == """
+        e2 opened under q1 is it the side channel?
+        asked       "only the hard ones, please"
+        builds on   e1   Mostly. The leak drops to 0.12 bits
+        limit       1 of 5 experiments used in q1
+        note        always use the new split
+        files       .hound/files/e2/
+        helpers     tell them to start programs with: hound run e2 --
+        """.trim()
+}
+
+test "a result stands on the good runs since the last one, or on those it names" {
+    let d = day()?
+    d.runs("e1", "r3", "python train.py --lr 9", 1)?
+    assert d.type("done e1 '0.12 bits'") == "e1 done\nruns        r1, r2"
+    assert d.type("done e1 'r2 gives 0.12 bits'").starts_with("e1 done\nruns        r2")
+    d.runs("e1", "r4", "python train.py --seed 2", 0)?
+    d.runs("e1", "r5", "python train.py --seed 3", 0)?
+    assert d.type("done e1 'r5 gives 0.13'").starts_with("e1 done\nruns        r5\nnot used    r4   python train.py --seed 2")
+    assert d.type("done r5 '0.13'").starts_with("NO a result belongs to an experiment: hound done e1")
+}
+
+test "names in a text are links, ranges and statistics are not" {
+    assert listed(names("like e41, but e41 and (q9) with r213. e1 to e7, e1-e7 are none")) == "e41, q9, r213"
+    let d = day()?
+    let _ = d.type("new x -u 'like e1, not like e99, r2 = 0.93' -w 'x'")
+    assert d.type("note e2 -d 'e1 again'") == "written into e2"
+    let show = d.type("show e2")
+    assert show.contains("builds on   e1  without the side channel") && !show.contains("builds on   r2")
+}
+
+test "what turns out wrong reaches everybody who built on it" {
+    let d = day()?
+    let _ = d.type("done e1 'Mostly' --runs r1")
+    let _ = d.type("new y --under q1 -u 'like e1' -w y")
+    d.chat = "c2"
+    assert d.type("wrong r1 '64 birds are in it twice'") == """
+        r1 is marked as wrong. hound undo r1.2 takes it back
+        check again e2   y                                                                    check again, no result yet
+        check again e1   Mostly                                                               check again
+        """.trim()
+    d.chat = "c1"
+    assert d.type("check") == "NEWS\nr1.2  wrong: 64 birds are in it twice   (codex c2). Check again: e1, e2"
+    assert d.type("check") == "nothing new"
+}
+
+test "a wrong file reaches the runs that read it" {
+    let d = day()?
+    let _ = d.type("done e1 'Mostly' --runs r1")
+    let say = d.type("wrong data/split.csv '64 birds are in it twice'")
+    assert say.contains("\nread by     r1\ncheck again e1   Mostly")
+    assert d.type("undo project.5") == "project.5 is taken back"
+    assert !d.type("show e1").contains("check again")
+    assert d.type("wrong data/split.csv@${std.text.repeat("ab", 20)} x").contains("\nread by     r1\n")
+    assert d.type("wrong gone.csv 'x'").starts_with("NO there is no gone.csv here")
+}
+
+test "news that didn't fit comes with the next command" {
+    let d = day()?
+    let _ = d.type("done e1 'Mostly' --runs r1")
+    d.chat = "c2"
+    for text in ["one", "two", "three"] { let _ = d.type("note e1 $text") }
+    d.chat = "c1"
+    assert d.type("note q1 x") == """
+        written into q1
+
+        NEWS
+        e1.6  note: one   (codex c2)
+        e1.7  note: two   (codex c2)
+        1 more: hound check
+        """.trim()
+    assert d.type("check") == "NEWS\ne1.8  note: three   (codex c2)"
+}
+
+test "a refused command leaves nothing behind" {
+    let d = day()?
+    let before = d.project.entries.len()
+    assert d.type("done e1 'fine' --runs e1 -d 'kept the split'") == "NO a result stands on runs"
+    assert d.type("new z --from e9 -u z -w z").starts_with("NO there is no e9 here")
+    assert d.type("note e1 '  '").starts_with("NO there is nothing to write")
+    assert d.type("new '' --own z -u z") == "NO the text is empty"
+    assert d.type("link e1 e1") == "NO e1 can't be linked to itself"
+    assert d.project.entries.len() == before
+}
+
+test "only the owner answers, limits and takes back what they said" {
+    let d = day()?
+    assert d.type("ask e1 'which split?'").starts_with("asked as e1.5")
+    assert d.type("answer e1 'the new one'").starts_with("NO only the owner answers")
+    assert d.type("answer e1 'the new one' -w 'the new one'") == "e1.6  answer on e1.5: the new one"
+    assert d.type("show waiting") == "nothing waits for the owner"
+    let _ = d.type("done e1 'Mostly'")
+    let _ = d.type("ask e1 'and now?'")
+    assert d.type("answer e1 yes -w yes") == "NO which one?\ne1.8  question: and now?\ne1.7  result: Mostly"
+    assert d.type("answer e1.7 yes -w yes") == "e1.9  answer on e1.7: yes: yes, please"
+    assert d.type("answer e1 later -w later") == "e1.10  answer on e1.8: later"
+    assert d.type("undo q1.1").starts_with("NO q1.1 is the owner's")
+    assert d.type("undo e1.3").starts_with("NO e1.3 can't be taken back")
+    assert d.type("limit q1 900") == "q1: 1 of 900 experiments used. It holds once the owner says yes"
+    d.chat = ""
+    assert d.type("").contains("WAITING FOR YOU\n  q1.3  limit: 900 experiments, stop")
+    assert d.type("answer q1.3 maybe") == "NO q1.3 is a proposal: answer it with yes or no"
+    assert d.type("answer q1.3 No") == "q1.4  answer on q1.3: no"
+    assert !d.type("").contains("WAITING FOR YOU")
+}
+
+test "the overview starts with news and leaves out nothing without counting it" {
+    let d = day()?
+    let _ = d.type("done e1 'Mostly' --runs r1")
+    let _ = d.type("new 'random channels' --under q1 --idea")
+    let _ = d.type("new 'with the wrong split' --under q1 -u z -w z")
+    assert d.type("hide e3 'the split was wrong'") == "e3 is hidden, hound show e3 still finds it"
+    d.chat = "c2"
+    let _ = d.type("note e1 'the split is old'")
+    d.chat = "c1"
+    assert d.type("") == """
+        NEWS
+        e1.6  note: the split is old   (codex c2)
+
+        1 question, 2 experiments, 2 runs, 0 running, 1 hidden
+
+        OPEN QUESTIONS
+          q1   is it the side channel?, 1 of 5 experiments used
+            e1   Mostly
+
+        NOTES FOR THE WHOLE PROJECT
+          always use the new split
+
+        IDEAS NOBODY TRIED YET
+          1: hound show ideas
+        """.trim()
+    assert d.type("show ideas") == "e2   random channels                                                      idea"
+    assert d.type("show q1").contains("\n  1 more: hound show q1 --full\n  e1   Mostly")
+    assert d.type("show e9").starts_with("NO there is no e9 here")
+}
+
+test "a thread shows who said what, and what came out" {
+    let d = day()?
+    d.runs("e1", "r3", "python train.py --lr 9", 1)?
+    let _ = d.type("done e1 'Mostly' --runs r1 -d 'left out r2'")
+    assert d.type("show e1") == """
+        e1  without the side channel   done
+        under q1 is it the side channel?
+        asked       what if we drop it, please   (owner, 07:31)
+        understood  drop it everywhere   (you, 07:31)
+        decided     left out r2   (you, 07:40)
+        result      Mostly   (you, 07:40)
+          r1   python train.py --drop all                                           ok, 6m
+          r2   python leak.py --random                                              ok, 6m
+          r3   python train.py --lr 9                                               failed with 1, 6m
+        limit       1 of 5 experiments used in q1
+        note        always use the new split
+        """.trim()
+    assert d.type("show e1.6") == "e1.6 decided, you, 07:40\nleft out r2"
+}

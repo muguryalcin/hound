@@ -1,0 +1,241 @@
+/// Every command as it is typed. The texts here are also the help.
+namespace core
+
+@derive(cli.Command)
+@cli.Command(name: "hound", about: "Knows what was asked, what ran and what came out.")
+pub enum Command {
+    /// Where the project stands, news first
+    @cli.Command(root: true)
+    Overview
+    /// Opens an experiment, or starts an idea from the list
+    New(New)
+    /// Writes into a thread, or a comment on a post, a run or a line of it
+    Note {
+        @cli.Command(positional: true)
+        place: str
+        @cli.Command(positional: true)
+        text: Option<str>
+        with: With
+    }
+    /// Writes the result and closes the experiment
+    Done {
+        @cli.Command(positional: true)
+        name: str
+        /// What came out, in a sentence or two
+        @cli.Command(positional: true)
+        text: str
+        /// The runs behind it. Without this: all that ended well since the last result
+        @cli.Command(delimiter: ",")
+        runs: Vec<str>
+        with: With
+    }
+    /// A thread, a run or a post. Also: runs, ideas, questions, loose, waiting
+    Show {
+        @cli.Command(positional: true)
+        name: str
+        /// Every post in full
+        full: bool
+    }
+    /// News for this chat, and nothing else
+    Check
+    /// A question to the owner. Go on with something else until the answer is there
+    Ask {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        question: str
+    }
+    /// The owner's answer to a question, a mark, a proposal, an idea or a result
+    Answer {
+        @cli.Command(positional: true)
+        place: str
+        /// yes, no, or a text
+        @cli.Command(positional: true)
+        answer: str
+        /// For agents: a few words of the owner's message
+        @cli.Command(short: "w")
+        words: Vec<str>
+    }
+    /// Marks something as wrong and shows what stands on it
+    Wrong {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        why: str
+    }
+    /// A builds on B
+    Link {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        to: str
+        /// builds-on, disagrees or see-also
+        @cli.Command(default: "builds-on")
+        r#as: str
+    }
+    /// Gives a thread a free word to find it by
+    Tag {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        word: str
+    }
+    /// Puts a thread into another one
+    Move {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        to: str
+    }
+    /// Takes a thread out of all lists. It stays in the record
+    Hide {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        why: str
+    }
+    /// Takes back a post, a mark or a link: hound undo e48.7
+    Undo {
+        @cli.Command(positional: true)
+        post: str
+        @cli.Command(positional: true, default: "")
+        why: str
+    }
+    /// How many experiments or hours a thread may use. Only with the owner's words
+    Limit {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        most: u64
+        /// Count hours instead of experiments
+        hours: bool
+        /// tell, reason or stop
+        @cli.Command(default: "stop")
+        force: str
+        /// For agents: a few words of the owner's message
+        @cli.Command(short: "w")
+        words: Vec<str>
+    }
+}
+
+@derive(cli.Command)
+pub struct New {
+    /// What it is about in a few words, or the name of an idea
+    @cli.Command(positional: true)
+    title: str
+    /// Nobody asked for it: why you want to try it
+    own: Option<str>
+    /// The question it belongs to
+    under: Option<str>
+    /// What it builds on
+    @cli.Command(delimiter: ",")
+    from: Vec<str>
+    /// Only puts it on the list
+    idea: bool
+    /// Opens a question, which holds experiments
+    question: bool
+    with: With
+}
+
+/// What can come with a new thread, a note and a result.
+@derive(cli.Command)
+pub struct With {
+    /// How you read the request, a line each
+    @cli.Command(short: "u")
+    understood: Vec<str>
+    /// A few words of the owner's message. Hound finds it and copies it
+    @cli.Command(short: "w")
+    words: Vec<str>
+    /// What the owner left open, and what you chose
+    @cli.Command(short: "d")
+    decided: Vec<str>
+    /// A free word to find it by
+    @cli.Command(short: "t")
+    tag: Vec<str>
+}
+
+/// Who types a command, when, and what was found outside for it.
+pub struct Call {
+    pub by: By
+    pub now: Time
+    /// Minutes east of Greenwich, to show times.
+    pub zone: i64
+    /// The messages of the owner behind every `-w`.
+    pub words: Vec<Words>
+    /// The files that the command names.
+    pub files: Vec<Looked>
+    /// The last entry that this chat has heard of. A new chat has heard of everything.
+    pub heard: u64
+}
+
+pub struct Words { pub by: By, pub text: str }
+
+/// A file with the content that was named, or the one it has now, and the runs that read just this.
+pub struct Looked { pub path: str, pub print: str, pub runs: Vec<Id> }
+
+/// What a command says, and the last entry that the chat has heard of with it.
+pub struct Answer { pub say: str, pub heard: u64 }
+
+/// Why a command did nothing, and what to type instead.
+@derive(Eq, Show)
+pub struct Refusal { pub say: str }
+
+/// What has to be looked up in the chat before the command can run.
+pub fn Command.quotes(c: Command) -> Vec<str> {
+    match c {
+        .New(new) => new.with.words.clone(),
+        .Note { with, .. } | .Done { with, .. } => with.words.clone(),
+        .Answer { words, .. } | .Limit { words, .. } => words.clone(),
+        _ => [],
+    }
+}
+
+/// Files whose content has to be looked up before the command can run.
+pub fn Command.files(c: Command) -> Vec<Kept> {
+    let place = match c { .Wrong { name, .. } => name.clone(), .Link { to, .. } => to.clone(), .Note { place, .. } => place.clone(), _ => return [] }
+    if Place.parse(place) is .File { path, print, .. } { [Kept { path: path.clone(), print: print.clone() }] } else { [] }
+}
+
+/// Runs a command. What it wants to keep is added to the project, and the caller has to write down
+/// everything that was added. A refused command adds nothing.
+pub fn Project.run(mut p: Project, call: Call, c: Command) -> Answer fails { Refusal } {
+    let before = p.entries.len()
+    let say = p.answer_to(call, c) catch {
+        Refusal { say } => {
+            p.rewind(before)
+            fail Refusal { say }
+        }
+    }
+    let news = p.news(call)
+    let most = match c { .Check => news.len(), .Overview => 10, _ => 2 }
+    let heard = p.entries.len()
+    let lines: Vec<str> = []
+    for (n, line) in news {
+        if lines.len() == most { lines.push("${news.len() - most} more: hound check"); break }
+        lines.push(line.clone())
+        if lines.len() == most && news.len() > most { heard = n }
+    }
+    if lines.is_empty() { return Answer { say, heard } }
+    let told = "NEWS\n${std.text.join(lines, "\n")}"
+    Answer { say: match c { .Check => told, .Overview => "$told\n\n$say", _ => "$say\n\n$told" }, heard }
+}
+
+priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails { Refusal } {
+    match c {
+        .Overview => p.overview(call),
+        .New(new) => p.open(call, new)?,
+        .Note { place, text, with } => p.note(call, place, text ?? "", with)?,
+        .Done { name, text, runs, with } => p.done(call, name, text, runs, with)?,
+        .Show { name, full } => p.show(call, name, full)?,
+        .Check => "nothing new",
+        .Ask { name, question } => p.ask(call, name, question)?,
+        .Answer { place, answer, .. } => p.answer(call, place, answer)?,
+        .Wrong { name, why } => p.wrong(call, name, why)?,
+        .Link { name, to, r#as: tie } => p.link(call, name, to, tie)?,
+        .Tag { name, word } => p.simple(call, name, .Tagged { word: word.clone() }, "tagged with $word")?,
+        .Move { name, to } => p.simple(call, name, .Moved { to: p.named(to)? }, "is now in $to")?,
+        .Hide { name, why } => p.simple(call, name, .Hidden { why: why.clone() }, "is hidden, hound show $name still finds it")?,
+        .Undo { post, why } => p.undo(call, post, why)?,
+        .Limit { name, most, hours, force, .. } => p.limit(call, name, most, hours, force)?,
+    }
+}

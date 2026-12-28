@@ -115,14 +115,7 @@ priv fn digits(text: str) -> Option<u64> {
     .Some(std.num.parse_u64(text) ?? 0)
 }
 
-priv fn is_print(text: str) -> bool {
-    if text.len() < 7 { return false }
-    for i in 0..text.len() {
-        let b = text.byte(i)
-        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
-    }
-    true
-}
+priv fn is_print(text: str) -> bool { text.len() >= 7 && std.enc.is_lower_hex(text) }
 
 impl std.Json for Id {
     fn to_json(x: Id, mut out: [u8], mut at: u64) { std.Json.to_json(x.text, mut out, mut at) }
