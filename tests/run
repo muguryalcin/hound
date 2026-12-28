@@ -144,6 +144,41 @@ is "r12 is over" "ok" "$("$hound" show r12)"
 is "one of the two" "(src/in.txt changed while r10 was going and was read while r12 was)" "$("$hound" show e2 | grep '^perhaps  *builds on r10 of e1')"
 is "and when one is wrong" "e2, src/in.txt changed while r11 was going and was read while r12 was. If so: hound link e2 r11" "$("$hound" wrong r11 "a typo" | grep '^perhaps ')"
 
+# What is asked about it later.
+"$hound" run e1 -- sh -c 'printf "start\n1%%\r100%%\nend\n"; cat split.csv' >/dev/null 2>&1
+is "a bar is one line" "2  100%
+  3  end" "$("$hound" show r13)"
+is "one line of it" "> 2  100%" "$("$hound" show r13:2)"
+is "all of it" "100%
+end
+bird,1" "$("$hound" show r13 --full)"
+is "who read a file" "not changed since r13" "$("$hound" show split.csv)"
+echo "bird,2" >split.csv
+is "a changed file" "  changed since r13" "$("$hound" show split.csv)"
+is "a file as a run found it" "> 1  bird,1" "$("$hound" show split.csv:1@r1)"
+"$hound" run e1 -- cat split.csv >/dev/null 2>&1
+is "what differs" "split.csv:1           1 -> 2" "$("$hound" diff r13 r14)"
+is "in one file" "+bird,2" "$("$hound" diff r13 r14 split.csv)"
+is "seen, not who did it" "  changed   1 file: src/in.txt" "$("$hound" show r10)"
+is "with both runs" "  changed       r11 " "$("$hound" show in.txt | grep -B9 r10)"
+
+# r16 reads what r15 left, r17 what somebody typed. A file grows too big for the saved code before r18.
+"$hound" run -- sh -c 'echo lr=1 >params.txt' 2>/dev/null
+"$hound" run -- cat params.txt >/dev/null 2>&1
+echo lr=2 >params.txt
+yes | head -c 800000 >grow.txt
+"$hound" run -- cat params.txt >/dev/null 2>&1
+yes | head -c 5000000 >grow.txt
+chmod +x split.csv
+"$hound" run -- cat params.txt >/dev/null 2>&1
+is "changed by hand" "params.txt:1          lr 1 -> 2" "$("$hound" diff r16 r17)"
+is "big in one of them" "big files   src/grow.txt" "$("$hound" diff r17 r18)"
+is "and alone" "too big to be kept" "$("$hound" diff r17 r18 grow.txt)"
+is "only the mode" "new mode 100755" "$("$hound" diff r17 r18 split.csv)"
+is "a folder" "or it is a folder" "$("$hound" diff r17 r18 src 2>&1)"
+is "the start of a big file" "> 41  y" "$("$hound" show grow.txt:41)"
+is "not its end" "only at the first 4 MB" "$("$hound" show grow.txt:2400000 2>&1)"
+
 # From an empty folder to a run that reads data outside of the project, without a new server.
 mkdir -p "$box/fish/src" "$box/data" && git init -q "$box/fish"
 echo "bird,1" >"$box/data/all.csv"

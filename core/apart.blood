@@ -1,0 +1,118 @@
+/// One run in full, and two runs next to each other.
+namespace core
+
+/// What was found in the files of two runs.
+pub struct Apart {
+    pub changes: Vec<Change> = []
+    /// How many files of the code are the same.
+    pub equal: u64 = 0
+    /// Files that are too big for the saved code, with another content.
+    pub big: Vec<str> = []
+    /// Different too, but they changed while runs were going, so they are probably outputs.
+    pub outputs: Vec<str> = []
+    /// Read while one of the two was going, but nobody knows what was in them.
+    pub unknown: Vec<str> = []
+    /// Why something else can be missing.
+    pub blind: Vec<str> = []
+}
+
+/// `12 files: a, b and 10 more`
+pub fn counted(files: Vec<str>, all: bool = false) -> str {
+    let most = if all || files.len() < 7 { files.len() } else { 5 }
+    "${some(files.len(), "file")}: ${std.text.join(files.slice(0, most), ", ")}${if files.len() > most { " and ${files.len() - most} more" } else { "" }}"
+}
+
+pub fn Project.say_start(p: Project, call: Call, run: Id, mut out: Lines) {
+    let e = p.entry(p.thread(run).opened)
+    let start = p.started(run)
+    out.add("started", "${e.at.said(call.now, call.zone)} by ${p.who(e.by, call.by)} in ${start.folder()} on ${start.host}")
+    if !start.because.is_empty() { out.add("because", start.because) }
+    out.add("code", if start.code.is_empty() { "wasn't saved" } else { "saved. Any file as it was: hound show FILE@$run" })
+}
+
+/// Where a run was started, from the top of the project.
+priv fn Start.folder(s: Start) -> str {
+    let dir = if s.dir.is_empty() { "." } else { s.dir.clone() }
+    if s.copy.is_empty() { dir } else { std.path.normalize("${s.copy}/$dir") }
+}
+
+/// The runs that somebody means with a name: those behind the last result, else the good ones, else the last.
+pub fn Project.behind(p: Project, id: Id) -> Vec<Id> fails { Refusal } {
+    if id.kind() == .Run { return [id.clone()] }
+    let runs: Vec<Id> = []
+    if p.result(id) is .Some(n) { if p.entry(n).what is .Result { runs: said, .. } { runs = said.filter { r => p.state(r) != .Deleted } } }
+    if runs.is_empty() { runs = p.fresh(id, p.entries.len() + 1) }
+    if runs.is_empty() { runs = p.within(id).filter { r => r.kind() == .Run }; runs.drop_front(std.num.max(runs.len(), 1) - 1) }
+    if runs.is_empty() { fail no("nothing ran in $id") }
+    runs
+}
+
+priv fn Project.is_alike(p: Project, a: Id, b: Id) -> bool { script(p.started(a).command) == script(p.started(b).command) }
+
+/// The two runs whose files are compared: the last ones of the same program, else the last ones.
+pub fn Project.pair(p: Project, a: Vec<Id>, b: Vec<Id>) -> (Id, Id) {
+    for i in 1..b.len() + 1 {
+        let y = b[b.len() - i]
+        for k in 1..a.len() + 1 { if p.is_alike(a[a.len() - k], y) { return (a[a.len() - k].clone(), y.clone()) } }
+    }
+    (a[a.len() - 1].clone(), b[b.len() - 1].clone())
+}
+
+/// The settings of several runs, each with all its values: "0, 1, 2".
+priv fn Project.settings_of(p: Project, runs: Vec<Id>) -> Map<str, str> {
+    let all = [named(p.started(r).command) for r in runs]
+    let found: Map<str, str> = Map.new()
+    for one in all {
+        for name in one.keys_view() {
+            if found.contains(name) { continue }
+            let values = [value(x, name) for x in all]
+            let each: Vec<str> = []
+            for v in values { if !each.contains(v) { each.push(v.clone()) } }
+            // Which one ran first is no difference.
+            each.sort()
+            found.insert(name.clone(), std.text.join(each, ", "))
+        }
+    }
+    found
+}
+
+priv fn with_runs(id: Id, runs: Vec<Id>) -> str { if id.kind() == .Run { "$id" } else { "$id (${listed(runs)})" } }
+
+/// First everything that is the same in one line, then what differs.
+pub fn Project.say_apart(p: Project, a: Id, b: Id, f: Apart) -> str fails { Refusal } {
+    let (first, second) = (p.behind(a)?, p.behind(b)?)
+    let (x, y) = p.pair(first, second)
+    let out = Lines.new("${with_runs(a, first)} -> ${with_runs(b, second)}")
+    // A plot next to the training says nothing about the settings of the training.
+    let alike = p.is_alike(x, y)
+    let left = first.filter { r => !alike || second.any({ s => p.is_alike(r, s) }) }
+    let right = second.filter { r => !alike || first.any({ s => p.is_alike(r, s) }) }
+    let (old, new) = (p.started(x), p.started(y))
+    let same: Vec<str> = if alike { [script(new.command)] } else { [] }
+    let rows: Vec<(str, str, str)> = []
+    for (name, before, after) in settings(p.settings_of(left), p.settings_of(right)) {
+        if before != after { rows.push(("settings", name.clone(), "${short(before, 40)} -> ${short(after, 40)}")) }
+        else if !name.starts_with("word ") { same.push(if after == "on" { name.clone() } else { "$name ${short(after, 24)}" }) }
+    }
+    for (label, before, after) in [("folder", old.folder(), new.folder()), ("machine", old.host.clone(), new.host.clone())] {
+        if before == after { same.push(label.clone()) } else { rows.push((label.clone(), "", "$before -> $after")) }
+    }
+    for c in f.changes { let (place, change) = c.row(); rows.push(("code", place, change)) }
+    for path in f.big { rows.push(("big files", path.clone(), "another content")) }
+    if f.equal > 0 { same.push(if f.changes.is_empty() && f.outputs.is_empty() { "all ${some(f.equal, "file")} of the code" } else { "${f.equal} other files" }) }
+    if !same.is_empty() { out.add("same", std.text.join(same, ", ")) }
+    if rows.is_empty() && f.outputs.is_empty() { out.add("different", "nothing that hound can see") }
+    for i in 0..std.num.min(rows.len(), 60) {
+        let (label, name, change) = rows[i]
+        out.add(if i > 0 && rows[i - 1].0 == label { "" } else { label }, if name.is_empty() { change } else { "${wide(name, 26)}$change" })
+    }
+    if rows.len() > 60 { out.add("", "${rows.len() - 60} more") }
+    for r in first { if !left.contains(r) { out.add("only $a", "$r ${short(p.title(r), 80)}") } }
+    for r in second { if !right.contains(r) { out.add("only $b", "$r ${short(p.title(r), 80)}") } }
+    if !f.outputs.is_empty() { out.add("outputs", "probably. They differ, and changed while runs were going: ${counted(f.outputs)}") }
+    if !f.unknown.is_empty() { out.add("not known", "what was in these when they were read: ${counted(f.unknown)}") }
+    for why in f.blind { out.add("not seen", why) }
+    if first.len() + second.len() > 2 { out.add("compared", "the files of $x and $y") }
+    if f.changes.any({ c => c.line is .None && c.how == .Edited }) { out.add("one file", "hound diff $a $b FILE") }
+    out.text
+}

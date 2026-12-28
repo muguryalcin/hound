@@ -1,0 +1,60 @@
+namespace core
+
+priv fn Desk.apart(d: Desk, a: str, b: str, f: Apart = Apart {}) -> str {
+    d.project.say_apart(Id.parse(a) ?? Id.project(), Id.parse(b) ?? Id.project(), f) catch { Refusal { say } => "NO $say" }
+}
+
+test "two runs: one line with what is the same, then what differs" {
+    let d = day()?
+    d.runs("e1", "r3", "python train.py --drop hard --seed 2", 0)?
+    let f = Apart { equal: 7, big: ["data/all.bin"], outputs: ["out.json"], unknown: ["data/x.csv"], blind: ["r3: 2 links lead away"], changes: [
+        Change { path: "train.py", how: .Edited, added: 1, removed: 1, line: .Some(Line { n: 41, name: "batch", before: "64", after: "32" }) },
+        Change { path: "src/losses.py", how: .Edited, added: 14, removed: 3, line: .None },
+    ] }
+    assert d.apart("r1", "r3", f) == """
+        r1 -> r3
+        same        train.py, folder, machine, 7 other files
+        settings    --drop                    all -> hard
+                    --seed                    nothing -> 2
+        code        train.py:41               batch 64 -> 32
+                    src/losses.py             +14 -3
+        big files   data/all.bin              another content
+        outputs     probably. They differ, and changed while runs were going: 1 file: out.json
+        not known   what was in these when they were read: 1 file: data/x.csv
+        not seen    r3: 2 links lead away
+        one file    hound diff r1 r3 FILE
+        """.trim()
+    let same = d.apart("r1", "r1", Apart { equal: 7, outputs: ["out.json"] })
+    assert same.contains("7 other files\noutputs ") && !same.contains("nothing that")
+    assert d.apart("r1", "r1", Apart { equal: 7 }).ends_with("all 7 files of the code\ndifferent   nothing that hound can see")
+}
+
+test "experiments are compared by the runs behind their results" {
+    let d = day()?
+    d.runs("e1", "r3", "python train.py --drop all --seed 2", 0)?
+    let _ = d.type("done e1 'Mostly' --runs r1,r2,r3")
+    let _ = d.type("new other -u other -w other")
+    assert d.apart("e1", "e2") == "NO nothing ran in e2"
+    d.runs("e2", "r4", "python train.py --drop all --seed 1", 1)?
+    assert d.apart("e1", "e2").starts_with("e1 (r1, r2, r3) -> e2 (r4)\n")
+    d.runs("e2", "r5", "python train.py --drop all --seed 1", 0)?
+    assert d.apart("e1", "e2") == """
+        e1 (r1, r2, r3) -> e2 (r5)
+        same        train.py, --drop all, folder, machine
+        settings    --seed                    2, nothing -> 1
+        only e1     r2 python leak.py --random
+        compared    the files of r3 and r5
+        """.trim()
+}
+
+test "a file as a run found it has a name" {
+    let .Some((place, run)) = Place.in_run("src/a@b.py:41@r3") else { assert false }
+    assert "$place $run" == "src/a@b.py:41 r3"
+    assert Place.in_run("train.py@3f2a9c1") is .None && Place.in_run("train.py@e3") is .None
+}
+
+test "many files are counted" {
+    assert counted("a b c d e f".split(" ")) == "6 files: a, b, c, d, e, f"
+    assert counted("a b c d e f g".split(" ")) == "7 files: a, b, c, d, e and 2 more"
+    assert counted("a b c d e f g".split(" "), true).ends_with("f, g")
+}

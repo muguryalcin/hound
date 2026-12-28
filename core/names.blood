@@ -97,6 +97,13 @@ pub fn Place.parse(text: str) -> Place {
     }
 }
 
+/// `train.py:41@r213`: a file as a run found it.
+pub fn Place.in_run(text: str) -> Option<(Place, Id)> {
+    let .Ok(at) = try std.text.rsplit_once(text, "@") else { return .None }
+    let .Some(id) = Id.parse(at.after) else { return .None }
+    if id.kind() == .Run { .Some((Place.parse(at.before), id)) } else { .None }
+}
+
 /// `e48.7` at the last dot: `e48` and 7.
 priv fn split(text: str, at: str) -> Option<(str, u64)> {
     let parts = text.split(at)

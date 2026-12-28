@@ -90,10 +90,16 @@ priv fn is_behind_link(top: str, path: str) -> bool needs { std.sys.Fs } fails {
 
 pub fn Code.changes(c: Code, old: str, new: str) -> Vec<core.Change> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
     let all = parse_changes(c.diff(["-z", "--raw", "--numstat", old.clone(), new.clone()])?)
-    for x in mut all {
-        if x.how != .Edited || x.added != 1 || x.removed != 1 { continue }
-        x.line = parse_line(c.diff(["-U0", "--word-diff=porcelain", "--word-diff-regex=[^$BETWEEN]+|[[:blank:]\r]", old.clone(), new.clone(), "--", x.path.clone()])?)
-    }
+    // One git for all of them. More than a thousand names could be too long for a command line.
+    let small = [x.path.clone() for x in all if x.how == .Edited && x.added == 1 && x.removed == 1]
+    small.truncate(1000)
+    if small.is_empty() { return all }
+    let args: Vec<str> = ["-U0", "--word-diff=porcelain", "--word-diff-regex=[^$BETWEEN]+|[[:blank:]\r]", old.clone(), new.clone(), "--"]
+    args.append_cloned(small)
+    let patches: Map<str, str> = Map.new()
+    // Every line of a file has a sign in front, so this is always the head of the next one.
+    for patch in "\n${c.diff(args)?}".split("\ndiff --git ") { patches.insert(patch[0..patch.find("\n") ?? 0].clone(), patch.clone()) }
+    for x in mut all { if patches.get_cloned("a/${x.path} b/${x.path}") is .Some(patch) { x.line = parse_line(patch) } }
     all
 }
 
@@ -101,10 +107,13 @@ pub fn Code.patch(c: Code, old: str, new: str, path: str) -> str needs { std.sys
     c.diff(["-p", old.clone(), new.clone(), "--", path.clone()])?
 }
 
-/// A file of a saved state. With an empty `path`, `tree` is the print of a kept file.
-pub fn Code.read(c: Code, tree: str, path: str) -> Vec<u8> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
-    c.git(c.dir, ["cat-file", "blob", if path.is_empty() { tree.clone() } else { "$tree:$path" }], c.ours(c.dir, ""), "")?
+/// A file of a saved state, at least its first `most` bytes. With an empty `path`, `tree` is the print of a kept file.
+pub fn Code.read(c: Code, tree: str, path: str, most: u64 = std.u64.MAX) -> Vec<u8> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    c.git(c.dir, ["cat-file", "blob", if path.is_empty() { tree.clone() } else { "$tree:$path" }], c.ours(c.dir, ""), "", most)?
 }
+
+/// The command that prints all of a kept file.
+pub fn Code.whole(c: Code, print: str) -> str { "git --git-dir '${c.dir}' cat-file blob $print" }
 
 /// How long a kept content is.
 pub fn Code.size(c: Code, print: str) -> u64 needs { std.sys.Process } fails { GitError, std.sys.IoError } {
@@ -119,9 +128,14 @@ pub fn Code.now(c: Code, path: str) -> str needs { std.sys.Process } {
 pub fn Code.prints(c: Code, tree: str, paths: Vec<str>) -> Vec<core.Kept> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
     let args: Vec<str> = ["ls-tree", "-z", tree.clone(), "--"]
     args.append_cloned(paths)
-    // MODE blob PRINT<tab>PATH
+    // MODE blob PRINT<tab>PATH, or "tree" for a folder
     let items = c.text(c.dir, args, c.ours(c.dir, ""), "")?.split("\0")
-    [core.Kept { path: x[53..].clone(), print: x[12..52].clone() } for x in items if x.len() > 53]
+    [core.Kept { path: x[53..].clone(), print: x[12..52].clone() } for x in items if x.len() > 53 && x[7..11] == "blob"]
+}
+
+/// The files of a saved state.
+pub fn Code.files(c: Code, tree: str) -> Vec<str> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    c.text(c.dir, ["ls-tree", "-r", "-z", "--name-only", tree.clone()], c.ours(c.dir, ""), "")?.split("\0").filter { path => !path.is_empty() }
 }
 
 /// Stores a file of any size.
@@ -167,7 +181,7 @@ priv fn Code.text(c: Code, dir: str, args: Vec<str>, env: Vec<str>, input: str) 
     std.text.from_utf8_lossy(c.git(dir, args, env, input)?)
 }
 
-priv fn Code.git(c: Code, dir: str, args: Vec<str>, env: Vec<str>, input: str) -> Vec<u8> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+priv fn Code.git(c: Code, dir: str, args: Vec<str>, env: Vec<str>, input: str, most: u64 = std.u64.MAX) -> Vec<u8> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
     let all = c.env.clone()
     all.append_cloned(env)
     let command = std.sys.Command { args: args.clone(), cwd: dir.clone(), env: .Some(all), ..std.sys.command(c.git) }
@@ -176,7 +190,9 @@ priv fn Code.git(c: Code, dir: str, args: Vec<str>, env: Vec<str>, input: str) -
     let written = try child.write_all(input)
     child.close_stdin()
     let out = std.bytes.Bytes.new()
-    while (child.read_stdout_some(mut out) catch { e => { std.sys.IoChild.abort(move child); fail e } }) > 0 {}
+    while (child.read_stdout_some(mut out) catch { e => { std.sys.IoChild.abort(move child); fail e } }) > 0 {
+        if out.len() >= most { std.sys.IoChild.abort(move child); return std.bytes.Bytes.into_vec(move out) }
+    }
     let end = std.sys.IoChild.close(move child)?
     // git goes on after a warning, for example without a folder that it can't read. We don't.
     let lines = end.stderr.lines()

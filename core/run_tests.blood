@@ -137,7 +137,7 @@ test "a word counts as said if somebody wrote it, in the title too" {
 test "settings are read in every spelling" {
     let a = "uv run python train.py out --lr 0.1 --seed=3 epochs=5 --fast --set a --set b".split(" ")
     let b = "uv run python train.py out2 --lr -1 --seed 3 epochs=6 --set c --set b".split(" ")
-    assert settings(a, b) == [("word 4", "out", "out2"), ("--lr", "0.1", "-1"), ("epochs", "5", "6"), ("--fast", "on", "nothing"), ("--set", "a b", "c b")]
+    assert settings(named(a), named(b)).filter { s => s.1 != s.2 } == [("word 4", "out", "out2"), ("--lr", "0.1", "-1"), ("epochs", "5", "6"), ("--fast", "on", "nothing"), ("--set", "a b", "c b")]
 }
 
 test "a program is known by its script" {

@@ -107,24 +107,31 @@ pub fn Project.say_changes(p: Project, run: Id, since: Id, files: Vec<Change>, m
     // What people wrote. The commands of the runs say every setting.
     let said = words("${p.title(to)} ${std.text.join([p.entry(n).what.words() ?? "" for n in p.posts(to)], " ")}")
     let rows: Vec<(str, str, bool)> = []
-    for (name, before, after) in settings(p.started(since).command, p.started(run).command) {
+    for (name, before, after) in settings(named(p.started(since).command), named(p.started(run).command)) {
+        if before == after { continue }
         rows.push((name.clone(), "${short(before, 24)} -> ${short(after, 24)}", is_said("$name $after", said)))
     }
     for c in files {
         let file = std.path.file_name(c.path) ?? c.path
         let named = words(file[0..file.rfind(".") ?? file.len()].clone()).all { w => said.contains(w) }
-        match c.line {
-            .Some(l) => rows.push(("${c.path}:${l.n}", "${l.name} ${l.before} -> ${l.after}".trim(), if l.name.is_empty() { named } else { is_said("${l.name} ${l.after}", said) })),
-            .None => rows.push((c.path.clone(), match c.how { .New => "new", .Gone => "gone", .Edited => "+${c.added} -${c.removed}" }, named)),
-        }
+        let (place, change) = c.row()
+        rows.push((place, change, if c.line is .Some(l) && !l.name.is_empty() { is_said("${l.name} ${l.after}", said) } else { named }))
     }
     if !made.is_empty() { out.add("changed", "${some_files(made)}, while runs were going") }
     if rows.is_empty() { return }
     out.add("changed", "since $since for ${p.thread(since).parent}")
     for i in 0..rows.len() {
-        if i == 8 { out.text.push("\n  ${rows.len() - 8} more: hound diff $run $since"); break }
+        if i == 8 { out.text.push("\n  ${rows.len() - 8} more: hound diff $since $run"); break }
         let (name, change, known) = rows[i]
         out.text.push("\n  ${wide("$name", 26)}${wide(change, 26)}${if known { "" } else { "not mentioned in $to" }}".trim_end())
+    }
+}
+
+/// `train.py:41` and "batch 64 -> 32", or `src/loss.py` and "+14 -3".
+fn Change.row(c: Change) -> (str, str) {
+    match c.line {
+        .Some(l) => ("${c.path}:${l.n}", "${l.name} ${l.before} -> ${l.after}".trim()),
+        .None => (c.path.clone(), match c.how { .New => "new", .Gone => "gone", .Edited => "+${c.added} -${c.removed}" }),
     }
 }
 
@@ -178,21 +185,20 @@ fn script(command: Vec<str>) -> str {
     if plain { "${words[0]} ${words[1]}" } else { words.get_cloned(0) ?? "" }
 }
 
-/// The settings that are different on two command lines, with both values.
-fn settings(old: Vec<str>, new: Vec<str>) -> Vec<(str, str, str)> {
-    let (was, is) = (named(old), named(new))
+/// All settings of two command lines, with both values.
+fn settings(was: Map<str, str>, is: Map<str, str>) -> Vec<(str, str, str)> {
     let names = was.keys_view().to_vec()
     for name in is.keys_view() { if !names.contains(name) { names.push(name.clone()) } }
-    [(name.clone(), value(was, name), value(is, name)) for name in names if was.get_cloned(name) != is.get_cloned(name)]
+    [(name.clone(), value(was, name), value(is, name)) for name in names]
 }
 
-priv fn value(all: Map<str, str>, name: str) -> str {
+fn value(all: Map<str, str>, name: str) -> str {
     let .Some(value) = all.get_cloned(name) else { return "nothing" }
     if value.is_empty() { "on" } else { value }
 }
 
 /// `--lr 3`, `--lr=3` and `lr=3` by name, everything else by its place.
-priv fn named(command: Vec<str>) -> Map<str, str> {
+fn named(command: Vec<str>) -> Map<str, str> {
     let found: Map<str, str> = Map.new()
     let (place, last) = (0u64, "")
     for word in command {

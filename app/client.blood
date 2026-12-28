@@ -32,6 +32,7 @@ pub fn ask(args: Vec<str>) -> u8 needs { Machine, Processes } fails { Refusal, s
     // Whoever reads us may have seen enough, as in `hound show e48 | head`.
     let _ = std.sys.Stdio.write_out_or_broken_pipe(answer.out)?
     if !answer.err.is_empty() { std.sys.Stdio.write_err_bytes(answer.err)? }
+    if !answer.printed.is_empty() { print_all(answer.printed)? }
     if !answer.open.is_empty() { show_page(answer.open) }
     if answer.run.is_empty() { return answer.code }
     let .Run { bg, .. } = command else { return hold.attach(answer.run)? }

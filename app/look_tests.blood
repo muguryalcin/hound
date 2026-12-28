@@ -1,0 +1,21 @@
+namespace app
+
+test "the last lines and one line of a long output have the numbers that a terminal would give them" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("hound look")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (file, text) = ("${t.path()}/out", "")
+        // Longer than two pieces, and the bar alone is longer than one.
+        for i in 1..60_001 { text.push("\x1b[32mline $i\x1b[0m\n") }
+        for i in 0..150_000 { text.push("\r$i of 150000 █") }
+        for i in 60_002..100_001 { text.push("\nline $i, long enough to fill some more of these pieces") }
+        std.sys.write_text(file, text)?
+        assert text.len() > 4 * PIECE
+        let end = read_lines(file, 0)?
+        assert end.last() == 100_000 && end.first > 90_000
+        assert end.text(100_000, 100_000)[0].starts_with("line 100000,")
+        for n in [1u64, 777, 40_000, 60_000, 60_002, 99_999] { assert read_lines(file, n)?.text(n, n)[0].starts_with("line $n") }
+        assert read_lines(file, 60_001)?.text(60_001, 60_001) == ["149999 of 150000 █"]
+        assert read_lines(file, 100_001)?.last() == 100_000
+    }
+}

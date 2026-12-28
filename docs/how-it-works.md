@@ -93,7 +93,8 @@ Commands travel as files, because files also work from inside a sandbox, where s
 3. `app` gathers what the command needs from outside: the changed code, a chat message, a file.
 4. `core` decides. It gets the project and plain data, and returns the entries to write and the answer,
    or a refusal that says what to type instead.
-5. `app` writes the entries and sends the answer.
+5. `app` writes the entries and sends the answer. What a run printed can have gigabytes, so for
+   `hound show r213 --full` the answer only names the file, and the command reads it itself.
 
 The most important line of an answer comes first. What is left out is counted. `--json` gives the same as data.
 
@@ -110,6 +111,7 @@ the main chat. If hound reads the chats, the one whose last calls hold the comma
    What is a terminal at the caller becomes a terminal, everything else becomes a pipe.
 3. The holder writes every byte to `out`, and to `out.idx` when it came and from where. The command, the page
    and `hound attach` read these files at their own pace, so a slow reader never stops the program.
+   Line 41, `r213:41`, is the 41st that a terminal would show, so a whole progress bar is one line.
 4. The command passes the output through and ends with the program's exit code. Lines of hound itself go to
    the error output.
 5. The holder writes `end.json` and rings the server's bell. If it is gone without one, the run is lost. `in`
@@ -234,6 +236,7 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 | `hold` | the holder, and following a run |
 | `search` | the texts for `hound find`, read beside the loop |
 | `files` | which files a run read and wrote |
+| `look` | `hound show` for runs, lines and files, and `hound diff` |
 | `reading` | what a reader gets: code, outputs and files |
 | `chats` | follows the logs, finds the owner's words |
 | `http` | as much HTTP as the page needs, and who gets in |

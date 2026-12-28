@@ -158,7 +158,7 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, runs: Vec<
 }
 
 /// The runs of a thread that began after its last result and ended well, as it was before an entry.
-priv fn Project.fresh(p: Project, id: Id, before: u64) -> Vec<Id> {
+fn Project.fresh(p: Project, id: Id, before: u64) -> Vec<Id> {
     let last: u64 = 0
     for n in p.posts(id) { if n < before && p.entry(n).what is .Result { .. } { last = n } }
     p.within(id).filter { r =>

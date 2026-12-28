@@ -1,0 +1,300 @@
+/// hound show for runs, their lines and files, and hound diff.
+namespace app
+
+/// What a run printed is read in pieces of this size.
+priv const BLOCK: u64 = 1_048_576
+/// How much of a file is looked at, and up to which size its content is compared.
+priv const MOST: u64 = 4_194_304
+priv const COMPARED: u64 = 67_108_864
+/// How many lines are shown before and after the one that was asked for.
+priv const AROUND: u64 = 5
+priv const LAST: u64 = 15
+/// How many lines of a file or of a change are shown.
+priv const CUT: u64 = 200
+
+pub fn Loaded.show(mut p: Loaded, call: Call, by: core.Call, name: str, full: bool) -> Answer needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    if name == "waiting" || p.project.list(name) is .Some(_) { return Answer { code: 0, out: p.project.show(by, name, full)? } }
+    try {
+        if core.Place.in_run(name) is .Some((place, run)) {
+            if place is .File { path, line, .. } { return Answer { code: 0, out: p.show_old(call, path, line, p.a_run("$run")?, full)? } }
+        }
+        match core.Place.parse(name) {
+            .Whole { id } if id.kind() == .Run => p.show_run(call, by, p.a_run(name)?, full)?,
+            .Line { run, line } => Answer { code: 0, out: p.show_line(p.a_run("$run")?, line)? },
+            .File { path, line, print } if !print.is_empty() => {
+                p.open_code()?
+                let .Some(c) = p.code else { fail Refusal { why: "there is no saved code" } }
+                Answer { code: 0, out: "$name${excerpt(name, c.read(print, "", MOST + 1)?, line, full, c.whole(print))?}" }
+            }
+            .File { path, line, .. } => Answer { code: 0, out: p.show_file(call, path, line, full)? },
+            _ => Answer { code: 0, out: p.project.show(by, name, full)? },
+        }
+    } catch {
+        code.GitError { text } => fail Refusal { why: text }
+        e => fail e
+    }
+}
+
+priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, full: bool) -> Answer
+    needs { Machine } fails { core.Refusal, code.GitError, std.sys.IoError } {
+    let out = core.Lines.new(p.project.show(by, "$run", full)?)
+    p.project.say_start(by, run, mut out)
+    p.open_code()?
+    p.know_writers()
+    if p.project.compared(run) is .Some(since) {
+        let before = out.text.len()
+        p.say_since(run, since, call.top, mut out)
+        if out.text.len() == before { out.add("changed", "nothing that hound can see since $since") }
+    }
+    let did = p.did(run)
+    let seen = [("read", paths(did.read)), ("read late", did.late.clone()), ("changed", paths(did.wrote)), ("new", paths(did.new)), ("deleted", did.gone.clone())]
+    if seen.any({ s => !s.1.is_empty() }) { out.add("files", "what happened to them while it was going, whoever did it") }
+    for (label, files) in seen { if !files.is_empty() { out.add("  $label", core.counted(files, full)) } }
+    if p.project.state(run) == .Running { out.add("files", "are known when it is over") }
+    if !did.partly.is_empty() { out.add("not seen", did.partly) }
+    let file = "${p.run_dir(run)}/out"
+    if !std.sys.Fs.exists(file)? || std.sys.Fs.stat(file)?.len == 0 {
+        out.add("printed", "nothing")
+        return Answer { code: 0, out: out.text }
+    }
+    if full {
+        out.add("printed", "")
+        return Answer { code: 0, out: out.text, printed: file }
+    }
+    let screen = read_lines(file, 0)?
+    let last = screen.last()
+    let from = std.num.max(last, LAST) - LAST + 1
+    out.add("printed", if from > 1 { "$last lines, all with --full. The last $LAST:" } else { core.some(last, "line") })
+    out.text.push(core.with_numbers(screen.text(from, last), from))
+    Answer { code: 0, out: out.text }
+}
+
+priv fn paths(stamps: Vec<files.Stamp>) -> Vec<str> { [f.path.clone() for f in stamps] }
+
+priv fn Loaded.show_line(p: Loaded, run: core.Id, line: u64) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let screen = read_lines("${p.run_dir(run)}/out", line)?
+    if screen.last() < line { fail Refusal { why: "$run printed only ${core.some(screen.last(), "line")}" } }
+    let out = core.Lines.new("$run:$line  ${core.short(p.project.title(run), 200)}")
+    for n in p.project.posts(run) { if p.project.entry(n).what.places().contains(.Line { run: run.clone(), line }) { out.text.push("\n${p.project.tells(n)}") } }
+    let from = std.num.max(line, AROUND + 1) - AROUND
+    "${out.text}${core.with_numbers(screen.text(from, line + AROUND), from, line)}"
+}
+
+/// The next piece of what a run printed. It ends with a line, or where a line begins again, so that no
+/// letter is torn. Empty at the end.
+priv fn read_piece(fd: std.os.Fd, at: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    if std.sys.Fs.read_at(fd, at, BLOCK, mut bytes)? < BLOCK { return bytes }
+    let end = std.bytes.rfind_byte(bytes, '\n') ?? std.bytes.rfind_byte(bytes, '\r') ?? BLOCK - 1
+    bytes.truncate(end + 1)
+    bytes
+}
+
+/// The lines around one, or the last ones for 0. Everything before is only counted.
+priv fn read_lines(file: str, want: u64) -> core.Screen needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(file, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let (at, spot) = (0u64, core.Spot {})
+    let pieces: Vec<(u64, core.Spot)> = [(0, spot)]
+    while want == 0 || spot.line <= want + AROUND + core.HEIGHT {
+        let bytes = read_piece(fd, at)?
+        if bytes.is_empty() { break }
+        at += bytes.len()
+        spot = spot.after(bytes)
+        pieces.push((at, spot))
+    }
+    // What came later can still go up and change what we show.
+    let target = if want == 0 { spot.line } else { want }
+    while pieces.len() > 1 && pieces[pieces.len() - 1].1.line + LAST + core.HEIGHT > target { let _ = pieces.try_pop() }
+    let (from, first) = pieces[pieces.len() - 1]
+    let screen = core.Screen.new(first, 1000)
+    while from < at {
+        let bytes = read_piece(fd, from)?
+        if bytes.is_empty() { break }
+        screen.take(bytes)
+        from += bytes.len()
+    }
+    screen
+}
+
+/// Prints everything that a run printed, at the side of the command.
+fn print_all(file: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(file, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let (screen, at) = (core.Screen.new(core.Spot {}, BLOCK), 0u64)
+    loop {
+        let bytes = read_piece(fd, at)?
+        screen.take(bytes)
+        at += bytes.len()
+        let lines = if bytes.is_empty() { screen.text(screen.first, screen.last()) } else { screen.settled() }
+        lines.push("")
+        if !std.sys.Stdio.write_out_or_broken_pipe(std.text.join(lines, "\n"))? || bytes.is_empty() { return }
+    }
+}
+
+/// The file that somebody means: seen from their folder, or as hound writes it, from the top of the project.
+priv fn Call.paths(call: Call, typed: str) -> Vec<str> {
+    let full = std.path.normalize(std.path.join(call.dir, typed))
+    [std.text.strip_prefix(full, "${call.top}/") ?? full, std.path.normalize(typed)]
+}
+
+/// Lines of a file. `whole` says where the rest of a huge one is.
+priv fn excerpt(name: str, bytes: [u8], line: u64, full: bool, whole: str) -> str fails { Refusal } {
+    if std.bytes.find_byte_opt(bytes, 0) is .Some(_) { fail Refusal { why: "$name isn't text" } }
+    let lines = std.text.from_utf8_lossy(bytes[0..std.num.min(bytes.len(), MOST)]).lines()
+    let rest = if bytes.len() > MOST { "hound looks only at the first 4 MB of $name. All of it: $whole" } else { "" }
+    if line > lines.len() && !rest.is_empty() { fail Refusal { why: rest } }
+    if line > lines.len() { fail Refusal { why: "$name has only ${core.some(lines.len(), "line")}" } }
+    if line > 0 {
+        let from = std.num.max(line, AROUND + 1) - AROUND
+        return core.with_numbers(lines.slice(from - 1, std.num.min(line + AROUND, lines.len())), from, line)
+    }
+    let most = if full { lines.len() } else { std.num.min(lines.len(), CUT) }
+    "${core.with_numbers(lines.slice(0, most), 1)}${if lines.len() > most { "\n${lines.len() - most} more lines: --full" } else { "" }}${if rest.is_empty() { "" } else { "\n$rest" }}"
+}
+
+/// A file as a run found it when it started.
+priv fn Loaded.show_old(mut p: Loaded, call: Call, typed: str, line: u64, run: core.Id, full: bool) -> str
+    needs { Machine } fails { Refusal, code.GitError, std.sys.IoError } {
+    p.open_code()?
+    for path in call.paths(typed) {
+        let print = p.print(run, path)
+        if print.is_empty() { continue }
+        if p.did(run).big.any({ k => k.path == path }) { fail Refusal { why: "$path was too big to be kept. Only the name of its content is known: $print" } }
+        if p.code is .Some(c) { return "$path as $run found it${excerpt(path, c.read(print, "", MOST + 1)?, line, full, c.whole(print))?}" }
+    }
+    fail Refusal { why: "hound kept no file $typed for $run. It wasn't there when the run started, git ignores it, or it is a folder" }
+}
+
+/// What happened to a file while a run was going, and the file as it was then.
+priv struct Touch { run: core.Id, how: str, stamp: Option<files.Stamp>, only_read: bool }
+
+/// The last runs come first.
+priv fn Loaded.touched(p: Loaded, path: str) -> Vec<Touch> needs { std.sys.Fs } {
+    let found: Vec<Touch> = []
+    for run in p.project.runs() {
+        let did = p.did(run)
+        let (read, made) = (did.read.find { f => f.path == path }, did.made().find { f => f.path == path })
+        let how = [word.clone() for (word, yes) in [(if did.late.contains(path) { "read late" } else { "read" }, read.is_some()), ("changed", made.is_some()), ("deleted", did.gone.contains(path))] if yes]
+        if !how.is_empty() { found.push(Touch { run: run.clone(), how: std.text.join(how, ", "), only_read: how == ["read"] || how == ["read late"], stamp: if made.is_some() { made } else { read } }) }
+    }
+    found.reverse()
+    found
+}
+
+/// Whether a file is still as it was when hound saw it last with a run in this folder.
+priv fn Loaded.since(p: Loaded, call: Call, path: str, touched: Vec<Touch>, now: str) -> str needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let .Some(is) = files.stamp_of(call.top, path) else { return "isn't there now" }
+    let here = if call.top == p.options.top { "" } else { call.top.clone() }
+    let .Some(i) = touched.find_index { t => p.project.started(t.run).copy == here } else { return "" }
+    // Another time can still be the same content, as after a checkout.
+    let same = touched[i].stamp == .Some(is) || touched[i].only_read && !now.is_empty() && p.print(touched[i].run, path) == now
+    "${if same { "not changed" } else if touched[i].only_read && now.is_empty() { "may have changed" } else { "changed" }} since ${touched[i].run}"
+}
+
+priv fn Loaded.show_file(mut p: Loaded, call: Call, typed: str, line: u64, full: bool) -> str
+    needs { Machine } fails { Refusal, code.GitError, std.sys.IoError } {
+    p.open_code()?
+    for path in call.paths(typed) {
+        let there = std.path.join(call.top, path)
+        let (is_file, size) = if (try std.sys.Fs.stat(there)) is .Ok(s) { (s.kind == .File, s.len) } else { (false, 0u64) }
+        let touched = p.touched(path)
+        let marks = [e.n for e in p.project.entries if !p.project.is_gone(e.n) && e.what is .Mark { on: .File { path: on, .. }, .. } && on == path]
+        if !is_file && touched.is_empty() && marks.is_empty() { continue }
+        let now = if p.code is .Some(c) && is_file && size <= COMPARED { c.now(there) } else { "" }
+        let out = core.Lines.new("$path  ${p.since(call, path, touched, now)}".trim_end())
+        for n in marks {
+            let .Mark { on: .File { print, .. }, .. } = p.project.entry(n).what else { continue }
+            out.text.push("\n${p.project.tells(n).replace("@$print", "")}${if print == now { "" } else if size > COMPARED { "   (too big to compare with now)" } else { "   (about another content than now)" }}")
+        }
+        if line > 0 && is_file {
+            let (fd, bytes) = (std.sys.Fs.open(there, .Read)?, std.bytes.Bytes.new())
+            defer std.sys.Fs.close_quiet(move fd)
+            let _ = std.sys.Fs.read_at(fd, 0, MOST + 1, mut bytes)?
+            out.text.push(excerpt(path, bytes, line, full, there)?)
+        }
+        if touched.is_empty() { out.text.push("\nhound saw nobody read or change it while a run was going"); return out.text }
+        let rows = p.project.rows([t.run.clone() for t in touched])
+        let most = if full { rows.len() } else { std.num.min(rows.len(), 12) }
+        out.text.push("\nwhat happened to it while these runs were going:")
+        for i in 0..most { out.text.push("\n  ${core.wide(touched[i].how, 14)}${rows[i].text()}") }
+        if rows.len() > most { out.text.push("\n  ${rows.len() - most} more: hound show $path --full") }
+        let last = touched[0].run
+        let print = p.print(last, path)
+        if !print.is_empty() && !p.did(last).big.any({ k => k.path == path }) { out.text.push("\nas $last found it: hound show $path@$last") }
+        return out.text
+    }
+    fail Refusal { why: "there is no $typed here. hound find WORDS searches, hound show questions lists" }
+}
+
+pub fn Loaded.diff(mut p: Loaded, call: Call, a: str, b: str, file: Option<str>) -> str needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    let (first, second) = (p.project.named(a)?, p.project.named(b)?)
+    let (x, y) = p.project.pair(p.project.behind(first)?, p.project.behind(second)?)
+    try {
+        p.open_code()?
+        if file is .Some(typed) { p.diff_file(call, x, y, typed)? } else { p.project.say_apart(first, second, p.apart(x, y)?)? }
+    } catch {
+        code.GitError { text } => fail Refusal { why: text }
+        e => fail e
+    }
+}
+
+priv fn Loaded.apart(mut p: Loaded, a: core.Id, b: core.Id) -> core.Apart needs { Machine } fails { code.GitError, std.sys.IoError } {
+    let f = core.Apart {}
+    let (old, new) = (p.project.started(a).code, p.project.started(b).code)
+    let known: Vec<str> = []
+    if p.code is .Some(c) && !old.is_empty() && !new.is_empty() {
+        f.changes = c.changes(old, new)?
+        known = c.files(new)?
+        f.equal = known.len() - f.changes.count({ x => x.how != .Gone })
+        for x in f.changes { if x.how == .Gone { known.push(x.path.clone()) } }
+    } else { f.blind.push("the code, because it wasn't saved for both") }
+    let (was, is) = (p.did(a), p.did(b))
+    // A file can be big in one of them only, and is in the tree of the other.
+    let big = [k.path.clone() for k in was.big]
+    for k in is.big { if !big.contains(k.path) { big.push(k.path.clone()) } }
+    let (left, right) = (p.prints(code.Saved { tree: old, big: was.big }, big), p.prints(code.Saved { tree: new, big: is.big }, big))
+    f.big = big.filter { path => left.find { k => k.path == path } != right.find { k => k.path == path } }
+    f.changes.retain { x => !big.contains(x.path) }
+    known.append_cloned(big)
+    p.know_writers()
+    let (read, others): (Vec<str>, Set<str>) = ([], Set.new())
+    for did in [was.read.clone(), is.read.clone()] {
+        for s in did {
+            read.push(s.path.clone())
+            if !p.writers.contains(s.key()) { let _ = others.insert(s.path.clone()) }
+        }
+    }
+    read.sort()
+    read.dedup()
+    f.unknown = read.filter { path => !known.contains(path) }
+    let made: Set<str> = Set.new()
+    for r in p.project.runs() { for x in p.did(r).made() { if !core.is_by_hand(x.path) { let _ = made.insert(x.path.clone()) } } }
+    // What one of the two read, and no run had left like that, was changed in between by somebody.
+    f.outputs = [x.path.clone() for x in f.changes if made.contains(x.path) && !others.contains(x.path)]
+    f.outputs.append_move(f.big.filter { path => made.contains(path) && !others.contains(path) })
+    f.changes.retain { x => !f.outputs.contains(x.path) }
+    f.big.retain { path => !f.outputs.contains(path) }
+    for (run, did) in [(a.clone(), was.partly), (b.clone(), is.partly)] { 
+        if !did.is_empty() { f.blind.push("$run: $did") }
+        if p.project.state(run) == .Running { f.blind.push("$run: it is still going, so what it reads and changes isn't known yet") }
+    }
+    f
+}
+
+priv fn Loaded.diff_file(p: Loaded, call: Call, a: core.Id, b: core.Id, typed: str) -> str needs { Machine } fails { Refusal, code.GitError, std.sys.IoError } {
+    for path in call.paths(typed) {
+        let (was, is) = (p.print(a, path), p.print(b, path))
+        if was.is_empty() && is.is_empty() { continue }
+        let .Some(c) = p.code else { continue }
+        // The tree of the other one would say that a big file is new or gone.
+        let big = p.did(a).big.any({ k => k.path == path }) || p.did(b).big.any({ k => k.path == path })
+        let patch = if big { "" } else { c.patch(p.project.started(a).code, p.project.started(b).code, path)? }
+        if patch.is_empty() && was == is { return "$path is the same in $a and $b" }
+        if patch.is_empty() { return "$path has another content in $b than in $a, but it was too big to be kept" }
+        let lines = patch.lines()
+        let most = std.num.min(lines.len(), CUT)
+        return "$path, $a -> $b\n${std.text.join(lines.slice(0, most), "\n")}${if lines.len() > most { "\n${lines.len() - most} more lines" } else { "" }}"
+    }
+    fail Refusal { why: "hound kept no file $typed for $a or $b. It wasn't there, git ignores it, or it is a folder" }
+}

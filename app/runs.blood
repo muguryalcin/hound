@@ -246,7 +246,7 @@ priv fn after_return(line: str) -> str {
     states[states.len() - 1].clone()
 }
 
-/// What a run did with files. Empty if nobody could see it.
+/// What a run did with files. Empty if nobody could see it, and only with the big ones while it is going.
 pub fn Loaded.did(p: Loaded, run: core.Id) -> files.Files needs { std.sys.Fs } {
-    read_json<files.Files>("${p.run_dir(run)}/files.json") ?? files.Files {}
+    read_json<files.Files>("${p.run_dir(run)}/files.json") ?? files.Files { big: (files.load("${p.run_dir(run)}/files.json") ?? files.Before {}).big }
 }

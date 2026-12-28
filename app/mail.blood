@@ -36,6 +36,8 @@ pub struct Answer {
     /// The folder of a run. The command starts or attaches to it itself, because only there a program gets
     /// the caller's own variables, folder, input and terminal.
     @std.Json(omit_empty) pub run: str = ""
+    /// The file with what a run printed. It can have gigabytes, so the command reads it itself.
+    @std.Json(omit_empty) pub printed: str = ""
     /// What the command opens in the browser: the address with the key of the page.
     @std.Json(omit_empty) pub open: str = ""
 }
