@@ -28,7 +28,7 @@ fn Server.ask(mut s: Server, folder: str, dir: str, caller: Option<Caller>, args
 fn lines(name: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read_text("/h/projects/$name/record.jsonl") ?? "").lines().len() }
 
 test "a sandbox can't write into another project by changing the name in its own" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?
         std.sys.write_text("/aa/.hound/project.json", "{\"name\":\"bb\"}")?
         for dir in ["/aa", "/bb"] {
@@ -39,7 +39,7 @@ test "a sandbox can't write into another project by changing the name in its own
 }
 
 test "only outside a sandbox nobody means the owner" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?
         assert s.ask("/aa/.hound/mail", "/aa", .None, ["note", "project", "x"])?.contains("project.2")
         let record = std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?
@@ -50,7 +50,7 @@ test "only outside a sandbox nobody means the owner" {
 }
 
 test "a record that changed outside is read again before the next command" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?
         let file = "/h/projects/aa/record.jsonl"
         assert s.ask("/h/mail", "/aa", .None, ["note", "project", "one"])?.contains("project.1")
@@ -66,7 +66,7 @@ test "a record that changed outside is read again before the next command" {
 }
 
 test "a command that is refused or has to wait leaves nothing in the record" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?
         // Both would write down first that they met a new chat.
         let new = Caller { program: "codex", session: "b2" }

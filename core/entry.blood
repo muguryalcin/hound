@@ -72,9 +72,11 @@ pub enum What {
     /// The reader is done.
     ReadEnd
 
-    /// These three hold for everything inside the thread.
+    /// These four hold for everything inside the thread.
     Limit { of: Counted, most: u64, force: Force }
     Rule { name: str, force: Force }
+    /// Keeps runs away from something, or lets them at it again.
+    Fence { off: Barrier, open: bool }
     /// Shows the page `.hound/views/NAME.html` here.
     View { name: str }
 

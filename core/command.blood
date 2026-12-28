@@ -213,6 +213,19 @@ pub enum Command {
         @cli.Command(short: "w")
         words: Vec<str>
     }
+    /// Keeps all runs in a thread away from something. Only with the owner's words
+    Fence {
+        @cli.Command(positional: true)
+        name: str
+        /// network, writes (all writing outside the project), or a folder that nobody may read
+        @cli.Command(positional: true)
+        what: str
+        /// Let the runs of this thread at it again
+        open: bool
+        /// For agents: a few words of the owner's message
+        @cli.Command(short: "w")
+        words: Vec<str>
+    }
     /// Switches hound on in the project around this folder
     Init
     /// What is switched on in this project
@@ -227,6 +240,9 @@ pub enum Command {
         data: Vec<str>
         /// Don't watch this folder any more
         no_data: Vec<str>
+        /// on or off: start runs of agents in a sandbox outside of it, in a fence of hound. Only the owner switches
+        /// it on. This fence is not tested against attacks
+        from_sandbox: Option<str>
         /// For agents: a few words of the owner's message
         @cli.Command(short: "w")
         words: Vec<str>
@@ -325,7 +341,7 @@ pub fn Command.quotes(c: Command) -> Vec<str> {
     match c {
         .New(new) => new.with.words.clone(),
         .Note { with, .. } | .Done { with, .. } => with.words.clone(),
-        .Answer { words, .. } | .Limit { words, .. } | .Rule { words, .. } | .Options { words, .. } => words.clone(),
+        .Answer { words, .. } | .Limit { words, .. } | .Rule { words, .. } | .Fence { words, .. } | .Options { words, .. } => words.clone(),
         _ => [],
     }
 }
@@ -384,6 +400,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Undo { post, why } => p.undo(call, post, why)?,
         .Limit { name, most, hours, force, .. } => p.limit(call, name, most, hours, force)?,
         .Rule { name, rule, force, .. } => p.rule(call, name, rule, force)?,
+        .Fence { name, what, open, .. } => p.fence(call, name, what, open)?,
         .Skill => SKILL,
         .View { name, view } => p.simple(call, name, .View { name: view.clone() }, "shows the page $view")?,
         .Run | .Find | .Diff | .Attach | .Wait | .Stop | .Read | .Mark | .Copy | .Init | .Options | .Open | .Delete | .Off => {

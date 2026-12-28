@@ -3,7 +3,7 @@
 namespace core
 
 /// What holds for a thread, its own and that of everything around it. Every limit on the way out holds.
-/// Of the rules with one name the closest holds, and what the owner said or agreed to later replaces what
+/// Of the rules and fences with one name the closest holds, and what the owner said or agreed to later replaces what
 /// they said before. Their notes on the threads around it hold too.
 pub fn Project.holding(p: Project, id: Id) -> Vec<u64> {
     let held: Vec<u64> = []
@@ -18,6 +18,7 @@ pub fn Project.holding(p: Project, id: Id) -> Vec<u64> {
             let key = match p.entry(n).what {
                 .Limit { of, .. } => "limit $around $of",
                 .Rule { name, .. } => "rule $name",
+                .Fence { off, .. } => "fence ${std.json.encode(off)}",
                 .View { name } => "view $name",
                 .Note { .. } if around != id => "note $n",
                 _ => continue,

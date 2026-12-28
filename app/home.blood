@@ -11,6 +11,9 @@ pub struct Options {
     pub top: str
     /// Whether hound reads the chats of this project.
     pub chats: bool
+    /// Whether hound starts runs for an agent that sits in a sandbox, outside of it and in a fence of its own.
+    /// This fence is not tested against attacks, so only the owner switches it on.
+    pub from_sandbox: bool = false
     /// Other folders whose chats belong to this project too.
     @std.Json(omit_empty) pub chats_from: Vec<str> = []
     /// Folders outside of the project whose files are watched too.

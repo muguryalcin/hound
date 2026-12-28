@@ -9,6 +9,8 @@ pub struct Request {
     pub args: Vec<str>
     pub dir: str
     pub caller: Option<Caller>
+    /// NAME=value, only from a sandbox: there the server starts the program.
+    @std.Json(omit_empty) pub vars: Vec<str> = []
 }
 
 /// What a command knows about where it comes from.
@@ -22,6 +24,7 @@ pub struct Call {
     pub top: str
     /// It came from inside a sandbox.
     pub fenced: bool
+    pub vars: Vec<str> = []
     /// What `hound init` made before the project was there.
     pub made: Vec<str> = []
     /// The words of the command.
@@ -36,6 +39,8 @@ pub struct Answer {
     /// The folder of a run. The command starts or attaches to it itself, because only there a program gets
     /// the caller's own variables, folder, input and terminal.
     @std.Json(omit_empty) pub run: str = ""
+    /// This run goes on already. The command only follows it.
+    pub begun: bool = false
     /// The file with what a run printed. It can have gigabytes, so the command reads it itself.
     @std.Json(omit_empty) pub printed: str = ""
     /// What the command opens in the browser: the address with the key of the page.
@@ -45,6 +50,9 @@ pub struct Answer {
 /// What a command told is only kept if its answer has the code 0.
 pub enum Reply {
     Now(Answer)
+    /// As `Now`, and the sender follows a run that the server started for it. If it is gone before the end,
+    /// somebody stopped the command and meant the program.
+    Begun(Answer)
     /// Not yet. The command runs again at every tick until it has an answer or its sender is gone.
     Later
 }
@@ -53,6 +61,11 @@ pub linear struct Letter {
     pub folder: str
     pub id: str
     pub text: str
+    /// The folder of the run that the sender follows.
+    pub run: str = ""
+    /// Its agent, 0 if nobody can tell, and when we saw first that the sender is gone.
+    pub agent: u32 = 0
+    pub gone: i64 = 0
     priv fd: std.os.Fd
 }
 

@@ -71,16 +71,22 @@ int hold_hear(const uint8_t *numbers, size_t count) {
     return heard[0];
 }
 
-// Becomes this command: its words, each with a zero byte at its end.
-void hold_run(char *words, size_t size) {
+// Words with a zero byte at the end of each become a list. NULL if there are none.
+static char **list(char *words, size_t size) {
     size_t count = 0;
+    for (size_t i = 0; i < size; i++) count += !words[i];
+    char **all = count ? calloc(count + 1, sizeof *all) : NULL;
+    for (size_t i = 0; all && i < count; words += strlen(words) + 1) all[i++] = words;
+    return all;
+}
+
+// Becomes this command.
+void hold_run(char *words, size_t size) {
     signal(SIGHUP, SIG_DFL);
     signal(SIGPIPE, SIG_DFL);
     signal(SIGTTOU, SIG_DFL);
-    for (size_t i = 0; i < size; i++) count += !words[i];
-    char **argv = calloc(count + 1, sizeof *argv);
-    if (!argv || !count) _exit(127);
-    for (size_t i = 0; i < count; words += strlen(words) + 1) argv[i++] = words;
+    char **argv = list(words, size);
+    if (!argv) _exit(127);
     execvp(argv[0], argv);
     int code = errno == ENOENT ? 127 : 126;
     dprintf(2, "hound: %s: %s\n", argv[0], strerror(errno));
@@ -100,6 +106,28 @@ int hold_leave(char *words, size_t size, int bell) {
     }
     while (first > 0 && waitpid(first, NULL, 0) < 0 && errno == EINTR) {}
     return first;
+}
+
+// Takes the folder and the variables of a caller that isn't our parent.
+int hold_sit(char *dir, size_t length, char *vars, size_t size) {
+    extern char **environ;
+    static char *none[1];
+    char *kept = malloc(size + 1);
+    (void)length;
+    if (!kept) return -1;
+    environ = list(memcpy(kept, vars, size), size);
+    if (!environ) environ = none;
+    // Two channels, or output and error output would be taken for the same one.
+    int nothing = open("/dev/null", O_RDWR);
+    dup2(nothing, 0);
+    dup2(nothing, 1);
+    close(nothing);
+    // The server reads without a trace. This program must not.
+    hold_quiet(0);
+    // The shell that started the server took these away.
+    signal(SIGINT, SIG_DFL);
+    signal(SIGQUIT, SIG_DFL);
+    return chdir(dir);
 }
 
 // Starts the program on the caller's channels, which are our own 0, 1 and 2, and lets go of them.

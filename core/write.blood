@@ -198,8 +198,8 @@ pub fn Project.answer(mut p: Project, call: Call, place: str, answer: str) -> st
     }
     let yes: Option<bool> = match answer.trim().lower() { "yes" => .Some(true), "no" => .Some(false), _ => .None }
     if yes is .None && p.post_at(on) is .Some(n) {
-        // Limits and rules hold once the owner says yes, and marks are counted by their answers.
-        if p.entry(n).what is .Limit | .Rule { fail no("$on is a proposal: answer it with yes or no") }
+        // Limits, rules and fences hold once the owner says yes, and marks are counted by their answers.
+        if p.entry(n).what is .Limit | .Rule | .Fence { fail no("$on is a proposal: answer it with yes or no") }
         if p.asks(n) { fail no("$on is a mark: yes if it was useful, no if not") }
     }
     let n = p.write(call, by, id, .Answered { on, yes, text: if yes is .None { answer.trim() } else { "" } })?
@@ -282,7 +282,7 @@ priv fn strength(text: str) -> Force fails { Refusal } {
     }
 }
 
-priv fn Project.waits(p: Project, n: u64) -> str { if p.agreed(n) is .None { ". It holds once the owner says yes" } else { "" } }
+fn Project.waits(p: Project, n: u64) -> str { if p.agreed(n) is .None { ". It holds once the owner says yes" } else { "" } }
 
 /// A move can't be a way around a limit.
 pub fn Project.move_to(mut p: Project, call: Call, name: str, to: str) -> str fails { Refusal } {

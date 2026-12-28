@@ -14,6 +14,7 @@ pub shareable extern service Sys {
     fn hear(signals: [u8]) -> i32 fails { std.os.Errno } = "hold_hear"
     fn leave(words: [u8], bell: i32) -> i32 fails { std.os.Errno } = "hold_leave"
     fn run(words: [u8]) = "hold_run"
+    fn sit(dir: [u8], vars: [u8]) -> i32 fails { std.os.Errno } = "hold_sit"
     fn start(words: [u8], @ptr mut from: [i32]) -> i32 fails { std.os.Errno } = "hold_start"
     fn ended(pid: i32) -> i32 = "hold_ended"
     fn alone(terminal: i32) -> i32 = "hold_alone"
@@ -34,6 +35,11 @@ pub struct End {
     pub at: core.Time = core.Time { ms: 0 }
     pub missing: u64 = 0
 }
+
+/// Where a program runs whose caller can't start it: the folder, and the caller's variables as NAME=value.
+/// It lies in `start.json` until the holder has read it. As words of the holder everybody could see it.
+@derive(std.Json)
+pub struct Seat { pub dir: str, pub vars: Vec<str> }
 
 // The signals and their numbers are the same on macOS and Linux.
 const INT: u8 = 2
@@ -247,6 +253,11 @@ pub fn keep(dir: str, agent: i32, bell: i32, command: [str]) -> u8 needs { Machi
     let began = std.sys.Clock.now()
     let out = std.os.into_raw(std.sys.Fs.open("$dir/out", .Append)?)
     let idx = std.os.into_raw(std.sys.Fs.open("$dir/out.idx", .Append)?)
+    if std.sys.Fs.exists("$dir/start.json")? {
+        let seat = std.json.decode_bytes<Seat>(std.sys.Fs.read("$dir/start.json")?) catch { _ => fail std.os.Errno { code: std.os.EINVAL } }
+        std.sys.Fs.remove("$dir/start.json")?
+        let _ = Sys.sit(words([seat.dir]), words(seat.vars))?
+    }
     let _ = Sys.mkfifo(words(["$dir/in"]), 0o600)?
     let buffer: Vec<u8> = Vec.filled(CHUNK, 0)
     // On a full disk this fails now, while the command can still run the program without us.
@@ -325,8 +336,20 @@ fn number(text: str) -> i32 { (std.num.parse_u64(text) ?? 0).to_i32() }
 
 /// Starts the holder of a run from the command's side. The run belongs to nobody but itself afterwards.
 /// agent is the process that asked, 0 if it was the owner. Hand the answer to follow. If nothing can be
-/// held or written, the command becomes the program: hound is no reason not to run it.
+/// held or written, the command becomes the program: hound is no reason not to run it. A fence is one.
 pub fn start(dir: str, agent: i32, command: [str]) -> i32 needs { Machine } fails { std.os.Errno, std.sys.IoError } {
+    if begin(dir, agent, command)? is .Some(bell) { return bell }
+    if std.sys.Fs.exists("$dir/fence")? {
+        std.sys.Stdio.eprintln("hound: the program didn't run, because nothing can be written to $dir and its fence would be missing")
+        std.sys.Process.exit(125)
+    }
+    std.sys.Stdio.eprintln("hound: the program runs without being recorded")
+    Sys.run(words(command))
+    -1
+}
+
+/// The same, but nothing happens if the run can't be held.
+pub fn begin(dir: str, agent: i32, command: [str]) -> Option<i32> needs { Machine } fails { std.os.Errno, std.sys.IoError } {
     let (mine, theirs) = std.os.unix_pair()?
     let bell = std.os.into_raw(move mine)
     let end = std.os.into_raw(move theirs)
@@ -336,10 +359,10 @@ pub fn start(dir: str, agent: i32, command: [str]) -> i32 needs { Machine } fail
     std.sys.close_raw(end)
     let ready: [u8; 1] = [0]
     if left < 0 || std.sys.read_raw(bell, mut ready)? == 0 {
-        std.sys.Stdio.eprintln("hound: the program runs without being recorded")
-        Sys.run(words(command))
+        std.sys.close_raw(bell)
+        return .None
     }
-    bell
+    .Some(bell)
 }
 
 /// Somebody who looks at a run: its caller, or an attached terminal.
@@ -351,7 +374,7 @@ struct View {
     door: i32
     /// What the caller hears from the holder, -1 for others.
     bell: i32
-    /// Our process id if we are attached, 0 for the caller.
+    /// Our process id if we are attached, 0 for the caller, -1 for a caller in a sandbox. That one can only read.
     me: i32
     heard: i32
     typing: bool
@@ -377,7 +400,7 @@ fn View.listen(mut v: View, timeout: i32) needs { Machine } {
             match bytes[i] {
                 WINCH => v.say('w', u32_bytes(window(0)))
                 INT | QUIT if v.me == 0 => v.say('s', [bytes[i]])
-                INT | QUIT => { v.quit = .Some(0) }
+                INT | QUIT if v.me > 0 => { v.quit = .Some(0) }
                 other => { v.quit = .Some(128 + other) }
             }
         }
@@ -522,6 +545,9 @@ pub fn follow(dir: str, bell: i32) -> u8 needs { Machine } fails { std.sys.IoErr
 /// Lets this terminal look into a run and type. ctrl-\ leaves, and the run goes on.
 pub fn attach(dir: str) -> u8 needs { Machine } fails { std.sys.IoError, std.os.Errno } { watch(dir, -1, std.sys.Process.pid().to_i32())? }
 
+/// Follows a run that the server started for a caller in a sandbox.
+pub fn look(dir: str) -> u8 needs { Machine } fails { std.sys.IoError, std.os.Errno } { watch(dir, -1, -1)? }
+
 /// The way to the holder from outside, or -1 if there is none.
 fn door(dir: str) -> i32 needs { Machine } {
     std.sys.Process.ignore_sigpipe()
@@ -538,8 +564,9 @@ pub fn stop(dir: str) -> bool needs { Machine } {
 
 /// Whether the holder is gone without an end. Also true in the moment before the holder has begun.
 pub fn lost(dir: str) -> bool needs { Machine } {
-    // The holder first: it writes the end before it goes.
-    let holder = door(dir)
-    std.sys.close_raw(holder)
-    holder < 0 && !(std.sys.Fs.exists("$dir/end.json") ?? false)
+    // The holder first: it writes the end before it goes. In a sandbox the pipe is closed to us and tells nothing.
+    let gone = try { std.sys.close_raw(std.os.into_raw(std.os.open("$dir/in", std.os.O_WRONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?)); false } catch {
+        std.os.Errno { code } => code != std.os.EPERM && code != std.os.EACCES
+    }
+    gone && !(std.sys.Fs.exists("$dir/end.json") ?? false)
 }

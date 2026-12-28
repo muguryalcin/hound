@@ -23,6 +23,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | mark | an entry that points at a place: mistake, decision, request, look, checked, wrong |
 | result | what somebody says came out, with the runs it stands on. An experiment can have several, the last one counts |
 | doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted |
+| fence | keeps the runs of a thread away from the network, from writing outside the project, or from a folder |
 | reader | a fresh agent that reads one experiment and leaves marks |
 
 ## One program, three roles
@@ -49,7 +50,7 @@ the program and says that nothing was recorded.
     seen.json                  what the owner and each chat have heard of, and what the owner saw of each thread
     code.git                   the exact code of every run and every kept file, stored once each
     reads/c7-e48.json          the parts that a reader is reading, until the end of the reading
-    runs/r213/                 out, out.idx, end.json, files.json, and in, a pipe for messages to the holder
+    runs/r213/                 out, out.idx, end.json, files.json, fence, and in, a pipe for messages to the holder
     chats/c5.jsonl, c5.json    the steps of a chat, and how far its log is read
 concepts/.hound/               in the project
   project.json                 the name. In git, so that copies know where they belong
@@ -72,8 +73,8 @@ and a reader begins again.
 
 - **State.** An experiment is an idea until somebody writes what they understood or runs something. A
   thread is done when its last result came after the last thing that began in it.
-- **What holds.** Notes, limits, rules and views of the owner hold for everything inside a thread. Every
-  limit on the way out counts. Of rules and views with one name the closest counts. An agent can propose
+- **What holds.** Notes, limits, rules, fences and views of the owner hold for everything inside a thread.
+  Every limit on the way out counts. Of rules, fences and views with one name the closest counts. An agent can propose
   one, and it holds once the owner says yes.
 - **Whose words.** The owner's own, or passed on by an agent from a message that hound found. Where hound
   can't look, it is a quote, and a quote is only a proposal.
@@ -133,8 +134,35 @@ Known limits:
 **The same again.** An earlier run of the same command in the same folder did the same if every file that it read
 or wrote is as it was. hound only says so and starts the run. If it couldn't see all of them, it says nothing.
 
-A command from inside a sandbox can't write into `~/.hound`, so its program runs without being recorded, and
-the command says so.
+**From inside a sandbox,** such as that of Codex, a command can't write into `~/.hound`, so `hound run` starts
+nothing there and says why. The owner can switch it on for a project: `hound options --from-sandbox on`. It is not
+tested against attacks: hound's own fence keeps a normal program where it belongs, and nobody has tried to get out of
+it on purpose. With it on, the server starts the holder, outside. The command sends its folder and its variables
+along and follows `out` and `end.json`, which it may read. What the caller types goes nowhere, and the program
+never gets a terminal.
+`CODEX_SANDBOX` is left out, because programs read it to know that there is no graphics chip. If the command is
+killed, the server does what the holder does for others. After a restart of the server nobody does. If holder and
+server both die, the command waits until somebody uses hound again.
+
+**Fences.** `sandbox-exec` of macOS starts the program with the rules in `fence`, and everything that it starts
+has them too. Without a fence there is no sandbox and no lost time.
+
+- The owner's: `hound fence e48 network`, `writes` or a folder. This Mac itself stays reachable without a network.
+  `--open` lifts one for a thread.
+- Every run from inside a sandbox has one, because hound must not be a way out. It writes only in the project
+  and the temporary folders, not in `.git`, `.codex` and `.agents`, has no network, reads none of the usual places
+  for keys and chats, and reaches no other program or service. It sees the graphics chip. The owner can open the
+  network and folders for it, but not writing.
+
+A closed folder can't be read, written or renamed, and neither can the folders around it be renamed. A fence is against
+slips. A program can still copy a folder's files before the fence is there, or change what others run later. It doesn't limit memory or processor time. It works only on a Mac: on Linux `hound fence`
+says so.
+
+When a run in a fence fails, hound looks for the usual words in the last 16 KB that it printed, and says in
+one line that the fence may be the reason, and what to type. macOS keeps a list of what it blocked, but a search in it takes
+over a second. A sandbox can't start inside another one, so a program that brings its own, as some browsers do,
+fails in a fence, and hound says that too. If the server can't be reached, nobody knows of a fence: the
+program runs without it, and the command says that nothing was recorded.
 
 **Files.** Before a run the server sets the access time of the project's files to before their last change.
 After it, a newer access time means read, a changed file means written, until the end of the run. The real last
@@ -232,6 +260,7 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 | `commands` | hands every command to its part, and gets `core` the facts it needs |
 | `setup` | `init`, `options`, `off`, and the list of all projects |
 | `runs` | the start and the end of a run, and what it builds on |
+| `fence` | the rules around a run, and the start for a command in a sandbox |
 | `code` | saved code and what changed between two states of it |
 | `hold` | the holder, and following a run |
 | `search` | the texts for `hound find`, read beside the loop |
@@ -244,6 +273,7 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 
 ## What an agent may not do
 
-Delete something, switch hound off, or on again after the owner switched it off. Set a limit, a rule or a note
-for the whole project, or let hound read the chats, without the owner's words. Speak as the owner.
+Delete something, switch hound off, or on again after the owner switched it off. Switch on
+runs from inside a sandbox. Set a limit, a rule, a fence or a note for the whole project, or let hound read the
+chats, without the owner's words. Speak as the owner.
 Everything else is allowed and visible. hound is made against slips, not against cheating.

@@ -7,7 +7,7 @@ priv const LOST: str = "the server of hound stopped while it worked on this, for
 priv const PATIENCE: u64 = 60
 
 /// Returns the exit code.
-pub fn ask(args: Vec<str>) -> u8 needs { Machine, Processes } fails { Refusal, std.sys.IoError, std.os.Errno } {
+pub fn ask(args: Vec<str>) -> u8 needs { Machine } fails { Refusal, std.sys.IoError, std.os.Errno } {
     // Here, so that help and typing mistakes need neither a server nor a project.
     let command = cli.parse<core.Command>(args) catch {
         u => {
@@ -34,13 +34,20 @@ pub fn ask(args: Vec<str>) -> u8 needs { Machine, Processes } fails { Refusal, s
     if !answer.err.is_empty() { std.sys.Stdio.write_err_bytes(answer.err)? }
     if !answer.printed.is_empty() { print_all(answer.printed)? }
     if !answer.open.is_empty() { show_page(answer.open) }
-    if answer.run.is_empty() { return answer.code }
-    let .Run { bg, .. } = command else { return hold.attach(answer.run)? }
+    let dir = answer.run
+    if dir.is_empty() { return answer.code }
+    let .Run { bg, .. } = command else { return hold.attach(dir)? }
+    let code = if !answer.begun { hold_here(dir, caller, bg, command)? } else if bg { 0 } else { hold.look(dir)? }
+    if code != 0 { if why_stopped(dir) is .Some(why) { std.sys.Stdio.eprintln("hound: $why") } }
+    code
+}
+
+priv fn hold_here(dir: str, caller: Option<Caller>, bg: bool, command: core.Command) -> u8 needs { Machine } fails { std.sys.IoError, std.os.Errno } {
     // Nobody waits for a run in the background, so its holder needs no agent to look for.
     let agent = if caller is .Some(c) && !bg { c.pid.to_i32() } else { 0 }
-    let bell = hold.start(answer.run, agent, command.program())?
+    let bell = hold.start(dir, agent, in_fence(dir, variables(), command.program())?)?
     if bg { std.sys.close_raw(bell); return 0 }
-    hold.follow(answer.run, bell)?
+    hold.follow(dir, bell)?
 }
 
 /// Refuses if hound is off here. Everything else that can be wrong is for the server to say.
@@ -66,29 +73,36 @@ priv fn run_alone(command: core.Command, why: str) needs { std.sys.Env, std.sys.
     std.sys.exec_replace("/usr/bin/env", words, std.sys.Env.snapshot())?
 }
 
+/// NAME=value for each variable of this command.
+priv fn variables() -> Vec<str> needs { std.sys.Env } {
+    ["${std.text.from_utf8_lossy(v.key.view_of())}=${std.text.from_utf8_lossy(v.value.view_of())}" for v in std.sys.Env.vars_bytes()]
+}
+
 priv fn send(command: core.Command, args: Vec<str>, caller: Option<Caller>) -> Answer needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refusal, std.sys.IoError } {
     let home = home_dir()?
     let dir = std.sys.Fs.resolve(".")?
-    let text = std.json.encode(Request { args: args.clone(), dir: dir.clone(), caller: caller.clone() })
+    let request = Request { args: args.clone(), dir: dir.clone(), caller: caller.clone() }
     let id = "${std.sys.Clock.wall().ns}-${std.sys.Process.pid()}"
     let folder = "$home/mail"
     let fenced = false
     let held = try {
         make_private(home)?
         make_private(folder)?
-        put_mail(folder, "$id.json", text)?
+        put_mail(folder, "$id.json", std.json.encode(request))?
     } catch {
         std.sys.IoError { path, kind } => {
-            // Only a sandbox forbids this. A run couldn't be kept from in there either.
-            if command is .Run { .. } || !(kind is .Denied | .NotPermitted) { fail std.sys.IoError { path, kind } }
+            // Only a sandbox forbids this.
+            if !(kind is .Denied | .NotPermitted) { fail std.sys.IoError { path, kind } }
             fenced = true
             folder = "${fenced_top(home, dir)?}/.hound/mail"
-            try { make_private(folder)?; put_mail(folder, "$id.json", text)? } catch {
+            if command is .Run && (read_options(home, (find_project(dir)?).name)?).from_sandbox { request.vars = variables() }
+            try { make_private(folder)?; put_mail(folder, "$id.json", std.json.encode(request))? } catch {
                 _ => fail Refusal { why: "this sandbox may write neither in $home nor in $folder. Allow it to write in the project, or run this command outside" }
             }
         }
     }
-    defer std.sys.Fs.close_quiet(move held)
+    // Until this process ends, because the server stops a run that nobody follows any more.
+    let _ = std.os.into_raw(move held)
     ring_bell(folder) ?? ()
     let patience = (std.num.parse_u64(std.sys.Env.var("HOUND_PATIENCE") ?? "") ?? PATIENCE) * 1_000_000_000
     let began = std.sys.Clock.now()

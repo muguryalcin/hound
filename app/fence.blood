@@ -1,0 +1,72 @@
+/// Puts a fence around a run: `sandbox-exec` of macOS holds the rules that the core writes. The program ends
+/// up in it with everything that it starts.
+namespace app
+
+/// What somebody typed as the thing to keep away from. A folder is named from the top of the project, so that
+/// it is kept closed in the copies too.
+fn fenced_off(what: str, call: Call, top: str) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    needs_mac()?
+    if !(core.Barrier.parse(what) is .Folder) { return what.clone() }
+    let path = std.path.normalize(std.path.join(call.dir, what))
+    if !std.sys.Fs.exists(path)? { fail Refusal { why: "there is no folder $path. Keep runs away from: network, writes, or a folder" } }
+    // Whoever closes a folder around the project closes the project.
+    let real = std.sys.Fs.resolve(path)?
+    if [call.top.clone(), top.clone()].any({ t => real == "/" || "$t/".starts_with("$real/") }) { return "." }
+    if path.starts_with("${call.top}/") { "./${path[call.top.len() + 1..path.len()]}" } else { path }
+}
+
+priv fn needs_mac() fails { Refusal } {
+    if !(std.os.target() is .MacOs) { fail Refusal { why: "a fence only works on a Mac so far, and a run from inside a sandbox needs one. Run it outside" } }
+}
+
+/// The rules for a run in this thread, or nothing if it needs no fence.
+fn Loaded.rules(p: Loaded, home: str, call: Call, to: core.Id) -> str needs { std.sys.Env, std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let fences = p.project.fences(to)
+    if fences.is_empty() && !call.fenced { return "" }
+    needs_mac()?
+    let tops: Vec<str> = [p.options.top.clone()]
+    if call.top != p.options.top { tops.push(call.top.clone()) }
+    let real: Vec<(core.Barrier, bool)> = []
+    for (off, open) in fences {
+        // The sandbox only sees where a link leads.
+        if off is .Folder { path } {
+            for top in tops { real.push((.Folder { path: std.sys.Fs.resolve(std.path.join(top, path)) ?? std.path.join(top, path) }, open)) }
+        } else { real.push((off.clone(), open)) }
+    }
+    let temp: Vec<str> = ["/private/tmp", std.sys.Fs.resolve(std.sys.temp_dir())?]
+    core.rules(to, real, core.Ground { tops, temp, home: std.sys.Fs.resolve(std.sys.home_dir() ?? "/var/empty")?, hound: home.clone() }, call.fenced)
+}
+
+/// The command as the holder starts it: with the rules of this run around it, if there are any.
+fn in_fence(dir: str, vars: Vec<str>, command: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists("$dir/fence")? { return command.clone() }
+    let words: Vec<str> = ["/usr/bin/sandbox-exec", "-f", "$dir/fence", "/usr/bin/env", "--"]
+    // macOS takes these away from its own programs, so `env` has to set them again.
+    words.append_move(vars.filter { v => v.starts_with("DYLD_") })
+    words.append_cloned(command)
+    words
+}
+
+/// Starts a program for a command that sits in a sandbox and can't do it itself.
+fn begin_for(dir: str, call: Call, command: Vec<str>) needs { hold.Machine } fails { std.sys.IoError } {
+    // Programs read this one to know what Codex keeps from them. Here it isn't true.
+    let seat = hold.Seat { dir: call.dir.clone(), vars: call.vars.filter { v => !v.starts_with("CODEX_SANDBOX=") } }
+    std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$dir/start.json"), .CreateNew, 0o600)?)?
+    std.sys.write_text("$dir/start.json", std.json.encode(seat))?
+    let bell = hold.begin(dir, 0, in_fence(dir, seat.vars, command)?) catch { std.os.Errno { .. } => .None, e => fail e }
+    if bell is .Some(b) { std.sys.close_raw(b) } else { std.sys.write_text("$dir/end.json", std.json.encode(hold.End {}))? }
+}
+
+/// Why a run in a fence failed, if what it printed last tells.
+fn why_stopped(dir: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    try {
+        if !std.sys.Fs.exists("$dir/fence")? { return .None }
+        let fd = std.sys.Fs.open("$dir/out", .Read)?
+        let raw = std.os.into_raw(move fd)
+        defer std.sys.close_raw(raw)
+        let len = (std.sys.Fs.stat("$dir/out")?).len
+        let last = std.bytes.Bytes.new()
+        let _ = last.read_at(raw, if len > 16_384 { len - 16_384 } else { 0 }, 16_384)?
+        core.stopped(std.sys.Fs.read_text("$dir/fence") ?? "", std.text.from_utf8_lossy(last.view_of()))
+    } catch { std.sys.IoError { .. } | std.os.Errno { .. } => .None }
+}

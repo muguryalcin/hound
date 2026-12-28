@@ -52,7 +52,7 @@ fn Look.news(look: Look, p: core.Project, id: core.Id) -> Vec<u64> {
     let seen = look.seen.get_cloned(id) ?? 0
     p.posts(id).filter { n =>
         n > seen && !p.entry(n).by.is_owner() && p.entry(n).what
-            is .Own | .Understood | .Decided | .Note | .Result | .File | .Asks | .Mark | .Limit | .Rule
+            is .Own | .Understood | .Decided | .Note | .Result | .File | .Asks | .Mark | .Limit | .Rule | .Fence
     }
 }
 
@@ -163,7 +163,7 @@ priv fn urgency(what: core.What) -> u64 {
         .Asks => 0,
         .Mark { sign: .Mistake, .. } => 1,
         .Mark { sign: .Request, .. } => 2,
-        .Limit | .Rule => 3,
+        .Limit | .Rule | .Fence => 3,
         _ => 4,
     }
 }

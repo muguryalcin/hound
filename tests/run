@@ -7,7 +7,8 @@ hound=$PWD/build/hound
 python3 -I tests/hold.py || exit 1
 # Not in our tmp/: a checkout can be a network disk, and the owner's home is none.
 box=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/hound-test.XXXXXX")" && pwd -P) || exit 2
-export HOUND_HOME="$box/home"
+# The logs of agents and the keys that a run can find are ours too.
+export HOUND_HOME="$box/home" HOME="$box/user"
 
 record=$HOUND_HOME/projects/birds/record.jsonl
 server() { lsof -t "${1:-$HOUND_HOME}/server.lock" 2>/dev/null; }
@@ -20,13 +21,12 @@ is() { case $3 in *"$2"*) ;; *) failed=1; printf 'FAIL %s\n  wanted: %s\n  found
 notes() { grep -c '"kind":"note"' "$record"; }
 count() { echo "[$(server | wc -l | tr -d ' ')]"; }
 
-mkdir -p "$HOUND_HOME/projects/birds" "$box/birds/.hound" "$box/birds/src" "$box/new/.hound" "$box/copy/.hound"
+mkdir -p "$HOUND_HOME/projects/birds" "$box/birds/.hound" "$box/birds/src" "$box/new/.hound" "$box/copy/.hound" "$HOME/.ssh"
+echo made-up >"$HOME/.ssh/key"
 echo '{"name":"birds"}' | tee "$box/birds/.hound/project.json" >"$box/copy/.hound/project.json"
 echo '{"name":"new"}' >"$box/new/.hound/project.json"
 printf '{"top":"%s","chats":false}' "$box/birds" >"$HOUND_HOME/projects/birds/options.json"
 echo '{"format":1}' >"$record"
-# The logs of agents that the server may read are ours too.
-export HOME="$box/user"
 mkdir -p "$HOUND_HOME/projects/chatty" "$box/chatty/.hound" "$HOME/.codex/sessions"
 echo '{"name":"chatty"}' >"$box/chatty/.hound/project.json"
 printf '{"top":"%s","chats":true}' "$box/chatty" >"$HOUND_HOME/projects/chatty/options.json"
@@ -241,7 +241,7 @@ is "and the same key" "Folded away" "$(get "$page")"
 # hound is never the reason that a program doesn't run.
 is "no home" "[hi]" "[$(HOUND_HOME=/dev/null/x "$hound" run -- echo hi 2>/dev/null)]"
 if [ "$(uname)" = Darwin ]; then
-    is "in a sandbox" "[hi]" "[$(sandbox-exec -p "(version 1) (allow default) (deny file-write* (subpath \"$HOUND_HOME\"))" "$hound" run -- echo hi 2>/dev/null)]"
+    is "off in a sandbox at first" "[hound: not started: runs from inside a sandbox are off" "[$(sandbox-exec -p "(version 1) (allow default) (deny file-write* (subpath \"$HOUND_HOME\"))" "$hound" run -- echo hi 2>&1)]"
 fi
 is "help needs no project" "Usage: hound new" "$(cd "$box" && "$hound" new --help)"
 
@@ -311,6 +311,78 @@ if command -v sandbox-exec >/dev/null; then
     is "from a sandbox" "project." "$(fenced "$box/birds")"
     is "a copy in a sandbox" "outside the sandbox" "$(cd "$box/copy" && fenced "$box/copy")"
     is "a sandbox that may write nothing" "may write neither" "$(fenced "$box/nowhere")"
+
+    # Runs of a sandbox, and fences of the owner. The home of this test lies in the temporary folder.
+    # Only the owner may switch it on, and an agent runs this. So it is written, and a new server reads it.
+    end_server
+    printf '{"top":"%s","chats":false,"from_sandbox":true}' "$box/birds" >"$HOUND_HOME/projects/birds/options.json"
+    "$hound" show project >/dev/null
+    inside() { sandbox-exec -p "(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"$box/birds\"))" "$@"; }
+    out=$(word=hello CODEX_SANDBOX=seatbelt inside "$hound" run e1 -- sh -c "pwd; echo \$word\$CODEX_SANDBOX; cat; echo x >in.txt; echo x >'$HOUND_HOME/x'; cat ~/.ssh/key; exit 3" 2>"$box/err" <split.csv)
+    is "exit code from a sandbox" "[3]" "[$?]"
+    is "its folder and its variables, but no input" "[$box/birds/src
+hello]" "[$out]"
+    is "it writes in the project" "[x]" "[$(cat in.txt)]"
+    is "and not at hound's" "$HOUND_HOME/x: Operation not permitted" "$(cat "$box/err")"
+    is "nor reads a key" "[]" "[$(printf %s "$out" | grep made-up)]"
+    is "hound says what stopped it" "key: Operation not permitted. Write in the project" "$(cat "$box/err")"
+    is "it is in the record" "the fence may have stopped it" "$("$hound" show "$(sed -n 's/ started for.*//p' "$box/err")")"
+    # Reads of the server leave no trace. Those of a program that it starts have to.
+    "$hound" wait "$(sed -n 's/ started for.*//p' "$box/err")" >/dev/null
+    is "hound sees the file that changed" '"path":"src/in.txt"' "$(cat "$HOUND_HOME/projects/birds/runs/$(sed -n 's/ started for.*//p' "$box/err")/files.json")"
+    inside "$hound" run e1 -- cat split.csv >/dev/null 2>"$box/err"
+    "$hound" wait "$(sed -n 's/ started for.*//p' "$box/err")" >/dev/null
+    is "and the one that was read" '"read":[{"path":"src/split.csv"' "$(cat "$HOUND_HOME/projects/birds/runs/$(sed -n 's/ started for.*//p' "$box/err")/files.json")"
+    is "no variables stay behind" "[]" "[$(ls "$HOUND_HOME"/projects/birds/runs/*/start.json 2>/dev/null)]"
+    is "two sandboxes" "brings a sandbox of its own" "$(inside "$hound" run e1 -- sandbox-exec -p '(version 1)(allow default)' true 2>&1)"
+    "$box/codex" "sandbox-exec -p '(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"$box/birds\"))' '$hound' run e1 -- sleep 61 2>'$box/err' & while ! grep -q started '$box/err'; do sleep 0.02; done; kill \$!; '$hound' wait \$(sed -n 's/ started for.*//p' '$box/err')" >"$box/out" 2>/dev/null
+    is "a killed command in a sandbox stops its run" "killed with 2" "$(cat "$box/out")"
+
+    for off in '"network"' '"writes"' '{"folder":{"path":"src/locked"}}'; do
+        printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"e1","by":{"who":"owner"},"what":{"kind":"fence","off":%s,"open":false}}\n' "$(wc -l <"$record" | tr -d ' ')" "$off" >>"$record"
+    done
+    mkdir locked && echo secret >locked/a
+    printf '#include <stdio.h>\n#include <stdlib.h>\nint main(void) { puts(getenv("DYLD_LIBRARY_PATH")); }\n' | cc -x c - -o "$box/show"
+    out=$(echo typed | "$hound" run e1 -- sh -c "cat; cat locked/a; echo x >'$hound.x'; curl -sv -m 5 http://1.1.1.1; echo x >in.txt && echo wrote" 2>"$box/err")
+    is "a fence lets the rest through" "[typed
+wrote]" "[$out]"
+    is "nobody reads the folder" "locked/a: Operation not permitted" "$(cat "$box/err")"
+    is "or writes outside" "$hound.x: Operation not permitted" "$(cat "$box/err")"
+    is "or reaches the network" "1.1.1.1: Operation not permitted" "$(cat "$box/err")"
+    is "other threads have no fence" "[secret]" "[$("$hound" run -- cat locked/a 2>/dev/null)]"
+
+    out=$("$hound" run e1 -- sh -c "mv locked l2; mv ../src ../s2; cat l2/a ../s2/locked/a" 2>/dev/null)
+    is "nor under another name" "[]" "[$out]"
+    is "what macOS takes away is there again" "[/x]" "[$(DYLD_LIBRARY_PATH=/x "$hound" run e1 -- "$box/show" 2>/dev/null)]"
+
+    # An agent can only propose a fence, and nobody can close the project itself.
+    CODEX_SESSION_ID=b2 "$box/codex" "'$hound' fence e2 locked" >"$box/out"
+    is "a proposed fence" "e2: nobody reads src/locked. It holds once the owner says yes" "$(cat "$box/out")"
+    is "a folder around the project" "a program has to read its project" "$("$hound" fence e2 ../.. 2>&1)"
+
+    # Port 1 has no listener: a program that may use the network is refused by it, not by the fence.
+    ask="curl -sv http://127.0.0.1:1"
+    is "no network from a sandbox" "127.0.0.1: Operation not permitted" "$(inside "$hound" run -- $ask 2>&1)"
+    printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"project","by":{"who":"owner"},"what":{"kind":"fence","off":"network","open":true}}\n' "$(wc -l <"$record" | tr -d ' ')" >>"$record"
+    is "until the owner opens it" "Connection refused" "$(inside "$hound" run -- $ask 2>&1)"
+
+    # A request can have any name.
+    is "a request with an odd name" '"begun":true' "$(python3 -I - "$box/birds" <<'E'
+import fcntl, json, os, sys, time
+mail = sys.argv[1] + "/.hound/mail/"
+with open(mail + ".odd", "w") as f:
+    fcntl.flock(f, fcntl.LOCK_EX)
+    json.dump({"args": ["run", "--", "true"], "dir": sys.argv[1], "caller": None}, f)
+    f.flush()
+    os.rename(mail + ".odd", mail + "odd.json")
+    end = time.time() + 5
+    while not os.path.exists(mail + "odd.reply") and time.time() < end: time.sleep(0.02)
+    print(open(mail + "odd.reply").read())
+E
+)"
+    rm "$box/birds/.hound/mail/odd.reply"
+    is "ends no server" "[1]" "$(count)"
+
     end_server
     is "no server from a sandbox" "outside the sandbox once" "$(fenced "$box/birds")"
     is "nothing stays behind" "[]" "[$(ls "$box/birds/.hound/mail" | grep json)]"

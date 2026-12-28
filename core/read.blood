@@ -143,6 +143,7 @@ pub fn Project.text(p: Project, n: u64) -> str {
         }
         .Limit { of, most, force } => "${amount(of, most)}, ${said(force)}",
         .Rule { name, force } => "$name, ${said(force)}",
+        .Fence { off, open } => off.text(open),
         .View { name } => name.clone(),
         .Read | .ReadEnd => p.reading(n),
         .Hidden { why } | .TakenBack { why, .. } => why.clone(),
@@ -161,7 +162,7 @@ pub fn What.label(what: What) -> str {
         .Result => "result", .File => "file", .Asks => "question", .Answered => "answer", .Tagged => "tag",
         .Mark { sign, .. } => said(sign),
         .Linked { tie, source, .. } => if source == .Guessed { "perhaps ${said(tie)}" } else { said(tie) },
-        .Read | .ReadEnd => "read by", .Limit => "limit", .Rule => "rule", .View => "view", .TakenBack => "taken back", .Deleted => "deleted",
+        .Read | .ReadEnd => "read by", .Limit => "limit", .Rule => "rule", .Fence => "fence", .View => "view", .TakenBack => "taken back", .Deleted => "deleted",
     }
 }
 
@@ -325,7 +326,7 @@ pub fn Project.news(p: Project, call: Call) -> Vec<(u64, str)> {
     for e in p.entries.slice(std.num.min(call.heard, p.entries.len()), p.entries.len()) {
         let near = match e.what {
             .Answered { .. } | .Note { .. } | .Asked { .. } | .Mark { .. } | .Result { .. } => mine.contains(e.thread),
-            .Limit { .. } | .Rule { .. } => (mine.items_view().find_index { t => p.path(t).contains(e.thread) }) is .Some(_),
+            .Limit { .. } | .Rule { .. } | .Fence { .. } => (mine.items_view().find_index { t => p.path(t).contains(e.thread) }) is .Some(_),
             _ => false,
         }
         let own = shaken.get_cloned(e.n) ?? []
@@ -346,7 +347,7 @@ pub fn Project.waiting(p: Project) -> Vec<u64> {
             let asks = match p.entry(n).what {
                 .Asks { .. } => true,
                 .Mark { .. } => p.asks(n) && p.entry(n).by != .Owner && p.is_first_mark(n),
-                .Limit { .. } | .Rule { .. } => p.agreed(n) is .None,
+                .Limit { .. } | .Rule { .. } | .Fence { .. } => p.agreed(n) is .None,
                 _ => false,
             }
             if asks && !p.is_answered(n) { waiting.push(n) }

@@ -95,7 +95,7 @@ priv fn Html.refs(mut h: Html, p: core.Project, look: Look, label: str, of: Vec<
         for n in of {
             if n == 0 { continue }
             let id = about(p.entry(n))
-            let post = p.entry(n).what is .Asks | .Mark | .Limit | .Rule
+            let post = p.entry(n).what is .Asks | .Mark | .Limit | .Rule | .Fence
             h.el("p", "", []) { h =>
                 h.link("", if post { "${p.name(n)}" } else { "$id" }, if post { "$id#${p.name(n)}" } else { "$id" })
                 h.say(" ")

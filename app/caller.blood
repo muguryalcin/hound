@@ -53,16 +53,28 @@ pub fn read_caller() -> Option<Caller> needs { std.sys.Env, std.sys.Fs, std.sys.
             if std.sys.Env.var(name) is .Some(value) { if !value.is_empty() { vars.insert(name.clone(), value) } }
         }
     }
-    let (parents, pids): (Vec<str>, Vec<u32>) = ([], [])
-    let pid = std.sys.Process.pid()
-    while parent_of(pid) is .Some(p) && parents.len() < 64 {
-        parents.push(p.name.clone())
-        pids.push(pid)
-        pid = p.parent
-    }
+    let (parents, pids) = around(std.sys.Process.pid())
     let .Some(caller) = find_caller(vars, parents) else { return .None }
     if (try parents.index_of(caller.program)) is .Ok(i) { caller.pid = pids[i] }
     .Some(caller)
+}
+
+/// The programs around a process, the closest first and with it: their names and their numbers.
+priv fn around(from: u32) -> (Vec<str>, Vec<u32>) needs { std.sys.Fs, Processes } {
+    let (names, pids, pid): (Vec<str>, Vec<u32>, u32) = ([], [], from)
+    while parent_of(pid) is .Some(p) && names.len() < 64 {
+        names.push(p.name.clone())
+        pids.push(pid)
+        pid = p.parent
+    }
+    (names, pids)
+}
+
+/// The agent around a process, 0 if there is none. A command in a sandbox can't look for itself.
+fn agent_around(pid: u32) -> u32 needs { std.sys.Fs, Processes } {
+    let (names, pids) = around(pid)
+    for i in 0..names.len() { if AGENTS.any({ a => a.0 == names[i] }) { return pids[i] } }
+    0
 }
 
 priv struct Program { name: str, parent: u32 }

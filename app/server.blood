@@ -223,6 +223,10 @@ pub fn Server.deliver(mut s: Server, folder: str, mut waiting: Vec<Letter>) need
 }
 
 priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) needs { Machine } {
+    if !l.run.is_empty() {
+        if l.is_over() { l.close() } else { waiting.push_linear(l) }
+        return
+    }
     if !l.is_waiting() { l.close(); return }
     let reply = try { s.answer(l)? } catch {
         Refusal { why } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
@@ -237,7 +241,25 @@ priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) n
             }
             l.close()
         }
+        .Begun(answer) => {
+            send_reply(l.folder, l.id, answer) catch { e => std.sys.Stdio.eprintln(io_text(e.path, e.kind)) }
+            l.run = answer.run.clone()
+            l.agent = agent_around((std.num.parse_u64(l.id.split("-").get_cloned(1) ?? "") ?? 0).to_u32())
+            waiting.push_linear(l)
+        }
     }
+}
+
+/// Whether nobody has to look after this run any more. If its command was killed and the agent is still there
+/// after three seconds, it meant the program. The holder does the same for a command outside of a sandbox.
+priv fn Letter.is_over(mut l: Letter) -> bool needs { Machine } {
+    if std.sys.Fs.exists("${l.run}/end.json") ?? false { return true }
+    if l.is_waiting() { return false }
+    let now = std.sys.Clock.wall().ns
+    if l.gone == 0 { l.gone = now }
+    if now - l.gone < 3_000_000_000 { return false }
+    if l.agent > 0 && std.sys.ProcSys.kill(l.agent.to_i32(), 0) == 0 { let _ = hold.stop(l.run) }
+    true
 }
 
 /// The command already understood its own words, so it can only be older or newer than we are.
@@ -267,7 +289,7 @@ priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { Machine } fails
     let caller = asked.caller
     // A sandbox can hide the agent around it.
     if fenced && caller is .None { caller = .Some(Caller { program: "unsure", session: "" }) }
-    s.obey(found.name, Call { at: l.sent(), typed: l.sent(), caller, dir: asked.dir, top: found.top, fenced, made, args: asked.args.clone() }, c)?
+    s.obey(found.name, Call { at: l.sent(), typed: l.sent(), caller, dir: asked.dir, top: found.top, fenced, vars: asked.vars.clone(), made, args: asked.args.clone() }, c)?
 }
 
 /// Runs one command in a project and writes down what it told.
@@ -283,7 +305,7 @@ fn Server.obey(mut s: Server, name: str, call: Call, c: core.Command) -> Reply n
         Refusal { why } | core.Refusal { say: why } | core.Misfit { why, .. } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
         std.sys.IoError { path, kind } => Reply.Now(Answer { code: 1, err: "hound: ${io_text(path, kind)}\n" })
     }
-    if !(reply is .Now(answer) && answer.code == 0) { p.project.rewind(before) }
+    if !(reply is .Begun || reply is .Now(answer) && answer.code == 0) { p.project.rewind(before) }
     p.flush() catch {
         std.sys.IoError { path, kind } => fail Refusal { why: "nothing was recorded. ${io_text(path, kind)}" }
         e => fail e

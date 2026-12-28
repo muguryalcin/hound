@@ -16,7 +16,7 @@ priv fn Server.type(mut s: Server, dir: str, args: Vec<str>, agent: bool = false
 priv fn text(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 
 test "init makes a project of the whole repository, once, and the server knows it at once" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = folders(["/home/me/birds/.git", "/home/me/birds/src"])?
         std.sys.write_text("/home/me/birds/AGENTS.md", "Be kind.")?
         std.sys.write_text("/home/me/birds/CLAUDE.md", "Be quick.\n")?
@@ -37,7 +37,7 @@ test "init makes a project of the whole repository, once, and the server knows i
 }
 
 test "init knows clones, copies, names that are taken and folders that moved" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = folders(["/a/birds", "/b/birds", "/clone/.hound", "/copy/.hound", "/moved"])?
         std.sys.write_text("/clone/.hound/project.json", "{\"name\":\"fish\"}")?
         let clone = s.type("/clone", ["init"])?
@@ -54,7 +54,7 @@ test "init knows clones, copies, names that are taken and folders that moved" {
 }
 
 test "a project is found again without its file, and from a git worktree" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = folders(["/birds/.git", "/birds/.claude/worktrees/in", "/w"])?
         let _ = s.type("/birds", ["init"])?
         let _ = s.type("/birds", ["options", "--data", "/w"])?
@@ -71,7 +71,7 @@ test "a project is found again without its file, and from a git worktree" {
 }
 
 test "both files get the order, unless one leads to the other or can't be written" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = folders(["/new", "/linked", "/inner/.claude", "/broken/CLAUDE.md", "/dangling"])?
         let _ = s.type("/new", ["init"])?
         assert text("/new/AGENTS.md") == "$ORDER\n" && !std.sys.Fs.exists("/new/CLAUDE.md")?
@@ -91,7 +91,7 @@ test "both files get the order, unless one leads to the other or can't be writte
 }
 
 test "a home folder is no project, also when it is kept in git" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = folders(["/home/me/.git", "/home/me/birds"])?
         for dir in ["/", "/home", "/home/me"] { assert s.type(dir, ["init"])?.contains("more than one project") }
         assert s.type("/home/me/birds", ["init"])?.starts_with("hound is on in the project birds, /home/me/birds")
@@ -101,7 +101,7 @@ test "a home folder is no project, also when it is kept in git" {
 }
 
 test "only the owner lets hound read the chats, and their words are kept" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = folders(["/birds/src", "/data"])?
         let _ = s.type("/birds", ["init"])?
         assert s.type("/birds", ["options", "--chats", "on"], true)?.contains("only the owner decides")
@@ -122,8 +122,21 @@ test "only the owner lets hound read the chats, and their words are kept" {
     }
 }
 
+test "only the owner lets runs out of a sandbox, also not an agent with their words" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = folders(["/birds"])?
+        let _ = s.type("/birds", ["init"])?
+        assert s.type("/birds", ["options", "--from-sandbox", "on", "-w", "yes"], true)?.contains("only the owner")
+        assert !(read_options(s.home, "birds")?).from_sandbox
+        assert s.type("/birds", ["options", "--from-sandbox", "on"])?.contains("not tested against attacks, since ")
+        assert (read_options(s.home, "birds")?).from_sandbox
+        let _ = s.type("/birds", ["options", "--from-sandbox", "off"], true)?
+        assert !(read_options(s.home, "birds")?).from_sandbox
+    }
+}
+
 test "what the owner switched off stays off until they switch it on" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = folders(["/birds"])?
         let _ = s.type("/birds", ["init"])?
         assert s.type("/birds", ["off"], true)?.contains("only the owner")
@@ -137,7 +150,7 @@ test "what the owner switched off stays off until they switch it on" {
 }
 
 test "outside of a project hound lists all, the last active first" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = folders(["/birds", "/fish", "/home/me/.hound/projects/broken"])?
         std.sys.Fs.remove("/home/me/.hound/projects/broken")?
         assert s.type("/", [])?.contains("no project uses hound yet")

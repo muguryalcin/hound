@@ -3,7 +3,7 @@
 namespace app
 
 /// What the server needs from the world outside.
-pub bundle Machine = { hold.Machine, std.sys.Env, std.tasks.Tasks }
+pub bundle Machine = { hold.Machine, std.sys.Env, std.tasks.Tasks, Processes }
 
 /// A refused command leaves nothing behind, the server sees to that.
 pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> Reply needs { Machine } fails { Refusal, core.Refusal, core.Misfit, std.sys.IoError } {
@@ -13,12 +13,18 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             let say = p.show_steps(by, name, full)?
             .Now(Answer { code: 0, out: p.tell_news(by, c, say) })
         }
-        .Run { words, because, .. } => {
+        .Run { words, because, bg } => {
             let (names, command) = ([w.path.display_safe() for w in words if !w.after_double_dash], c.program())
             if names.len() > 1 || command.is_empty() { fail Refusal { why: "put -- in front of the program: hound run e48 -- python train.py" } }
             let answer = s.start(mut p, call, by, names.get_cloned(0) ?? "", command, because ?? "")?
             let news = p.tell_news(by, c, "")
-            .Now(Answer { err: "${answer.err}$news", ..answer })
+            let whole = Answer { err: "${answer.err}$news", ..answer }
+            if !whole.begun || bg { .Now(whole) } else { .Begun(whole) }
+        }
+        .Fence { name, what, open, words } => {
+            let answer = p.project.run(by, .Fence { name: name.clone(), what: fenced_off(what, call, p.options.top)?, open, words: words.clone() })?
+            p.hears(by.by, answer.heard)
+            .Now(Answer { code: 0, out: "${answer.say}\n" })
         }
         .Wait { name } => {
             let id = p.project.named(name)?

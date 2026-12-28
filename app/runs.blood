@@ -13,8 +13,12 @@ pub fn Loaded.run_dir(p: Loaded, run: core.Id) -> str { "${p.dir}/runs/$run" }
 /// Takes a run into the record and gets everything ready. If hound itself can't do a part of it, it says so
 /// and the program runs anyway.
 fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: str, command: Vec<str>, because: str) -> Answer
-    needs { Machine } fails { core.Refusal, std.sys.IoError } {
+    needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    if call.fenced && !p.options.from_sandbox {
+        fail Refusal { why: "not started: runs from inside a sandbox are off, because the fence that hound would put around them is not tested against attacks. The owner can switch them on: hound options --from-sandbox on" }
+    }
     let to = if name.is_empty() { core.Id.project() } else { p.project.named(name)? }
+    let rules = p.rules(s.home, call, to)?
     let (saved, trouble, began) = (code.Saved { tree: "", big: [] }, "", std.sys.Clock.wall().ns)
     try {
         p.open_code()?
@@ -32,6 +36,13 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     // The first save of a big project takes seconds, and a run doesn't begin before it.
     let ready = core.Call { now: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, ..by.clone() }
     let (run, say) = p.project.start(ready, to, start, [], twin)?
+    // Writing stays closed for a run from inside a sandbox, whatever was opened.
+    let fences = p.project.fences(to).filter { f => !(call.fenced && f.0 == .Writes) }
+    if call.fenced {
+        let network = if fences.contains((.Network, true)) { "" } else { ", has no network" }
+        say.add("fence", "it runs outside of your sandbox in one of hound: it writes only in the project$network and gets no input")
+    }
+    for (off, open) in fences { say.add("fence", off.text(open)) }
     if !trouble.is_empty() { say.add("not saved", "the code of this run: $trouble") }
     if p.project.compared(run) is .Some(since) { p.say_since(run, since, call.top, mut say) }
     let dir = p.run_dir(run)
@@ -50,7 +61,13 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
         b.unsaved = false
         files.save(b)?
     }
-    Answer { code: 0, err: "${say.text}\n", run: dir }
+    if !rules.is_empty() { std.sys.write_text("$dir/fence", rules)? }
+    let answer = Answer { code: 0, err: "${say.text}\n", run: dir.clone(), begun: call.fenced }
+    if !call.fenced { return answer }
+    // A program that runs has to be in the record, also if something goes wrong after this.
+    p.flush()?
+    begin_for(dir, call, command) catch { std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind)) }
+    answer
 }
 
 /// What is different from an earlier run. Outputs of runs are only named.
@@ -86,13 +103,15 @@ fn Server.book(mut s: Server, mut p: Loaded) needs { Machine } fails { Refusal, 
         let since = p.project.entry(p.project.thread(run).opened).at
         let over = std.sys.Fs.exists("$dir/end.json")?
         if !over && (now.ms - since.ms < ALONE || !hold.lost(dir)) { i += 1; continue }
-        let end = if over { read_json<hold.End>("$dir/end.json")? } else { hold.End { at: now, ms: (now.ms - since.ms).to_u64() } }
+        std.sys.Fs.make_dir_all(dir)?
+        // Who follows a run from inside a sandbox can't see that its holder is gone.
+        if !over { std.sys.write_text("$dir/end.json", std.json.encode(hold.End { at: now, ms: (now.ms - since.ms).to_u64() }))? }
+        let end = read_json<hold.End>("$dir/end.json")?
         let before = s.running.remove(i) ?? files.Before {}
         // Without a start it may be written down already: the server ended in this moment.
         let did = if before.since == 0 { p.did(run) } else { files.look(before, if over { (std.sys.Fs.stat("$dir/end.json")?).modified.ns } else { std.i64.MAX }) }
         if !over { did.partly = "${if did.partly.is_empty() { "" } else { "${did.partly}; " }}nobody saw its end, so later changes can be among these" }
         p.know_writers()
-        std.sys.Fs.make_dir_all(dir)?
         std.sys.write_text("$dir/files.json", std.json.encode(did))?
         let going: Vec<(core.Id, i64)> = []
         for b in s.running {
@@ -107,6 +126,9 @@ fn Server.book(mut s: Server, mut p: Loaded) needs { Machine } fails { Refusal, 
 priv fn Loaded.end_run(mut p: Loaded, run: core.Id, end: hold.End, did: files.Files, going: Vec<(core.Id, i64)>) needs { Machine } fails { core.Misfit } {
     p.tell(end.at, .Hound, run.clone(), .Ended { how: end.how, ms: end.ms, files: if did.partly.is_empty() { .All } else { .Partly } })?
     if end.missing > 0 { p.tell(end.at, .Hound, run.clone(), .Note { text: "${end.missing} bytes of what it printed are missing, the disk was full", on: .None })? }
+    if end.how != .Code(0) {
+        if why_stopped(p.run_dir(run)) is .Some(why) { p.tell(end.at, .Hound, run.clone(), .Note { text: why, on: .None })? }
+    }
     p.link_files(run, end.at, did, going)?
 }
 

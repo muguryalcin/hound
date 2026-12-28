@@ -52,7 +52,7 @@ test "only a browser with the key gets in, and only from our own page" {
 }
 
 test "a click is a command of the owner, and a refused one says why" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?
         assert s.click_on(["note", "project", "--", "-5 is odd"]).status == "200 OK"
         let record = std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?
@@ -65,7 +65,7 @@ test "a click is a command of the owner, and a refused one says why" {
 }
 
 test "what the owner saw is kept, and an older page takes nothing back" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?
         let a: Option<Caller> = .Some(Caller { program: "claude", session: "1" })
         let _ = s.ask("/h/mail", "/aa", a, ["new", "the split", "--own", "x", "-u", "y"])?
@@ -80,7 +80,7 @@ test "what the owner saw is kept, and an older page takes nothing back" {
 }
 
 test "a page waits for news, and the fifth is told to come again" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?
         for desk in 0..4 { assert s.get("/aa/changes?since=0&of=", desk) is .None }
         assert s.get("/aa/changes?since=0&of=", 4) is .Some(r) && r.status.starts_with("503")
@@ -93,7 +93,7 @@ test "a page waits for news, and the fifth is told to come again" {
 }
 
 test "a file is shown, never run, and only from inside the project" {
-    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?
         for name in ["a.html", "a.svg", "secret"] { std.sys.write_text("/aa/$name", "<script>1</script>")? }
         std.sys.write_text("/aa/a.bin", "\0")?
