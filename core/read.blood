@@ -138,7 +138,8 @@ pub fn Project.text(p: Project, n: u64) -> str {
         .Tagged { word } => word.clone(),
         .Linked { to, through, .. } => {
             let id = match to { .Whole { id } | .Post { id, .. } => id.clone(), _ => return "$to" }
-            "$to  ${short(if p.result(id) is .Some(r) { p.text(r) } else { p.title(id) }, 80)}${p.evidence(p.entry(n))}"
+            let why = if through.is_empty() { "" } else { "   (${evidence(through, id, p.entry(n).thread)})" }
+            "$to  ${short(if p.result(id) is .Some(r) { p.text(r) } else { p.title(id) }, 80)}$why"
         }
         .Limit { of, most, force } => "${amount(of, most)}, ${said(force)}",
         .Rule { name, force } => "$name, ${said(force)}",
@@ -149,10 +150,7 @@ pub fn Project.text(p: Project, n: u64) -> str {
 }
 
 /// What hound saw that made it link two runs. It never knows which program used a file.
-fn Project.evidence(p: Project, e: Entry) -> str {
-    let .Linked { to, through, .. } = e.what else { return "" }
-    if through.is_empty() { "" } else { "   ($through changed while $to was going and was read while ${e.thread} was)" }
-}
+fn evidence(through: str, from: Id, by: Id) -> str { "$through changed while $from was going and was read while $by was" }
 
 /// The word in front of an entry.
 pub fn What.label(what: What) -> str {
@@ -242,7 +240,7 @@ fn Project.say_used(p: Project, id: Id, mut out: Lines) {
             if through.is_empty() || p.path(from).contains(id) || said.contains(from) { continue }
             said.push(from.clone())
             let (label, tie) = if source == .Guessed { ("perhaps", "builds on ") } else { ("builds on", "") }
-            out.add(label, "$tie$from of ${p.thread(from).parent}: ${short(p.title(from), 80)}${p.evidence(p.entry(n))}")
+            out.add(label, "$tie$from of ${p.thread(from).parent}: ${short(p.title(from), 80)}   (${evidence(through, from, run)})")
         }
     }
 }

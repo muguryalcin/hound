@@ -28,8 +28,7 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
         dir: std.text.strip_prefix(call.dir, "${call.top}/") ?? "", copy: if call.top == p.options.top { "" } else { call.top.clone() }
     }
     p.know_writers()
-    let twin: Option<core.Id> = .None
-    for r in p.project.alike(start, 5) { if twin is .None && s.is_same(p, r, call.top, saved) { twin = .Some(r.clone()) } }
+    let twin = p.project.alike(start, 5).find { r => s.is_same(p, r, call.top, saved) }
     // The first save of a big project takes seconds, and a run doesn't begin before it.
     let ready = core.Call { now: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, ..by.clone() }
     let (run, say) = p.project.start(ready, to, start, [], twin)?
@@ -43,31 +42,29 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     before.dir = dir.clone()
     before.big = saved.big
     s.running.push(before)
-    s.save_notes()?
-    Answer { code: 0, err: "${say.text}\n", run: dir }
-}
-
-/// The server can end at any time, and what was read before can't be seen again.
-priv fn Server.save_notes(mut s: Server) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // The server can end at any time, and what was read before can't be seen again.
     for b in mut s.running {
         if !b.unsaved { continue }
         b.unsaved = false
         files.save(b)?
     }
+    Answer { code: 0, err: "${say.text}\n", run: dir }
 }
 
 /// What is different from an earlier run. Outputs of runs are only named.
-fn Loaded.say_since(p: Loaded, run: core.Id, since: core.Id, top: str, mut say: core.Lines) needs { std.sys.Process, std.os.Libc } {
+fn Loaded.say_since(p: Loaded, run: core.Id, since: core.Id, top: str, mut say: core.Lines) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
     let (old, new) = (p.project.started(since).code, p.project.started(run).code)
     let files = if p.code is .Some(c) && !old.is_empty() && !new.is_empty() { c.changes(old, new) ?? [] } else { [] }
-    let made = [f.path.clone() for f in files if p.is_output(f.path, top)]
+    // What the earlier run had read itself is no output, but its data or settings.
+    let read = set_of(p.did(since).read.map { f => f.path.clone() })
+    let made = [f.path.clone() for f in files if p.is_output(f.path, top) && !read.contains(f.path)]
     p.project.say_changes(run, since, [f.clone() for f in files if !made.contains(f.path)], made, mut say)
 }
 
 /// Whether everything is as a run found and left it. If hound couldn't see all of that, it claims nothing.
-priv fn Server.is_same(mut s: Server, p: Loaded, run: core.Id, top: str, now: code.Saved) -> bool needs { Machine } {
+priv fn Server.is_same(s: Server, p: Loaded, run: core.Id, top: str, now: code.Saved) -> bool needs { Machine } {
     let dir = p.run_dir(run)
-    let did = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { files.look(mut s.running, i) } else { p.did(run) }
+    let did = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { files.look(s.running[i]) } else { p.did(run) }
     if !did.partly.is_empty() || did.made().any({ f => files.stamp_of(top, f.path) != .Some(f.clone()) }) { return false }
     let touched = [f.path.clone() for f in did.read if files.stamp_of(top, f.path) != .Some(f.clone())]
     if touched.is_empty() { return true }
@@ -88,14 +85,10 @@ fn Server.book(mut s: Server, mut p: Loaded) needs { Machine } fails { Refusal, 
         let over = std.sys.Fs.exists("$dir/end.json")?
         if !over && (now.ms - since.ms < ALONE || !hold.lost(dir)) { i += 1; continue }
         let end = if over { read_json<hold.End>("$dir/end.json")? } else { hold.End { at: now, ms: (now.ms - since.ms).to_u64() } }
-        // Without a start it may be written down already: the server ended in this moment.
-        let did = if s.running[i].since == 0 { p.did(run) } else {
-            if over { s.running[i].end = (std.sys.Fs.stat("$dir/end.json")?).modified.ns }
-            files.look(mut s.running, i)
-        }
-        if !over { did.partly = "${if did.partly.is_empty() { "" } else { "${did.partly}; " }}nobody saw its end, so later changes can be among these" }
         let before = s.running.remove(i) ?? files.Before {}
-        s.save_notes()?
+        // Without a start it may be written down already: the server ended in this moment.
+        let did = if before.since == 0 { p.did(run) } else { files.look(before, if over { (std.sys.Fs.stat("$dir/end.json")?).modified.ns } else { std.i64.MAX }) }
+        if !over { did.partly = "${if did.partly.is_empty() { "" } else { "${did.partly}; " }}nobody saw its end, so later changes can be among these" }
         p.know_writers()
         std.sys.Fs.make_dir_all(dir)?
         std.sys.write_text("$dir/files.json", std.json.encode(did))?
@@ -115,30 +108,31 @@ priv fn Loaded.end_run(mut p: Loaded, run: core.Id, end: hold.End, did: files.Fi
     p.link_files(run, end.at, did, going)?
 }
 
-/// Ties a run to earlier ones by the files that changed while those were going and were read while this one
-/// was. It also stands on a content that is marked wrong.
+/// Ties a run to earlier ones by the files that changed while those were going and that were read in its first
+/// minute. It also stands on a content that is marked wrong.
 priv fn Loaded.link_files(mut p: Loaded, run: core.Id, at: core.Time, did: files.Files, going: Vec<(core.Id, i64)>) needs { Machine } fails { core.Misfit } {
-    let late: std.Set<str> = std.Set.new()
-    for path in did.late { let _ = late.insert(path.clone()) }
+    let late = set_of(did.late)
     // By the runs that can have made them, because a data set has thousands of files.
-    let through: Map<str, Vec<str>> = Map.new()
+    let made: Map<Vec<core.Id>, Vec<str>> = Map.new()
     for f in did.read {
-        if core.is_by_hand(f.path) { continue }
-        let makers = [("$r") for r in p.writers.get_cloned(f.key()) ?? []]
-        for (other, since) in going { if f.changed >= since { makers.push("$other") } }
-        if !makers.is_empty() { through.push_entry("${if late.contains(f.path) { "late" } else { "" }} ${std.text.join(makers, " ")}", f.path.clone()) }
+        if late.contains(f.path) || core.is_by_hand(f.path) { continue }
+        let makers = p.writers.get_cloned(f.key()) ?? []
+        for (other, since) in going { if f.changed >= since { makers.push(other.clone()) } }
+        if !makers.is_empty() { made.push_entry(makers, f.path.clone()) }
     }
-    let told: Vec<core.Id> = []
-    for sure in [true, false] {
-        for (key, paths) in through.entries() {
-            let (likely, one) = p.project.makers(run, [core.Id.parse(name) ?? run.clone() for name in key.split(" ") if name.starts_with("r")])
-            if sure != (one && !key.starts_with("late")) { continue }
-            for r in likely {
-                if told.contains(r) { continue }
-                told.push(r.clone())
-                p.tell(at, .Hound, run.clone(), .Linked { to: .Whole { id: r.clone() }, tie: .BuildsOn, source: if sure { .Seen } else { .Guessed }, through: core.some_files(paths) })?
-            }
+    let links: Map<core.Id, (bool, Vec<str>)> = Map.new()
+    for (makers, files) in made.entries() {
+        let (likely, sure) = p.project.makers(run, makers)
+        for r in likely {
+            let (was, all) = links.get_cloned(r) ?? (sure, [])
+            if was && !sure { continue }
+            if sure && !was { all = [] }
+            all.append_cloned(files)
+            links.insert(r.clone(), (sure, all))
         }
+    }
+    for (to, (sure, files)) in links.entries() {
+        p.tell(at, .Hound, run.clone(), .Linked { to: .Whole { id: to.clone() }, tie: .BuildsOn, source: if sure { .Seen } else { .Guessed }, through: core.some_files(files) })?
     }
     for e in p.project.entries.clone() {
         if p.project.is_gone(e.n) { continue }
@@ -151,8 +145,30 @@ priv fn Loaded.link_files(mut p: Loaded, run: core.Id, at: core.Time, did: files
     p.remember(run, did)
 }
 
+priv fn set_of(names: Vec<str>) -> std.Set<str> {
+    let all: std.Set<str> = std.Set.new()
+    for name in names { let _ = all.insert(name.clone()) }
+    all
+}
+
 priv fn Loaded.remember(mut p: Loaded, run: core.Id, did: files.Files) {
     for f in did.made() { if !core.is_by_hand(f.path) { p.writers.push_entry(f.key(), run.clone()) } }
+}
+
+/// Every run that was going when a file was read that had changed while these were. Nobody can know more about
+/// who used what they made.
+fn Loaded.used(mut p: Loaded, from: Vec<core.Id>) -> Vec<core.Used> needs { std.sys.Fs } {
+    if from.is_empty() { return [] }
+    p.know_writers()
+    let found: Vec<core.Used> = []
+    for by in p.project.runs() {
+        if from.contains(by) { continue }
+        let made = p.did(by).read.filter { f => !core.is_by_hand(f.path) && (p.writers.get_cloned(f.key()) ?? []).any({ r => from.contains(r) }) }
+        if made.is_empty() { continue }
+        let maker = (p.writers.get_cloned(made[0].key()) ?? []).find { r => from.contains(r) }
+        found.push(core.Used { by: by.clone(), from: maker ?? from[0].clone(), through: core.some_files(made.map { f => f.path.clone() }) })
+    }
+    found
 }
 
 /// Finds out which runs made which files, when that matters for the first time.

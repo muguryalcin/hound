@@ -110,6 +110,7 @@ touch over
 is "it stands on nothing" "[]" "[$(grep '"in":"r10"' "$record" | grep '"linked"')]"
 is "r12 is over" "ok" "$("$hound" show r12)"
 is "one of the two" "(src/in.txt changed while r10 was going and was read while r12 was)" "$("$hound" show e2 | grep '^perhaps  *builds on r10 of e1')"
+is "and when one is wrong" "e2, src/in.txt changed while r11 was going and was read while r12 was. If so: hound link e2 r11" "$("$hound" wrong r11 "a typo" | grep '^perhaps ')"
 
 # The page. BROWSER keeps the real one closed.
 is "open" "http://hound.localhost:" "$(BROWSER=true "$hound" open e1)"

@@ -22,11 +22,6 @@ priv fn start(top: str, mut running: Vec<Before>) -> Before needs { std.sys.Fs, 
     arm([top.clone()], NOW, std.i64.MAX, mut running, mut disks)
 }
 
-priv fn seen(b: Before) -> Files needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let running: Vec<Before> = [b.clone()]
-    look(mut running, 0)
-}
-
 test "says what was read, written, new and gone" {
     provide { std.sys.Host, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("hound-files")?
@@ -40,7 +35,7 @@ test "says what was read, written, new and gone" {
         defer std.sys.Fs.close_quiet(move fd)
         std.sys.Fs.write_all(fd, "!")?
         std.sys.Fs.remove(t.join("gone")?)?
-        let f = seen(b)
+        let f = look(b)
         assert names(f.read) == ["read", "sub/read"] && names(f.wrote) == ["longer", "replaced"]
         assert names(f.new) == ["new"] && f.gone == ["gone"] && f.partly == ""
         assert stamp_of(t.path(), "new") == .Some(f.new[0].clone())
@@ -57,7 +52,7 @@ test "leaves the time of the last change alone and doesn't follow links" {
         let b = start(t.join("in")?, mut [])
         assert std.sys.Fs.stat(t.join("a")?)? == before
         let inside = std.sys.Fs.stat(t.join("in/b")?)?
-        assert seen(b).partly.starts_with("1 links in ")
+        assert look(b).partly.starts_with("1 links in ")
         assert b.files.len() == 1 && b.files.get(t.join("in/b")?)?.changed == inside.modified.ns
     }
 }
@@ -71,10 +66,10 @@ test "only a link to a place that isn't watched is a hole" {
         let tops = [t.join("p")?, t.join("data")?].to_vec()
         std.sys.Fs.symlink("AGENTS.md", t.join("p/CLAUDE.md")?)?
         std.sys.Fs.symlink("../data", t.join("p/data")?)?
-        assert seen(arm(tops, NOW, std.i64.MAX, mut [], mut disks)).partly == ""
+        assert look(arm(tops, NOW, std.i64.MAX, mut [], mut disks)).partly == ""
         std.sys.Fs.symlink("../database", t.join("p/database")?)?
         std.sys.Fs.symlink("node_modules/x", t.join("p/x")?)?
-        assert seen(arm(tops, NOW, std.i64.MAX, mut [], mut disks)).partly == "2 links in ${tops[0]} lead to places that aren't watched"
+        assert look(arm(tops, NOW, std.i64.MAX, mut [], mut disks)).partly == "2 links in ${tops[0]} lead to places that aren't watched"
     }
 }
 
@@ -86,10 +81,9 @@ test "a second run keeps what the first has read, and sees its own reads of the 
         let running = [start(t.path(), mut [])].to_vec()
         for name in ["early", "both"] { let _ = std.sys.Fs.read(t.join(name)?)? }
         let second = start(t.path(), mut running)
-        running.push(second)
         for name in ["both", "late"] { let _ = std.sys.Fs.read(t.join(name)?)? }
-        assert names(look(mut running, 0).read) == ["both", "early", "late"]
-        assert names(look(mut running, 1).read) == ["both", "late"]
+        assert names(look(running[0]).read) == ["both", "early", "late"]
+        assert names(look(second).read) == ["both", "late"]
     }
 }
 
@@ -104,7 +98,7 @@ test "what happened after the run isn't taken for its own" {
         let after = std.time.Timestamp { ns: end + SECOND + 1 }
         for name in ["edited", "new"] { std.sys.Fs.set_times(t.join(name)?, .Omit, .At { value: after })? }
         std.sys.Fs.set_times(t.join("read")?, .At { value: after }, .Omit)?
-        assert seen(Before { end, ..b }) == Files { partly: "3 files were used after the run, before hound could look" }
+        assert look(b, end) == Files { partly: "3 files were used after the run, before hound could look" }
     }
 }
 
@@ -116,7 +110,7 @@ test "a data folder is named with its full path, and a restart loses nothing" {
         let disks: Map<u64, bool> = Map.new()
         save(Before { dir: t.path().clone(), ..arm([t.join("project")?, t.join("data")?], NOW, std.i64.MAX, mut [], mut disks) })?
         for name in ["project/code", "data/set"] { let _ = std.sys.Fs.read(t.join(name)?)? }
-        assert names(seen(load(t.join("files.json")?)?).read) == [t.join("data/set")?, "code"]
+        assert names(look(load(t.join("files.json")?)?).read) == [t.join("data/set")?, "code"]
         assert disks.len() == 1
     }
 }
@@ -130,7 +124,7 @@ test "on a disk without access times it says so and doesn't take a write for a r
         disks.insert(std.sys.Fs.stat(t.join("a")?)?.dev, false)
         let b = arm([t.path().clone()], NOW, std.i64.MAX, mut [], mut disks)
         let _ = std.sys.Fs.read(t.join("a")?)?
-        let f = seen(b)
+        let f = look(b)
         assert f.read.is_empty() && f.partly.contains("no access times could be seen")
     }
 }
@@ -139,7 +133,7 @@ test "a folder that is missing is told" {
     provide { std.sys.Host, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("hound-files")?
         defer t.close()?
-        assert seen(start(t.join("none")?, mut [])).partly.contains("can't be opened")
+        assert look(start(t.join("none")?, mut [])).partly.contains("can't be opened")
     }
 }
 
@@ -155,21 +149,18 @@ priv fn noted(since: i64, path: str, is: Seen, blind: Vec<u64>) -> bool {
     (running[0].files.get_cloned("/p/a") ?? WAS).read > 0
 }
 
-/// Which of two runs that began at 1 and at 100 seconds takes a note of a read of /p/a at this second.
-priv fn readers(at: i64) -> Vec<bool> {
-    let running: Vec<Before> = []
-    for since in [SECOND, 100 * SECOND] {
-        let b = Before { since, tops: ["/p"] }
-        b.files.insert("/p/a", WAS)
-        running.push(b)
+test "a file that was first read after a minute may have been read by somebody else" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["early", "late"])?
+        let disks: Map<u64, bool> = Map.new()
+        let b = arm([t.path().clone()], std.sys.Clock.wall().ns, std.i64.MAX, mut [], mut disks)
+        let _ = std.sys.Fs.read(t.join("early")?)?
+        std.sys.Fs.set_times(t.join("late")?, .At { value: std.time.Timestamp { ns: b.since + EARLY + 1 } }, .Omit)?
+        let f = look(b, b.since + 2 * EARLY)
+        assert names(f.read) == ["early", "late"] && f.late == ["late"]
     }
-    note(mut running, "/p/a", Seen { accessed: at * SECOND, ..IS })
-    [(b.files.get_cloned("/p/a") ?? WAS).read > 0 for b in running]
-}
-
-test "a read counts for the runs that had just begun, else for the last one" {
-    assert readers(50) == [true, false] && readers(99) == [true, false]
-    assert readers(101) == [false, true] && readers(900) == [false, true]
 }
 
 test "a run notes a read only of a file it watches, that wasn't replaced, since it began, on a disk that tells" {
@@ -192,7 +183,7 @@ test "a file from 1970 doesn't speak for its disk" {
         date(t.join("a_first")?, 0)?
         let b = start(t.path(), mut [])
         let _ = std.sys.Fs.read(t.join("train.py")?)?
-        let f = seen(b)
+        let f = look(b)
         assert names(f.read) == ["train.py"] && f.partly.starts_with("reads of 1 files can be missing")
     }
 }
@@ -202,7 +193,7 @@ test "says so when nothing in a folder can show whether its disk keeps access ti
         let t = std.r#test.TempDir.with_prefix("hound-files")?
         defer t.close()?
         std.sys.write_text(t.join("empty")?, "")?
-        assert seen(start(t.path(), mut [])).partly.starts_with("no access times could be seen")
+        assert look(start(t.path(), mut [])).partly.starts_with("no access times could be seen")
     }
 }
 
@@ -214,7 +205,7 @@ test "a file replaced by one of the same size and date is written" {
         for name in ["m", "n"] { date(t.join(name)?, 5_000_000_000)? }
         let b = start(t.path(), mut [])
         std.sys.Fs.rename(t.join("n")?, t.join("m")?)?
-        assert names(seen(b).wrote) == ["m"]
+        assert names(look(b).wrote) == ["m"]
     }
 }
 
@@ -226,6 +217,6 @@ test "a data folder inside the project names a new file once" {
         let disks: Map<u64, bool> = Map.new()
         let b = arm([t.path().clone(), t.join("data")?], NOW, std.i64.MAX, mut [], mut disks)
         std.sys.write_text(t.join("data/new")?, "n")?
-        assert names(seen(b).new) == ["data/new"]
+        assert names(look(b).new) == ["data/new"]
     }
 }

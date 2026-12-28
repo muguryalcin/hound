@@ -128,6 +128,16 @@ pub fn Project.say_changes(p: Project, run: Id, since: Id, files: Vec<Change>, m
     }
 }
 
+/// The runs behind a place: those of a result, or all inside a thread.
+pub fn Project.runs_behind(p: Project, on: Place) -> Vec<Id> {
+    if !p.there(on) { return [] }
+    if on is .Post { id, n } && p.entry(p.thread(id).posts[n - 1]).what is .Result { runs, .. } { return runs.clone() }
+    match on {
+        .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => p.runs().filter { r => p.path(r).contains(id) },
+        _ => [],
+    }
+}
+
 /// `split.csv and 3 more`
 pub fn some_files(files: Vec<str>) -> str { if files.len() < 2 { files.get_cloned(0) ?? "" } else { "${files[0]} and ${files.len() - 1} more" } }
 
@@ -151,7 +161,10 @@ priv fn is_script(path: str) -> bool { SCRIPTS.any({ s => path.lower().ends_with
 
 /// Whether people and agents write such a file themselves: programs, settings, notes. They do that while a run
 /// is going, so a change in it is no output.
-pub fn is_by_hand(path: str) -> bool { is_script(path) || BY_HAND.any({ s => path.lower().ends_with(s) }) }
+pub fn is_by_hand(path: str) -> bool {
+    let name = (std.path.file_name(path) ?? path).lower()
+    is_script(name) || BY_HAND.any({ s => name.ends_with(s) }) || name.contains("config") || name.contains("settings")
+}
 
 /// The program without its settings: `train.py` in "uv run python train.py --lr 3", `train` in "python -m
 /// train", `make data` in "make data".

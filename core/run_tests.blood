@@ -158,12 +158,10 @@ test "a file that changed ties its reader to the runs of its own line of work, e
     assert d.project.makers(runs[3], [runs[0].clone(), runs[2].clone()]) == ([runs[0].clone(), runs[2].clone()], false)
     let what = What.Linked { to: .Whole { id: runs[0].clone() }, tie: .BuildsOn, source: .Guessed, through: "out.csv" }
     d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: runs[3].clone(), by: .Hound, what })?
-    let say = d.type("wrong r1 'the seed was fixed'")
-    assert say.contains("\nperhaps     e3   (out.csv changed while r1 was going and was read while r4 was). If so: hound link e3 r1")
-    assert !d.type("show e3").contains("check again") && d.type("show e3").contains("\nperhaps     builds on r1 of e1: ")
+    assert d.type("show e3").contains("\nperhaps     builds on r1 of e1: ")
 }
 
 test "people and agents write programs, settings and notes, programs write the rest" {
-    assert ["a/train.py", "conf/Base.YAML", "notes.md"].all({ path => is_by_hand(path) })
-    assert !["out/loss.csv", "model.pt", "out/log.txt", "result.json"].any({ path => is_by_hand(path) })
+    assert ["a/train.py", "conf/Base.YAML", "notes.md", "model_config.json"].all({ path => is_by_hand(path) })
+    assert !["out/loss.csv", "model.pt", "out/log.txt", "configs/result.json"].any({ path => is_by_hand(path) })
 }

@@ -285,6 +285,8 @@ pub struct Call {
     pub words: Vec<Words>
     /// The files that the command names.
     pub files: Vec<Looked>
+    /// For something that is wrong: the runs that can have used what came out of it.
+    pub used: Vec<Used> = []
     /// The last entry that this chat has heard of. A new chat has heard of everything.
     pub heard: u64
 }
@@ -293,6 +295,9 @@ pub struct Words { pub by: By, pub text: str }
 
 /// A file with the content that was named, or the one it has now, and the runs that read just this.
 pub struct Looked { pub named: str, pub path: str, pub print: str, pub runs: Vec<Id> }
+
+/// Files changed while the run `from` was going, and were read while `by` was.
+pub struct Used { pub by: Id, pub from: Id, pub through: str }
 
 /// What a command says, and the last entry that the chat has heard of with it.
 pub struct Answer { pub say: str, pub heard: u64 }

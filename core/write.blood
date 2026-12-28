@@ -229,12 +229,13 @@ pub fn Project.wrong(mut p: Project, call: Call, name: str, why: str) -> str fai
     }
     for row in p.rows(shaken) { out.add("check again", row.text()) }
     // Whoever knows why it is wrong can tell best whether these are too.
-    for e in p.entries {
-        if e.what is .Linked { to: .Whole { id: from }, source: .Guessed, .. } && !p.is_gone(e.n) && p.path(from).contains(id) && !(on is .File) {
-            let around = p.thread(e.thread).parent
-            let who = if around == Id.project() { e.thread.clone() } else { around }
-            out.add("perhaps", "$who${p.evidence(e)}. If so: hound link $who $from")
-        }
+    let (told, sure): (Vec<Id>, Map<str, u64>) = ([], p.doubts())
+    for u in call.used {
+        let around = p.thread(u.by).parent
+        let who = if around == Id.project() { u.by.clone() } else { around }
+        if told.contains(who) || sure.contains("$who") || p.path(who).contains(id) { continue }
+        told.push(who.clone())
+        out.add("perhaps", "$who, ${evidence(u.through, u.from, u.by)}. If so: hound link $who ${u.from}")
     }
     out.text
 }

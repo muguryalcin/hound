@@ -90,7 +90,8 @@ priv fn Loaded.facts(mut p: Loaded, call: Call, c: core.Command) -> core.Call ne
         looked.push(core.Looked { named: f.path.clone(), path, print, runs })
     }
     let zone = (std.sys.Clock.zone_offset(std.time.Timestamp { ns: call.at.ms * 1_000_000 }) ?? 0) / 60
-    core.Call { by, now: call.at, zone, words, files: looked, heard: p.heard(by) }
+    let used = if c is .Wrong { name, .. } { p.used(p.project.runs_behind(core.Place.parse(name))) } else { [] }
+    core.Call { by, now: call.at, zone, words, files: looked, used, heard: p.heard(by) }
 }
 
 /// Gives a chat its name when hound meets it for the first time.

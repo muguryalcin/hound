@@ -39,8 +39,6 @@ pub struct Before {
     /// Disks where no access times could be seen. Some of them change them on a write, so there they mean nothing.
     pub blind: Vec<u64> = []
     pub partly: Vec<str> = []
-    /// What others did after the run isn't the run's.
-    pub end: i64 = std.i64.MAX
     /// Something was noted since it was saved last.
     pub unsaved: bool = true
 }
@@ -58,7 +56,7 @@ priv fn Seen.stamp(f: Seen, path: str) -> Stamp { Stamp { path: path.clone(), si
 @derive(Eq, Show, std.Json)
 pub struct Files {
     pub read: Vec<Stamp> = []
-    /// Those of them that were read later than in the first minute, so maybe by somebody else.
+    /// Those of them that were first read later than in its first minute, so maybe by somebody else.
     @std.Json(omit_empty)
     pub late: Vec<str> = []
     pub wrote: Vec<Stamp> = []
@@ -110,36 +108,27 @@ pub fn arm(tops: Vec<str>, now: i64, ours: i64, mut running: Vec<Before>, mut di
     b
 }
 
-/// What happened during one of the runs that haven't ended. The others note what was read, because it may
-/// have been them. What the run did with files that were used again after its end can't be seen any more.
-pub fn look(mut running: Vec<Before>, at: u64) -> Files needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let paths = running[at].files.keys_view().to_vec()
-    let now = [try now_at(path) for path in paths]
-    for i in 0..paths.len() {
-        let .Ok(.Some(is)) = now[i] else { continue }
-        let back = is.changed - SECOND
-        if is.accessed <= back { continue }
-        note(mut running, paths[i], is)
-        if running.len() > 1 { set_back(paths[i], back) }
-    }
-    let b = running[at].clone()
+/// What happened during a run, until its end. What it did with files that were used again since then can't be
+/// seen any more. macOS stamps a read a few milliseconds late.
+pub fn look(b: Before, end: i64 = std.i64.MAX) -> Files needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
     let out = Files { big: b.big.clone() }
     let (partly, lost, later) = (b.partly.clone(), 0u64, 0u64)
-    for i in 0..paths.len() {
-        let .Ok(is) = now[i] else { lost += 1; continue }
-        let (was, name) = (b.files.get_cloned(paths[i]) ?? continue, short(b.tops, paths[i]))
-        if was.read > 0 { out.read.push(was.stamp(name)) }
-        if was.read > b.since + EARLY { out.late.push(name.clone()) }
-        let .Some(f) = is else { out.gone.push(name); continue }
-        if f.accessed - SECOND > b.end || f.changed > b.end { later += 1 }
-        if f.changed <= b.end && (f.size != was.size || f.changed != was.changed || f.inode != was.inode) { out.wrote.push(f.stamp(name)) }
+    for (path, was) in b.files.entries() {
+        let .Ok(is) = try now_at(path) else { lost += 1; continue }
+        let (name, read) = (short(b.tops, path), was.read)
+        if is is .Some(i) && read == 0 && b.touched(was, i) && i.accessed - SECOND <= end { read = i.accessed }
+        if read > 0 { out.read.push(was.stamp(name)) }
+        if read > b.since + EARLY { out.late.push(name.clone()) }
+        let .Some(i) = is else { out.gone.push(name); continue }
+        if i.accessed - SECOND > end || i.changed > end { later += 1 }
+        if i.changed <= end && (i.size != was.size || i.changed != was.changed || i.inode != was.inode) { out.wrote.push(i.stamp(name)) }
     }
     let found: std.Set<str> = std.Set.new()
     for top in b.whole {
         for path in watched(top, b.tops, mut partly).0 {
             if b.files.contains(path) || !found.insert(path.clone()) { continue }
             let .Ok(.Some(i)) = try now_at(path) else { continue }
-            if i.changed <= b.end { out.new.push(i.stamp(short(b.tops, path))) } else { later += 1 }
+            if i.changed <= end { out.new.push(i.stamp(short(b.tops, path))) } else { later += 1 }
         }
     }
     if lost > 0 { partly.push("$lost files can't be looked at any more") }
@@ -148,22 +137,17 @@ pub fn look(mut running: Vec<Before>, at: u64) -> Files needs { std.sys.Fs, std.
     out
 }
 
-/// Before an access time is set back, the runs take a note of the read. It counts for those that had just
-/// begun, else for the last one that did.
+/// Before an access time is set back, every run that was going takes a note of the read.
 pub fn note(mut running: Vec<Before>, path: str, is: Seen) {
-    let last = 0
-    for b in running { if b.can_have_read(path, is) { last = std.num.max(last, b.since) } }
     for b in mut running {
-        if !b.can_have_read(path, is) || b.since < last && is.accessed > b.since + EARLY { continue }
-        if b.files.get_cloned(path) is .Some(was) && was.read == 0 { b.files.insert(path.clone(), Seen { read: is.accessed, ..was }); b.unsaved = true }
+        let .Some(was) = b.files.get_cloned(path) else { continue }
+        if was.read == 0 && b.touched(was, is) { b.files.insert(path.clone(), Seen { read: is.accessed, ..was }); b.unsaved = true }
     }
 }
 
-/// A file that was replaced got its access time by being made, so it tells nothing about the old one. macOS
-/// stamps a read a few milliseconds late.
-priv fn Before.can_have_read(b: Before, path: str, is: Seen) -> bool {
-    let .Some(was) = b.files.get_cloned(path) else { return false }
-    is.inode == was.inode && is.accessed >= b.since && is.accessed - SECOND <= b.end && !b.blind.contains(is.disk)
+/// A file that was replaced got its access time by being made, so it tells nothing about the old one.
+priv fn Before.touched(b: Before, was: Seen, is: Seen) -> bool {
+    is.inode == was.inode && is.accessed >= b.since && !b.blind.contains(is.disk)
 }
 
 pub fn save(b: Before) needs { std.sys.Fs } fails { std.sys.IoError } {

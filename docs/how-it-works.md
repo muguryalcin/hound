@@ -138,11 +138,12 @@ is only seen if the program flushes it. What hound reads itself leaves the acces
 reads during a save count for nobody.
 
 **Who used a file, nobody can see.** So hound never says it. It says "out/a.csv changed while r1 was going and was
-read while r2 was". A read counts for the runs in their first minute, when programs read their files, and later only
-for the one that began last. A link says "perhaps" and carries no doubt if the read came later than that, or if runs
-of several experiments were going when the file changed and none of them is in the reader's own line of work.
-`hound wrong` lists those links. Programs, settings and notes are never taken for the output of a run, because people
-and agents write them all the time. A run that waits for a file of another one isn't linked to it: `hound link` says it.
+read while r2 was", and links r2 to r1 if that first read came in the first minute of r2, when programs read their
+files. If runs of several experiments were going when the file changed, the link goes to the one in the reader's own
+line of work, else to all of them with a "perhaps", which carries no doubt. All the rest is told when it matters:
+`hound wrong r1` lists every experiment that had a run going when such a file was read. Programs, settings and
+notes are never taken for the output of a run, because people and agents write them all the time. A run that waits
+for a file of another one isn't tied to it: `hound link` says it.
 
 **Code.** `code.git` is a git repository of our own. The owner's index, branches and commits stay untouched.
 What git ignores is left out. An untracked file over 1 MB is named with its content but not kept.
