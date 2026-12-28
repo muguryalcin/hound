@@ -27,11 +27,13 @@ It is written in Blood. Load the skill `blood` first, then `blood guide TOPIC` a
    If one changes the same file, tell the orchestrator.
 2. Test what the change promises, through the public function or the real command.
 3. `./check` passes.
-4. Push the branch and open a pull request to `dev` with the template.
+4. Push the branch and open a pull request to `dev`. The comments in
+   `.github/pull_request_template.md` say how title and text look. Commits too.
 5. A fresh agent reviews it. Fix every point or say why not.
-6. After the merge the orchestrator removes the checkout.
+6. The orchestrator squash-merges with the title and the **New** part as the text, and removes the checkout.
 
 Nobody pushes to `dev` or `main`, and nobody force-pushes. `main` is what the owner accepted.
+The orchestrator tags each version there: `v0.0.1`.
 
 ## What good means here
 
