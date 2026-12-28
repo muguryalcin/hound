@@ -44,17 +44,20 @@ function patch(live, was, now) {
     if (old) patch(old, own(was, n.id), n)
   })
 }
+const atEnd = e => e.scrollHeight - e.scrollTop - e.clientHeight < 9
 async function follow() {
   for (;;) try {
     const { open, last, seen } = main.dataset
     if (open && !document.hidden) await fetch(`seen?${open}=${last}`, { method: 'POST' })
-    const news = await fetch('changes?since=' + last)
+    const news = await fetch(`changes?since=${last}&of=${open}`)
     if (!news.ok) throw news
     if (await news.text() === last) continue
     const page = await fetch(`?seen=${seen}${location.search.replace('?', '&')}`)
     if (!page.ok) throw page
     const next = new DOMParser().parseFromString(await page.text(), 'text/html')
+    const out = $('#out'), up = out && !atEnd(out) && out.scrollTop
     for (const id of ['#tabs', '#main', '#aside']) patch($(id), $(id, shown), $(id, next))
+    if (out) $('#out').scrollTop = up === false ? 1e9 : up
     shown = next
     sweep()
     if (chosen !== lead(next)) show(all('.row .id, #map a').some(a => leads(a, chosen)) ? chosen : lead(next))
@@ -86,5 +89,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && rows[at] && !e.target.closest('button, a, summary')) $('.id', rows[at]).click()
   else if ('jk'.includes(e.key) && to) { show($('.id', to).getAttribute('href'), to); to.scrollIntoView({ block: 'nearest' }) }
 })
+$('#text .at')?.scrollIntoView({ block: 'center' })
+if ($('#out')) $('#out').scrollTop = 1e9
 if ($('#aside')) follow()
 "##

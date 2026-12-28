@@ -134,9 +134,9 @@ test "an answer is sent as the words that somebody would type" {
     s.tell(agent(), "e1", .Asks { text: "which split?" })?
     s.tell(agent(), "e1", .Mark { sign: .Request, on: core.Place.parse("train.py:41"), text: "another batch" })?
     let html = thread(s.p, look(), id("e1"))
-    assert html.contains("<form data-do=\"[&quot;answer&quot;,&quot;e1.1&quot;]\">")
+    assert html.contains("<form data-do=\"[&quot;answer&quot;,&quot;e1.1&quot;,&quot;--&quot;]\">")
     assert html.contains("<button data-do=\"[&quot;answer&quot;,&quot;e1.2&quot;,&quot;yes&quot;]\">yes, matters</button>")
-    assert html.contains("<form data-do=\"[&quot;note&quot;,&quot;e1&quot;]\">")
+    assert html.contains("<form data-do=\"[&quot;note&quot;,&quot;e1&quot;,&quot;--&quot;]\">")
     s.tell(.Owner, "e1", .Answered { on: core.Place.parse("e1.1"), yes: .None, text: "the new one" })?
     assert thread(s.p, look(), id("e1")).contains("not picked up yet")
     s.tell(agent(), "e1", .Note { on: .None, text: "I take the new one" })?
@@ -290,6 +290,21 @@ test "the map connects experiments whose runs handed over a file" {
     s.tell(.Hound, "r2", .Linked { to: core.Place.parse("r1"), tie: .BuildsOn, source: .Seen })?
     assert side(s.p, look(), id("e2")).contains("<path class=\"near\"")
     assert side(s.p, look(), id("e1")).contains("<dt>built on it</dt><dd><p><a href=\"e2\">")
+}
+
+test "the page of a run says what is different, which files changed and what it printed" {
+    let s = Story.new()?
+    s.open("project", "e1", "the split")?
+    s.runs("e1", "r1", 1)?
+    let ran = Ran { changes: "since r0\n  --lr  3 -> 4", read: ["a b.csv"], changed: ["out.csv"], printed: "loss <3", cut: true }
+    let html = thread(s.p, look(), id("r1"), .Some(ran))
+    for part in ["failed with 1", "4.0s on mac", "--lr  3 -&gt; 4", "href=\"file?of=r1&amp;at=a%20b.csv\">a b.csv", "href=\"file?at=out.csv\"", "The last lines", "loss &lt;3", "href=\"r1?out\""] { assert html.contains(part) }
+    for part in ["new since then", "nothing needs you"] { assert !html.contains(part) }
+}
+
+test "a page of a file marks the line and shows markup as text" {
+    let html = file(look(), "a.html", 2, "one\n<script>x</script>", "as it is now")
+    assert html.contains("<li>one</li><li class=\"at\">&lt;script&gt;x&lt;/script&gt;</li>")
 }
 
 test "a page follows today's rules and breaks long words" {

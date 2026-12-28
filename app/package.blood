@@ -8,5 +8,5 @@ Package {
         common: Link { c_sources: ["hold.c"], c_flags: ["-Wall", "-Wextra"] }
         linux: Link { libs: ["util"] }
     }
-    deps: [Dep { name: "core" }, Dep { name: "chat" }]
+    deps: [Dep { name: "core" }, Dep { name: "chat" }, Dep { name: "page" }]
 }

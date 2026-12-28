@@ -27,6 +27,7 @@ pub fn ask(args: Vec<str>) -> u8 needs { Machine, Processes } fails { Refusal, s
     // Whoever reads us may have seen enough, as in `hound show e48 | head`.
     let _ = std.sys.Stdio.write_out_or_broken_pipe(answer.out)?
     if !answer.err.is_empty() { std.sys.Stdio.write_err_bytes(answer.err)? }
+    if !answer.open.is_empty() { show_page(answer.open) }
     if answer.run.is_empty() { return answer.code }
     let .Run { bg, .. } = command else { return hold.attach(answer.run)? }
     // Nobody waits for a run in the background, so its holder needs no agent to look for.
@@ -34,6 +35,14 @@ pub fn ask(args: Vec<str>) -> u8 needs { Machine, Processes } fails { Refusal, s
     let bell = hold.start(answer.run, agent, command.program())?
     if bg { std.sys.close_raw(bell); return 0 }
     hold.follow(answer.run, bell)?
+}
+
+/// Opens the browser of this computer, or the one that BROWSER names.
+priv fn show_page(address: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let browser = std.sys.Env.var("BROWSER") ?? if std.os.linux() { "xdg-open" } else { "open" }
+    let end = try std.sys.Process.run_status(std.sys.Command { args: [address.clone()], ..std.sys.command(browser) })
+    // Say over ssh. The key goes with the address, or it would be of no use on another screen.
+    if !(end is .Ok(out) && out.status == std.sys.Exit.Code(0)) { std.sys.Stdio.eprintln("No browser opened. Open this address yourself, it lets a browser in: $address") }
 }
 
 /// Becomes the program.

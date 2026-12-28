@@ -17,13 +17,15 @@ pub struct Look {
     pub projects: Vec<Tab>
     /// Long lists in full, for `?all`.
     pub all: bool = false
+    /// Changes whenever this page would. Empty means that the number of entries is enough.
+    pub mark: str = ""
 }
 
 pub struct Tab { pub name: str, pub waiting: u64, pub running: u64, pub last: Option<core.Time> }
 
 priv const TWELVE_HOURS: i64 = 43_200_000
 /// Nobody reads a longer list. The rest is counted.
-priv const MOST: u64 = 60
+const MOST: u64 = 60
 
 /// What is worked out from the whole project and needed all over a page.
 struct Known { waiting: Vec<u64>, doubts: Map<str, u64>, rows: Vec<core.Row>, priv at: Map<core.Id, u64> }
@@ -62,7 +64,7 @@ fn frame(p: core.Project, look: Look, k: Known, title: str, chosen: core.Id, ope
     let h = Html.page()
     h.head(look, title)
     let seen = look.seen.get_cloned(chosen) ?? 0
-    h.el("main", "", [("id", "main"), ("data-last", "${p.entries.len()}"), ("data-open", open.clone()), ("data-seen", "$seen")], main)
+    h.el("main", "", [("id", "main"), ("data-last", if look.mark.is_empty() { "${p.entries.len()}" } else { look.mark.clone() }), ("data-open", open.clone()), ("data-seen", "$seen")], main)
     h.el("aside", "", [("id", "aside")]) { h =>
         h.map(p, look, k, chosen)
         h.el("section", "", [("id", "side")]) { h => h.about(p, look, k, chosen, open.is_empty()) }
@@ -70,7 +72,7 @@ fn frame(p: core.Project, look: Look, k: Known, title: str, chosen: core.Id, ope
     h.done()
 }
 
-priv fn Html.head(mut h: Html, look: Look, title: str) {
+fn Html.head(mut h: Html, look: Look, title: str) {
     h.open("html", "", [("lang", "en")])
     h.open("meta", "", [("charset", "utf-8")])
     h.open("meta", "", [("name", "viewport"), ("content", "width=device-width")])
@@ -218,9 +220,9 @@ fn Html.ask(mut h: Html, p: core.Project, n: u64) {
     }
 }
 
-/// The text of the field becomes the last word of the command.
+/// The text of the field becomes the last word of the command, also if it begins with a dash.
 fn Html.field(mut h: Html, command: str, place: str, hint: str) {
-    h.el("form", "", [("data-do", std.json.encode<Vec<str>>([command.clone(), place.clone()]))]) { h =>
+    h.el("form", "", [("data-do", std.json.encode<Vec<str>>([command.clone(), place.clone(), "--"]))]) { h =>
         h.put("textarea", "", "", [("rows", "1"), ("placeholder", hint.clone()), ("aria-label", "$command $place")])
         h.put("button", "", command)
     }

@@ -18,6 +18,9 @@ pub struct Loaded {
     /// The runs that left a file as it is, by its stamp. More than one if they were going at the same time.
     pub writers: Map<str, Vec<core.Id>> = Map.new()
     pub knows_writers: bool = false
+    /// What was different in the run that the page showed last, and its name with the number of entries then.
+    pub differs: str = ""
+    pub differs_for: str = ""
     /// The last entry that the owner and each chat have heard of.
     priv heard: Map<str, u64>
     priv file: str
@@ -85,10 +88,26 @@ pub fn Loaded.tell(mut l: Loaded, at: core.Time, move by: core.By, move thread: 
 pub fn Loaded.heard(l: Loaded, by: core.By) -> u64 { l.heard.get_cloned(name_of(by)) ?? l.project.entries.len() }
 
 pub fn Loaded.hears(mut l: Loaded, by: core.By, all: u64) needs { std.sys.Fs } {
-    if l.heard.get_cloned(name_of(by)) == .Some(all) { return }
-    l.heard.insert(name_of(by), all)
+    if l.heard.get_cloned(name_of(by)) != .Some(all) { l.hear(name_of(by), all) }
+}
+
+priv fn Loaded.hear(mut l: Loaded, move who: str, all: u64) needs { std.sys.Fs } {
+    l.heard.insert(who, all)
     // If this is lost, nobody hears again what they missed. It stays in the record.
     std.sys.write_text("${l.dir}/seen.json", std.json.encode(l.heard)) ?? ()
+}
+
+/// What the owner has seen of each thread on the page. It stands next to the chats, under the name of the thread.
+pub fn Loaded.seen(l: Loaded) -> Map<core.Id, u64> {
+    let seen: Map<core.Id, u64> = Map.new()
+    for t in l.project.threads { if l.heard.get_cloned("${t.id}") is .Some(n) { seen.insert(t.id.clone(), n) } }
+    seen
+}
+
+/// A page that is older than another one takes nothing back.
+pub fn Loaded.sees(mut l: Loaded, id: core.Id, n: u64) needs { std.sys.Fs } {
+    if n > l.project.entries.len() || n <= (l.heard.get_cloned("$id") ?? 0) { return }
+    l.hear("$id", n)
 }
 
 priv fn name_of(by: core.By) -> str { if by.chat() is .Some(chat) { "$chat" } else { "owner" } }

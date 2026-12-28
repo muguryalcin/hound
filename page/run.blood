@@ -1,0 +1,76 @@
+/// What the page of a run has besides its thread, and the page of a file.
+namespace page
+
+/// What is known about a run besides the record.
+pub struct Ran {
+    /// What is different from the run it is compared with, as lines.
+    pub changes: str = ""
+    /// What happened to files while it was going. Nobody can see which program did it.
+    pub read: Vec<str> = []
+    /// Read after its first minute, so perhaps by somebody else.
+    pub late: Vec<str> = []
+    pub changed: Vec<str> = []
+    pub new: Vec<str> = []
+    pub gone: Vec<str> = []
+    /// What of that couldn't be seen.
+    pub partly: str = ""
+    /// The end of what it printed.
+    pub printed: str = ""
+    /// Whether there is more before that.
+    pub cut: bool = false
+}
+
+fn Html.facts(mut h: Html, p: core.Project, look: Look, id: core.Id, r: Ran) {
+    let start = p.started(id)
+    if !start.because.is_empty() { h.fact("because") { h => h.say(start.because) } }
+    h.fact("took") { h => h.say("${core.lasted(p.took(id, look.now))} on ${start.host}, since ${look.said(p.entry(p.thread(id).opened).at)}") }
+    if !start.dir.is_empty() || !start.copy.is_empty() { h.fact("in") { h => h.say("${start.copy} ${start.dir}".trim()) } }
+    if !r.changes.is_empty() { h.fact("different") { h => h.put("pre", "", r.changes) } }
+    for (what, paths, link) in [
+        ("read meanwhile", r.read.clone(), "file?of=$id&at="), ("read later", r.late.clone(), "file?of=$id&at=")
+        ("changed meanwhile", r.changed.clone(), "file?at="), ("new since then", r.new.clone(), "file?at="), ("gone since then", r.gone.clone(), "file?of=$id&at=")
+    ] {
+        if paths.is_empty() { continue }
+        h.fact(what) { h =>
+            let most = if look.all { paths.len() } else { std.num.min(MOST, paths.len()) }
+            for i in 0..most {
+                let to = link.clone()
+                std.url.encode_component(mut to, paths[i])
+                h.link("m", paths[i], to)
+                h.say(" ")
+            }
+            if paths.len() > most { h.link("rest", "${paths.len() - most} more", "?all") }
+        }
+    }
+    if !r.partly.is_empty() { h.fact("not seen") { h => h.say(r.partly) } }
+}
+
+fn Html.printed(mut h: Html, id: core.Id, r: Ran) {
+    h.el("section", "", [("id", "printed")]) { h =>
+        h.el("h2", "", [("id", "printed-n")]) { h =>
+            h.say(if r.printed.is_empty() { "It has printed nothing" } else if r.cut { "The last lines it printed " } else { "What it printed " })
+            if !r.printed.is_empty() { h.link("", "as a file", "$id?out") }
+        }
+        h.put("pre", "", r.printed, [("id", "out")])
+    }
+}
+
+/// A text file of the project. `line` is marked, 0 marks none, and `when` says from when the content is.
+pub fn file(look: Look, path: str, line: u64, text: str, when: str) -> str {
+    let h = Html.page()
+    h.head(look, path)
+    h.el("main", "", [("id", "main")]) { h =>
+        h.el("header", "", [("id", "top")]) { h =>
+            h.el("p", "path", []) { h => h.link("", "inbox", "./") }
+            h.el("h1", "", []) { h =>
+                h.put("span", "m", path)
+                h.put("small", "", when)
+            }
+        }
+        h.el("ol", "m", [("id", "text")]) { h =>
+            let lines = text.lines()
+            for i in 0..lines.len() { h.put("li", if i + 1 == line { "at" } else { "" }, lines[i]) }
+        }
+    }
+    h.done()
+}

@@ -41,12 +41,12 @@ the program and says that nothing was recorded.
 ```
 ~/.hound/                      or $HOUND_HOME
   server.lock                  held as long as a server lives
-  server.json                  port and key of the page
+  server.json                  port and key of the page. They stay the same
   mail/                        commands on their way to the server
   projects/concepts/
     options.json               its folder, and what the owner switched on
     record.jsonl               the record, one entry per line
-    seen.json                  what the owner and each chat have already seen
+    seen.json                  what the owner and each chat have heard of, and what the owner saw of each thread
     code.git                   the exact code of every run and every kept file, stored once each
     runs/r213/                 out, out.idx, end.json, files.json, and in, a pipe for messages to the holder
     chats/c5.jsonl             the steps of a chat
@@ -147,6 +147,33 @@ and agents write them all the time. A run that waits for a file of another one i
 **Code.** `code.git` is a git repository of our own. The owner's index, branches and commits stay untouched.
 What git ignores is left out. An untracked file over 1 MB is named with its content but not kept.
 
+## The page
+
+The server serves it on 127.0.0.1. Twelve desks read and write the sockets, each serves one browser at a time.
+A request becomes a job in the same line as the commands, so a slow browser never holds one up. Each desk waits
+5 s at most for a request and for every 64 KB of an answer. So a program of this machine that sends many half
+requests can make the page wait, but not the commands.
+
+| Address | What it is |
+|---|---|
+| `/`, `/P/` | all projects, the first screen of one |
+| `/P/e48`, `/P/r213`, `/P/project` | a thread, a run, the project itself |
+| `/P/file?at=train.py:41` | a file of the project now, with `&of=r213` as this run found it |
+| `/P/changes?since=N&of=e48` | waits until the page of `e48` would look different, 25 s at most |
+| `/P/do`, `/P/seen?e48=N` | a click as a list of words, and up to where the owner has read |
+
+Four pages can wait at the same time, the next one is told to come again.
+
+**Who gets in.** The page lives at `http://hound.localhost:4717`. Browsers take that name for this machine, and a
+cookie goes to every port of a name, so under 127.0.0.1 other servers would get the key too. A request has to name
+this address as its host, a click also as its origin. That stops other sites. 127.0.0.1 and localhost are only sent
+on to the right name. Everything needs the key from `server.json`, which `hound open` gives to the browser and which
+stays there as a cookie. That stops other users of the machine. It doesn't stop a program of the same user: it can read
+the key and then click like the owner. So a click is a record and no proof.
+
+A file of the project is never a page of ours. Texts are shown as text, pictures get no scripts and an origin of
+their own, everything else is a download. Links and `..` are followed first, and what lies outside is refused.
+
 ## A chat
 
 The server looks at the logs of the agent programs and turns new lines into numbered steps: typed, told,
@@ -168,7 +195,8 @@ counted and shown. Only what the owner really typed counts as their words.
 | `hold` | the holder, and following a run |
 | `files` | which files a run read and wrote |
 | `chats` | follows the logs, finds the owner's words |
-| `web` | the page |
+| `http` | as much HTTP as the page needs, and who gets in |
+| `web` | the page: which address shows what |
 
 ## What an agent may not do
 

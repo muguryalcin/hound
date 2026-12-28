@@ -5,6 +5,9 @@ namespace app
 /// How long a run may have no holder before it counts as lost. Its command needs a moment to start one.
 priv const ALONE: i64 = 10_000
 
+/// How much of the output stands on the page of a run.
+priv const PRINTED: u64 = 30_000
+
 pub fn Loaded.run_dir(p: Loaded, run: core.Id) -> str { "${p.dir}/runs/$run" }
 
 /// Takes a run into the record and gets everything ready. If hound itself can't do a part of it, it says so
@@ -159,8 +162,10 @@ priv fn Loaded.know_writers(mut p: Loaded) needs { std.sys.Fs } {
     p.knows_writers = true
 }
 
-/// Whether a file is still as a run left it. Then nobody has to say a word about it.
+/// Whether a file is still as a run left it. Then nobody has to say a word about it. Later nobody can compare
+/// that any more, so without a `top` it is enough that it once changed while a run was going.
 priv fn Loaded.is_output(p: Loaded, path: str, top: str) -> bool needs { std.os.Libc } {
+    if top.is_empty() { return p.writers.keys_view().to_vec().any({ k => k.starts_with("$path ") }) }
     files.stamp_of(top, path) is .Some(f) && p.writers.contains(f.key())
 }
 
@@ -175,6 +180,52 @@ priv fn Loaded.prints(p: Loaded, saved: code.Saved, paths: Vec<str>) -> Vec<core
     let all = saved.big.filter { k => paths.contains(k.path) }
     if p.code is .Some(c) { all.append_move(c.prints(saved.tree, paths) ?? []) }
     all
+}
+
+/// What the page tells about a run besides the record.
+pub fn Loaded.ran(mut p: Loaded, run: core.Id) -> page.Ran needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    // A page that follows a run asks for this four times a second.
+    let now = "$run ${p.project.entries.len()}"
+    if p.differs_for != now {
+        let say = core.Lines.new("")
+        // Without the saved code the settings are still there.
+        p.open_code() ?? ()
+        p.know_writers()
+        if p.project.compared(run) is .Some(since) { p.say_since(run, since, "", mut say) }
+        p.differs = say.text.trim().clone()
+        p.differs_for = now
+    }
+    let did = if p.project.state(run) == .Running { files.Files {} } else { p.did(run) }
+    let read = [f.path.clone() for f in did.read if !did.late.contains(f.path)]
+    let (printed, cut) = last_printed("${p.run_dir(run)}/out") ?? ("", false)
+    page.Ran { changes: p.differs.clone(), read, late: did.late, changed: [f.path.clone() for f in did.wrote], new: [f.path.clone() for f in did.new], gone: did.gone, partly: did.partly, printed, cut }
+}
+
+/// The last lines in a file, without colours, and whether there is more. A progress bar writes one line again and
+/// again, and only the last state of it counts.
+fn last_printed(path: str) -> (str, bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let size = std.sys.Fs.size(file)?
+    let from = size - std.num.min(size, PRINTED)
+    let raw = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(file, from, PRINTED, mut raw)?
+    let (plain, at) = (std.bytes.Bytes.new(), 0u64)
+    while at < raw.len() {
+        let next = std.bytes.find_byte(raw.view_of(), at, raw.len(), 27)
+        plain.push_bytes(raw.view_of()[at..next])
+        at = if next < raw.len() { hold.sequence_end(raw.view_of(), next) ?? raw.len() } else { next }
+    }
+    let text = std.text.from_utf8_lossy(plain.view_of())
+    let lines = [after_return(l) for l in text.split("\n")]
+    // The first one began before what was read.
+    if from > 0 && lines.len() > 1 { let _ = lines.remove(0) ?? "" }
+    (std.text.join(lines, "\n").trim_end().clone(), from > 0)
+}
+
+priv fn after_return(line: str) -> str {
+    let states = line.trim_end().split("\r")
+    states[states.len() - 1].clone()
 }
 
 /// What a run did with files. Empty if nobody could see it.

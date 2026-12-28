@@ -148,6 +148,14 @@ article.new h3 { color: var(--new); font-weight: 600; }
 .body h3 { color: inherit; font-weight: inherit; font-size: 17px; }
 .body ul, .body ol, dd ul, dd ol { padding-left: 20px; }
 blockquote { border-left: 2px solid var(--rule); padding-left: 12px; color: var(--soft); }
+#posts:empty { display: none; }
+#printed pre { margin: 0 24px 0 28px; max-height: 60vh; white-space: pre-wrap; }
+#printed h2 a { text-decoration: underline; text-underline-offset: 3px; }
+#text { padding: 8px 24px 0 76px; }
+#text li { white-space: pre-wrap; padding-left: 8px; }
+#text li::marker { color: var(--soft); }
+#text li.at { background: var(--pick); }
+#top small { color: var(--soft); margin-left: 12px; }
 pre { font-size: 13px; line-height: 19px; padding: 8px 12px; background: var(--side); overflow-x: auto; }
 code { background: var(--side); }
 strong { font-weight: inherit; font-style: italic; }

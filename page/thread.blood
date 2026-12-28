@@ -2,7 +2,8 @@
 namespace page
 
 /// A question, an experiment or the project itself: what came out and what is open, then every post.
-pub fn thread(p: core.Project, look: Look, id: core.Id) -> str {
+/// Of a run also what is known besides the record.
+pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None) -> str {
     let k = Known.of(p)
     let news = look.news(p, id)
     let whole = id == core.Id.project()
@@ -19,8 +20,12 @@ pub fn thread(p: core.Project, look: Look, id: core.Id) -> str {
                 if whole { h.say(title) } else { h.title(p, id) }
                 h.put("span", "d ${sign(p, k, id)}", how(p, k, id))
             }
-            h.el("dl", "", []) { h => h.brief(p, look, k, id) }
+            h.el("dl", "", []) { h =>
+                h.brief(p, look, k, id)
+                if ran is .Some(r) { h.facts(p, look, id, r) }
+            }
         }
+        if ran is .Some(r) { h.printed(id, r) }
         let inside = p.thread(id).inside.filter { t => t.kind() != .Run && p.state(t) != .Deleted && !p.is_hidden(t) }
         h.list(p, look, k, "questions", "Questions", inside.filter { t => t.kind() == .Question })
         h.list(p, look, k, "experiments", if whole { "Without a question" } else { "Experiments" }, inside.filter { t => t.kind() == .Experiment })
@@ -75,10 +80,10 @@ priv fn Html.brief(mut h: Html, p: core.Project, look: Look, k: Known, id: core.
     h.refs(p, look, "open", open)
     h.refs(p, look, "waits", next)
     for n in p.holding(id) { if p.entry(n).what is .Limit { h.fact("limit") { h => h.say("${p.use_of(n, look.now)} in ${p.entry(n).thread}") } } }
-    if open.is_empty() && next.is_empty() { h.fact("open") { h => h.say("nothing needs you") } }
+    if id.kind() != .Run && open.is_empty() && next.is_empty() { h.fact("open") { h => h.say("nothing needs you") } }
 }
 
-priv fn Html.fact(mut h: Html, label: str, inside: (mut Html) -> ()) {
+fn Html.fact(mut h: Html, label: str, inside: (mut Html) -> ()) {
     h.put("dt", if is_bad(label) { "bad" } else { "" }, label)
     h.el("dd", "", [], inside)
 }

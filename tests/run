@@ -111,6 +111,30 @@ is "it stands on nothing" "[]" "[$(grep '"in":"r10"' "$record" | grep '"linked"'
 is "r12 is over" "ok" "$("$hound" show r12)"
 is "one of the two" "(src/in.txt changed while r10 was going and was read while r12 was)" "$("$hound" show e2 | grep '^perhaps  *builds on r10 of e1')"
 
+# The page. BROWSER keeps the real one closed.
+is "open" "http://hound.localhost:" "$(BROWSER=true "$hound" open e1)"
+page=$(BROWSER=true "$hound" open)
+is "everything" "${page%birds/}" "$(cd "$box" && BROWSER=true "$hound" open)"
+is "without a browser" "?key=" "$(BROWSER=false "$hound" open 2>&1)"
+key=$(sed 's/.*"key":"\([0-9a-f]*\)".*/\1/' "$HOUND_HOME/server.json")
+get() { curl -s -m 20 --resolve "hound.localhost:$(sed 's/.*"port":\([0-9]*\).*/\1/' "$HOUND_HOME/server.json"):127.0.0.1" -c "$box/jar" -b "$box/jar" "$@"; }
+is "a stranger" "hound open" "$(get "$page")"
+is "with the key" "Folded away" "$(get -L "$page?key=$key")"
+is "from now on without it" "the split" "$(get "${page}e1")"
+is "a run" "bird,1" "$(get "${page}r1")"
+is "a file as a run found it" "made" "$(get "${page}file?of=r2&at=src%2Fmade.txt")"
+is "another name" "http://hound.localhost:" "$(curl -s -o /dev/null -w '%{redirect_url}' "$(echo "$page" | sed s/hound.localhost/127.0.0.1/)")"
+is "another site" "another site" "$(get -H 'Origin: http://evil.com' -d '["note","project","x"]' "${page}do")"
+is "a click" "project." "$(get -H "Origin: ${page%/birds/}" -d '["note","project","--","clicked"]' "${page}do")"
+is "of the owner" '"who":"owner"' "$(grep clicked "$record")"
+get "${page}changes?since=$(($(wc -l <"$record") - 1))&of=" >"$box/changes" & changes=$!
+"$hound" note project "news" >/dev/null
+wait $changes
+is "a page hears the news" "[$(($(wc -l <"$record") - 1))]" "[$(cat "$box/changes")]"
+end_server
+is "the same address after a restart" "$page" "$(BROWSER=true "$hound" open)"
+is "and the same key" "Folded away" "$(get "$page")"
+
 # hound is never the reason that a program doesn't run.
 is "no home" "[hi]" "[$(HOUND_HOME=/dev/null/x "$hound" run -- echo hi 2>/dev/null)]"
 if [ "$(uname)" = Darwin ]; then

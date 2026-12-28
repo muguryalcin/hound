@@ -1,9 +1,9 @@
 namespace app
 
-priv layer Quiet = { std.sys.MemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Null, std.sys.Tty.Live, std.sys.Env.Empty, std.tasks.PoolTasks }
+layer Quiet = { std.sys.MemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Null, std.sys.Tty.Live, std.sys.Env.Empty, std.tasks.PoolTasks }
 
 /// Two projects, `aa` and `bb`, in folders of these names.
-priv fn two_projects() -> Server needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+fn two_projects() -> Server needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     for dir in ["/h/mail", "/aa", "/bb"] { std.sys.Fs.make_dir_all(dir)? }
     for dir in ["/aa", "/bb"] {
         let _ = create_project("/h", dir)?
@@ -13,7 +13,7 @@ priv fn two_projects() -> Server needs { std.sys.Fs } fails { Refusal, std.sys.I
 }
 
 /// Sends a command as a client would and returns the text of the answer, or `later`.
-priv fn Server.ask(mut s: Server, folder: str, dir: str, caller: Option<Caller>, args: Vec<str>) -> str needs { Machine } fails { std.sys.IoError } {
+fn Server.ask(mut s: Server, folder: str, dir: str, caller: Option<Caller>, args: Vec<str>) -> str needs { Machine } fails { std.sys.IoError } {
     let held = put_mail(folder, "1.json", std.json.encode(Request { args: args.clone(), dir: dir.clone(), caller: caller.clone() }))?
     defer std.sys.Fs.close_quiet(move held)
     let waiting: Vec<Letter> = Vec.new_linear()
@@ -25,7 +25,7 @@ priv fn Server.ask(mut s: Server, folder: str, dir: str, caller: Option<Caller>,
     text
 }
 
-priv fn lines(name: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read_text("/h/projects/$name/record.jsonl") ?? "").lines().len() }
+fn lines(name: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read_text("/h/projects/$name/record.jsonl") ?? "").lines().len() }
 
 test "a sandbox can't write into another project by changing the name in its own" {
     provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys } {

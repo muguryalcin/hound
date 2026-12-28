@@ -1,0 +1,199 @@
+/// The page: finds the project behind an address, and lets `page` write it.
+namespace app
+
+/// How many browsers are served at the same time.
+priv const DESKS: u64 = 12
+/// How many of them may wait for news. A browser opens at most six lines to one server.
+priv const WAITING: u64 = 4
+priv const PATIENCE_OF_A_PAGE: i64 = 25_000
+priv const FIRST_PORT: u16 = 4717
+/// A longer text is a download.
+priv const TEXT: u64 = 1_000_000
+
+/// A page that waits until something is different from `since`. `of` is the thread it shows.
+pub struct Watcher { desk: u64, socket: i32, name: str, since: str, of: str, until: i64 }
+
+/// Opens the port of last time, so that addresses stay the same, or the next one that is free.
+fn open_door(home: str) -> (std.os.Fd, http.Door) needs { std.sys.Fs, std.sys.Net, std.sys.Random } fails { Refusal, std.sys.IoError, std.os.Errno } {
+    let file = "$home/server.json"
+    let door = if std.sys.Fs.exists(file)? { read_json<http.Door>(file)? } else { http.Door { port: FIRST_PORT, key: std.enc.hex_str(std.sys.Random.bytes(16)?) } }
+    for port in door.port..door.port + 50 {
+        let line = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, std.sys.ListenOptions {}) catch { std.sys.IoError { .. } => continue }
+        errdefer std.sys.Net.close_quiet(move line)
+        door.port = port
+        // Nobody else may read it, and nobody ever sees half of it.
+        std.sys.Fs.close(put_mail(home, "server.json", std.json.encode(door))?)?
+        return (line, door)
+    }
+    fail Refusal { why: "the page has no port, ${door.port} and the next 50 are taken" }
+}
+
+/// Where a page is, for people, and for the browser of whoever may see it. A sandbox isn't told the key.
+fn Server.address(s: Server, path: str, fenced: bool) -> Answer fails { Refusal } {
+    let .Some(door) = s.door else { fail Refusal { why: "the page has no port. The reason is in ${s.home}/server.log" } }
+    let address = "http://${door.here()}/$path"
+    if fenced { return Answer { code: 0, out: "$address\nA sandbox can't open it. Type outside: hound open\n" } }
+    Answer { code: 0, out: "$address\n", open: "$address?key=${door.key}" }
+}
+
+/// Answers a browser, or remembers it until there is news.
+fn Server.visit(mut s: Server, desk: u64, socket: i32, a: http.Ask) -> Option<http.Reply> needs { Machine } {
+    let parts = a.path.split("/")
+    let name = parts.get_cloned(1) ?? ""
+    try {
+        if a.path == "/" { return .Some(http.whole("text/html", page.home(s.look("")))) }
+        if a.path == "/page.css" { return .Some(http.whole("text/css", page.CSS)) }
+        if a.path == "/page.js" { return .Some(http.whole("text/javascript", page.JS)) }
+        if parts.len() != 3 || name != plain_name(name) { return .Some(nothing(a.path)) }
+        // Loaded now, or read again if somebody changed it.
+        let fresh = s.take(name)?
+        s.projects.insert(name.clone(), fresh)
+        if parts[2] == "do" && a.post { return .Some(s.click(name, a.body)?) }
+        if parts[2] == "changes" {
+            if s.watchers.len() == WAITING { return .Some(http.said("503 Service Unavailable", "too many pages wait. Ask again later")) }
+            s.watchers.push(Watcher { desk, socket, name, since: a.word("since"), of: a.word("of"), until: now() + PATIENCE_OF_A_PAGE })
+            return .None
+        }
+        let look = s.look(name)
+        let p = s.take(name)?
+        let reply = try { p.leaf(mut look, parts[2], a)? } catch {
+            Refusal { why } | core.Refusal { say: why } => http.said("404 Not Found", why)
+            std.sys.IoError { path, kind } => http.said("404 Not Found", io_text(path, kind))
+        }
+        s.projects.insert(name, p)
+        .Some(reply)
+    } catch {
+        Refusal { why } => .Some(http.said("404 Not Found", why))
+        std.sys.IoError { path, kind } => .Some(http.said("404 Not Found", io_text(path, kind)))
+    }
+}
+
+priv fn nothing(path: str) -> http.Reply { http.said("404 Not Found", "there is nothing at $path") }
+
+priv fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// Everything that a page needs besides its project: the tabs, the time, and what the owner has seen.
+priv fn Server.look(s: Server, name: str) -> page.Look needs { std.sys.Clock } {
+    let tabs: Vec<page.Tab> = []
+    for (other, p) in s.projects.entries() {
+        let last = p.project.entries.len()
+        tabs.push(page.Tab {
+            name: other.clone(), waiting: p.project.waiting().len(), running: (p.project.list("runs") ?? []).len()
+            last: if last == 0 { .None } else { .Some(p.project.entry(last).at) }
+        })
+    }
+    // The list of all projects begins with the last one that did something. The tabs stay where they are.
+    if name.is_empty() { tabs.sort_by { a, b => std.Ord.cmp(ms(b.last), ms(a.last)) } } else { tabs.sort_by { a, b => std.Ord.cmp(a.name, b.name) } }
+    let at = std.sys.Clock.wall()
+    let seen: Map<core.Id, u64> = Map.new()
+    if (try s.projects.get(name)) is .Ok(p) { seen = p.seen() }
+    page.Look { name: name.clone(), now: core.Time { ms: at.ns / 1_000_000 }, zone: (std.sys.Clock.zone_offset(at) ?? 0) / 60, seen, projects: tabs }
+}
+
+priv fn ms(at: Option<core.Time>) -> i64 { if at is .Some(t) { t.ms } else { 0 } }
+
+/// One address inside of a project.
+priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) -> http.Reply needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    look.all = has(a, "all")
+    if leaf.is_empty() { return http.whole("text/html", page.inbox(p.project, look)) }
+    if leaf == "file" { return p.file(look, a)? }
+    if leaf == "seen" && a.post {
+        let word = a.query.split("=")
+        let id = p.project.named(word[0])?
+        p.sees(id, std.num.parse_u64((word.get_cloned(1) ?? "").split(".")[0]) ?? 0)
+        return http.said("200 OK", "")
+    }
+    let id = core.Id.parse(leaf) ?? core.Id.new(.Chat, 1)
+    // There is no page for a chat yet.
+    if id.kind() == .Chat || !p.project.has(id) { return nothing(a.path) }
+    if has(a, "side") { return http.whole("text/html", page.side(p.project, look, id)) }
+    if has(a, "out") && id.kind() == .Run { return http.Reply { file: "${p.run_dir(id)}/out", policy: http.THEIRS } }
+    // The page that swaps its parts still marks what was new when it was opened.
+    if !a.word("seen").is_empty() { look.seen.insert(id.clone(), std.num.parse_u64(a.word("seen")) ?? 0) }
+    look.mark = p.mark("$id")
+    http.whole("text/html", page.thread(p.project, look, id, if id.kind() == .Run { .Some(p.ran(id)) } else { .None }))
+}
+
+priv fn has(a: http.Ask, word: str) -> bool { a.query.split("&").contains(word) }
+
+/// A file of the project, now or as a run found it. Our own page shows texts. Everything else goes out as it is,
+/// and a browser must not take it for a page of ours.
+priv fn Loaded.file(mut p: Loaded, look: page.Look, a: http.Ask) -> http.Reply needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    let .File { path, line, print } = core.Place.parse(a.word("at")) else { return nothing(a.path) }
+    if !a.word("of").is_empty() {
+        let run = p.project.named(a.word("of"))?
+        if run.kind() != .Run { return nothing(a.path) }
+        p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+        print = p.print(run, path)
+        if print.is_empty() { fail Refusal { why: "hound didn't keep $path as $run found it. Now it is at file?at=$path" } }
+    }
+    let reply = http.Reply { policy: http.THEIRS }
+    if print.is_empty() {
+        let top = std.sys.Fs.resolve(p.options.top)?
+        // Follows every link and every `..` first, and then looks where that leads.
+        let real = std.sys.Fs.resolve(std.path.join(top, path)) catch { std.sys.IoError { .. } => fail Refusal { why: "there is no $path in ${p.name} any more" } }
+        if !real.starts_with("$top/") { fail Refusal { why: "$path is outside of the project" } }
+        let is = std.sys.Fs.stat(real)?
+        if !(is.kind is .File) { fail Refusal { why: "$path is no file" } }
+        if is.len <= TEXT { reply.body = std.sys.Fs.read(real)? } else { reply.file = real }
+    } else {
+        p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+        try {
+            if p.code is .Some(c) {
+                if c.size(print)? > TEXT { fail Refusal { why: "$path was over 1 MB then. In ${p.dir}/code.git this prints it: git cat-file blob $print" } }
+                reply.body = c.read(print, "")?
+            }
+        } catch { code.GitError { .. } => fail Refusal { why: "hound didn't keep this content of $path" }, e => fail e }
+    }
+    let end = path[(std.text.rfind(path, ".") ?? path.len())..].lower()
+    let picture = match end { ".png" => "image/png", ".jpg" | ".jpeg" => "image/jpeg", ".gif" => "image/gif", ".webp" => "image/webp", ".svg" => "image/svg+xml", _ => "" }
+    if !picture.is_empty() { return http.Reply { kind: picture, ..reply } }
+    if reply.file.is_empty() && reply.body.len() <= TEXT && !reply.body.contains(0) && (try std.text.from_utf8_slice(reply.body)) is .Ok(text) {
+        return http.whole("text/html", page.file(look, path, line, text, if print.is_empty() { "as it is now" } else { "as it was" }))
+    }
+    let name = "attachment; filename*=UTF-8''"
+    std.url.encode_component(mut name, std.path.file_name(path) ?? "file")
+    http.Reply { kind: "application/octet-stream", also: [("Content-Disposition", name)], ..reply }
+}
+
+/// Everything that a page of this thread shows is the same as long as this is. A run that is going on also
+/// changes when it prints.
+fn Loaded.mark(p: Loaded, of: str) -> str needs { std.sys.Fs } {
+    let all = "${p.project.entries.len()}"
+    let .Some(run) = core.Id.parse(of) else { return all }
+    if run.kind() != .Run || !p.project.has(run) || p.project.state(run) != .Running { return all }
+    if (try std.sys.Fs.stat("${p.run_dir(run)}/out")) is .Ok(out) { "$all.${out.len}" } else { all }
+}
+
+/// A click is a command of the owner. The browser has shown the key, so it is theirs.
+priv fn Server.click(mut s: Server, name: str, body: str) -> http.Reply needs { Machine } fails { Refusal, std.sys.IoError } {
+    let words = std.json.decode<Vec<str>>(body) ?? []
+    if words.is_empty() || ["run", "attach", "wait", "stop"].any({ w => words[0] == w }) { return http.said("400 Bad Request", "this only works in a terminal") }
+    let p = s.take(name)?
+    // What an answer tells besides goes to nobody here, so the terminal still has to say it.
+    let heard = p.heard(.Owner)
+    let top = p.options.top.clone()
+    s.projects.insert(name.clone(), p)
+    let reply = s.obey(name, Call { at: core.Time { ms: now() }, typed: core.Time { ms: now() }, caller: .None, dir: top.clone(), top, fenced: false }, words)?
+    let .Now(answer) = reply else { return http.said("200 OK", "") }
+    p = s.take(name)?
+    p.hears(.Owner, heard)
+    s.projects.insert(name.clone(), p)
+    if answer.code == 0 { http.said("200 OK", answer.out) } else { http.said("400 Bad Request", answer.err.trim()) }
+}
+
+/// The desks whose browsers have waited long enough, with what they get.
+fn Server.told(mut s: Server) -> Vec<(u64, http.Reply)> needs { Machine } {
+    let told: Vec<(u64, http.Reply)> = []
+    if s.watchers.is_empty() { return told }
+    let now = now()
+    let rest: Vec<Watcher> = []
+    for w in std.mem.take(mut s.watchers) {
+        let mark = if (try s.projects.get(w.name)) is .Ok(p) { p.mark(w.of) } else { "" }
+        // A browser that waits says nothing more. If there is something to read, it is that it left.
+        let left = hold.wait([(w.socket, false)], 0).items[0].revents != 0
+        if left || mark != w.since || now > w.until { told.push((w.desk, http.said("200 OK", mark))) } else { rest.push(w.clone()) }
+    }
+    s.watchers = rest
+    told
+}

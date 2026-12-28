@@ -7,6 +7,8 @@ priv const LOG_LIMIT: u64 = 1_000_000
 pub enum Job {
     /// Something may have come into this mail folder.
     Mail { folder: str }
+    /// A browser asks. It waits for its answer at this desk.
+    Page { desk: u64, socket: i32, ask: http.Ask }
     Tick
 }
 
@@ -18,9 +20,12 @@ pub struct Server {
     running: Vec<files.Before> = []
     /// Which disks keep the time when a file was read.
     disks: Map<u64, bool> = Map.new()
+    /// None if no port was free.
+    door: Option<http.Door> = .None
+    watchers: Vec<Watcher> = []
 }
 
-pub fn serve() needs { Machine, Pipes } fails { Refusal, std.sys.IoError } {
+pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Refusal, std.sys.IoError } {
     let home = home_dir()?
     for dir in [home.clone(), "$home/mail", "$home/projects"] { make_private(dir)? }
     let lock = std.sys.Fs.open("$home/server.lock", .ReadWriteCreate)?
@@ -41,8 +46,31 @@ pub fn serve() needs { Machine, Pipes } fails { Refusal, std.sys.IoError } {
     defer std.sync.Channel.release(move jobs)
     let bells: std.sync.Channel<str> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move bells)
+    let desks: Vec<std.sync.Channel<http.Reply>> = Vec.new_linear()
+    defer desks.drain_with { move d => std.sync.Channel.release(move d) }
+    for _ in 0..DESKS { desks.push_linear(std.sync.Channel.new(1)) }
+    // One line or none. Commands work without the page.
+    let lines: Vec<std.os.Fd> = Vec.new_linear()
+    defer lines.drain_with { move l => std.sys.Net.close_quiet(move l) }
+    let door = http.Door { port: 0, key: "" }
+    try {
+        let (line, found) = open_door(home)?
+        lines.push_linear(line)
+        door = found
+        s.door = .Some(door.clone())
+    } catch {
+        Refusal { why } => std.sys.Stdio.eprintln(why)
+        std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
+        std.os.Errno { code } => std.sys.Stdio.eprintln("no key for the page: error $code")
+    }
     scope {
         let ears = Vec.new_linear()
+        for i in 0..DESKS * lines.len() {
+            ears.push_linear(fork { http.serve(lines[0], door) { socket, ask =>
+                let _ = jobs.send(.Page { desk: i, socket, ask: ask.clone() })
+                desks[i].recv() ?? http.said("503 Service Unavailable", "")
+            } })
+        }
         // If the line is full, the next tick finds the mail.
         ears.push_linear(fork { while true { let _ = jobs.try_send(.Tick); std.sys.Clock.sleep(TICK) } })
         let heard: u64 = 0
@@ -53,6 +81,7 @@ pub fn serve() needs { Machine, Pipes } fails { Refusal, std.sys.IoError } {
                 heard += 1
             }
             match jobs.recv() ?? .Tick {
+                .Page { desk, socket, ask } => if s.visit(desk, socket, ask) is .Some(reply) { let _ = desks[desk].send(reply) },
                 .Mail { folder } => {
                     s.deliver(folder, mut waiting)
                     // A holder rings too when its run is over.
@@ -65,6 +94,7 @@ pub fn serve() needs { Machine, Pipes } fails { Refusal, std.sys.IoError } {
                     for folder in s.folders.clone() { s.deliver(folder, mut waiting) }
                 }
             }
+            for (desk, reply) in s.told() { let _ = desks[desk].send(reply.clone()) }
         }
         // The ears never stop listening.
         std.sys.Process.exit(0)
@@ -110,7 +140,7 @@ priv fn is_ours(home: str, lock: std.os.Fd) -> bool needs { std.sys.Fs } {
 /// Takes a project out of the map, so that a command which fails halfway leaves nothing behind: what isn't
 /// put back is loaded again. Knows the mail folder even if the record can't be read, so that a sandbox gets
 /// the reason.
-priv fn Server.take(mut s: Server, name: str) -> Loaded needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+fn Server.take(mut s: Server, name: str) -> Loaded needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     let folder = "${(read_options(s.home, name)?).top}/.hound/mail"
     if !s.folders.contains(folder) {
         s.folders.push(folder.clone())
@@ -180,7 +210,10 @@ priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { Machine } fails
     let asked = std.json.decode<Request>(l.text) catch {
         _ => fail other_version()
     }
-    let found = find_project(asked.dir)?
+    let found = find_project(asked.dir) catch {
+        // Outside of a project there is still the page of all of them.
+        e => if asked.args == ["open"] && l.folder == "${s.home}/mail" { return .Now(s.address("", false)?) } else { fail e }
+    }
     let fenced = l.folder != "${s.home}/mail"
     // The sandbox may write `project.json`, so only our own options tell whose folder this is.
     let top = (read_options(s.home, found.name)?).top
@@ -188,13 +221,17 @@ priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { Machine } fails
     let caller = asked.caller
     // A sandbox can hide the agent around it.
     if fenced && caller is .None { caller = .Some(Caller { program: "unsure", session: "" }) }
-    let p = s.take(found.name)?
+    s.obey(found.name, Call { at: l.sent(), typed: l.sent(), caller, dir: asked.dir, top: found.top, fenced }, asked.args)?
+}
+
+/// Runs one command in a project and writes down what it told.
+fn Server.obey(mut s: Server, name: str, call: Call, args: Vec<str>) -> Reply needs { Machine } fails { Refusal, std.sys.IoError } {
+    let p = s.take(name)?
     // First what ended, so that a `done` right after a `run` knows how it went.
     s.book(mut p)?
     let before = p.project.entries.len()
-    let at = core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }
-    let call = Call { at, typed: l.sent(), caller, dir: asked.dir, top: found.top, fenced }
-    let reply = try { s.run(mut p, call, asked.args)? } catch {
+    let now = Call { at: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, ..call.clone() }
+    let reply = try { s.run(mut p, now, args)? } catch {
         Refusal { why } | core.Refusal { say: why } | core.Misfit { why, .. } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
         std.sys.IoError { path, kind } => Reply.Now(Answer { code: 1, err: "hound: ${io_text(path, kind)}\n" })
     }
@@ -207,6 +244,6 @@ priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { Machine } fails
         reply = .Now(Answer { err: "hound: ${p.news}\n${answer.err}", ..answer.clone() })
         p.news = ""
     }
-    s.projects.insert(found.name, p)
+    s.projects.insert(name.clone(), p)
     reply
 }
