@@ -3,9 +3,4 @@
 /tmp/
 .blood/
 *.o
-# hound's own files of experiments, and the copies agents work in
-/.hound/*
-!/.hound/project.json
-!/.hound/rules/
-!/.hound/views/
 /.claude/worktrees/
