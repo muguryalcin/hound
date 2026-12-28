@@ -1,0 +1,65 @@
+/// Reads what git says about the difference between two saved states.
+namespace app.code
+
+@derive(Copy, Eq, Show)
+pub enum How { New, Edited, Gone }
+
+/// `added` and `removed` count lines. Both are 0 if only the mode or something that isn't text changed.
+@derive(Eq)
+pub struct Change { pub path: str, pub how: How, pub added: u64, pub removed: u64, pub line: Option<Line> }
+
+/// Line `n` differs in one value only: "batch 64 -> 32". `name` is the word in front, or empty.
+@derive(Eq)
+pub struct Line { pub n: u64, pub name: str, pub before: str, pub after: str }
+
+/// What stands between two values, as a bracket expression would have it.
+priv const BETWEEN: str = "][ \t\r\"'=:,;(){}<>*&|!"
+
+/// First ":MODES PRINTS HOW", PATH for every file, then "ADDED<tab>REMOVED<tab>PATH" in the same order.
+priv fn parse_changes(text: str) -> Vec<Change> {
+    let items = text.split("\0")
+    let all: Vec<Change> = []
+    while items[2 * all.len()].starts_with(":") {
+        let head = items[2 * all.len()]
+        let how: How = if head.ends_with("A") { .New } else if head.ends_with("D") { .Gone } else { .Edited }
+        all.push(Change { path: items[2 * all.len() + 1].clone(), how, added: 0, removed: 0, line: .None })
+    }
+    let at = 2 * all.len()
+    for x in mut all {
+        let counts = items[at].split("\t")
+        x.added = std.num.parse_u64(counts[0]) ?? 0
+        x.removed = std.num.parse_u64(counts[1]) ?? 0
+        at += 1
+    }
+    all
+}
+
+/// After "@@" git writes the words of the line: " same", "-old", "+new", and "~" at its end.
+priv fn parse_line(patch: str) -> Option<Line> {
+    let lines = patch.split("\n")
+    let .Some(at) = lines.find_index { l => l.starts_with("@@ ") } else { return .None }
+    let words = lines.slice(at + 1, lines.len())
+    let old = words.filter { w => w.starts_with("-") }
+    let new = words.filter { w => w.starts_with("+") }
+    // A second "@@" is a line that went here and another one that came there.
+    if old.len() != 1 || new.len() != 1 || words.any({ w => w.starts_with("@@ ") }) { return .None }
+    let (before, after) = (old[0][1..].clone(), new[0][1..].clone())
+    if !values(before).contains(before) || !values(after).contains(after) { return .None }
+    .Some(Line { n: std.num.parse_u64(lines[at].split(" ")[2][1..]) ?? 0, name: name_of(words[0]), before, after })
+}
+
+/// The word that a value belongs to, from what stands in front of it.
+priv fn name_of(front: str) -> str {
+    let words = values(front)
+    let text = front.trim()
+    if !front.starts_with(" ") || words.is_empty() || text.ends_with(",") { return "" }
+    // In "batch: int = 64" the closest word is the type.
+    let typed = words.len() == 2 && text.contains(":") && text.ends_with("=")
+    std.text.trim_matches(words[if typed { 0 } else { words.len() - 1 }], "-")
+}
+
+priv fn values(text: str) -> Vec<str> {
+    let rest = text.clone()
+    for i in 0..BETWEEN.len() { rest = rest.replace(BETWEEN[i..i + 1], " ") }
+    std.text.split_whitespace(rest)
+}

@@ -1,0 +1,255 @@
+namespace app.code
+
+/// Two folders side by side, one for the owner's files and one for ours.
+priv struct Desk { top: str, c: Code }
+
+priv fn at_desk(work: |Desk| -> () fails E) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError, E } {
+    let t = std.r#test.TempDir.with_prefix("hound code ü")?
+    defer std.r#test.TempDir.close_quiet(move t)
+    let top = "${t.path()}/top"
+    std.sys.Fs.make_dir_all(top)?
+    work(Desk { top, c: Code.open("${t.path()}/code.git")? })?
+}
+
+priv fn sh(dir: str, script: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let command = std.sys.command("sh")
+    std.sys.arg(mut command, "-ec")
+    std.sys.arg(mut command, "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.com; $script")
+    std.sys.in_dir(mut command, dir)
+    std.sys.Process.run(command)?.stdout.clone()
+}
+
+/// The names in a saved state, in order, with a space between them.
+priv fn names(d: Desk, tree: str) -> str needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    let empty = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    std.text.join([x.path.clone() for x in d.c.changes(empty, tree)?], " ")
+}
+
+priv fn read(d: Desk, tree: str, path: str) -> str needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    std.text.from_utf8_lossy(d.c.read(tree, path)?)
+}
+
+priv fn said(x: Change) -> str {
+    let line = match x.line { .Some(l) => "${l.name} ${l.before} -> ${l.after}", .None => "no" }
+    "${x.path} ${x.how} +${x.added} -${x.removed}: $line"
+}
+
+test "save takes the files as they are and leaves the owner's git alone" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "git init -q .; echo '*.log' > .gitignore; echo secret > .git/info/exclude; echo one > a; echo x > kept.log; git add -f .; git commit -qm 1
+                echo two > a; git add a; echo three > a; echo new > b; echo x > out.log; echo x > secret
+                git config core.hooksPath hooks; mkdir hooks; printf '#!/bin/sh\ntouch hooked' > hooks/post-index-change; chmod +x hooks/*; echo hooks >> .git/info/exclude")?
+            let before = sh(d.top, "find .git -type f | sort | xargs shasum")?
+            let tree = d.c.save(d.top)?.tree
+            assert names(d, tree)? == ".gitignore a b kept.log"
+            assert read(d, tree, "a")? == "three\n"
+            assert sh(d.top, "find .git -type f | sort | xargs shasum; ls hooked 2>/dev/null || true")? == before
+            assert d.c.save(d.top)?.tree == tree
+        }?
+    }
+}
+
+test "save follows files that go, change their kind or become ignored" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "git init -q .; mkdir dir data; echo 1 > dir/x; echo 1 > plain; echo 1 > gone; echo 1 > data/x; echo 1 > later; git add dir plain gone data")?
+            assert names(d, d.c.save(d.top)?.tree)? == "data/x dir/x gone later plain"
+            sh(d.top, "rm -r gone dir plain; echo 2 > dir; mkdir plain; echo 2 > plain/y; mv data ../away; ln -s ../away data; echo later > .gitignore")?
+            assert names(d, d.c.save(d.top)?.tree)? == ".gitignore data dir plain/y"
+        }?
+    }
+}
+
+test "large untracked files are named, and stored once git knows them" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "git init -q .; head -c 1048577 /dev/zero > big; head -c 1048576 /dev/zero > fits; echo 1 > a; git init -q clone; echo 1 > clone/x")?
+            let first = d.c.save(d.top)?
+            assert names(d, first.tree)? == "a fits"
+            let print = sh(d.top, "git hash-object big")?.trim().clone()
+            assert first.big == [core.Kept { path: "clone/", print: "" }, core.Kept { path: "big", print }]
+            sh(d.top, "git add big")?
+            assert names(d, d.c.save(d.top)?.tree)? == "a big fits"
+            assert d.c.keep("${d.top}/fits")?.print == sh(d.top, "git hash-object fits")?.trim().clone()
+        }?
+    }
+}
+
+test "a kept file of any size can be read by its print" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "head -c 3000000 /dev/urandom > big")?
+            let kept = d.c.keep("${d.top}/big")?
+            assert d.c.read(kept.print, "")? == std.sys.Fs.read("${d.top}/big")?
+        }?
+    }
+}
+
+test "odd names, links, submodules and attributes come back byte for byte" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "mkdir ../lib; cd ../lib; git init -q .; echo 1 > code; git add .; git commit -qm 1; cd ../top; git init -q .
+                git -c protocol.file.allow=always submodule --quiet add ../lib sub; echo 2 > sub/code; echo 3 > sub/new
+                printf '* text eol=crlf ident filter=nope\n' > .gitattributes; printf 'a\r\n$$Id$$\nb' > mixed
+                echo 1 > ./-n; echo 1 > 'with space'; echo 1 > 'ağ şö'; printf 1 > 'new
+line'; ln -s nowhere dangling; ln -s ../lib folder; echo 1 > run.sh; chmod +x run.sh")?
+            let tree = d.c.save(d.top)?.tree
+            assert read(d, tree, "sub/code")? == "2\n" && read(d, tree, "sub/new")? == "3\n"
+            assert read(d, tree, "-n")? == "1\n" && read(d, tree, "new\nline")? == "1"
+            d.c.restore(tree, "${d.top}/../back")?
+            assert sh(d.top, "rm -rf .git sub/.git; diff -r . ../back 2>&1 | grep -v 'No such file' || true; test -x ../back/run.sh; readlink ../back/dangling")? == "nowhere\n"
+            d.c.restore(tree, "${d.top}/../back") catch { GitError { text } => { assert text.contains("isn't empty"); return }, e => fail e }
+            assert false
+        }?
+    }
+}
+
+priv fn failure(d: Desk, top: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    try { "saved ${d.c.save(top)?.tree}" } catch { GitError { text } => text, std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path } }
+}
+
+test "what the owner's git ignores is never saved, whatever state it is in" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            // Each script leaves an ignored .env in the folder "x" and says what may be saved, or how the save fails.
+            let cases = [
+                ("git init -q x; echo .env > x/.git/info/exclude", ""),
+                ("git init -q .; echo .env > .gitignore; mkdir x", ""),
+                ("git init -q lib; cd lib; echo 1 > code; git add .; git commit -qm 1; cd ..; git init -q x; cd x
+                    git -c protocol.file.allow=always submodule --quiet add ../lib sub; rm sub/code; git -C sub rm -q --cached code
+                    echo .env > .git/modules/sub/info/exclude; echo 1 > sub/.env; echo .env > .git/info/exclude", ".gitmodules"),
+                ("git init -q r; echo .env > r/.git/info/exclude; git -C r commit -q --allow-empty -m 1; git -C r worktree add -q ../x; mv r r2; echo 1 > x/a", "git: fatal: "),
+                ("git init -q x; echo .env > x/.git/info/exclude; rm x/.git/HEAD", "git: fatal: "),
+                ("git init -q .; git init -q x; echo .env > x/.git/info/exclude; rm x/.git/HEAD", "git: fatal: "),
+                ("git init -q x; echo .env > x/.gitignore; chmod 000 x/.gitignore", "Permission denied"),
+                ("git init -q .; printf 'x\n.env\n' > .gitignore; mkdir x; echo 1 > x/a", "ignores all of"),
+            ]
+            let all: Vec<str> = []
+            for i in 0..cases.len() {
+                let (script, want) = (cases[i].0.clone(), cases[i].1.clone())
+                sh(d.top, "mkdir $i; cd $i; $script")?
+                sh(d.top, "echo secret > $i/x/.env")?
+                let said = failure(d, "${d.top}/$i/x")?
+                let saved = if said.starts_with("saved ") { names(d, said[6..].clone())? } else { said }
+                all.push(if want.contains(" ") && saved.contains(want) { want } else { saved })
+            }
+            assert std.text.join(all, "\n") == std.text.join([x.1.clone() for x in cases], "\n")
+        }?
+    }
+}
+
+test "a folder that can't be read is an error with its name" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "git init -q .; mkdir d; echo 1 > d/x; chmod 000 d")?
+            let said = failure(d, d.top)?
+            sh(d.top, "chmod 755 d")?
+            assert said.contains("could not open directory 'd/'")
+        }?
+    }
+}
+
+test "a tracked folder that became an ignored link is gone" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "git init -q .; mkdir -p data/in; echo 1 > data/in/x; git add .; mv data ../moved; ln -s ../moved data; echo data > .gitignore")?
+            assert names(d, d.c.save(d.top)?.tree)? == ".gitignore"
+        }?
+    }
+}
+
+test "a restore that was stopped can be done again" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "echo 1 > a")?
+            let tree = d.c.save(d.top)?.tree
+            let back = "${d.top}/../back"
+            d.c.restore(tree, back)?
+            sh(d.top, "rm -r ../back; for i in ../code.git/index-*; do touch $$i.lock; done")?
+            d.c.restore(tree, back)?
+            assert (std.sys.Fs.read_text("$back/a") ?? "") == "1\n"
+        }?
+    }
+}
+
+test "a folder without git works" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "echo 1 > a; echo skip > .gitignore; echo 1 > skip")?
+            assert names(d, d.c.save(d.top)?.tree)? == ".gitignore a"
+        }?
+    }
+}
+
+test "a git worktree has its own state, and a lock of a killed git is no problem" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "git init -q .; echo 1 > a; git add .; git commit -qm 1; git worktree add -q ../copy; echo 2 > ../copy/a")?
+            let here = d.c.save(d.top)?.tree
+            let there = d.c.save("${d.top}/../copy")?.tree
+            assert read(d, here, "a")? == "1\n" && read(d, there, "a")? == "2\n"
+            sh(d.top, "for i in ../code.git/index-*; do touch $$i.lock; done")?
+            assert d.c.save(d.top)?.tree == here
+        }?
+    }
+}
+
+test "changes and patch say what is different" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "printf 'a\nbatch = 64\nc\n' > 'träin.py'; echo 1 > gone; printf '1\n2\n3\n' > moved; echo 1 > :x; printf '\\0' > bin; echo 1 > link")?
+            let old = d.c.save(d.top)?.tree
+            sh(d.top, "printf 'a\nbatch = 32\nc\n' > 'träin.py'; rm gone; echo 1 > new; printf '2\n3\n4\n' > moved; echo 2 > :x; printf '\\0\\0' > bin; ln -sf new link")?
+            let new = d.c.save(d.top)?.tree
+            let all = d.c.changes(old, new)?
+            assert [said(x) for x in all] == [
+                ":x How.Edited +1 -1:  1 -> 2",
+                "bin How.Edited +0 -0: no",
+                "gone How.Gone +0 -1: no",
+                "link How.Edited +1 -1: no",
+                "moved How.Edited +1 -1: no",
+                "new How.New +1 -0: no",
+                "träin.py How.Edited +1 -1: batch 64 -> 32",
+            ]
+            assert d.c.patch(old, new, "träin.py")?.contains("-batch = 64\n+batch = 32\n")
+            assert d.c.changes(new, new)?.is_empty()
+        }?
+    }
+}
+
+test "a line is shown when one value in it is new" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            let cases = [
+                ("    batch: int = 64  # x", "    batch: int = 32  # x", "batch 64 -> 32"),
+                ("run --lr 3e-4 --seed 1", "run --lr 1e-4 --seed 1", "lr 3e-4 -> 1e-4"),
+                ("{\"act\": \"relu\"}", "{\"act\": \"gelu\"}", "act relu -> gelu"),
+                ("ad = 'çok'", "ad = 'şok'", "ad çok -> şok"),
+                ("a = 1\r", "a = 2\r", "a 1 -> 2"),
+                ("a = 1", "a = 2\r", "no"),
+                ("f(a, 64)", "f(a, 32)", " 64 -> 32"),
+                ("f(a)", "f(a, b)", "no"),
+                ("a = 1; b = 1", "a = 2; b = 2", "no"),
+                ("  x = 1", "x = 2", "no"),
+                ("x = 1", "x = 1 ", "no"),
+                ("def f(a):", "return [b]", "no"),
+            ]
+            for (old, new, want) in cases {
+                std.sys.write_text("${d.top}/f", "$old\n")?
+                let a = d.c.save(d.top)?.tree
+                std.sys.write_text("${d.top}/f", "$new\n")?
+                assert said(d.c.changes(a, d.c.save(d.top)?.tree)?[0]) == "f How.Edited +1 -1: $want"
+            }
+        }?
+    }
+}
+
+test "an error is what git said" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            let text = try { d.c.read("0000000000000000000000000000000000000000", "a")?; "" } catch { GitError { text } => text, e => fail e }
+            assert text.starts_with("git: fatal: ")
+        }?
+    }
+}
