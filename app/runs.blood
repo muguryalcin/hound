@@ -174,7 +174,7 @@ fn Loaded.used(mut p: Loaded, from: Vec<core.Id>) -> Vec<core.Used> needs { std.
 }
 
 /// Finds out which runs made which files, when that matters for the first time.
-priv fn Loaded.know_writers(mut p: Loaded) needs { std.sys.Fs } {
+fn Loaded.know_writers(mut p: Loaded) needs { std.sys.Fs } {
     if p.knows_writers { return }
     for r in p.project.runs() { p.remember(r, p.did(r)) }
     p.knows_writers = true
@@ -182,7 +182,7 @@ priv fn Loaded.know_writers(mut p: Loaded) needs { std.sys.Fs } {
 
 /// Whether a file is still as a run left it. Then nobody has to say a word about it. Later nobody can compare
 /// that any more, so without a `top` it is enough that it once changed while a run was going.
-priv fn Loaded.is_output(p: Loaded, path: str, top: str) -> bool needs { std.os.Libc } {
+fn Loaded.is_output(p: Loaded, path: str, top: str) -> bool needs { std.os.Libc } {
     if top.is_empty() { return p.writers.keys_view().to_vec().any({ k => k.starts_with("$path ") }) }
     files.stamp_of(top, path) is .Some(f) && p.writers.contains(f.key())
 }
@@ -194,7 +194,7 @@ pub fn Loaded.print(p: Loaded, run: core.Id, path: str) -> str needs { std.sys.F
 }
 
 /// The contents of those files that hound kept track of.
-priv fn Loaded.prints(p: Loaded, saved: code.Saved, paths: Vec<str>) -> Vec<core.Kept> needs { std.sys.Process } {
+fn Loaded.prints(p: Loaded, saved: code.Saved, paths: Vec<str>) -> Vec<core.Kept> needs { std.sys.Process } {
     let all = saved.big.filter { k => paths.contains(k.path) }
     if p.code is .Some(c) { all.append_move(c.prints(saved.tree, paths) ?? []) }
     all

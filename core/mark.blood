@@ -1,0 +1,147 @@
+/// Marks: few, each with a proof, and only the most important one in front of the owner.
+namespace core
+
+priv const MOST_MARKS: u64 = 5
+priv const MOST_WORDS: u64 = 35
+
+/// A text that hound kept: what a run printed, or a file as one of the runs had it.
+pub struct Held { pub place: Place, pub text: str }
+
+/// `held` is what a run or a file at this place says, the latest content first.
+pub fn Project.mark(mut p: Project, call: Call, place: str, text: str, on: Option<str>, kind: str, held: Vec<Held>) -> str fails { Refusal } {
+    let kinds: Vec<Sign> = [.Mistake, .Decision, .Request, .Look, .Checked]
+    let .Some(sign) = kinds.find { s => said(s) == kind } else {
+        fail no("$kind is no kind of mark. There are mistake, decision, request, look and checked")
+    }
+    let id = p.marked_thread(place, on)?
+    let count = std.text.split_whitespace(text).len()
+    if count > MOST_WORDS { fail no("a mark has at most $MOST_WORDS words, and this one has $count") }
+    if sign == .Checked {
+        // Of a file that hound didn't keep, or of a thread, only the whole can be checked.
+        let whole = match Place.parse(place) { .Whole { id: t } => t.kind() != .Run || held.is_empty(), .File { line: 0, .. } => held.is_empty(), _ => false }
+        let to = if whole { p.place(call, place)? } else { p.proven(id, place, .None, held)?.0 }
+        let n = p.write(call, call.by, id, .Mark { sign, on: to.clone(), text: text.trim() })?
+        return "${p.name(n)}  checked ${to.brief()}"
+    }
+    if p.has_worked(call.by, id) { fail no("this chat worked on $id, and its helpers count as the same chat. A reader needs a chat of its own. What you looked at yourself: --as checked") }
+    let mine = p.posts(id).filter { n => p.entry(n).by == call.by && p.asks(n) }
+    // The owner knows what is worth their time. Everybody else has to prove it.
+    if call.by != .Owner {
+        if mine.len() >= MOST_MARKS { fail no("you have left $MOST_MARKS marks on $id, and that is the most. hound undo ${p.name(mine[MOST_MARKS - 1])} takes the last one back") }
+        if sign == .Look && mine.any({ n => p.entry(n).what is .Mark { sign: .Look, .. } }) { fail no("there is only one look for each reader. Is this one a mistake, a decision or a request?") }
+    }
+    let quotes = quoted(text)
+    let (to, proof) = p.proven(id, place, if call.by == .Owner { .None } else { .Some(quotes.clone()) }, held)?
+    if mine.any({ n => p.entry(n).what is .Mark { on: old, text: said, .. } && old == to && said == text.trim() }) { fail no("you have left this mark already") }
+    if sign == .Request && call.by != .Owner {
+        let asked = p.asked_of(id)
+        let rest = quotes.filter { q => q != proof }
+        if !rest.any({ q => asked.any { a => holds(a, q) } }) {
+            fail no("a request needs a second quote, from the owner's words or from what the agent understood. hound read $id shows both")
+        }
+    }
+    let n = p.write(call, call.by, id, .Mark { sign, on: to.clone(), text: text.trim() })?
+    let where = if call.by == .Owner { "" } else if p.is_first_mark(n) { ". The owner sees it first" } else { ". It stays in the thread, only the first mark of a reading waits for the owner" }
+    "${p.name(n)}  $kind on ${to.brief()}$where"
+}
+
+/// The thread that a mark is written into: the experiment that somebody read.
+pub fn Project.marked_thread(p: Project, place: str, on: Option<str>) -> Id fails { Refusal } {
+    let id = if on is .Some(name) { p.named(name)? } else {
+        match Place.parse(place) {
+            .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => p.named("$id")?,
+            _ => fail no("say which experiment you read: --on e48"),
+        }
+    }
+    if id.kind() == .Run && p.thread(id).parent != Id.project() { p.thread(id).parent.clone() } else { id }
+}
+
+/// The exact place, and the quote that stands there. Without `quotes` the place only has to exist.
+priv fn Project.proven(p: Project, id: Id, place: str, quotes: Option<Vec<str>>, held: Vec<Held>) -> (Place, str) fails { Refusal } {
+    let on = Place.parse(place)
+    let line = match on { .Line { line, .. } | .File { line, .. } => line, _ => 0 }
+    let near = p.path(id)
+    near.append_move(p.within(id))
+    near.append_move(p.runs_of(id))
+    let texts: Vec<Held> = match on {
+        .Post { id: t, n } => {
+            let _ = p.named("$t")?
+            if !near.contains(t) { fail no("$place isn't in $id. --on says which experiment you read") }
+            if n == 0 || n > p.thread(t).posts.len() { fail no("$t has ${p.thread(t).posts.len()} posts") }
+            [Held { place: on.clone(), text: p.text(p.thread(t).posts[n - 1]) }]
+        }
+        .Whole { id: run } | .Line { run, .. } if run.kind() == .Run => {
+            let _ = p.named("$run")?
+            if !near.contains(run) { fail no("$run isn't in $id. --on says which experiment you read") }
+            [Held { place: on.clone(), text: "${h.text}${if line == 0 { "\n${p.title(run)}" } else { "" }}" } for h in held]
+        }
+        .File { path, .. } => [Held { place: if h.place is .File { path: real, print, .. } { .File { path: real.clone(), line, print: print.clone() } } else { on.clone() }, text: h.text.clone() } for h in held],
+        _ => fail no("name the exact place: a post e48.7, a run r213, a line r213:41 or train.py:41"),
+    }
+    if texts.is_empty() { fail no("no run of $id has $place as far as hound kept it") }
+    let there = texts.filter { h => line <= h.text.lines().len() }
+    if there.is_empty() { fail no("$place has only ${some(texts[0].text.lines().len(), "line")}") }
+    let .Some(all) = quotes else { return (there[0].place.clone(), "") }
+    if all.is_empty() { fail no("quote what stands there in double quotes: hound mark $place 'It says \"0.71\", but ...'") }
+    for h in there {
+        let said = if line == 0 { h.text.clone() } else { h.text.split("\n")[line - 1].clone() }
+        for q in all { if holds(said, q) { return (h.place.clone(), q.clone()) } }
+    }
+    for q in all {
+        let lines = texts[0].text.split("\n")
+        if line > 0 && lines.find_index({ l => holds(l, q) }) is .Some(i) { fail no("\"$q\" is on line ${i + 1}, not on line $line") }
+    }
+    let says = if line == 0 { "" } else { ". It says: ${short(texts[0].text.split("\n")[line - 1], 200)}" }
+    fail no("no quote of yours is at $place$says\nCopy it exactly, without a double quote inside")
+}
+
+/// What stands in double quotes, straight or curly. Less than three letters prove nothing.
+priv fn quoted(text: str) -> Vec<str> {
+    let parts = text.replace("\u{201c}", "\"").replace("\u{201d}", "\"").split("\"")
+    // Without a second one at the end, the last part is no quote.
+    [parts[i].trim() for i in 0..parts.len() - 1 if i % 2 == 1 && parts[i].trim().len() > 2]
+}
+
+/// Whether a text has these words. Spaces and line ends may differ.
+priv fn holds(text: str, quote: str) -> bool {
+    std.text.join(std.text.split_whitespace(text), " ").contains(std.text.join(std.text.split_whitespace(quote), " "))
+}
+
+/// The words that a request can be measured with: the owner's, here and around it, and what was understood.
+priv fn Project.asked_of(p: Project, id: Id) -> Vec<str> {
+    let all: Vec<str> = []
+    for t in p.path(id) {
+        for n in p.posts(t) {
+            let e = p.entry(n)
+            if e.what is .Asked || e.what is .Note | .Answered && e.by.is_owner() || t == id && e.what is .Understood { all.push(p.text(n)) }
+        }
+    }
+    all
+}
+
+/// Whether an entry is a mark that wants something of the owner.
+pub fn Project.asks(p: Project, n: u64) -> bool { p.entry(n).what is .Mark { sign: .Mistake | .Decision | .Request | .Look, .. } }
+
+/// Only the first mark of a reading waits for the owner.
+fn Project.is_first_mark(p: Project, n: u64) -> bool {
+    let e = p.entry(n)
+    !p.posts(e.thread).any({ m => m < n && p.asks(m) && p.entry(m).by == e.by && p.is_same_reading(m, n) })
+}
+
+/// How the owner answered marks, by kind. It says which kinds are worth reading.
+fn Project.mark_counts(p: Project) -> str {
+    let counts: Vec<str> = []
+    for sign in [Sign.Mistake, .Decision, .Request, .Look] {
+        let (useful, not) = (0u64, 0u64)
+        for t in p.threads {
+            for n in p.posts(t.id) {
+                if !(p.entry(n).what is .Mark { sign: s, .. } && s == sign) { continue }
+                let last: Option<bool> = .None
+                for m in p.posts(t.id) { if p.entry(m).what is .Answered { on, yes: .Some(yes), .. } && on == p.name(n) { last = .Some(yes) } }
+                if last is .Some(yes) { if yes { useful += 1 } else { not += 1 } }
+            }
+        }
+        if useful + not > 0 { counts.push("${said(sign)} $useful useful, $not not") }
+    }
+    std.text.join(counts, ". ")
+}

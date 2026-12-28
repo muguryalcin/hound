@@ -144,6 +144,7 @@ pub fn Project.text(p: Project, n: u64) -> str {
         .Limit { of, most, force } => "${amount(of, most)}, ${said(force)}",
         .Rule { name, force } => "$name, ${said(force)}",
         .View { name } => name.clone(),
+        .Read | .ReadEnd => p.reading(n),
         .Hidden { why } | .TakenBack { why, .. } => why.clone(),
         .Deleted { on } => "$on",
     }
@@ -160,19 +161,24 @@ pub fn What.label(what: What) -> str {
         .Result => "result", .File => "file", .Asks => "question", .Answered => "answer", .Tagged => "tag",
         .Mark { sign, .. } => said(sign),
         .Linked { tie, source, .. } => if source == .Guessed { "perhaps ${said(tie)}" } else { said(tie) },
-        .Limit => "limit", .Rule => "rule", .View => "view", .TakenBack => "taken back", .Deleted => "deleted",
+        .Read | .ReadEnd => "read by", .Limit => "limit", .Rule => "rule", .View => "view", .TakenBack => "taken back", .Deleted => "deleted",
     }
+}
+
+/// A place for people: of a file's content the first seven letters are enough.
+pub fn Place.brief(on: Place) -> str {
+    if on is .File { path, line, print } { "${Place.File { path: path.clone(), line, print: print[0..std.num.min(7, print.len())].clone() }}" } else { "$on" }
 }
 
 /// An entry in one line, with the name that finds it again.
 pub fn Project.tells(p: Project, n: u64) -> str {
     let e = p.entry(n)
     let about = match e.what {
-        .Mark { on, .. } | .Note { on: .Some(on), .. } | .Answered { on, .. } if on != .Whole { id: e.thread.clone() } => " on $on",
+        .Mark { on, .. } | .Note { on: .Some(on), .. } | .Answered { on, .. } if on != .Whole { id: e.thread.clone() } => " on ${on.brief()}",
         .TakenBack { post, .. } => " ${e.thread}.$post",
         _ => "",
     }
-    let text = short(p.text(n), 90)
+    let text = short(p.text(n), if p.asks(n) { 300 } else { 90 })
     "${p.name(n)}  ${e.what.label()}$about${if text.is_empty() { "" } else { ": $text" }}"
 }
 
@@ -257,7 +263,11 @@ pub fn Project.say_holding(p: Project, call: Call, id: Id, mut out: Lines) {
 }
 
 pub fn Project.show(p: Project, call: Call, name: str, full: bool) -> str fails { Refusal } {
-    if name == "waiting" { return if p.waiting().is_empty() { "nothing waits for the owner" } else { std.text.join([p.tells(n) for n in p.waiting()], "\n") } }
+    if name == "waiting" {
+        let waits = if p.waiting().is_empty() { "nothing waits for the owner" } else { std.text.join([p.tells(n) for n in p.waiting()], "\n") }
+        let counts = p.mark_counts()
+        return if counts.is_empty() { waits } else { "$waits\n\nmarks so far: $counts" }
+    }
     let .Some(ids) = p.list(name) else {
         if Place.parse(name) is .Post { id, n } { return p.show_post(call, p.named("$id")?, n)? }
         return p.show_thread(call, p.named(name)?, full)
@@ -278,7 +288,7 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     let out = Lines.new("$id  ${short(row.title, 200)}   ${if row.end.is_empty() { said(row.state) } else { row.end }}")
     if id != Id.project() { out.text.push("\n${p.where_is(id)}${if p.is_hidden(id) { ", hidden" } else { "" }}") }
     if !row.doubt.is_empty() { out.add("check again", row.doubt) }
-    let posts = p.posts(id).filter { n => !(p.entry(n).what is .Opened | .Started | .Ended | .Met | .Tagged) }
+    let posts = p.posts(id).filter { n => !(p.entry(n).what is .Opened | .Started | .Ended | .Met | .Tagged) && !p.is_step(n) }
     for i in 0..posts.len() {
         // How it began and how it ended says most.
         if !full && posts.len() > 40 && i >= 10 && i < posts.len() - 25 {
@@ -286,7 +296,7 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
             continue
         }
         let e = p.entry(posts[i])
-        let text = if full { p.text(posts[i]) } else { short(p.text(posts[i]), 160) }
+        let text = if full { p.text(posts[i]) } else { short(p.text(posts[i]), if p.asks(posts[i]) { 300 } else { 160 }) }
         let line = "$text   (${p.who(e.by, call.by)}, ${e.at.said(call.now, call.zone)})"
         if full { out.text.push("\n${wide("${p.name(posts[i])}", 8)}${wide(e.what.label(), 12)}$line") } else { out.add(e.what.label(), line) }
     }
@@ -327,14 +337,15 @@ pub fn Project.news(p: Project, call: Call) -> Vec<(u64, str)> {
     news
 }
 
-/// What waits for the owner: questions, marks and proposals that nobody answered, the latest first. It
+/// What waits for the owner: questions, first marks and proposals that nobody answered, the latest first. It
 /// also counts in hidden threads, or hiding one would be a way to get rid of a question.
 pub fn Project.waiting(p: Project) -> Vec<u64> {
     let waiting: Vec<u64> = []
     for t in p.threads {
         for n in p.posts(t.id) {
             let asks = match p.entry(n).what {
-                .Asks { .. } | .Mark { sign: .Mistake | .Decision | .Request | .Look, .. } => true,
+                .Asks { .. } => true,
+                .Mark { .. } => p.asks(n) && p.entry(n).by != .Owner && p.is_first_mark(n),
                 .Limit { .. } | .Rule { .. } => p.agreed(n) is .None,
                 _ => false,
             }

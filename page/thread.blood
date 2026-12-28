@@ -144,7 +144,7 @@ fn Html.about(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, f
 /// The posts in order. Programs that started one after the other are one line, everything else stands open.
 priv fn Html.posts(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, news: Vec<u64>) {
     let runs: Vec<u64> = []
-    let posts = p.posts(id).filter { n => !(p.entry(n).what is .Met | .Opened | .Ended) && !(id == core.Id.project() && p.entry(n).what is .Started) }
+    let posts = p.posts(id).filter { n => !(p.entry(n).what is .Met | .Opened | .Ended) && !(id == core.Id.project() && p.entry(n).what is .Started) && !p.is_step(n) }
     h.el("section", "", [("id", "posts")]) { h =>
         for i in 0..posts.len() {
             if i > 0 && !news.is_empty() && posts[i] == news[0] { h.put("p", "since", "new since you looked", [("id", "since")]) }

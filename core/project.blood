@@ -112,7 +112,7 @@ priv fn Project.misfit(p: Project, e: Entry) -> Option<str> {
 priv fn Project.can_go(p: Project, id: Id, n: u64) -> bool {
     let posts = p.thread(id).posts
     n > 0 && n <= posts.len()
-        && !(p.entry(posts[n - 1]).what is .Met | .Opened | .Started | .Ended | .Moved | .TakenBack | .Deleted)
+        && !(p.entry(posts[n - 1]).what is .Met | .Opened | .Started | .Ended | .Moved | .Read | .ReadEnd | .TakenBack | .Deleted)
 }
 
 /// Since which entry the owner stands behind this one. What an agent proposed counts from their yes on.

@@ -66,6 +66,12 @@ pub enum What {
     /// `through` names the files if hound saw it.
     Linked { to: Place, tie: Tie, source: Source, @std.Json(omit_empty) through: str = "" }
 
+    /// Somebody opened a part of what `hound read` shows, here an experiment or a run. Part 1 names the runs
+    /// whose output was cut, and counts the changed files that were.
+    Read { part: u64, of: u64, @std.Json(omit_empty) cut: Vec<Id> = [], cut_files: u64 = 0 }
+    /// The reader is done.
+    ReadEnd
+
     /// These three hold for everything inside the thread.
     Limit { of: Counted, most: u64, force: Force }
     Rule { name: str, force: Force }

@@ -197,15 +197,19 @@ pub fn Project.answer(mut p: Project, call: Call, place: str, answer: str) -> st
         on = if waits.is_empty() { p.exact(on) } else { p.name(waits[0]) }
     }
     let yes: Option<bool> = match answer.trim().lower() { "yes" => .Some(true), "no" => .Some(false), _ => .None }
-    if yes is .None && p.is_proposal(on) { fail no("$on is a proposal: answer it with yes or no") }
+    if yes is .None && p.post_at(on) is .Some(n) {
+        // Limits and rules hold once the owner says yes, and marks are counted by their answers.
+        if p.entry(n).what is .Limit | .Rule { fail no("$on is a proposal: answer it with yes or no") }
+        if p.asks(n) { fail no("$on is a mark: yes if it was useful, no if not") }
+    }
     let n = p.write(call, by, id, .Answered { on, yes, text: if yes is .None { answer.trim() } else { "" } })?
     p.tells(n)
 }
 
-/// Limits and rules hold once the owner says yes, so they need a yes or a no.
-priv fn Project.is_proposal(p: Project, on: Place) -> bool {
-    let .Post { id, n } = on else { return false }
-    n > 0 && n <= p.thread(id).posts.len() && p.entry(p.thread(id).posts[n - 1]).what is .Limit | .Rule
+/// The entry behind `e48.7`.
+fn Project.post_at(p: Project, on: Place) -> Option<u64> {
+    let .Post { id, n } = on else { return .None }
+    if n == 0 { .None } else { p.thread(id).posts.get_cloned(n - 1) }
 }
 
 pub fn Project.wrong(mut p: Project, call: Call, name: str, why: str) -> str fails { Refusal } {

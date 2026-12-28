@@ -1,0 +1,148 @@
+/// Gets a reader what is outside of the record: code, outputs and files. The core puts it together.
+namespace app
+
+/// More of one output isn't shown. Its file is still there.
+priv const MOST_OUTPUT: u64 = 64_000_000
+/// How many changed files of one run are shown, and how many are named.
+priv const MOST_PATCHES: u64 = 12
+priv const MOST_NAMES: u64 = 200
+/// git knows this one without having it: a folder with nothing in it.
+priv const EMPTY: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, end: bool) -> str needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+    if core.Place.parse(name) is .File { print, .. } && !print.is_empty() {
+        return core.Packet.from_lines(core.printed_lines(p.content(print) ?? fail Refusal { why: "hound didn't keep $name" })).page(name, part)?
+    }
+    let id = p.project.named(name)?
+    if id.kind() == .Run {
+        let .Some(text) = p.printed(id) else { fail Refusal { why: "the output of $id is gone or too long. If it is there, it is in ${p.run_dir(id)}/out" } }
+        let k = core.Packet.from_lines(core.printed_lines(text))
+        let say = k.page(name, part)?
+        // Of a running one nobody has seen everything.
+        if p.project.state(id) == .Ended { p.project.read_part(by, id, part, k)? }
+        return say
+    }
+    if id.kind() != .Experiment { fail Refusal { why: "a reader reads an experiment, a run or a file of a run: hound read e48" } }
+    let file = "${p.dir}/reads/${if by.by.chat() is .Some(chat) { "$chat" } else { "owner" }}-$id.json"
+    if end {
+        let say = p.project.end_reading(by, id)?
+        std.sys.Fs.remove(file) ?? ()
+        return say
+    }
+    let k = if part == 1 { p.packet(call, by, id) catch { code.GitError { text } => fail Refusal { why: text }, e => fail e } } else {
+        read_json<core.Packet>(file) catch { _ => fail Refusal { why: "begin with: hound read $id" } }
+    }
+    let say = k.page(name, part)?
+    p.project.read_part(by, id, part, k)?
+    if part == 1 {
+        std.sys.Fs.make_dir_all("${p.dir}/reads")?
+        std.sys.write_text(file, std.json.encode(k))?
+    }
+    say
+}
+
+priv fn Loaded.packet(mut p: Loaded, call: Call, by: core.Call, id: core.Id) -> core.Packet needs { Machine } fails { code.GitError, std.sys.IoError } {
+    p.know_writers()
+    let runs = [p.look_at(call, run)? for run in p.project.runs_of(id)]
+    let missing = p.project.workers(id).filter { chat => !(std.sys.Fs.exists("${p.dir}/chats/$chat.jsonl") ?? false) }
+    p.project.packet(by, id, runs, p.changed_later(id)?, missing)
+}
+
+/// A run with what changed before it. Files that are still as a run left them are only named.
+priv fn Loaded.look_at(p: Loaded, call: Call, run: core.Id) -> core.Seen needs { Machine } fails { code.GitError, std.sys.IoError } {
+    let start = p.project.started(run)
+    let since = p.project.compared(run)
+    let old = if since is .Some(r) { p.project.started(r).code } else { EMPTY }
+    let seen = core.Seen { run: run.clone(), since: since.clone(), printed: p.printed(run) }
+    let .Some(c) = p.code else { return seen }
+    let did = p.did(run)
+    seen.partly = did.partly.clone()
+    let read = [f.path.clone() for f in did.read]
+    // git takes only so many names at once.
+    let (from, saved): (u64, std.Set<str>) = (0, std.Set.new())
+    while from < read.len() && !start.code.is_empty() {
+        let to = std.num.min(from + 1_000, read.len())
+        for k in c.prints(start.code, read.slice(from, to).filter { f => !f.starts_with("/") })? { let _ = saved.insert(k.path.clone()) }
+        from = to
+    }
+    seen.unsaved = read.filter { f => !saved.contains(f) }
+    if start.code.is_empty() || old.is_empty() { return seen }
+    let named = [std.path.normalize(std.path.join(start.dir, word)) for word in start.command]
+    read.append_cloned(named)
+    for f in c.changes(old, start.code)? {
+        if since is .None && !read.contains(f.path) { continue }
+        if p.is_output(f.path, call.top) { seen.made.push(f.path.clone()) } else { seen.changes.push(f.clone()) }
+    }
+    // The program itself first, then what was edited, the biggest change first.
+    seen.changes.sort_by { a, b =>
+        let (x, y) = (rank(a, named), rank(b, named))
+        if x == y { std.Ord.cmp(b.added + b.removed, a.added + a.removed) } else { std.Ord.cmp(x, y) }
+    }
+    let first = [f.path.clone() for f in seen.changes.slice(0, std.num.min(seen.changes.len(), MOST_NAMES))]
+    let prints = p.prints(code.Saved { tree: start.code.clone(), big: [] }, first)
+    prints.append_move(p.prints(code.Saved { tree: old.clone(), big: [] }, first))
+    for i in 0..first.len() {
+        let print = if prints.find({ k => k.path == first[i] }) is .Some(k) { k.print.clone() } else { "" }
+        let text: Option<str> = if i < MOST_PATCHES { .Some(c.patch(old, start.code, first[i])?) } else { .None }
+        seen.patches.push(core.Patch { path: first[i].clone(), print, text })
+    }
+    seen
+}
+
+priv fn rank(f: core.Change, named: Vec<str>) -> u64 { if named.contains(f.path) { 0 } else if f.how == .Edited { 1 } else { 2 } }
+
+/// What is different in the folder now from the last run behind the result.
+priv fn Loaded.changed_later(p: Loaded, id: core.Id) -> Vec<core.Change> needs { Machine } fails { code.GitError, std.sys.IoError } {
+    let .Some(n) = p.project.result(id) else { return [] }
+    let .Result { runs, .. } = p.project.entry(n).what else { return [] }
+    if runs.is_empty() { return [] }
+    let .Some(c) = p.code else { return [] }
+    let start = p.project.started(runs[runs.len() - 1])
+    let top = if start.copy.is_empty() { p.options.top.clone() } else { start.copy.clone() }
+    // A copy goes away when its work is done.
+    if start.code.is_empty() || !std.sys.Fs.exists(top)? { return [] }
+    c.changes(start.code, (c.save(top)?).tree)?.filter { f => !p.is_output(f.path, top) }
+}
+
+/// What a run printed.
+priv fn Loaded.printed(p: Loaded, run: core.Id) -> Option<str> needs { std.sys.Fs } {
+    let file = "${p.run_dir(run)}/out"
+    let .Ok(is) = try std.sys.Fs.stat(file) else { return .None }
+    if is.len > MOST_OUTPUT { return .None }
+    let .Ok(bytes) = try std.sys.Fs.read(file) else { return .None }
+    .Some(std.text.from_utf8_lossy(bytes))
+}
+
+priv fn Loaded.content(p: Loaded, print: str) -> Option<str> needs { std.sys.Process } {
+    let .Some(c) = p.code else { return .None }
+    try { .Some(std.text.from_utf8_lossy(c.read(print, "")?)) } catch { code.GitError { .. } | std.sys.IoError { .. } => .None }
+}
+
+/// What stands at a place that somebody wants to mark: an output, or a file as the runs of the experiment
+/// had it, the latest first.
+fn Loaded.held(mut p: Loaded, call: Call, place: str, on: Option<str>) -> Vec<core.Held> needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    let here = core.Place.parse(place)
+    if here is .Line { run, .. } | .Whole { id: run } {
+        let id = p.project.named("$run")?
+        if id.kind() != .Run { return [] }
+        let .Some(text) = p.printed(id) else { return [] }
+        return [core.Held { place: here, text: std.text.join(core.printed_lines(text), "\n") }]
+    }
+    let .File { path, print, .. } = here else { return [] }
+    p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+    // Named from where the reader stands, or as hound names it.
+    let names = [std.text.strip_prefix(std.path.normalize(std.path.join(call.dir, path)), "${call.top}/") ?? path.clone(), path.clone()]
+    let runs = p.project.runs_of(p.project.marked_thread(place, on)?)
+    runs.reverse()
+    let (held, prints): (Vec<core.Held>, Vec<str>) = ([], [])
+    for run in runs {
+        for name in names {
+            let is = p.print(run, name)
+            if is.is_empty() || !is.starts_with(print) || prints.contains(is) { continue }
+            prints.push(is.clone())
+            if p.content(is) is .Some(text) { held.push(core.Held { place: .File { path: name.clone(), line: 0, print: is }, text }) }
+        }
+    }
+    held
+}

@@ -48,6 +48,7 @@ the program and says that nothing was recorded.
     record.jsonl               the record, one entry per line
     seen.json                  what the owner and each chat have heard of, and what the owner saw of each thread
     code.git                   the exact code of every run and every kept file, stored once each
+    reads/c7-e48.json          the parts that a reader is reading, until the end of the reading
     runs/r213/                 out, out.idx, end.json, files.json, and in, a pipe for messages to the holder
     chats/c5.jsonl             the steps of a chat
 concepts/.hound/               in the project
@@ -62,7 +63,8 @@ A torn last line is cut off at the start and reported. Nothing in it changes lat
 can delete: the entries keep their places, names and links, and lose their texts. The first line is
 `{"format":1}`. A hound that is older than a record leaves it alone and asks for an update.
 
-`seen.json` is not part of the record and may be lost. Then nobody hears again what they missed.
+`seen.json` and `reads/` are not part of the record and may be lost. Then nobody hears again what they missed,
+and a reader begins again.
 
 ## What follows from the record
 
@@ -181,6 +183,17 @@ The server looks at the logs of the agent programs and turns new lines into numb
 said, ran, edited, looked, helper, other. A number never changes. Lines that no reader understands are
 counted and shown. Only what the owner really typed counts as their words.
 
+## A reading
+
+hound starts no readers. An agent or the owner does, with `hound read e48`. What it shows is put together once,
+at part 1, so that no part moves while somebody reads. Every opened part is an entry, so the thread can say how
+much was opened and what was cut. It never says that something is fine.
+
+A mark is refused if its quote isn't at its place. A file is taken as the runs of the experiment had it, the
+latest first. One reader leaves at most five marks on an experiment, and none on work of its own chat, except
+`checked`. Helpers that share the chat id of their agent count as that agent. Only the first mark of a reading
+waits for the owner. The owner's own marks need no quote and wait for nobody.
+
 ## The parts of `app`
 
 | File | Does |
@@ -196,6 +209,7 @@ counted and shown. Only what the owner really typed counts as their words.
 | `code` | saved code and what changed between two states of it |
 | `hold` | the holder, and following a run |
 | `files` | which files a run read and wrote |
+| `reading` | what a reader gets: code, outputs and files |
 | `chats` | follows the logs, finds the owner's words |
 | `http` | as much HTTP as the page needs, and who gets in |
 | `web` | the page: which address shows what |

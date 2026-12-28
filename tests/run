@@ -85,6 +85,18 @@ is "attach" "[0]" "[$("$hound" attach r5 </dev/null >/dev/null & sleep 0.2; kill
 is "stop" "r5 is stopped" "$("$hound" stop r5)"
 is "only what is running" "r5 is over already" "$("$hound" stop r5 2>&1)"
 
+# A reader gets everything about an experiment, and its marks have to quote the code as the run had it.
+"$hound" done e1 "it reads the split" --runs r2 >/dev/null
+reader() { CODEX_SESSION_ID=b3 "$box/codex" "'$hound' $1" 2>&1; }
+packet=$(reader "read e1")
+is "what a run printed" "     1|bird,1" "$packet"
+is "a failed run" "failed      r1" "$packet"
+is "the report" "| it reads the split" "$packet"
+is "a wrong quote" "It says: bird,1" "$(reader "mark r1:1 'it says \"bird,2\"' --as mistake")"
+is "a mark on a file" "decision on src/split.csv:1@" "$(reader "mark split.csv:1 'only one \"bird,1\"' --on e1 --as decision")"
+is "the end of a reading" "runs opened, 1 mark" "$(reader "read e1 --end")"
+is "it waits for the owner" "only one" "$("$hound" show waiting)"
+
 # A run goes on without a server, and the next one writes down how it ended.
 "$hound" run e1 --bg -- sh -c 'sleep 0.5; echo x >late.txt' 2>/dev/null
 end_server

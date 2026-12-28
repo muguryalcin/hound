@@ -96,14 +96,14 @@ pub enum Command {
     Answer {
         @cli.Command(positional: true)
         place: str
-        /// yes, no, or a text
+        /// yes, no, or a text. For a mark: yes if it was useful, no if not
         @cli.Command(positional: true)
         answer: str
         /// For agents: a few words of the owner's message
         @cli.Command(short: "w")
         words: Vec<str>
     }
-    /// What a fresh reader needs to check an experiment
+    /// What a fresh reader needs to check an experiment. Also a whole output, r213, or a file of a run
     Read {
         @cli.Command(positional: true)
         name: str
@@ -326,7 +326,7 @@ pub fn Command.quotes(c: Command) -> Vec<str> {
 
 /// Files whose content has to be looked up before the command can run.
 pub fn Command.files(c: Command) -> Vec<Kept> {
-    let place = match c { .Wrong { name, .. } => name.clone(), .Link { to, .. } => to.clone(), .Note { place, .. } => place.clone(), _ => return [] }
+    let place = match c { .Wrong { name, .. } => name.clone(), .Link { to, .. } => to.clone(), .Note { place, .. } | .Mark { place, .. } => place.clone(), _ => return [] }
     if Place.parse(place) is .File { path, print, .. } { [Kept { path: path.clone(), print: print.clone() }] } else { [] }
 }
 
