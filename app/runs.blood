@@ -35,9 +35,11 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     if !trouble.is_empty() { say.add("not saved", "the code of this run: $trouble") }
     if p.project.compared(run) is .Some(since) { p.say_since(run, since, call.top, mut say) }
     let dir = p.run_dir(run)
+    let tops: Vec<str> = [call.top.clone()]
+    tops.append_cloned(p.options.data)
     let now = std.sys.Clock.wall().ns
     // It has to see whether reading moves the access times. On Linux the save has moved them too.
-    let before = files.arm([call.top.clone()], now, if hold.Sys.quiet(0) == 0 { now } else { began }, mut s.running, mut s.disks)
+    let before = files.arm(tops, now, if hold.Sys.quiet(0) == 0 { now } else { began }, mut s.running, mut s.disks)
     let _ = hold.Sys.quiet(1)
     before.dir = dir.clone()
     before.big = saved.big

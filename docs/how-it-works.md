@@ -44,7 +44,7 @@ the program and says that nothing was recorded.
   server.json                  port and key of the page. They stay the same
   mail/                        commands on their way to the server
   projects/concepts/
-    options.json               its folder, and what the owner switched on
+    options.json               its folder, what is switched on, since when and by whom
     record.jsonl               the record, one entry per line
     seen.json                  what the owner and each chat have heard of, and what the owner saw of each thread
     code.git                   the exact code of every run and every kept file, stored once each
@@ -191,6 +191,7 @@ counted and shown. Only what the owner really typed counts as their words.
 | `caller`, `mail`, `client` | who called, the files between command and server, the command's side |
 | `server` | the line of commands and the clock |
 | `commands` | hands every command to its part, and gets `core` the facts it needs |
+| `setup` | `init`, `options`, `off`, and the list of all projects |
 | `runs` | the start and the end of a run, and what it builds on |
 | `code` | saved code and what changed between two states of it |
 | `hold` | the holder, and following a run |
@@ -201,5 +202,6 @@ counted and shown. Only what the owner really typed counts as their words.
 
 ## What an agent may not do
 
-Delete something, set a limit, a rule or a note for the whole project without the owner's words, or speak
-as the owner. Everything else is allowed and visible. hound is made against slips, not against cheating.
+Delete something, switch hound off, or on again after the owner switched it off. Set a limit, a rule or a note
+for the whole project, or let hound read the chats, without the owner's words. Speak as the owner.
+Everything else is allowed and visible. hound is made against slips, not against cheating.

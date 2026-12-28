@@ -1,0 +1,179 @@
+/// Switching hound on and off in a project, its options, and the list of all projects.
+namespace app
+
+/// A direct order is followed more often than an "if".
+const ORDER: str = """
+<!-- hound -->
+Record every experiment with hound: `hound new` starts it, `hound run e48 -- COMMAND` runs each program, `hound done` ends it.
+Run `hound skill` once, right before your first experiment.
+<!-- /hound -->
+"""
+
+/// Makes the project around a folder, if hound doesn't know it yet, and returns what it did.
+pub fn Server.set_up(mut s: Server, dir: str) -> Vec<str> needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let here = std.sys.Fs.resolve(dir)?
+    let top = find_top(here, [".hound/project.json"])? ?? find_top(here, [".git"])? ?? here
+    // Some keep their whole home in git.
+    if holds(top, s.home) { top = here.clone() }
+    let is_one = std.sys.Fs.exists("$top/.git")? || std.sys.Fs.exists("$top/.hound/project.json")?
+    let many = !is_one && std.sys.Fs.list(top)?.any { e => std.sys.Fs.exists("$top/${e.name}/.git") ?? false }
+    if many || holds(top, s.home) { fail Refusal { why: "$top is more than one project. Go into the folder of the project and run: hound init" } }
+    let had = std.sys.Fs.exists("$top/.hound/project.json")?
+    if had {
+        let name = (find_project(top)?).name
+        let file = "${s.home}/projects/$name/options.json"
+        if std.sys.Fs.exists(file)? {
+            let options = read_options(s.home, name)?
+            let old = options.top.clone()
+            if old == top || std.sys.Fs.exists(old)? { return [] }
+            options.top = top.clone()
+            std.sys.Fs.write_atomic(file, std.json.encode(options))?
+            // It is loaded again, with the new folder.
+            let _ = s.projects.remove(name)
+            return ["moved       from $old"]
+        }
+    }
+    let ignores = std.sys.Fs.exists("$top/.hound/.gitignore")?
+    let known = known_at(s.home, top)
+    let name = create_project(s.home, top)?
+    let made: Vec<str> = []
+    if !had { made.push("made        $top/.hound/project.json, the name. Commit it, then copies belong to this project too") }
+    if !ignores { made.push("made        $top/.hound/.gitignore") }
+    if known is .None { made.push("made        ${s.home}/projects/$name, where the record is kept") }
+    made
+}
+
+priv fn holds(folder: str, place: str) -> bool { folder == "/" || "$place/".starts_with("$folder/") }
+
+fn Loaded.switch_on(mut p: Loaded, call: Call, by: core.Call) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    if call.top != p.options.top {
+        return "${std.text.join(["$m\n" for m in call.made], "")}${call.top} is a copy of the project ${p.name} in ${p.options.top}, and hound is ${if p.options.off { "off" } else { "on" }} there.\nIf it is another project, write another name into ${call.top}/.hound/project.json and run: hound init"
+    }
+    let was_off = p.options.off
+    if was_off && by.by != .Owner { fail Refusal { why: "the owner switched hound off here, and only they switch it on again. They type: hound init" } }
+    let did = call.made.clone()
+    did.append_move(tell_agents(call.top))
+    if was_off || p.options.log.is_empty() { p.change(by, ["on"], Options { off: false, ..p.options.clone() })? }
+    let out = p.say_options(by, if was_off { "on again" } else if call.made.is_empty() { "on already" } else { "on" })
+    for line in did { out.text.push("\n$line") }
+    if !did.is_empty() { out.add("undo", "take back what is listed here. To pause, the owner types: hound off") }
+    out.add("next", "hound skill")
+    out.text
+}
+
+/// Writes the order where agents look: Claude Code doesn't read AGENTS.md next to a CLAUDE.md, the others
+/// read only that. What can't be written is said, and the rest goes on.
+priv fn tell_agents(top: str) -> Vec<str> needs { std.sys.Fs } {
+    let did: Vec<str> = []
+    for file in ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"] {
+        if file != "AGENTS.md" && !(std.sys.Fs.exists("$top/$file") ?? false) { continue }
+        let old = read_lossy("$top/$file")
+        let links = old.lines().any { l => l.trim() == "@AGENTS.md" || l.trim() == "@../AGENTS.md" }
+        if has_order(old) || links && has_order(read_lossy("$top/AGENTS.md")) { continue }
+        did.push(append(top, file, ORDER) catch { std.sys.IoError { kind, .. } => "not added   to $top/$file: ${kind.message()}. Add these lines there yourself" })
+    }
+    if !did.is_empty() { did.push(ORDER.clone()) }
+    did
+}
+
+priv fn has_order(text: str) -> bool { text.contains("`hound skill`") }
+
+priv fn read_lossy(path: str) -> str needs { std.sys.Fs } { std.text.from_utf8_lossy((std.sys.Fs.read(path) ?? []).view_of()) }
+
+/// Adds a paragraph at the end of a file, and says so.
+priv fn append(top: str, name: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$top/$name"
+    // A link that leads nowhere is there too, and must not make a file somewhere else.
+    if (try std.sys.Fs.lstat(path)).is_err() {
+        std.sys.write_text(path, "$text\n")?
+        return "made        $path"
+    }
+    let real = std.sys.Fs.resolve(path)?
+    if !holds(top, real) { return "not added   to $path, because it leads out of the project to $real. Add these lines there yourself" }
+    let old = std.sys.Fs.read(real)?
+    let gap = if old.is_empty() { "" } else if old[old.len() - 1] == '\n' { "\n" } else { "\n\n" }
+    let fd = std.sys.Fs.open(real, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "$gap$text\n")?
+    "added       at the end of $path"
+}
+
+fn Loaded.switch_off(mut p: Loaded, by: core.Call) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    if by.by != .Owner { fail Refusal { why: "only the owner switches hound off. They type: hound off" } }
+    p.change(by, ["off"], Options { off: true, ..p.options.clone() })?
+    "hound is off in the project ${p.name}. Nothing was deleted, and what runs goes on.\nTo switch it on again: hound init"
+}
+
+fn Loaded.change_options(mut p: Loaded, call: Call, by: core.Call, c: core.Command) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let .Options { chats, data, no_data, .. } = c else { assert false }
+    let (new, whats) = (p.options.clone(), Vec.new<str>())
+    if chats is .Some(word) {
+        if word != "on" && word != "off" { fail Refusal { why: "--chats is on or off" } }
+        if by.owner() is .None { fail Refusal { why: "only the owner decides whether hound reads the chats. Ask them, then pass on their answer: hound options --chats $word -w \"a few words of it\"" } }
+        if new.chats != (word == "on") { new.chats = word == "on"; whats.push("chats $word") }
+    }
+    for name in data {
+        let folder = std.sys.Fs.resolve(std.path.join(call.dir, name))?
+        if (std.sys.Fs.stat(folder)?).kind != .Dir { fail Refusal { why: "$folder is no folder" } }
+        if holds(p.options.top, folder) { fail Refusal { why: "$folder is in the project, so it is watched already" } }
+        if holds(folder, p.options.top) || holds(folder, p.dir) { fail Refusal { why: "$folder holds more than data. Name the folder with the data in it" } }
+        if !new.data.contains(folder) { new.data.push(folder.clone()); whats.push("data $folder") }
+    }
+    for name in no_data {
+        // The folder itself may be gone.
+        let folder = std.path.normalize(std.path.join(call.dir, name))
+        let real = std.sys.Fs.resolve(folder) ?? folder.clone()
+        if !new.data.contains(real) { fail Refusal { why: "$real isn't watched. hound options shows what is" } }
+        new.data.retain { d => d != real }
+        whats.push("no data $real")
+    }
+    if !whats.is_empty() { p.change(by, whats, new)? }
+    p.say_options(by, "on").text
+}
+
+/// Writes the new options down together with who wanted them.
+priv fn Loaded.change(mut p: Loaded, by: core.Call, whats: Vec<str>, move new: Options) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let said = if by.by != .Owner && by.words.get_cloned(0) is .Some(w) { w.text } else { "" }
+    let who = p.project.who(by.owner() ?? by.by, .Hound)
+    for what in whats { new.log.push(Switched { what: what.clone(), at: by.now, by: who.clone(), said: said.clone() }) }
+    std.sys.Fs.write_atomic("${p.dir}/options.json", std.json.encode(new))?
+    p.options = new
+}
+
+/// Since when, and who wanted it.
+priv fn Options.since(o: Options, by: core.Call, what: str) -> str {
+    let all = o.log.filter { s => s.what == what }
+    let .Some(s) = all.try_pop() else { return "" }
+    ", since ${s.at.said(by.now, by.zone)} by ${s.by}${if s.said.is_empty() { "" } else { ": \"${s.said}\"" }}"
+}
+
+priv fn Loaded.say_options(p: Loaded, by: core.Call, state: str) -> core.Lines {
+    let out = core.Lines.new("hound is $state in the project ${p.name}, ${p.options.top}${p.options.since(by, "on")}")
+    out.add("chats", if p.options.chats { "on${p.options.since(by, "chats on")}" } else { "off${p.options.since(by, "chats off")}. Only the owner decides that: hound options --chats on" })
+    for d in p.options.data { out.add("data", "$d${p.options.since(by, "data $d")}") }
+    if p.options.data.is_empty() { out.add("data", "no folder outside of the project is watched. To add one: hound options --data FOLDER") }
+    out
+}
+
+/// A line for every project, the last active first.
+pub fn Server.all_projects(mut s: Server) -> str needs { Machine } fails { std.sys.IoError } {
+    let now = core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }
+    let lines: Vec<(i64, str)> = []
+    for e in std.sys.Fs.list("${s.home}/projects")? {
+        try {
+            let p = s.take(e.name)?
+            s.book(mut p)?
+            p.flush()?
+            let last = if p.project.entries.is_empty() { 0 } else { p.project.entry(p.project.entries.len()).at.ms }
+            let stands = if p.options.off { "hound is off" } else { p.project.stands(now, zone_at(now)) }
+            lines.push((last, "${core.wide(e.name, 20)}$stands   ${p.options.top}"))
+            s.projects.insert(e.name.clone(), p)
+        } catch {
+            Refusal { why } => lines.push((0, "${core.wide(e.name, 20)}$why"))
+            std.sys.IoError { path, kind } => lines.push((0, "${core.wide(e.name, 20)}${io_text(path, kind)}"))
+        }
+    }
+    if lines.is_empty() { return "no project uses hound yet. Go into the folder of one and run: hound init" }
+    lines.sort_by { a, b => std.Ord.cmp(b.0, a.0) }
+    std.text.join([l.1.clone() for l in lines], "\n")
+}

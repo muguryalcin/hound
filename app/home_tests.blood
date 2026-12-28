@@ -32,7 +32,7 @@ test "a crash in the middle of creating is finished by the next try" {
         for dir in ["/h", "/a/birds"] { std.sys.Fs.make_dir_all(dir)? }
         assert create_project("/h", "/a/birds")? == "birds"
         std.sys.Fs.remove("/h/projects/birds/options.json")?
-        assert tried("options", "birds").contains("run: hound init")
+        assert tried("options", "birds").contains("hound init")
         assert create_project("/h", "/a/birds")? == "birds"
     }
 }

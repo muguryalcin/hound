@@ -24,7 +24,7 @@ fn Project.place(p: Project, call: Call, text: str) -> Place fails { Refusal } {
 }
 
 /// The owner behind a command: they typed it, or an agent passes on their message.
-fn Call.owner(call: Call) -> Option<By> {
+pub fn Call.owner(call: Call) -> Option<By> {
     if call.by == .Owner { return .Some(.Owner) }
     if call.words.len() != 1 { return .None }
     let said = call.words[0].text

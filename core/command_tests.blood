@@ -221,6 +221,30 @@ test "the overview starts with news and leaves out nothing without counting it" 
     assert d.type("show e9").starts_with("NO there is no e9 here")
 }
 
+test "the page for agents is short, and its commands are understood" {
+    let d = Desk.new()?
+    let page = d.type("skill")
+    assert page.len() < 2048
+    for line in page.lines() {
+        if !line.starts_with("   hound ") { continue }
+        let args: Vec<str> = []
+        let parts = line.trim().split("\"")
+        for i in 0..parts.len() { if i % 2 == 1 { args.push(parts[i].clone()) } else { args.append_move(std.text.split_whitespace(parts[i])) } }
+        let _ = cli.parse<Command>(args.slice(1, args.len()))?
+    }
+}
+
+test "a project in one line: when, what waits, what runs" {
+    let d = Desk.new()?
+    assert d.project.stands(d.now(), 180) == "07:27      nothing waits or runs"
+    let _ = d.type("ask project 'which split?'")
+    d.runs("project", "r1", "python train.py", 0)?
+    let n = d.project.entries.len() + 1
+    d.project.add(Entry { n, at: d.now(), thread: Id.project(), by: .Hound, what: .Started { id: Id.new(.Run, 2), run: Start { command: ["x"], host: "mac", code: "" } } })?
+    assert d.project.stands(d.now(), 180) == "07:31      1 for you, the latest project.3  question: which split?, 1 running"
+    assert Project.new().stands(d.now(), 180).starts_with("new ")
+}
+
 test "a thread shows who said what, and what came out" {
     let d = day()?
     d.runs("e1", "r3", "python train.py --lr 9", 1)?

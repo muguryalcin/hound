@@ -112,6 +112,41 @@ is "r12 is over" "ok" "$("$hound" show r12)"
 is "one of the two" "(src/in.txt changed while r10 was going and was read while r12 was)" "$("$hound" show e2 | grep '^perhaps  *builds on r10 of e1')"
 is "and when one is wrong" "e2, src/in.txt changed while r11 was going and was read while r12 was. If so: hound link e2 r11" "$("$hound" wrong r11 "a typo" | grep '^perhaps ')"
 
+# From an empty folder to a run that reads data outside of the project, without a new server.
+mkdir -p "$box/fish/src" "$box/data" && git init -q "$box/fish"
+echo "bird,1" >"$box/data/all.csv"
+cd "$box/fish/src" || exit 2
+is "init" "hound is on in the project fish, $box/fish, since" "$("$hound" init 2>&1)"
+is "init again" "hound is on already" "$("$hound" init 2>&1)"
+is "skill without a server or a project" "hound run e48" "$(cd "$box" && HOUND_HOME=$box/none "$hound" skill 2>&1)"
+is "the order for agents" "[1]" "[$(grep -c 'hound skill' "$box/fish/AGENTS.md")]"
+is "a data folder" "$box/data, since" "$("$hound" options --data "$box/data" 2>&1)"
+"$hound" run -- cat "$box/data/all.csv" >/dev/null 2>&1
+"$hound" show project >/dev/null
+is "is watched" "\"read\":[{\"path\":\"$box/data/all.csv\"" "$(cat "$HOUND_HOME/projects/fish/runs/r1/files.json")"
+is "the same data" "ran already" "$("$hound" run -- cat "$box/data/all.csv" 2>&1)"
+echo "bird,2" >"$box/data/all.csv"
+is "other data" "[]" "[$("$hound" run -- cat "$box/data/all.csv" 2>&1 | grep already)]"
+is "all projects, the last one first" "fish " "$(cd "$box" && "$hound" 2>&1 | head -1)"
+# A branch without project.json, and a git worktree, are the same project.
+mkdir "$box/owls" && cd "$box/owls" || exit 2
+as() { git -c user.name=a -c user.email=a@b "$@"; }
+git init -q -b main && echo "be kind" >CLAUDE.md && as add -A && as commit -qm one && git switch -qc feature
+chmod 444 CLAUDE.md
+is "a file that can't be written" "not added   to $box/owls/CLAUDE.md" "$("$hound" init 2>&1)"
+"$hound" note project "on feature" >/dev/null
+as add -A && as commit -qm two && git switch -q main
+is "a branch without the file" "on in the project owls, $box/owls, since" "$("$hound" init 2>&1)"
+is "has the same record" "on feature" "$("$hound" show project 2>&1)"
+git worktree add -q "$box/owls-2" && cd "$box/owls-2" || exit 2
+is "a git worktree" "is a copy of the project owls" "$("$hound" init 2>&1)"
+cd "$box/fish/src" || exit 2
+# Only the owner types `hound off`, and this test can be run by an agent.
+sed -i.old 's/"off":false/"off":true/' "$HOUND_HOME/projects/fish/options.json"
+is "off" "hound is off in the project fish" "$("$hound" 2>&1)"
+is "a run while it is off" "[hi]" "[$("$hound" run -- echo hi 2>/dev/null)]"
+cd "$box/birds/src" || exit 2
+
 # The page. BROWSER keeps the real one closed.
 is "open" "http://hound.localhost:" "$(BROWSER=true "$hound" open e1)"
 page=$(BROWSER=true "$hound" open)

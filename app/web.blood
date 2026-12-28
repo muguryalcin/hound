@@ -174,7 +174,7 @@ priv fn Server.click(mut s: Server, name: str, body: str) -> http.Reply needs { 
     let heard = p.heard(.Owner)
     let top = p.options.top.clone()
     s.projects.insert(name.clone(), p)
-    let reply = s.obey(name, Call { at: core.Time { ms: now() }, typed: core.Time { ms: now() }, caller: .None, dir: top.clone(), top, fenced: false }, words)?
+    let reply = s.obey(name, Call { at: core.Time { ms: now() }, typed: core.Time { ms: now() }, caller: .None, dir: top.clone(), top, fenced: false }, read_command(words)?)?
     let .Now(answer) = reply else { return http.said("200 OK", "") }
     p = s.take(name)?
     p.hears(.Owner, heard)

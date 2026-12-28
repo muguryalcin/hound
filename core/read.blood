@@ -375,6 +375,18 @@ pub fn Project.overview(p: Project, call: Call) -> str {
     out.text
 }
 
+/// The project in a part of a line, for the list of all projects: when something last happened, what waits
+/// for the owner and what runs.
+pub fn Project.stands(p: Project, now: Time, zone: i64) -> str {
+    let last = if p.entries.is_empty() { "new" } else { p.entry(p.entries.len()).at.said(now, zone) }
+    let parts: Vec<str> = []
+    let waiting = p.waiting()
+    if !waiting.is_empty() { parts.push("${waiting.len()} for you, the latest ${short(p.tells(waiting[0]), 60)}") }
+    let running = (p.list("runs") ?? []).len()
+    if running > 0 { parts.push("$running running") }
+    "${wide(last, 11)}${if parts.is_empty() { "nothing waits or runs" } else { std.text.join(parts, ", ") }}"
+}
+
 priv fn push_some(head: str, lines: Vec<str>, most: u64, rest: str, mut out: Lines) {
     if lines.is_empty() { return }
     out.text.push("\n\n$head")

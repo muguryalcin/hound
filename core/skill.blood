@@ -1,0 +1,34 @@
+namespace core
+
+/// What an agent reads that has never heard of hound. Every byte costs each of them, so it stays under 2 KB.
+pub const SKILL: str = """
+hound keeps what was asked, what ran and what came out. The owner reads that, not your chat.
+
+1. Look first: `hound`, then `hound show e48` for what is close to your task.
+
+2. Open an experiment before you run something to learn something:
+   hound new "no side channel" -u "drop it in training and test" -u "same split as e41" -w "what if we drop it"
+   -u  how you read the request, one line for each thing you change or keep. Be exact: the owner looks here for misunderstandings.
+   -w  a few exact words of the owner's message. Was it your own idea? --own "why" instead.
+   -d  what the owner left open, and what you chose.
+   Another seed or a repair is a new run in the same experiment. Another question is a new experiment.
+
+3. Put the name in front of every program, short tests too:
+   hound run e48 -- python train.py --lr 3
+   Output and exit code stay the same. For a long one add --bg, then: hound wait r213
+   Under "changed" it says what differs from the last run. If you didn't mean it, stop. If you did, write it down:
+   hound note e48 -d "lr 3, because 1 was too slow"
+
+4. Close it, also when it failed:
+   hound done e48 "Leak drops from 0.31 to 0.12 bits, 3 seeds. Not tested: large model" --runs r213,r214
+   The answer first, with numbers. Then what you didn't test or aren't sure of.
+
+Helpers know nothing of this. Give them the name: "start every program with: hound run e48 --".
+
+NEWS under an answer is from the owner or another agent. Read it before you go on.
+"check again" means that something under a result turned out wrong. Look at it with hound show, run again what it touches, and write a new result.
+You found such a mistake yourself: hound wrong r213 "64 birds are in it twice"
+
+Asked to check an experiment? hound read e48, then hang a mark, a remark for the owner, on each place: hound mark train.py:41 "..." --on e48 --as mistake
+A question to the owner: hound ask e48 "which split?" Then go on with something else.
+"""

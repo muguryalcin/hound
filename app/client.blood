@@ -17,8 +17,13 @@ pub fn ask(args: Vec<str>) -> u8 needs { Machine, Processes } fails { Refusal, s
             return code
         }
     }
+    // The first thing an agent asks for, also in a sandbox and in a fresh clone.
+    if command is .Skill { check_on()?; let _ = std.sys.Stdio.write_out_or_broken_pipe("${core.SKILL}\n")?; return 0 }
     let caller = read_caller()
-    let answer = send(command, args, caller) catch {
+    let answer = try {
+        if command is .Run { check_on()? }
+        send(command, args, caller)?
+    } catch {
         // hound is never the reason that a program doesn't run.
         Refusal { why } if command is .Run { .. } => { run_alone(command, why)?; return 125 }
         std.sys.IoError { path, kind } if command is .Run { .. } => { run_alone(command, io_text(path, kind))?; return 125 }
@@ -35,6 +40,13 @@ pub fn ask(args: Vec<str>) -> u8 needs { Machine, Processes } fails { Refusal, s
     let bell = hold.start(answer.run, agent, command.program())?
     if bg { std.sys.close_raw(bell); return 0 }
     hold.follow(answer.run, bell)?
+}
+
+/// Refuses if hound is off here. Everything else that can be wrong is for the server to say.
+priv fn check_on() needs { std.sys.Env, std.sys.Fs } fails { Refusal } {
+    let known: Option<(Found, Options)> = try { let found = find_project(".")?; (found, read_options(home_dir()?, found.name)?) }
+    let .Some((found, options)) = known else { return }
+    options.check(found.name)?
 }
 
 /// Opens the browser of this computer, or the one that BROWSER names.

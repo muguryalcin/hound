@@ -206,32 +206,40 @@ fn other_version() -> Refusal needs { std.sys.Process } {
     Refusal { why: "the server is of another version. End it, the next command starts a new one: kill ${std.sys.Process.pid()}" }
 }
 
+fn read_command(args: Vec<str>) -> core.Command needs { std.sys.Process } fails { Refusal } {
+    cli.parse<core.Command>(args) catch { u => { let _ = cli.show(move u); fail other_version() } }
+}
+
 priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { Machine } fails { Refusal, std.sys.IoError } {
     let asked = std.json.decode<Request>(l.text) catch {
         _ => fail other_version()
     }
-    let found = find_project(asked.dir) catch {
-        // Outside of a project there is still the page of all of them.
-        e => if asked.args == ["open"] && l.folder == "${s.home}/mail" { return .Now(s.address("", false)?) } else { fail e }
-    }
+    let c = read_command(asked.args)?
     let fenced = l.folder != "${s.home}/mail"
+    if !fenced && find_top(asked.dir, [".hound/project.json"])? is .None {
+        if c is .Overview { return .Now(Answer { code: 0, out: "${s.all_projects()?}\n" }) }
+        if c is .Open { name: .None } { return .Now(s.address("", false)?) }
+    }
+    let made = if c is .Init && !fenced { s.set_up(asked.dir)? } else { [] }
+    let found = find_project(asked.dir)?
     // The sandbox may write `project.json`, so only our own options tell whose folder this is.
     let top = (read_options(s.home, found.name)?).top
     if fenced && (found.top != top || l.folder != "$top/.hound/mail") { fail Refusal { why: "from inside a sandbox hound only works in its own project" } }
     let caller = asked.caller
     // A sandbox can hide the agent around it.
     if fenced && caller is .None { caller = .Some(Caller { program: "unsure", session: "" }) }
-    s.obey(found.name, Call { at: l.sent(), typed: l.sent(), caller, dir: asked.dir, top: found.top, fenced }, asked.args)?
+    s.obey(found.name, Call { at: l.sent(), typed: l.sent(), caller, dir: asked.dir, top: found.top, fenced, made }, c)?
 }
 
 /// Runs one command in a project and writes down what it told.
-fn Server.obey(mut s: Server, name: str, call: Call, args: Vec<str>) -> Reply needs { Machine } fails { Refusal, std.sys.IoError } {
+fn Server.obey(mut s: Server, name: str, call: Call, c: core.Command) -> Reply needs { Machine } fails { Refusal, std.sys.IoError } {
+    if !(c is .Init) { (read_options(s.home, name)?).check(name)? }
     let p = s.take(name)?
     // First what ended, so that a `done` right after a `run` knows how it went.
     s.book(mut p)?
     let before = p.project.entries.len()
     let now = Call { at: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, ..call.clone() }
-    let reply = try { s.run(mut p, now, args)? } catch {
+    let reply = try { s.run(mut p, now, c)? } catch {
         Refusal { why } | core.Refusal { say: why } | core.Misfit { why, .. } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
         std.sys.IoError { path, kind } => Reply.Now(Answer { code: 1, err: "hound: ${io_text(path, kind)}\n" })
     }
