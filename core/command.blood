@@ -29,7 +29,7 @@ pub enum Command {
         runs: Vec<str>
         with: With
     }
-    /// A thread, a run or a post. Also: runs, ideas, questions, loose, waiting
+    /// A thread, a run or a post. Also: questions, experiments, ideas, runs, loose, waiting
     Show {
         @cli.Command(positional: true)
         name: str
@@ -233,7 +233,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Wrong { name, why } => p.wrong(call, name, why)?,
         .Link { name, to, r#as: tie } => p.link(call, name, to, tie)?,
         .Tag { name, word } => p.simple(call, name, .Tagged { word: word.clone() }, "tagged with $word")?,
-        .Move { name, to } => p.simple(call, name, .Moved { to: p.named(to)? }, "is now in $to")?,
+        .Move { name, to } => p.move_to(call, name, to)?,
         .Hide { name, why } => p.simple(call, name, .Hidden { why: why.clone() }, "is hidden, hound show $name still finds it")?,
         .Undo { post, why } => p.undo(call, post, why)?,
         .Limit { name, most, hours, force, .. } => p.limit(call, name, most, hours, force)?,

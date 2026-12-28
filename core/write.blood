@@ -5,7 +5,10 @@ pub fn no(say: str) -> Refusal { Refusal { say: say.clone() } }
 
 /// A thread by the name that somebody typed.
 pub fn Project.named(p: Project, name: str) -> Id fails { Refusal } {
-    if Id.parse(name) is .Some(id) { if p.has(id) { return id } }
+    if Id.parse(name) is .Some(id) {
+        if p.has(id) && p.state(id) == .Deleted { fail no("$name was deleted") }
+        if p.has(id) { return id }
+    }
     fail no("there is no $name here. hound find WORDS searches, hound show questions lists")
 }
 
@@ -157,7 +160,7 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, runs: Vec<
 /// Whether a run was there before the last result of its experiment.
 priv fn Project.is_old(p: Project, id: Id, run: Id) -> bool { (p.result(id) ?? 0) > p.thread(run).opened }
 
-priv fn Project.ended_well(p: Project, run: Id) -> bool {
+fn Project.ended_well(p: Project, run: Id) -> bool {
     for n in p.posts(run) { if p.entry(n).what is .Ended { how, .. } { return how == .Code(0) } }
     false
 }
@@ -247,6 +250,17 @@ pub fn Project.limit(mut p: Project, call: Call, name: str, most: u64, hours: bo
 }
 
 /// One entry in one thread, and one line as the answer.
+/// A move can't be a way around a limit.
+pub fn Project.move_to(mut p: Project, call: Call, name: str, to: str) -> str fails { Refusal } {
+    let say = p.simple(call, name, .Moved { to: p.named(to)? }, "is now in $to")?
+    for n in p.holding(p.named(name)?) {
+        if !call.by.is_owner() && p.entry(n).what is .Limit { force: .Stop | .Reason, .. } && p.is_over(n, call.now, 0) {
+            fail no("not moved: ${p.use_of(n, call.now)} in ${p.entry(n).thread}")
+        }
+    }
+    say
+}
+
 pub fn Project.simple(mut p: Project, call: Call, name: str, move what: What, say: str) -> str fails { Refusal } {
     p.write(call, call.by, p.named(name)?, what)?
     "$name $say"

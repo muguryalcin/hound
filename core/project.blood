@@ -142,7 +142,7 @@ pub fn Project.is_hidden(p: Project, id: Id) -> bool {
 }
 
 /// Whether a thread can hold others. A run can't.
-priv fn Project.holds(p: Project, id: Id) -> bool { p.has(id) && id.kind() != .Run }
+priv fn Project.holds(p: Project, id: Id) -> bool { p.has(id) && id.kind() != .Run && !p.is_gone(p.thread(id).opened) }
 
 /// Whether a place exists. For a file nobody here can know, but its content has to be named in full.
 pub fn Project.there(p: Project, place: Place) -> bool {

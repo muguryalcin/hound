@@ -1,9 +1,9 @@
 namespace core
 
 /// A project in which commands are typed. Every line is one command, a minute after the last.
-priv struct Desk { project: Project, chat: str, heard: Map<str, u64> }
+struct Desk { project: Project, chat: str, heard: Map<str, u64> }
 
-priv fn Desk.new() -> Desk fails { Misfit } {
+fn Desk.new() -> Desk fails { Misfit } {
     let d = Desk { project: Project.new(), chat: "", heard: Map.new() }
     d.keep(.Met { id: Id.new(.Chat, 1), program: "claude", session: "5c01233b", parent: .None })?
     d.keep(.Met { id: Id.new(.Chat, 2), program: "codex", session: "019b", parent: .None })?
@@ -16,10 +16,10 @@ priv fn Desk.keep(mut d: Desk, move what: What) fails { Misfit } {
     d.project.add(Entry { n, at: d.now(), thread: Id.project(), by: .Hound, what })?
 }
 
-priv fn Desk.now(d: Desk) -> Time { Time { ms: 1_798_000_000_000 + d.project.entries.len().to_i64() * 60_000 } }
+fn Desk.now(d: Desk) -> Time { Time { ms: 1_798_000_000_000 + d.project.entries.len().to_i64() * 60_000 } }
 
 /// What `hound` answers to a line. Whatever `-w` quotes is found in the chat, with a "please" behind it.
-priv fn Desk.type(mut d: Desk, line: str) -> str {
+fn Desk.type(mut d: Desk, line: str) -> str {
     let args: Vec<str> = []
     let said: Vec<Words> = []
     let quote = false
@@ -42,7 +42,7 @@ priv fn Desk.type(mut d: Desk, line: str) -> str {
     }
 }
 
-priv fn Desk.runs(mut d: Desk, thread: str, run: str, command: str, code: u8) fails { Misfit } {
+fn Desk.runs(mut d: Desk, thread: str, run: str, command: str, code: u8) fails { Misfit } {
     let id = Id.parse(run) ?? Id.project()
     for what in [What.Started { id: id.clone(), run: Start { command: command.split(" "), host: "mac", code: "" } }, .Ended { how: .Code(code), ms: 372_000, files: .All }] {
         let n = d.project.entries.len() + 1
@@ -52,7 +52,7 @@ priv fn Desk.runs(mut d: Desk, thread: str, run: str, command: str, code: u8) fa
 }
 
 /// q1 with a limit, and e1 with two good runs and a result that stands on the first.
-priv fn day() -> Desk fails { Misfit } {
+fn day() -> Desk fails { Misfit } {
     let d = Desk.new()?
     d.chat = ""
     let _ = d.type("new 'is it the side channel?' --question")

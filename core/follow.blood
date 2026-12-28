@@ -36,10 +36,16 @@ pub fn Project.took(p: Project, run: Id, now: Time) -> u64 {
 
 /// Whether a run counts as a try. A program that crashed within a minute doesn't.
 priv fn Project.counts(p: Project, run: Id) -> bool {
+    if p.is_gone(p.thread(run).opened) { return false }
     for n in p.posts(run) {
         if p.entry(n).what is .Ended { how, ms, .. } { return how == .Code(0) || ms >= 60_000 }
     }
     true
+}
+
+/// Whether an experiment has used up one of a limit.
+fn Project.is_counted(p: Project, id: Id) -> bool {
+    (p.thread(id).inside.find_index { r => r.kind() == .Run && p.counts(r) }) is .Some(_)
 }
 
 /// How much of a limit is used up inside a thread: experiments that ran, or milliseconds.
@@ -48,13 +54,19 @@ pub fn Project.used(p: Project, id: Id, of: Counted, now: Time) -> u64 {
     for t in p.within(id) {
         used += match (of, t.kind()) {
             (.Hours, .Run) => p.took(t, now),
-            (.Experiments, .Experiment) => {
-                if (p.thread(t).inside.find_index { r => r.kind() == .Run && p.counts(r) }) is .Some(_) { 1 } else { 0 }
-            }
+            (.Experiments, .Experiment) => if p.is_counted(t) { 1 } else { 0 },
+            // Without an experiment around it a run is one of its own, or it would be a way around the limit.
+            (.Experiments, .Run) => if p.thread(t).parent.kind() != .Experiment && p.counts(t) { 1 } else { 0 },
             _ => 0,
         }
     }
     used
+}
+
+/// Whether a limit would be broken by so much more.
+fn Project.is_over(p: Project, limit: u64, now: Time, more: u64) -> bool {
+    let .Limit { of, most, .. } = p.entry(limit).what else { return false }
+    p.used(p.entry(limit).thread, of, now) + more > (if of == .Hours { most * 3_600_000 } else { most })
 }
 
 /// The exact thing that somebody means now with `e31`: its last result, if it has one. What stands in the

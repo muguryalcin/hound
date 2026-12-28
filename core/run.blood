@@ -1,0 +1,184 @@
+/// Decides about runs: whether one may start, which one it is compared with, and what its agent should know.
+namespace core
+
+/// A rule that a start breaks, and how.
+pub struct Broken { pub rule: u64, pub text: str }
+
+@derive(Copy, Eq, Show)
+pub enum How { New, Edited, Gone }
+
+/// A file that is different in the code of two runs. `added` and `removed` count lines. Both are 0 if only
+/// the mode or something that isn't text changed.
+@derive(Eq)
+pub struct Change { pub path: str, pub how: How, pub added: u64, pub removed: u64, pub line: Option<Line> }
+
+/// Line `n` differs in one value only: "batch 64 -> 32". `name` is the word in front, or empty.
+@derive(Eq)
+pub struct Line { pub n: u64, pub name: str, pub before: str, pub after: str }
+
+/// Takes a run into the record, or says why it may not start. The caller then really starts the program.
+pub fn Project.start(mut p: Project, call: Call, to: Id, start: Start, broken: Vec<Broken>) -> (Id, Lines) fails { Refusal } {
+    if to.kind() == .Run { fail no("a run belongs to an experiment: hound run ${p.thread(to).parent} -- ...") }
+    if to.kind() == .Experiment && p.state(to) == .Idea && !call.by.is_owner() {
+        fail no("$to is only an idea. Say first how you read it: hound new $to -u \"...\"")
+    }
+    let out = Lines.new("")
+    for (label, text, force) in p.hurdles(call, to, broken) {
+        if force == .Stop { fail no("not started: $text. Only the owner can change this $label") }
+        if force == .Reason && start.because.is_empty() { fail no("not started: $text. If it has to be, say why: --because \"...\"") }
+        out.add(label, text)
+    }
+    let id = p.next(.Run)
+    out.text = "$id started for $to${out.text}"
+    let runs = p.runs()
+    let same = runs.filter { r => p.started(r).command == start.command && p.started(r).dir == start.dir && p.started(r).code == start.code }
+    // One that is running matters more than one that is over.
+    let running = same.find { r => p.state(r) == .Running }
+    let twin = if running.is_some() { running } else { same.try_pop() }
+    if twin is .Some(twin) {
+        if p.state(twin) == .Running {
+            out.add("running now", "$twin does the same for ${p.thread(twin).parent}. To wait for it instead: hound stop $id, hound wait $twin")
+        } else {
+            let end = p.posts(twin).find { n => p.entry(n).what is .Ended { .. } }
+            out.add("ran already", "$twin did exactly this for ${p.thread(twin).parent}, ${p.entry(p.thread(twin).opened).at.said(call.now, call.zone)}: ${p.text(end ?? 1)}")
+        }
+    }
+    let past = runs.filter { r => script(p.started(r).command) == script(start.command) && p.ended_well(r) }
+    if past.try_pop() is .Some(r) { out.add("last time", lasted(p.took(r, call.now))) }
+    p.write(call, call.by, to, .Started { id: id.clone(), run: start.clone() })?
+    (id, out)
+}
+
+/// What stands in the way: rules that it breaks and limits that are used up. An experiment that is counted
+/// already doesn't need more of a limit.
+priv fn Project.hurdles(p: Project, call: Call, to: Id, broken: Vec<Broken>) -> Vec<(str, str, Force)> {
+    let found: Vec<(str, str, Force)> = []
+    for b in broken { if p.entry(b.rule).what is .Rule { force, .. } { found.push(("rule", b.text.clone(), force)) } }
+    for n in p.holding(to) {
+        let .Limit { of, force, .. } = p.entry(n).what else { continue }
+        let counted = of == .Experiments && to.kind() == .Experiment && p.is_counted(to)
+        if p.is_over(n, call.now, if counted { 0 } else { 1 }) { found.push(("limit", "${p.use_of(n, call.now)} in ${p.entry(n).thread}", force)) }
+    }
+    found
+}
+
+/// The run that a new one is compared with: the last one of the same program in its thread, else in what the
+/// thread builds on, the closest first, else anywhere.
+pub fn Project.compared(p: Project, run: Id) -> Option<Id> {
+    let like = p.runs().filter { r => r.number() < run.number() && script(p.started(r).command) == script(p.started(run).command) }
+    like.reverse()
+    let near: Vec<Id> = [p.thread(run).parent.clone()]
+    let i: u64 = 0
+    while i < near.len() {
+        for r in like { if p.path(r).contains(near[i]) && near[i] != Id.project() { return .Some(r.clone()) } }
+        for n in p.posts(near[i]) {
+            if p.entry(n).what is .Linked { to: .Whole { id } | .Post { id, .. }, tie: .BuildsOn, source } {
+                if source != .Guessed && !near.contains(id) { near.push(id.clone()) }
+            }
+        }
+        i += 1
+    }
+    like.get_cloned(0)
+}
+
+/// What is different from an earlier run, and whether anybody in the thread has said a word about it. That is
+/// a search for words, so hound asks and never calls it a mistake.
+pub fn Project.say_changes(p: Project, run: Id, since: Id, files: Vec<Change>, mut out: Lines) {
+    let to = p.thread(run).parent
+    // What people wrote. The commands of the runs say every setting.
+    let said = words("${p.title(to)} ${std.text.join([p.entry(n).what.words() ?? "" for n in p.posts(to)], " ")}")
+    let rows: Vec<(str, str, bool)> = []
+    for (name, before, after) in settings(p.started(since).command, p.started(run).command) {
+        rows.push((name.clone(), "${short(before, 24)} -> ${short(after, 24)}", is_said("$name $after", said)))
+    }
+    for c in files {
+        let file = std.path.file_name(c.path) ?? c.path
+        let named = words(file[0..file.rfind(".") ?? file.len()].clone()).all { w => said.contains(w) }
+        match c.line {
+            .Some(l) => rows.push(("${c.path}:${l.n}", "${l.name} ${l.before} -> ${l.after}".trim(), if l.name.is_empty() { named } else { is_said("${l.name} ${l.after}", said) })),
+            .None => rows.push((c.path.clone(), match c.how { .New => "new", .Gone => "gone", .Edited => "+${c.added} -${c.removed}" }, named)),
+        }
+    }
+    if rows.is_empty() { return }
+    out.add("changed", "since $since for ${p.thread(since).parent}")
+    for i in 0..rows.len() {
+        if i == 8 { out.text.push("\n  ${rows.len() - 8} more: hound diff $run $since"); break }
+        let (name, change, known) = rows[i]
+        out.text.push("\n  ${wide("$name", 26)}${wide(change, 26)}${if known { "" } else { "not mentioned in $to" }}".trim_end())
+    }
+}
+
+/// Every run that wasn't deleted, the oldest first.
+fn Project.runs(p: Project) -> Vec<Id> { [t.id.clone() for t in p.threads if t.id.kind() == .Run && p.state(t.id) != .Deleted] }
+
+/// How a run was started. Traps for a thread that is no run.
+pub fn Project.started(p: Project, run: Id) -> Start {
+    let .Started { run: start, .. } = p.entry(p.thread(run).opened).what else { assert false }
+    start.clone()
+}
+
+priv const SCRIPTS: [str; 9] = [".py", ".ipynb", ".sh", ".js", ".ts", ".r", ".jl", ".blood", ".sbatch"]
+
+/// The program without its settings: `train.py` in "uv run python train.py --lr 3", `train` in "python -m
+/// train", `make data` in "make data".
+fn script(command: Vec<str>) -> str {
+    let words = std.text.split_whitespace(std.text.join(command, " "))
+    for i in 0..words.len() {
+        if SCRIPTS.any({ s => words[i].lower().ends_with(s) }) { return words[i].clone() }
+        if i > 1 && words[i - 1] == "-m" && words[i - 2].contains("python") { return words[i].clone() }
+    }
+    let plain = words.len() > 1 && std.text.find_byte_from(words[1], 0, { b => !std.text.is_ascii_alpha(b) }) is .None
+    if plain { "${words[0]} ${words[1]}" } else { words.get_cloned(0) ?? "" }
+}
+
+/// The settings that are different on two command lines, with both values.
+fn settings(old: Vec<str>, new: Vec<str>) -> Vec<(str, str, str)> {
+    let (was, is) = (named(old), named(new))
+    let names = was.keys_view().to_vec()
+    for name in is.keys_view() { if !names.contains(name) { names.push(name.clone()) } }
+    [(name.clone(), value(was, name), value(is, name)) for name in names if was.get_cloned(name) != is.get_cloned(name)]
+}
+
+priv fn value(all: Map<str, str>, name: str) -> str {
+    let .Some(value) = all.get_cloned(name) else { return "nothing" }
+    if value.is_empty() { "on" } else { value }
+}
+
+/// `--lr 3`, `--lr=3` and `lr=3` by name, everything else by its place.
+priv fn named(command: Vec<str>) -> Map<str, str> {
+    let found: Map<str, str> = Map.new()
+    let (place, last) = (0u64, "")
+    for word in command {
+        let equal: u64 = word.find("=") ?? 0
+        let flag = word.starts_with("-") && !is_number(word)
+        let name = if equal > 0 { word[0..equal].clone() } else if flag { word.clone() } else if !last.is_empty() { last.clone() } else { "word $place" }
+        if name.starts_with("word ") { place += 1 }
+        let value = if equal > 0 { word[equal + 1..word.len()].clone() } else if flag { "" } else { word.clone() }
+        // A flag can come several times, and each of its values counts.
+        let all = "${found.get_cloned(name) ?? ""} $value".trim()
+        found.insert(name, all)
+        last = if flag && equal == 0 { word.clone() } else { "" }
+    }
+    found
+}
+
+priv fn is_number(text: str) -> bool { (try std.num.parse_f64(text)).is_ok() }
+
+/// The words of a text. `batch_size` is two and `train.py` too, 0.26 is one.
+priv fn words(text: str) -> Vec<str> {
+    let (all, from): (Vec<str>, u64) = ([], 0)
+    let small = text.lower()
+    for i in 0..=small.len() {
+        if i < small.len() && (std.text.is_ascii_alnum(small.byte(i)) || small.byte(i) == '.' || small.byte(i) >= 0x80) { continue }
+        let word = std.text.trim_matches(small[from..i].clone(), ".")
+        if is_number(word) { all.push(word) } else { all.append_move([w.clone() for w in word.split(".") if !w.is_empty()]) }
+        from = i + 1
+    }
+    all
+}
+
+/// Whether a text speaks of a setting or its new value. "drop" is said with "dropped" too. A single digit
+/// says nothing.
+priv fn is_said(about: str, said: Vec<str>) -> bool {
+    words(about).any { w => (w.len() > 1 || !is_number(w)) && said.any({ s => s == w || w.len() > 3 && s.starts_with(w) }) }
+}

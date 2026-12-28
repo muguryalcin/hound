@@ -12,8 +12,7 @@ pub fn Lines.add(mut l: Lines, label: str, text: str) {
 
 /// Fills up with spaces.
 pub fn wide(text: str, to: u64) -> str {
-    let count: u64 = 0
-    for _ in text.chars() { count += 1 }
+    let count = std.text.char_count(text)
     "$text${std.text.repeat(" ", if count < to { to - count } else { 1 })}"
 }
 
@@ -219,6 +218,7 @@ pub fn Project.show(p: Project, call: Call, name: str, full: bool) -> str fails 
     let every = p.within(Id.project()).filter { t => !p.is_hidden(t) }
     let ids = match name {
         "questions" => every.filter { t => t.kind() == .Question },
+        "experiments" => every.filter { t => t.kind() == .Experiment },
         "ideas" => every.filter { t => p.state(t) == .Idea },
         "runs" => every.filter { t => p.state(t) == .Running },
         "waiting" => return if p.waiting().is_empty() { "nothing waits for the owner" } else { std.text.join([p.tells(n) for n in p.waiting()], "\n") },
