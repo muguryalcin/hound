@@ -1,0 +1,16 @@
+/// The same as data, for programs: hound show and hound find with --json.
+namespace core
+
+/// A thread with what is around it, in it and written there. A post of it is one entry of the record.
+@derive(std.Json)
+pub struct Shown { pub thread: Row, pub path: Vec<Id>, pub inside: Vec<Row>, pub posts: Vec<Entry> }
+
+pub fn Project.shown(p: Project, id: Id) -> Shown {
+    Shown { thread: p.rows([id.clone()])[0].clone(), path: p.path(id), inside: p.rows([t.clone() for t in p.thread(id).inside if p.state(t) != .Deleted]), posts: [p.entry(n).to_owned() for n in p.posts(id)] }
+}
+
+/// The runs that started at a commit. Seven letters are enough, as git shows them.
+pub fn Project.at_commit(p: Project, name: str) -> Vec<Id> {
+    if name.len() < 7 { return [] }
+    p.runs().filter { r => p.state(r) != .Deleted && p.started(r).commit.starts_with(name) }
+}

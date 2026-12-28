@@ -253,3 +253,45 @@ test "an error is what git said" {
         }?
     }
 }
+
+test "forgetting takes out what only a deleted run needs, also when it was packed, and packing takes nothing" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "git init -q .; echo 1 > a; echo SECRET > b")?
+            let old = d.c.save(d.top)?.tree
+            sh(d.top, "echo 2 > a; rm b")?
+            let new = d.c.save(d.top)?.tree
+            let kept = d.c.keep("${d.top}/a")?.print
+            let secret = sh(d.top, "echo SECRET | git hash-object --stdin")?.trim().clone()
+            d.c.pack()?
+            assert read(d, old, "b")? == "SECRET\n" && read(d, new, "a")? == "2\n"
+            assert sh(d.top, "find ../code.git/objects -name '*.pack' | wc -l")?.trim() == "1"
+            d.c.forget([new.clone(), kept])?
+            assert read(d, new, "a")? == "2\n"
+            for gone in [secret, old] {
+                let size: Option<u64> = try d.c.size(gone)
+                assert size is .None
+            }
+            assert d.c.save(d.top)?.tree == new
+            // Nothing is needed any more.
+            d.c.forget([])?
+            let size: Option<u64> = try d.c.size(new)
+            assert size is .None
+            assert d.c.save(d.top)?.tree == new && read(d, new, "a")? == "2\n"
+        }?
+    }
+}
+
+test "a run knows its commit and whether something wasn't committed" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            assert d.c.commit(d.top) == ("", false)
+            sh(d.top, "git init -q .; echo 1 > a; git add a")?
+            assert d.c.commit(d.top) == ("", true)
+            let commit = sh(d.top, "git commit -qm 1; git rev-parse HEAD")?.trim().clone()
+            assert d.c.commit(d.top) == (commit.clone(), false)
+            sh(d.top, "echo 1 > new")?
+            assert d.c.commit(d.top) == (commit, true)
+        }?
+    }
+}

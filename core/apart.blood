@@ -28,6 +28,7 @@ pub fn Project.say_start(p: Project, call: Call, run: Id, mut out: Lines) {
     out.add("started", "${e.at.said(call.now, call.zone)} by ${p.who(e.by, call.by)} in ${start.folder()} on ${start.host}")
     if !start.because.is_empty() { out.add("because", start.because) }
     out.add("code", if start.code.is_empty() { "wasn't saved" } else { "saved. Any file as it was: hound show FILE@$run" })
+    if !start.commit.is_empty() { out.add("commit", "${start.commit[0..7]}${if start.uncommitted { ", and something wasn't committed" } else { "" }}") }
 }
 
 /// Where a run was started, from the top of the project.

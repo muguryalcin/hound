@@ -265,3 +265,26 @@ test "a thread shows who said what, and what came out" {
         """.trim()
     assert d.type("show e1.6") == "e1.6 decided, you, 07:40\nleft out r2"
 }
+
+test "help shows every command once, the everyday ones first" {
+    let help = try { let _ = cli.parse<Command>(helped(["help"]))?; "" } catch { u => cli.show(move u) }
+    let page = grouped(help)
+    let names = [l[2..].clone().split(" ")[0].clone() for l in help.lines() if l.starts_with("  ") && !l.starts_with("   ") && !l.starts_with("  -")]
+    assert names.len() > 30
+    let last = page.find("Only the owner:") ?? 0
+    for name in names { assert page.split("\n  $name ").len() == 2 }
+    // Behind the last group would be those that no group has.
+    assert names.filter({ name => page[last..].contains("\n  $name ") }).len() == 2
+    assert page.find("  new ")? < page.find("  find ")? && page.find("  done ")? < page.find("  find ")?
+    assert helped(["help", "new"]) == ["new", "--help"] && helped(["show", "help"]) == ["show", "help"]
+    assert grouped("Usage: hound new") == "Usage: hound new"
+}
+
+test "check gives a chat its news and nothing else" {
+    let d = day()?
+    assert d.type("check") == "nothing new"
+    d.chat = ""
+    let _ = d.type("note e1 'use the new split'")
+    d.chat = "c1"
+    assert d.type("check").starts_with("NEWS\ne1.") && d.type("check") == "nothing new"
+}

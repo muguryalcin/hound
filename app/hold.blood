@@ -302,7 +302,7 @@ pub fn keep(dir: str, agent: i32, bell: i32, command: [str]) -> u8 needs { Machi
                 if r.step == 0 { r.due = .None }
                 for channel in 0..3 { r.take(channel, mut buffer) }
                 r.close(3)
-                let how: core.Exit = if status < 256 { .Code(status.to_u8()) } else { .Signal((status - 256).to_u8()) }
+                let how: core.Exit = if r.step > 0 { .Stopped((if status < 256 { status } else { status - 128 }).to_u8()) } else if status < 256 { .Code(status.to_u8()) } else { .Signal((status - 256).to_u8()) }
                 let end = End { how, ms: (std.sys.Clock.now() - began) / 1_000_000, at: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, missing: r.missing }
                 farewell.push_str(std.json.encode(end))
                 // If this fails, the caller still hears it.
@@ -529,7 +529,7 @@ fn watch(dir: str, bell: i32, me: i32) -> u8 needs { Machine } fails { std.sys.I
     let e = end ?? End {}
     if e.missing > 0 { std.sys.Stdio.eprintln("hound: ${e.missing} bytes of output are lost, they could not be written to $dir") }
     match e.how {
-        .Code(code) => code
+        .Code(code) | .Stopped(code) => code
         .Signal(number) => 128 + number
         .Lost => {
             std.sys.Stdio.eprintln("hound: the holder of this run is gone, nobody knows how it ended")

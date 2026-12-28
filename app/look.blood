@@ -15,6 +15,8 @@ priv const CUT: u64 = 200
 
 pub fn Loaded.show(mut p: Loaded, call: Call, by: core.Call, name: str, full: bool, numbers: core.Numbers = core.Numbers {}) -> Answer needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
     if name == "waiting" || p.project.list(name) is .Some(_) { return Answer { code: 0, out: p.project.show(by, name, full)? } }
+    let at = p.project.at_commit(name)
+    if !at.is_empty() { return Answer { code: 0, out: "${core.some(at.len(), "run")} at commit $name\n  ${std.text.join([row.text() for row in p.project.rows(at)], "\n  ")}" } }
     try {
         if core.Place.in_run(name) is .Some((place, run)) {
             if place is .File { path, line, .. } { return Answer { code: 0, out: p.show_old(call, path, line, p.a_run("$run")?, full)? } }

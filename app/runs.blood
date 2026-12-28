@@ -17,10 +17,10 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     }
     let to = if name.is_empty() { core.Id.project() } else { p.project.named(name)? }
     let rules = p.rules(s.home, call, to)?
-    let (saved, trouble, began) = (code.Saved { tree: "", big: [] }, "", std.sys.Clock.wall().ns)
+    let (saved, trouble, began, commit) = (code.Saved { tree: "", big: [] }, "", std.sys.Clock.wall().ns, ("", false))
     try {
         p.open_code()?
-        if p.code is .Some(c) { saved = c.save(call.top)? }
+        if p.code is .Some(c) { saved = c.save(call.top)?; commit = c.commit(call.top) }
     } catch {
         code.GitError { text } => { trouble = text }
         std.sys.IoError { path, kind } => { trouble = io_text(path, kind) }
@@ -28,6 +28,7 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     let start = core.Start {
         command: command.clone(), code: saved.tree.clone(), because: because.clone(), host: std.sys.Env.hostname() ?? ""
         dir: std.text.strip_prefix(call.dir, "${call.top}/") ?? "", copy: if call.top == p.options.top { "" } else { call.top.clone() }
+        commit: commit.0, uncommitted: commit.1
     }
     p.know_writers()
     let twin = p.project.alike(start, 5).find { r => s.is_same(p, r, call.top, saved) }

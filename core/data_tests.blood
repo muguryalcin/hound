@@ -1,0 +1,19 @@
+namespace core
+
+test "as data a thread has all of its posts," {
+    let d = day()?
+    d.runs("e1", "r3", "python train.py --drop hard --seed 2", 0)?
+    let e1 = Id.new(.Experiment, 1)
+    let back = std.json.decode<Shown>(std.json.encode(d.project.shown(e1)))?
+    assert back.thread.id == e1 && listed(back.path) == "e1, q1, project" && listed([r.id.clone() for r in back.inside]) == "r1, r2, r3"
+    assert back.posts.len() == d.project.posts(e1).len()
+}
+
+test "the runs of a commit are found by its first letters" {
+    let d = day()?
+    for (n, commit) in [(3u64, "ab12cd34ef"), (4, "ab12cd34ef"), (5, "ab12cd9999")] {
+        d.project.write(Call { by: .Owner, now: d.now(), zone: 0, words: [], files: [], heard: 0 }, .Hound, Id.project(), .Started { id: Id.new(.Run, n), run: Start { command: ["x"], host: "", code: "", commit: commit.clone() } })?
+    }
+    assert listed(d.project.at_commit("ab12cd3")) == "r3, r4" && listed(d.project.at_commit("ab12cd9")) == "r5"
+    assert d.project.at_commit("ab12cd").is_empty() && d.project.at_commit("ab12cd35").is_empty()
+}

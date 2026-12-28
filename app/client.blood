@@ -7,18 +7,20 @@ priv const LOST: str = "the server of hound stopped while it worked on this, for
 priv const PATIENCE: u64 = 60
 
 /// Returns the exit code.
-pub fn ask(args: Vec<str>) -> u8 needs { Machine } fails { Refusal, std.sys.IoError, std.os.Errno } {
+pub fn ask(typed: Vec<str>) -> u8 needs { Machine } fails { Refusal, std.sys.IoError, std.os.Errno } {
+    let args = core.helped(typed)
     // Here, so that help and typing mistakes need neither a server nor a project.
     let command = cli.parse<core.Command>(args) catch {
         u => {
             let code = u.code
             let text = cli.show(move u)
-            if code == 0 { let _ = std.sys.Stdio.write_out_or_broken_pipe(text)? } else { std.sys.Stdio.write_err_bytes(text)? }
+            if code == 0 { let _ = std.sys.Stdio.write_out_or_broken_pipe(core.grouped(text))? } else { std.sys.Stdio.write_err_bytes(text)? }
             return code
         }
     }
     // The first thing an agent asks for, also in a sandbox and in a fresh clone.
     if command is .Skill { check_on()?; let _ = std.sys.Stdio.write_out_or_broken_pipe("${core.SKILL}\n")?; return 0 }
+    if command is .Tidy { check_on()?; let _ = std.sys.Stdio.write_out_or_broken_pipe("${tidy()?}\n")?; return 0 }
     let caller = read_caller()
     let answer = try {
         if command is .Run { check_on()? }

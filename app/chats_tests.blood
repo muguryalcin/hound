@@ -70,6 +70,32 @@ test "nothing is read before the owner allows it, then every chat has one name a
     }
 }
 
+test "a deleted chat is gone from the disk and stays away, also if it was just being read" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        std.sys.write_text(main_log(box), prompt(box, "u1", "a secret"))?
+        std.sys.write_text("$box/user/.claude/projects/-birds/s2.jsonl", prompt(box, "u1", "goes on"))?
+        s.read_all()
+        let _ = s.say(box, MAIN, ["new", "x", "--own", "o", "-u", "y"])?
+        assert s.ask("$box/h/mail", "$box/birds", .None, ["delete", "e1"])?.contains("stays in    c1, ")
+        std.sys.write_text(main_log(box), "${prompt(box, "u1", "a secret")}${prompt(box, "u2", "more")}")?
+        s.look_for_chats()
+        let .Some(out) = s.next_errand() else { assert false }
+        assert s.ask("$box/h/mail", "$box/birds", .None, ["delete", "c1", "--yes"])?.contains("deleted c1: every step")
+        s.took(out.run())
+        s.read_all()
+        assert s.say(box, MAIN, ["note", "e1", "goes on"])?.contains("e1.")
+        assert !std.sys.Fs.exists("$box/h/projects/birds/chats/c1.jsonl")? && !std.sys.Fs.exists("$box/h/projects/birds/chats/c1.json")?
+        assert steps_of(box, "c2") == "1 goes on"
+        assert s.say(box, MAIN, ["show", "c1"])?.contains("c1 was deleted")
+        assert s.ask("$box/h/mail", "$box/birds", .None, ["delete", "c1"])?.contains("there is no chat c1")
+    }
+}
+
 test "the owner's words are looked up, also in the chat that started a helper" {
     provide { Real } {
         let t = std.r#test.TempDir.with_prefix("hound")?

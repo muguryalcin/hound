@@ -125,7 +125,7 @@ pub fn Project.text(p: Project, n: u64) -> str {
         .Met { program, id, .. } => "$program $id",
         .Opened { title, .. } => title.clone(),
         .Started { run, .. } => std.text.join(run.command, " "),
-        .Ended { how, ms, .. } => "${match how { .Code(0) => "ok", .Code(code) => "failed with $code", .Signal(s) => "killed with $s", .Lost => "lost" }}, ${lasted(ms)}",
+        .Ended { how, ms, .. } => "${match how { .Code(0) => "ok", .Code(code) => "failed with $code", .Signal(s) => "killed with $s", .Stopped(_) => "stopped", .Lost => "lost" }}, ${lasted(ms)}",
         .Moved { to } => "to $to",
         .Asked { text } | .Own { text } | .Understood { text } | .Decided { text } | .Note { text, .. } | .Asks { text } => text.clone(),
         .Result { text, .. } | .Mark { text, .. } => text.clone(),

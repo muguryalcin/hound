@@ -176,14 +176,14 @@ fn Loaded.mark(p: Loaded, of: str) -> str needs { std.sys.Fs } {
 /// A click is a command of the owner. The browser has shown the key, so it is theirs.
 priv fn Server.click(mut s: Server, name: str, body: str) -> http.Reply needs { Machine } fails { Refusal, std.sys.IoError } {
     let words = std.json.decode<Vec<str>>(body) ?? []
-    if words.is_empty() || ["run", "attach", "wait", "stop", "show", "diff", "done"].any({ w => words[0] == w }) { return http.said("400 Bad Request", "this only works in a terminal") }
+    if words.is_empty() || ["run", "attach", "wait", "stop", "show", "diff", "done", "tidy"].any({ w => words[0] == w }) { return http.said("400 Bad Request", "this only works in a terminal") }
     let p = s.take(name)?
     // What an answer tells besides goes to nobody here, so the terminal still has to say it.
     let heard = p.heard(.Owner)
     let top = p.options.top.clone()
     s.projects.insert(name.clone(), p)
     let reply = s.obey(name, Call { at: core.Time { ms: now() }, typed: core.Time { ms: now() }, caller: .None, dir: top.clone(), top, fenced: false }, read_command(words)?)?
-    let .Now(answer) = reply else { return http.said("200 OK", "") }
+    let .Now(answer) = reply else { return if words[0] == "delete" { http.said("400 Bad Request", "hound tidy is going. Try again when it is over") } else { http.said("200 OK", "") } }
     p = s.take(name)?
     p.hears(.Owner, heard)
     s.projects.insert(name.clone(), p)

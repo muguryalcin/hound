@@ -98,13 +98,20 @@ pub fn Project.ground(p: Project, place: Place) -> Option<str> {
 /// What has to be checked again, each with the entry that says what is wrong. The names are threads,
 /// `e40`, and single results, `e40.3`. A thread is as doubtful as its last result.
 ///
-/// The doubt starts at what is marked wrong and at results that were taken back or deleted. It goes from a
+/// The doubt starts at what is marked wrong, at results that were taken back and at what was deleted. It goes from a
 /// run or a file to the results that name it, from a result to the threads that build on it and their
 /// results, and it stops where somebody has checked since.
 pub fn Project.doubts(p: Project) -> Map<str, u64> {
     let users: Map<str, Vec<str>> = Map.new()
     let checked: Map<str, u64> = Map.new()
-    let wrong = [(by, "${p.name(n)}") for (n, by) in p.gone.entries() if p.entry(n).what is .Result]
+    let wrong: Vec<(u64, str)> = []
+    for (n, by) in p.gone.entries() {
+        match p.entry(n).what {
+            .Result { .. } => wrong.push((by, "${p.name(n)}")),
+            .Opened { id, .. } | .Started { id, .. } => wrong.push((by, "$id")),
+            _ => {}
+        }
+    }
     for t in p.threads {
         let grounds: Vec<str> = []
         let claims: Vec<str> = []

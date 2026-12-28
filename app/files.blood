@@ -2,7 +2,7 @@
 /// than the last change. So `arm` sets it back before a run, and `look` sees afterwards where it moved.
 namespace app.files
 
-pub const SKIPPED: [str; 7] = [".git", ".hound", ".venv", "node_modules", "__pycache__", ".blood", ".DS_Store"]
+priv const SKIPPED: [str; 7] = [".git", ".hound", ".venv", "node_modules", "__pycache__", ".blood", ".DS_Store"]
 /// In a folder with more files than this only those that git knows are watched.
 pub const MOST: u64 = 200_000
 priv const SECOND: i64 = 1_000_000_000
@@ -180,7 +180,7 @@ priv fn watched(top: str, tops: Vec<str>, mut partly: Vec<str>) -> (Vec<str>, bo
     (out, true)
 }
 
-priv fn skipped(name: str) -> bool { SKIPPED.any({ s => s == name }) }
+pub fn skipped(name: str) -> bool { SKIPPED.any({ s => s == name }) }
 /// Whether what is at this place is watched already.
 priv fn covers(tops: Vec<str>, to: str) -> bool {
     tops.any({ top => "$to/".starts_with("$top/") && !to[top.len()..to.len()].clone().split("/").any({ part => skipped(part) }) })

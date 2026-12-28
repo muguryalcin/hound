@@ -163,3 +163,16 @@ pub fn Loaded.flush(mut l: Loaded) needs { std.sys.Fs } fails { Refusal, std.sys
     l.changed = (std.sys.Fs.stat_fd(fd)?).modified
     l.saved = l.project.entries.len()
 }
+
+/// Writes the whole record again, without the texts that the owner deleted. Everything else only adds to it.
+pub fn Loaded.rewrite(mut l: Loaded) needs { std.sys.Fs } fails { Refusal, core.Misfit, std.sys.IoError } {
+    if !l.is_current()? { fail Refusal { why: "${l.file} was changed by another program in this moment. Try again" } }
+    let clean = l.project.without_deleted()?
+    let text = FORMAT_LINE.clone()
+    for e in clean.entries { text.push("${std.json.encode(e)}\n") }
+    std.sys.Fs.write_durable(l.file, text, .Ordered)?
+    l.project = clean
+    l.size = text.len()
+    l.changed = (std.sys.Fs.stat(l.file)?).modified
+    l.saved = l.project.entries.len()
+}

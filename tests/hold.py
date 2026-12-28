@@ -178,7 +178,7 @@ class Hold(unittest.TestCase):
                 copy.home, copy.count = tempfile.mkdtemp(dir=self.home), 0
                 tests.append(pool.submit(copy.left_alone, agent))
             living, gone, owner = (t.result() for t in tests)
-        self.assertEqual(living["how"]["signal"]["0"], signal.SIGINT)
+        self.assertEqual(living["how"]["stopped"]["0"], 128 + signal.SIGINT)
         self.assertLess(living["ms"], 4900)
         self.assertEqual((gone["how"]["code"]["0"], owner["how"]["code"]["0"]), (0, 0))
 

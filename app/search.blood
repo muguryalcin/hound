@@ -15,6 +15,7 @@ pub struct Search {
     /// Shows what is in chats, and other projects. Else they are only counted.
     pub chats: bool
     pub all: bool
+    pub json: bool = false
     /// Asked from inside a sandbox, which only knows its own project.
     pub fenced: bool
     /// Its chat is left out, in every project that it was seen in.
@@ -29,20 +30,27 @@ priv struct Seen { texts: Vec<core.LongText> = [], lines: u64 = 0, unread: u64 =
 
 pub fn Search.run(s: Search) -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } fails { Refusal, std.sys.IoError } {
     let own = s.look(read_project(s.home, s.name)?, s.name, s.top, (read_options(s.home, s.name)?).top)
-    if s.fenced { return own.show(s.by) }
+    if s.fenced && !s.json { return own.show(s.by) }
+    let as_data: Map<str, core.Found> = Map.new()
     let (parts, failed): (Vec<str>, Vec<str>) = ([], [])
     let (others, count, places) = (0u64, 0u64, 0u64)
     for e in std.sys.Fs.list("${s.home}/projects")? {
-        if e.name == s.name || e.kind != .Dir { continue }
+        if s.fenced || s.json && !s.all || e.name == s.name || e.kind != .Dir { continue }
         try {
             let top = (read_options(s.home, e.name)?).top
             let p = read_project(s.home, e.name)?
             others += 1
             let found = if s.all { s.look(p, e.name, top, top) } else { p.find(s.query, p.lines(s.query), [], "", []) }
             let good = found.fits + found.texts.len() + found.more_texts
+            if s.json { as_data.insert(e.name.clone(), found.clone()) }
             if s.all && good + found.chats.len() + found.more_chats > 0 { parts.push("IN ${e.name}, $top\n${found.show(s.by)}") }
             if good > 0 { count += 1; places += good }
         } catch { Refusal { .. } | std.sys.IoError { .. } => failed.push(e.name.clone()) }
+    }
+    if s.json {
+        if !failed.is_empty() { own.missed.push("read other projects: ${std.text.join(failed, ", ")}") }
+        as_data.insert(s.name.clone(), own)
+        return std.json.encode(as_data)
     }
     if !s.all && others > 0 { own.left.push("outputs, files and chats of ${core.some(others, "other project")}: add --all") }
     let first = own.show(s.by)
@@ -139,7 +147,7 @@ priv fn notes(p: core.Project, top: str, own: str) -> (Vec<str>, u64, u64) needs
             let .Ok(entries) = lists[i] else { closed += 1; continue }
             for e in entries {
                 if ours.contains(now[i]) && core.Id.parse(e.name) is .Some(id) { if p.has(id) && p.is_hidden(id) { continue } }
-                if e.name.starts_with(".") || files.SKIPPED.any({ s => s == e.name }) { continue }
+                if e.name.starts_with(".") || files.skipped(e.name) { continue }
                 let kept = ours.any({ d => "${now[i]}/".starts_with("$d/") }) || [".md", ".txt", ".rst", ".org", ".tex", ".typ"].any({ end => e.name.ends_with(end) })
                 if e.kind == .Dir { dirs.push("${now[i]}/${e.name}") } else if e.kind == .File && kept { out.push("${now[i]}/${e.name}") } else if e.kind == .Symlink && leads_out("${now[i]}/${e.name}", top, kept) { links += 1 }
             }

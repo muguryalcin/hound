@@ -221,7 +221,7 @@ pub fn Project.wrong(mut p: Project, call: Call, name: str, why: str) -> str fai
         .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => p.named("$id")?,
         _ => Id.project(),
     }
-    let before = p.doubts()
+    let before = p.entries.len()
     let n = p.write(call, call.by, id, .Mark { sign: .Wrong, on: on.clone(), text: why.trim() })?
     let out = Lines.new("$on is marked as wrong. hound undo ${p.name(n)} takes it back")
     if on is .File { .. } {
@@ -229,11 +229,7 @@ pub fn Project.wrong(mut p: Project, call: Call, name: str, why: str) -> str fai
         for run in runs { p.write(call, .Hound, run, .Linked { to: on.clone(), tie: .BuildsOn, source: .Seen })? }
         out.add("read by", if runs.is_empty() { "no run that hound could follow" } else { listed(runs) })
     }
-    let shaken: Vec<Id> = []
-    for who in p.doubts().keys() {
-        if before.contains(who) { continue }
-        if Id.parse(who) is .Some(t) { if t.kind() != .Run { shaken.push(t) } }
-    }
+    let shaken = p.shaken(before)
     for row in p.rows(shaken) { out.add("check again", "${row.id}   ${row.line}") }
     if !shaken.is_empty() { out.add("still right", "whoever looked at one of them says so: hound mark ${shaken[0]} \"why\" --as checked") }
     // Whoever knows why it is wrong can tell best whether these are too.

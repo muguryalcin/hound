@@ -69,7 +69,14 @@ textarea { font-family: var(--serif); font-size: 15px; line-height: 20px; width:
 textarea::placeholder { color: var(--soft); }
 .row textarea:focus { width: 300px; }
 .row form button { display: none; }
-output { color: var(--bad); }
+output { color: var(--bad); white-space: pre-wrap; }
+output button { display: block; }
+.delete { font: 13px/20px var(--sans); color: var(--soft); border: 0; }
+.by .delete { order: -1; opacity: 0; }
+article:hover .delete, .by .delete:focus-visible { opacity: 1; }
+@media (hover: none) { .by .delete { opacity: 1; } }
+article > output { grid-column: 3; }
+#hidden-delete { padding: 0 28px; }
 
 #aside { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; background: var(--side); border-left: 1px solid var(--rule); }
 #map { position: relative; flex: none; max-height: 56vh; overflow: auto; margin: 10px 0 0 20px; padding-top: 6px; }

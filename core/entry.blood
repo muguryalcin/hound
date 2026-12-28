@@ -144,6 +144,9 @@ pub struct Start {
     /// The exact code of that folder, as a tree in the saved code.
     pub code: str
     @std.Json(omit_empty) pub because: str = ""
+    /// The commit that the folder stood on, and whether something in it wasn't committed.
+    @std.Json(omit_empty) pub commit: str = ""
+    pub uncommitted: bool = false
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -151,6 +154,9 @@ pub struct Start {
 pub enum Exit {
     Code(u8)
     Signal(u8)
+    /// hound ended it, because somebody asked for that or the agent gave its command up. With the code that a
+    /// shell gives it.
+    Stopped(u8)
     /// Nobody was there to see it, for example because the Mac restarted.
     Lost
 }

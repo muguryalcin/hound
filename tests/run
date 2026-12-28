@@ -32,6 +32,9 @@ echo '{"name":"chatty"}' >"$box/chatty/.hound/project.json"
 printf '{"top":"%s","chats":true}' "$box/chatty" >"$HOUND_HOME/projects/chatty/options.json"
 echo '{"format":1}' >"$HOUND_HOME/projects/chatty/record.jsonl"
 cd "$box/birds/src" || exit 2
+# Copies are made with git here, so that no test leaves something in the ovnfs of this Mac.
+mkdir "$box/bin" && printf '#!/bin/sh\nexit 1\n' >"$box/bin/ovnfs" && chmod +x "$box/bin/ovnfs"
+PATH="$box/bin:$PATH"
 
 # A server that doesn't move. The command gives up after a second, so it runs beside everything else.
 mkdir -p "$box/stuck"
@@ -103,6 +106,7 @@ is "not the same again" "[]" "[$("$hound" run e1 -- cat made.txt 2>&1 >/dev/null
 is "in the background" "r5   sleep 60" "$("$hound" show runs)"
 is "attach" "[0]" "[$("$hound" attach r5 </dev/null >/dev/null & sleep 0.2; kill $!; echo $?)]"
 is "stop" "r5 is stopped" "$("$hound" stop r5)"
+is "it was stopped" "r5  sleep 60   stopped, " "$("$hound" show r5)"
 is "only what is running" "r5 is over already" "$("$hound" stop r5 2>&1)"
 
 # A reader gets everything about an experiment, and its marks have to quote the code as the run had it.
@@ -158,6 +162,10 @@ is "a changed file" "  changed since r13" "$("$hound" show split.csv)"
 is "a file as a run found it" "> 1  bird,1" "$("$hound" show split.csv:1@r1)"
 "$hound" run e1 -- cat split.csv >/dev/null 2>&1
 is "what differs" "split.csv:1           1 -> 2" "$("$hound" diff r13 r14)"
+data() { "$hound" "$@" --json | python3 -c "import json, sys; print(eval(sys.argv[1], {'d': json.load(sys.stdin)}))" "$look"; }
+look="d['started']['what']['id'], d['files']['read'][0]['path']"; is "a run as data" "('r14', 'src/split.csv')" "$(data show r14)"
+look="d['birds']['threads'][0]['row']['id']"; is "a search as data" "e1" "$(data find split)"
+look="d['text']"; is "a line as data" "r13:2" "$(data show r13:2)"
 is "in one file" "+bird,2" "$("$hound" diff r13 r14 split.csv)"
 is "seen, not who did it" "  changed   1 file: src/in.txt" "$("$hound" show r10)"
 is "with both runs" "  changed       r11 " "$("$hound" show in.txt | grep -B9 r10)"
@@ -207,6 +215,45 @@ is "a branch without the file" "on in the project owls, $box/owls, since" "$("$h
 is "has the same record" "on feature" "$("$hound" show project 2>&1)"
 git worktree add -q "$box/owls-2" && cd "$box/owls-2" || exit 2
 is "a git worktree" "is a copy of the project owls" "$("$hound" init 2>&1)"
+# A copy for an agent. What is only there doesn't go with it.
+"$hound" new "in a copy" --own "to see it" -u "change it there" >/dev/null
+cd "$("$hound" copy e1 2>/dev/null)" || exit 2
+is "a copy" "[$PWD]" "[$("$hound" copy e1 2>/dev/null)]"
+"$hound" run e1 -- true 2>/dev/null
+is "a run in it" "\"copy\":\"$PWD\"" "$(grep '"started"' "$HOUND_HOME/projects/owls/record.jsonl")"
+is "and its commit" "\"commit\":\"$(git rev-parse HEAD)\"" "$(grep '"started"' "$HOUND_HOME/projects/owls/record.jsonl")"
+is "the runs of a commit" "1 run at commit $(git rev-parse --short=7 HEAD)" "$("$hound" show "$(git rev-parse --short=7 HEAD)")"
+echo '*.ckpt' >>"$box/owls/.git/info/exclude"
+gone() { "$hound" copy e1 --remove 2>&1; }
+mkdir -p .hound/files/e1; echo plan >.hound/files/e1/plan.md
+is "nothing is lost with it" ".hound/files/e1/plan.md in $PWD isn't committed" "$(gone)"
+rm .hound/files/e1/plan.md; echo 1 >model.ckpt
+is "nor what git ignores" "model.ckpt in $PWD" "$(gone)"
+rm model.ckpt; git init -q lib
+is "nor a repository inside" "lib/ in $PWD" "$(gone)"
+rm -rf lib; git checkout -q --detach; echo new >new.txt; as add new.txt && as commit -qm three
+is "nor a commit without a branch" "no branch holds" "$(gone)"
+git checkout -q -B hound-e1
+"$hound" run e1 --bg -- sleep 60 2>/dev/null
+is "nor under a run" "r2 is still running" "$("$hound" copy e1 --remove 2>&1)"
+"$hound" stop r2 >/dev/null
+mkdir __pycache__ && echo x >__pycache__/crow.pyc
+copy=$PWD; cd "$box/owls" || exit 2
+is "it goes, a cache doesn't count" "its commits are on the branch hound-e1" "$("$hound" copy e1 --remove 2>&1)"
+is "from the disk" "[]" "[$(ls -d "$copy" 2>/dev/null)$(git worktree list | grep hound-e1)]"
+is "without git or ovnfs" "a copy needs" "$(cd "$box/birds" && "$hound" copy e1 2>&1)"
+# A project that is a folder of its repository.
+mkdir -p "$box/mono/crow" && cd "$box/mono/crow" || exit 2
+"$hound" init >/dev/null 2>&1; git init -q .. && echo 1 >a && as add . && as commit -qm one
+"$hound" new "in a copy" --own "to see it" -u "change it there" >/dev/null
+cd "$("$hound" copy e1 2>/dev/null)" || exit 2
+is "a copy of a folder" "hound-e1/crow]" "[$PWD]"
+"$hound" run e1 --bg -- sleep 60 2>/dev/null
+is "is kept under a run" "r1 is still running" "$(gone)"
+"$hound" stop r1 >/dev/null
+echo 1 >b; is "and for its files" "crow/b in" "$(gone)"
+rm b; cd "$box/mono/crow" || exit 2
+is "and goes" "is gone" "$(gone)"
 cd "$box/fish/src" || exit 2
 # Only the owner types `hound off`, and this test can be run by an agent.
 sed -i.old 's/"off":false/"off":true/' "$HOUND_HOME/projects/fish/options.json"
@@ -233,6 +280,47 @@ is "another name" "http://hound.localhost:" "$(curl -s -o /dev/null -w '%{redire
 is "another site" "another site" "$(get -H 'Origin: http://evil.com' -d '["note","project","x"]' "${page}do")"
 is "a click" "project." "$(get -H "Origin: ${page%/birds/}" -d '["note","project","--","clicked"]' "${page}do")"
 is "of the owner" '"who":"owner"' "$(grep clicked "$record")"
+# Deleting. The code of the run is only gone if nothing else has it.
+kept() { git --git-dir "$HOUND_HOME/projects/birds/code.git" cat-file -e "$1" 2>/dev/null && echo yes; }
+click() { get -H "Origin: ${page%/birds/}" -d "$1" "${page}do"; }
+is "an agent can't delete" "only the owner deletes" "$(reader "delete e1 --yes")"
+mkfifo "$box/hold"
+"$hound" new "a leak" --own "to see it" -u "print it" >/dev/null
+echo "TOP SECRET" >secret.txt; print=$(git hash-object secret.txt)
+"$hound" run e3 -- cat secret.txt >/dev/null 2>&1
+rm secret.txt; "$hound" run e1 -- true 2>/dev/null
+gone=$(sed -nE 's/.*"id":"(r[0-9]+)".*secret.txt.*/\1/p' "$record")
+is "it is kept" "[yes]" "[$(kept "$print")]"
+is "the first click tells" "for good" "$(click '["delete","e3"]')"
+is "and does nothing" "SECRET" "$(cat "$HOUND_HOME/projects/birds/runs/$gone/out")"
+key=$(click '["delete","e3"]' | sed -n 's/.*--seen //p')
+"$hound" note e3 "wait" >/dev/null
+is "not what came since" "something else would go by now" "$(click "[\"delete\",\"e3\",\"--yes\",\"--seen\",\"$key\"]")"
+key=$(click '["delete","e3"]' | sed -n 's/.*--seen //p')
+python3 -c 'import fcntl, sys; f = open(sys.argv[1], "w"); fcntl.flock(f, fcntl.LOCK_EX); print(1, flush=True); sys.stdin.read()' "$HOUND_HOME/projects/birds/.tidy.lock" <"$box/hold" >"$box/held" &
+exec 8>"$box/hold"; while ! [ -s "$box/held" ]; do sleep 0.02; done
+is "nor while things are packed" "hound tidy is going" "$(click '["delete","e3","--yes"]')"
+exec 8>&-; wait $!
+# What a kill in the middle of another delete leaves: a run without its saved code.
+echo "half" >half.txt; "$hound" run e1 -- true 2>/dev/null; rm half.txt
+half=$(sed -nE 's/.*"code":"([0-9a-f]+)".*/\1/p' "$record" | tail -1); rm -f "$HOUND_HOME/projects/birds/code.git/objects/$(echo "$half" | cut -c1-2)/$(echo "$half" | cut -c3-)"
+is "the second one does it" "deleted e3: 1 experiment, 1 run, " "$(click "[\"delete\",\"e3\",\"--yes\",\"--seen\",\"$key\"]")"
+is "it is gone" "[]" "[$(kept "$print")$(ls -d "$HOUND_HOME/projects/birds/runs/$gone" 2>/dev/null)$(grep -E 'secret.txt|a leak' "$record")]"
+is "the rest is there" "bird,1" "$(get "${page}file?of=r1&at=src%2Fsplit.csv")"
+is "and the next run is saved" "[]" "[$("$hound" run e1 -- true 2>&1 | grep 'not saved')]"
+is "it stays a name" "e3 was deleted" "$("$hound" show e3 2>&1)"
+# Packing changes nothing that anybody reads.
+"$hound" run e1 -- sh -c 'yes "loss 0.1" | head -100000' >/dev/null 2>&1
+long=$(ls -t "$HOUND_HOME/projects/birds/runs" | head -1); long=$HOUND_HOME/projects/birds/runs/$long
+sum=$(cksum <"$long/out"); size=$(du -k "$long/out" | cut -f1)
+chat=$HOUND_HOME/projects/birds/chats/c9.jsonl; mkdir -p "${chat%/*}"; cp "$long/out" "$chat"
+touch -t 202001010000 "$long/out" "$chat"
+is "tidy" "It was" "$("$hound" tidy)"
+[ "$(uname)" != Darwin ] || is "chats too" "[yes]" "[$([ "$(du -k "$chat" | cut -f1)" -lt $((size / 5)) ] && cmp "$chat" "$long/out" && echo yes)]"
+rm "$chat"
+is "the same output" "[$sum]" "[$(cksum <"$long/out")]"
+[ "$(uname)" != Darwin ] || is "on less of the disk" "[yes]" "[$([ "$(du -k "$long/out" | cut -f1)" -lt $((size / 5)) ] && echo yes)]"
+is "how much hound keeps" "on the disk " "$("$hound" show project)"
 get "${page}changes?since=$(($(wc -l <"$record") - 1))&of=" >"$box/changes" & changes=$!
 "$hound" note project "news" >/dev/null
 wait $changes
@@ -243,12 +331,12 @@ is "and the same key" "Folded away" "$(get "$page")"
 
 # The numbers of a run, and what a result leaves open.
 "$hound" new "the leak" --own "to see it" -u "read it" >/dev/null
-leak=$("$hound" run e3 -- sh -c 'printf "step,leak\n1,0.9\n2,0.2589\n" >leak.csv; echo "acc 0.8"' 2>&1 | sed -n 's/ started.*//p')
+leak=$("$hound" run e4 -- sh -c 'printf "step,leak\n1,0.9\n2,0.2589\n" >leak.csv; echo "acc 0.8"' 2>&1 | sed -n 's/ started.*//p')
 is "the numbers of a run" "numbers     leak 0.2589 (first 0.9), acc 0.8" "$("$hound" show "$leak")"
 echo "It is 0.26 and 0.8, not 0.7" >result.md
-said=$("$hound" done e3 --file result.md)
+said=$("$hound" done e4 --file result.md)
 is "a number from nowhere" "0.7 is nowhere in $leak. leak ended at 0.2589" "$said"
-is "a file from elsewhere" "outside of the project" "$(cd .. && "$hound" done e3 --file ../err 2>&1)"
+is "a file from elsewhere" "outside of the project" "$(cd .. && "$hound" done e4 --file ../err 2>&1)"
 is "the file is kept" "\"text\":\"It is 0.26 and 0.8, not 0.7\",\"runs\":[\"$leak\"],\"file\":{\"path\":\"src/result.md\"" "$(cat "$record")"
 
 # hound is never the reason that a program doesn't run.
@@ -256,6 +344,8 @@ is "no home" "[hi]" "[$(HOUND_HOME=/dev/null/x "$hound" run -- echo hi 2>/dev/nu
 if [ "$(uname)" = Darwin ]; then
     is "off in a sandbox at first" "[hound: not started: runs from inside a sandbox are off" "[$(sandbox-exec -p "(version 1) (allow default) (deny file-write* (subpath \"$HOUND_HOME\"))" "$hound" run -- echo hi 2>&1)]"
 fi
+is "help" "Every day:" "$(cd "$box" && "$hound" help)"
+is "help of one" "Usage: hound new" "$(cd "$box" && "$hound" help new)"
 is "help needs no project" "Usage: hound new" "$(cd "$box" && "$hound" new --help)"
 
 # Two programs at once, and nothing is lost or mixed up.
@@ -359,7 +449,7 @@ hello]" "[$out]"
     is "no variables stay behind" "[]" "[$(ls "$HOUND_HOME"/projects/birds/runs/*/start.json 2>/dev/null)]"
     is "two sandboxes" "brings a sandbox of its own" "$(inside "$hound" run e1 -- sandbox-exec -p '(version 1)(allow default)' true 2>&1)"
     "$box/codex" "sandbox-exec -p '(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"$box/birds\"))' '$hound' run e1 -- sleep 61 2>'$box/err' & while ! grep -q started '$box/err'; do sleep 0.02; done; kill \$!; '$hound' wait \$(sed -n 's/ started for.*//p' '$box/err')" >"$box/out" 2>/dev/null
-    is "a killed command in a sandbox stops its run" "killed with 2" "$(cat "$box/out")"
+    is "a killed command in a sandbox stops its run" "stopped, " "$(cat "$box/out")"
 
     for off in '"network"' '"writes"' '{"folder":{"path":"src/locked"}}'; do
         printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"e1","by":{"who":"owner"},"what":{"kind":"fence","off":%s,"open":false}}\n' "$(wc -l <"$record" | tr -d ' ')" "$off" >>"$record"

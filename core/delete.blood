@@ -1,0 +1,147 @@
+/// Deleting for good: what goes, what stands on it, and the record without the texts. Hiding is enough most of
+/// the time, so the owner sees all of this before anything happens.
+namespace core
+
+/// What goes, who wrote it, and what to tell about it. The threads come with everything inside.
+/// `key` is another one as soon as something else would go or stands on it.
+pub struct Gone { pub threads: Vec<Id>, pub chat: Option<Id>, pub authors: Vec<Id>, pub key: str, pub say: Lines }
+
+/// Takes something out of the project. The texts are still there until `without_deleted`.
+pub fn Project.delete(mut p: Project, call: Call, name: str) -> Gone fails { Refusal } {
+    if call.by != .Owner {
+        fail no("only the owner deletes, and hiding is enough most of the time: hound hide $name \"why\". If it has to go for good, they type hound delete $name, or click on the page")
+    }
+    let gone = Gone { threads: [], chat: .None, authors: [], key: "", say: Lines.new("") }
+    let before = p.entries.len()
+    let posts: u64 = 0
+    for on in p.to_delete(name)? {
+        let at = match on {
+            .Whole { id } if id.kind() == .Chat => { gone.chat = .Some(id.clone()); Id.project() }
+            .Whole { id } => {
+                gone.threads.push(id.clone())
+                gone.threads.append_move(p.within(id))
+                p.thread(id).parent.clone()
+            }
+            .Post { id, .. } => { posts += 1; id.clone() }
+            _ => continue,
+        }
+        p.write(call, .Owner, at, .Deleted { on: on.clone() })?
+    }
+    for id in gone.threads {
+        posts += p.thread(id).posts.len()
+        if id.kind() == .Run && !p.thread(id).posts.any({ n => p.entry(n).what is .Ended { .. } }) { fail no("$id is still running. First: hound stop $id") }
+    }
+    let shaken = p.shaken(before)
+    let all = listed(shaken)
+    for e in p.entries {
+        if (p.gone.get_cloned(e.n) ?? 0) <= before { continue }
+        all.push(" ${e.n}")
+        if e.by.chat() is .Some(c) { if !gone.authors.contains(c) { gone.authors.push(c) } }
+    }
+    gone.key = "${std.hash.wyhash(all, 0) % 1_000_000_000}"
+    let parts: Vec<str> = []
+    for (kind, word) in [(Kind.Question, "question"), (.Experiment, "experiment"), (.Run, "run")] {
+        let n = gone.threads.filter { id => id.kind() == kind }.len()
+        if n > 0 { parts.push(some(n, word)) }
+    }
+    parts.push(if gone.chat is .Some(_) { "every step that hound has copied. It isn't read again" } else { some(posts, "post") })
+    gone.say.text = "$name: ${std.text.join(parts, ", ")}"
+    for row in p.rows(shaken) { gone.say.add("stands on it", row.text()) }
+    gone
+}
+
+priv fn Project.to_delete(p: Project, name: str) -> Vec<Place> fails { Refusal } {
+    if name == "hidden" {
+        // What is inside a hidden thread goes with it.
+        let all = (p.list(name) ?? []).filter { id => !p.is_hidden(p.thread(id).parent) }
+        if all.is_empty() { fail no("nothing is hidden") }
+        return [Place.Whole { id: id.clone() } for id in all]
+    }
+    let on = Place.parse(name)
+    match on {
+        .Whole { id } if id.kind() == .Chat => { if !p.there(on) || p.is_deleted(p.chats[id.number() - 1]) { fail no("there is no chat $name here") } }
+        .Whole { id } => { let _ = p.named("$id")? }
+        .Post { id, n } => {
+            let _ = p.named("$id")?
+            if p.there(on) && p.is_deleted(p.thread(id).posts[n - 1]) { fail no("$name was deleted") }
+        }
+        _ => fail no("name a thread, a run, a post, a chat, or everything that is hidden: e48, r213, e48.7, c5 or hidden"),
+    }
+    [on]
+}
+
+/// Threads that have to be checked again because of something that was written after an entry.
+pub fn Project.shaken(p: Project, after: u64) -> Vec<Id> {
+    let shaken: Vec<Id> = []
+    for (who, n) in p.doubts().entries() {
+        if n <= after { continue }
+        if Id.parse(who) is .Some(t) { if t.kind() != .Run && p.state(t) != .Deleted { shaken.push(t) } }
+    }
+    shaken
+}
+
+/// The same record, but of what was deleted only the places, names and links are left.
+pub fn Project.without_deleted(p: Project) -> Project fails { Misfit } {
+    let clean = Project.new()
+    for e in p.entries {
+        clean.add(if p.is_deleted(e.n) { Entry { by: e.by.bare(), what: e.what.bare(), ..e.clone() } } else { e.clone() })?
+    }
+    clean
+}
+
+/// The saved code and the kept files that an entry needs.
+pub fn Project.prints(p: Project) -> std.Set<str> {
+    let prints: std.Set<str> = std.Set.new()
+    for e in p.entries {
+        if p.is_deleted(e.n) { continue }
+        match e.what {
+            .Started { run, .. } if !run.code.is_empty() => { let _ = prints.insert(run.code.clone()) }
+            .Result { file: .Some(kept), .. } | .File { file: kept } => { let _ = prints.insert(kept.print.clone()) }
+            _ => {}
+        }
+        for place in e.what.places() { if place is .File { print, .. } { if !print.is_empty() { let _ = prints.insert(print.clone()) } } }
+    }
+    prints
+}
+
+/// The record can't have an empty text, and this is what everybody reads there.
+priv const DELETED: str = "deleted"
+
+priv fn By.bare(by: By) -> By {
+    match by {
+        .Passed { chat, step, .. } => .Passed { chat: chat.clone(), step },
+        .Quoted { chat, .. } => .Quoted { chat: chat.clone(), said: "" },
+        _ => by.clone(),
+    }
+}
+
+/// The name of a file says something too. The print keeps its length, or it would be no content that can be wrong.
+priv fn Place.bare(on: Place) -> Place {
+    if on is .File { print, .. } { .File { path: DELETED.clone(), line: 0, print: std.text.repeat("0", print.len()) } } else { on.clone() }
+}
+
+priv fn What.bare(what: What) -> What {
+    let text = DELETED.clone()
+    match what {
+        .Opened { id, .. } => .Opened { id: id.clone(), title: text },
+        .Started { id, .. } => .Started { id: id.clone(), run: Start { command: [text], host: "", code: "" } },
+        .Hidden { .. } => .Hidden { why: text },
+        .Asked { .. } => .Asked { text },
+        .Own { .. } => .Own { text },
+        .Understood { .. } => .Understood { text },
+        .Decided { .. } => .Decided { text },
+        .Note { on, .. } => .Note { text, on: if on is .Some(place) { .Some(place.bare()) } else { .None } },
+        .Result { runs, .. } => .Result { text, runs: runs.clone(), file: .None },
+        .File { .. } => .File { file: Kept { path: text, print: "" } },
+        .Asks { .. } => .Asks { text },
+        .Answered { on, yes, .. } => .Answered { on: on.clone(), yes, text: if yes is .None { text } else { "" } },
+        .Tagged { .. } => .Tagged { word: text },
+        .Mark { sign, on, .. } => .Mark { sign, on: on.bare(), text },
+        .Linked { to, tie, source, .. } => .Linked { to: to.bare(), tie, source },
+        .Fence { off, open } => .Fence { off: if off is .Folder { .. } { Barrier.Folder { path: text } } else { off.clone() }, open },
+        .Rule { force, .. } => .Rule { name: text, force },
+        .View { .. } => .View { name: text },
+        .TakenBack { post, .. } => .TakenBack { post },
+        .Met | .Ended | .Moved | .Read | .ReadEnd | .Limit | .Deleted => what.clone(),
+    }
+}

@@ -279,7 +279,7 @@ fn Loaded.met(p: Loaded) -> Map<str, core.Id> {
 }
 
 /// Gives every chat of a project its name and sees which have grown.
-priv fn Server.follow(mut s: Server, mut p: Loaded) needs { Machine } fails { core.Misfit } {
+fn Server.follow(mut s: Server, mut p: Loaded) needs { Machine } fails { core.Misfit } {
     let ids = p.met()
     let mine: Vec<(i64, str)> = []
     for l in s.chats.logs.values_view() { if l.projects.contains(p.name) { mine.push((l.changed, l.key())) } }
@@ -290,8 +290,9 @@ priv fn Server.follow(mut s: Server, mut p: Loaded) needs { Machine } fails { co
 
 priv fn Server.follow_one(mut s: Server, mut p: Loaded, key: str, mut ids: Map<str, core.Id>) needs { Machine } fails { core.Misfit } {
     let id = s.meet(mut p, key, mut ids)?
-    let _ = s.chats.logs.modify(key, { mut l => l.measure() })
     let name = "${p.name} $key"
+    if p.project.is_deleted(p.project.chats[id.number() - 1]) { let _ = s.chats.parts.remove(name); return }
+    let _ = s.chats.logs.modify(key, { mut l => l.measure() })
     if s.chats.parts.get_view(name) is .Some(part) { if part.id == id { return } }
     let .Some(log) = s.chats.logs.get_cloned(key) else { return }
     let file = "${p.dir}/chats/$id"
@@ -359,7 +360,8 @@ priv fn Chats.fresh(c: Chats, name: str) -> Option<Part> {
 fn Server.took(mut s: Server, move done: Errand) needs { std.sys.Fs } {
     let name = std.mem.take(mut s.chats.busy)
     match move done {
-        .Read { part } => if s.chats.parts.contains(name) { s.chats.parts.insert(name, part) },
+        // The chat may have been deleted while somebody read it.
+        .Read { part } => if s.chats.parts.contains(name) { s.chats.parts.insert(name, part) } else { for end in ["json", "jsonl"] { std.sys.Fs.remove_tree("${part.file}.$end") ?? () } },
         .List { logs, .. } => for l in move logs { s.add_log(l) },
         _ => {}
     }
@@ -651,5 +653,6 @@ fn Loaded.show_steps(p: Loaded, by: core.Call, name: str, full: bool) -> str nee
 priv fn Loaded.steps_of(p: Loaded, id: core.Id) -> str fails { Refusal } {
     if !p.options.chats { fail Refusal { why: "hound doesn't read the chats of this project. The owner can allow it: hound options --chats on" } }
     if id.number() > p.project.chats.len() { fail Refusal { why: "there is no $id here" } }
+    if p.project.is_deleted(p.project.chats[id.number() - 1]) { fail Refusal { why: "$id was deleted" } }
     "${p.dir}/chats/$id"
 }

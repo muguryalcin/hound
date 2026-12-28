@@ -66,6 +66,22 @@ test "a click is a command of the owner, and a refused one says why" {
     }
 }
 
+test "the first click on delete tells what goes, and only the second one does it" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        assert s.click_on(["new", "the split"]).status == "200 OK" && s.click_on(["note", "e1", "a SECRET"]).status == "200 OK"
+        std.sys.write_text("/aa/.hound/files/e1/plan.md", "SECRET")?
+        assert s.text("/aa/e1").contains("[&quot;delete&quot;,&quot;e1&quot;]") && s.text("/aa/e1").contains("[&quot;delete&quot;,&quot;e1.1&quot;]")
+        let record = std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?
+        assert std.text.from_utf8_lossy(s.click_on(["delete", "e1"]).body).contains("hound delete e1 --yes")
+        assert std.sys.Fs.read_text("/h/projects/aa/record.jsonl")? == record
+        assert std.text.from_utf8_lossy(s.click_on(["delete", "e1", "--yes"]).body).contains("deleted e1: 1 experiment, 1 post")
+        assert !std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?.contains("SECRET") && !std.sys.Fs.exists("/aa/.hound/files/e1")?
+        assert s.click_on(["note", "project", "--", "goes on"]).status == "200 OK" && lines("aa") == 5
+        assert s.click_on(["delete", "e1"]).status == "400 Bad Request"
+    }
+}
+
 test "what the owner saw is kept, and an older page takes nothing back" {
     provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?

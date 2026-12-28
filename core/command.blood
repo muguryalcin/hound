@@ -41,7 +41,7 @@ pub enum Command {
         runs: Vec<str>
         with: With
     }
-    /// A thread, a run or a post. Also: questions, experiments, ideas, runs, loose, hidden, waiting
+    /// A thread, a run, a post, a file or a commit. Also: questions, experiments, ideas, runs, loose, hidden, waiting
     Show {
         @cli.Command(positional: true)
         name: str
@@ -49,6 +49,8 @@ pub enum Command {
         full: bool
         /// What the chats did that worked on it. One in full: hound show c5:120
         steps: bool
+        /// The same as data, for programs
+        json: bool
     }
     /// News for this chat, and nothing else
     Check
@@ -63,6 +65,8 @@ pub enum Command {
         chats: bool
         /// In all projects
         all: bool
+        /// The same as data, for programs
+        json: bool
     }
     /// What is different between two runs or experiments
     Diff {
@@ -179,6 +183,8 @@ pub enum Command {
         /// What it is for
         @cli.Command(positional: true)
         name: str
+        /// Takes the copy away. Not while something is only there, or a run is going in it
+        remove: bool
     }
     /// Lets a rule of .hound/rules hold here. Only with the owner's words
     Rule {
@@ -256,13 +262,45 @@ pub enum Command {
         @cli.Command(positional: true)
         name: Option<str>
     }
-    /// Deletes a post, or a thread with everything in it. Asks the owner on the page first
+    /// Deletes a thread with everything in it, a post, a chat or everything hidden. Only the owner can
     Delete {
+        /// e48, r213, e48.7, c5 or hidden. It first says what that means
         @cli.Command(positional: true)
-        place: str
+        name: str
+        /// Does it. Nobody can take that back
+        yes: bool
+        /// The key of the first answer. If something else would go by now, hound refuses
+        seen: Option<str>
     }
+    /// Packs old outputs, saved chats and the saved code. Nothing is lost, and everything reads as before
+    Tidy
     /// Switches hound off in this project. Only the owner can. Nothing is deleted
     Off
+}
+
+/// The commands in the order in which somebody needs them. A test finds the one that is missing.
+priv const GROUPS: [(str, str); 7] = [
+    ("Every day", "new run note done"), ("Looking something up", "find show diff check"), ("While something runs", "attach wait stop"), ("Pointing at things", "ask answer mark wrong link tag read")
+    ("Keeping order", "move hide undo copy limit rule fence view tidy"), ("Once", "init options skill open"), ("Only the owner", "delete off")
+]
+
+/// `hound help new` is `hound new --help`.
+pub fn helped(args: Vec<str>) -> Vec<str> {
+    if args.get_cloned(0) != .Some("help") { return args.clone() }
+    [if i + 1 < args.len() { args[i + 1].clone() } else { "--help" } for i in 0..args.len()]
+}
+
+/// Puts the list of commands in a help page into groups. Other pages stay as they are.
+pub fn grouped(page: str) -> str {
+    let .Ok(from) = try page.find("Commands:\n") else { return page.clone() }
+    let to = page.find("\nOptions:\n") ?? page.len()
+    let (rows, name): (Map<str, str>, str) = (Map.new(), "")
+    for line in page[from + 10..to].clone().lines() {
+        if !line.starts_with("   ") { name = line.trim().split(" ")[0].clone() }
+        rows.insert(name.clone(), "${rows.get_cloned(name) ?? ""}$line\n")
+    }
+    let groups = ["\n$title:\n${std.text.join([rows.get_cloned(name) ?? "" for name in names.split(" ")], "")}" for (title, names) in GROUPS]
+    "${page[0..from]}Without a command: where the project stands, news first.\n${std.text.join(groups, "")}${page[to..]}"
 }
 
 @derive(cli.Command)
@@ -411,7 +449,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Fence { name, what, open, .. } => p.fence(call, name, what, open)?,
         .Skill => SKILL,
         .View { name, view } => p.simple(call, name, .View { name: view.clone() }, "shows the page $view")?,
-        .Run | .Find | .Diff | .Attach | .Wait | .Stop | .Read | .Mark | .Copy | .Init | .Options | .Open | .Delete | .Off => {
+        .Run | .Find | .Diff | .Attach | .Wait | .Stop | .Read | .Mark | .Copy | .Init | .Options | .Open | .Delete | .Tidy | .Off => {
             fail no("hound can't do this yet")
         }
     }

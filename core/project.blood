@@ -68,6 +68,7 @@ pub fn Project.add(mut p: Project, move e: Entry) fails { Misfit } {
                 for n in p.thread(id).posts.clone() { p.gone.insert(n, e.n) }
             }
         }
+        .Deleted { on: .Whole { id } } if id.kind() == .Chat => p.gone.insert(p.chats[id.number() - 1], e.n),
         _ => {}
     }
     p.threads[at].posts.push(e.n)
@@ -110,7 +111,7 @@ priv fn Project.misfit(p: Project, e: Entry) -> Option<str> {
 }
 
 /// Whether a post can be taken back or deleted alone. What began, ended or moved can't.
-priv fn Project.can_go(p: Project, id: Id, n: u64) -> bool {
+pub fn Project.can_go(p: Project, id: Id, n: u64) -> bool {
     let posts = p.thread(id).posts
     n > 0 && n <= posts.len()
         && !(p.entry(posts[n - 1]).what is .Met | .Opened | .Started | .Ended | .Moved | .Read | .ReadEnd | .TakenBack | .Deleted)
@@ -171,6 +172,9 @@ pub fn Project.thread(p: Project, id: Id) -> view Thread from { p } { p.threads[
 pub fn Project.entry(p: Project, n: u64) -> view Entry from { p } { p.entries[n - 1] }
 
 pub fn Project.is_gone(p: Project, n: u64) -> bool { p.gone.contains(n) }
+
+/// Whether the owner deleted it, or what it is in. What was only taken back keeps its text.
+pub fn Project.is_deleted(p: Project, n: u64) -> bool { if p.gone.get_cloned(n) is .Some(by) { p.entry(by).what is .Deleted } else { false } }
 
 /// The posts of a thread that nobody took back or deleted.
 pub fn Project.posts(p: Project, id: Id) -> Vec<u64> { [n for n in p.thread(id).posts if !p.gone.contains(n)] }

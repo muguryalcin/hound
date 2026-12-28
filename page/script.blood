@@ -66,7 +66,13 @@ async function follow() {
 async function send(at, words, field) {
   const got = await fetch('do', { method: 'POST', body: JSON.stringify(words) }).catch(() => null)
   const say = $('output', at) ?? at.appendChild(document.createElement('output'))
-  say.textContent = got?.ok ? '' : got ? await got.text() : 'hound does not answer'
+  const asks = got?.ok && words[0] === 'delete' && !words.includes('--yes')
+  say.textContent = got?.ok && !asks ? '' : got ? await got.text() : 'hound does not answer'
+  if (asks) {
+    const sure = say.appendChild(document.createElement('button'))
+    sure.textContent = 'delete for good'
+    sure.dataset.do = JSON.stringify([...words, '--yes', ...say.textContent.match(/--seen \w+/)[0].split(' ')])
+  }
   if (got?.ok && field?.value.trim() === words.at(-1)) field.value = ''
   sweep()
 }
@@ -77,7 +83,7 @@ document.addEventListener('submit', e => {
 })
 document.addEventListener('click', e => {
   const [button, dot, row] = ['button[data-do]', '#map .d', '.row'].map(q => e.target.closest(q))
-  if (button) send(button.parentNode, JSON.parse(button.dataset.do))
+  if (button) send(button.closest('article') ?? button.closest('output')?.parentNode ?? button.parentNode, JSON.parse(button.dataset.do))
   else if (dot && !leads(dot, chosen) && !e.metaKey && !e.ctrlKey) { e.preventDefault(); show(dot.getAttribute('href')) }
   else if (row && !e.target.closest('a, form')) show($('.id', row).getAttribute('href'), row)
 })

@@ -54,6 +54,7 @@ the program and says that nothing was recorded.
                                pipe for messages to the holder
     reads/c7-e48.json          the parts that a reader is reading, until the end of the reading
     chats/c5.jsonl, c5.json    the steps of a chat, and how far its log is read
+    copies/hound-e48           a copy of the project for an agent, or a link to the one that ovnfs made
 concepts/.hound/               in the project
   project.json                 the name. In git, so that copies know where they belong
   rules/  views/               the owner's own. In git
@@ -99,7 +100,8 @@ Commands travel as files, because files also work from inside a sandbox, where s
 5. `app` writes the entries and sends the answer. What a run printed can have gigabytes, so for
    `hound show r213 --full` the answer only names the file, and the command reads it itself.
 
-The most important line of an answer comes first. What is left out is counted. `--json` gives the same as data.
+The most important line of an answer comes first. What is left out is counted. `--json` gives the same as data for `show` and `find`,
+with text only for lines and files. It tells no news, the next command does.
 
 **Who called.** The agent programs set variables with the id of their chat. If two are set, the closest agent
 among the parent processes counts. No agent anywhere means the owner. Claude Code gives its helpers the id of
@@ -183,6 +185,10 @@ for a file of another one isn't tied to it: `hound link` says it.
 **Code.** `code.git` is a git repository of our own. The owner's index, branches and commits stay untouched.
 What git ignores is left out. An untracked file over 1 MB is named with its content but not kept.
 
+**The end.** What `hound stop` or an agent that gave its command up ended is "stopped", whatever its exit code was.
+The start of a run keeps the commit it stands on, and whether something wasn't committed. `hound show 3f2a9c1`
+lists the runs of a commit.
+
 **Numbers.** When a run is over, hound reads the .json, .jsonl, .csv and .tsv files that changed while it was
 going, and the printed lines that are nothing but names and numbers. That happens beside the loop of the
 server, line by line. `numbers.json` has a series for every column: count, first, last, lowest and highest
@@ -198,6 +204,29 @@ only, such as the seed, is fine too if the text has a word of their name. If one
 with what the runs reached. Then it asks about changes, runs that failed and experiments that the chat looked
 at, if nobody mentioned them. A short number can match by chance, so this proves nothing. It never refuses a
 result, and waits 20 seconds at most.
+
+## A copy
+
+`hound copy e48` prints the folder of a copy for an agent that changes code. `ovnfs` makes it if it is there, with
+everything that lies in the project. Else it is a git worktree, with only what is committed. `--remove` refuses as long as
+a file in it is neither committed nor the same in the project, also one that git ignores or one of a repository inside. It
+refuses if a run is going there or no branch holds the last commit. Commits stay: git keeps them on the branch
+`hound-e48`, and `ovnfs` refuses. If the project is a folder of its repository, the copy has all of the repository.
+
+## Deleting
+
+`hound delete` is for the owner. First it only says what goes, what stands on it and how much disk that frees,
+and `--yes` or a second click does it. The answer has a key, and with `--seen KEY` nothing
+is deleted if something else would go by then. The page always sends it. The files of the threads and runs go first, then the code that no other run or mark
+needs, all of `reads/`, and the record is written again without the texts. If that breaks off, the same command goes on.
+
+- What a chat wrote about a deleted thread stays in `chats/`. The answer names those chats. A deleted chat keeps its number
+  and isn't read again. The logs of the agent programs themselves aren't hound's, and it never touches them.
+- Something that was only taken back keeps its text.
+- While the code is put together again, other commands wait.
+
+`hound tidy` loses nothing. It packs `code.git`, and on a Mac outputs and saved chats that nobody has written to for an hour, with the
+compression of the file system, so every program reads them as before. It works beside the server, but a delete waits until it is over: both take `.tidy.lock`.
 
 ## A search
 
@@ -287,6 +316,8 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 | `numbers` | reads the numbers of a run, and looks for those of a result |
 | `look` | `hound show` for runs, lines and files, and `hound diff` |
 | `reading` | what a reader gets: code, outputs and files |
+| `keep` | copies, deleting, and what hound keeps on the disk |
+| `data` | the answers with `--json` |
 | `chats` | follows the logs, finds the owner's words |
 | `http` | as much HTTP as the page needs, and who gets in |
 | `web` | the page: which address shows what |

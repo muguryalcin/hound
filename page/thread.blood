@@ -19,6 +19,7 @@ pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None
                 if whole { h.say(p.name) } else { h.title(p, id) }
                 h.put("span", "d ${sign(p, k, id)}", how(p, k, id))
             }
+            if !whole && p.state(id) != .Deleted { h.delete("$id") }
             h.el("dl", "", []) { h =>
                 h.brief(p, look, k, id)
                 if ran is .Some(r) { h.facts(p, look, id, r) }
@@ -28,7 +29,10 @@ pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None
         let inside = p.thread(id).inside.filter { t => t.kind() != .Run && p.state(t) != .Deleted && !p.is_hidden(t) }
         h.list(p, look, k, "questions", "Questions", inside.filter { t => t.kind() == .Question })
         h.list(p, look, k, "experiments", if whole { "Without a question" } else { "Experiments" }, inside.filter { t => t.kind() == .Experiment })
-        if whole { for (name, title, _) in FOLDED { h.list(p, look, k, name, title, p.list(name) ?? []) } }
+        if whole {
+            for (name, title, _) in FOLDED { h.list(p, look, k, name, title, p.list(name) ?? []) }
+            if !(p.list("hidden") ?? []).is_empty() { h.el("section", "", [("id", "hidden-delete")]) { h => h.delete("hidden") } }
+        }
         h.posts(p, look, k, id, news)
         h.el("section", "", [("id", "say")]) { h => h.field("note", "$id", "write into $id") }
     }
@@ -164,8 +168,14 @@ priv fn Html.article(mut h: Html, p: core.Project, look: Look, n: u64, class: st
         h.el("p", "by", []) { h =>
             h.put("span", "", p.who(hand(p.entry(n).by), .Owner))
             h.put("time", "", look.said(p.entry(n).at))
+            if p.name(n) is .Post { id: on, n: at } && p.can_go(on, at) { h.delete("$on.$at") }
         }
     }
+}
+
+/// The first click only tells what goes. The script puts the second button under that.
+priv fn Html.delete(mut h: Html, name: str) {
+    h.put("button", "delete", if name == "hidden" { "delete all of them" } else { "delete" }, [("data-do", std.json.encode<Vec<str>>(["delete", name.clone()]))])
 }
 
 priv fn Html.runs(mut h: Html, p: core.Project, look: Look, k: Known, runs: Vec<u64>) {

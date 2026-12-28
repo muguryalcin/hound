@@ -1,0 +1,202 @@
+/// Copies of a project, deleting, and what hound keeps on the disk.
+namespace app
+
+/// How long nobody may have written to a file before it is packed: an hour.
+priv const IDLE: i64 = 3_600_000_000_000
+/// Smaller files take as much of the disk when they are packed.
+priv const SMALL: u64 = 16_384
+
+/// The folder of a copy for an agent that changes code, and what to say besides.
+fn Loaded.copy_for(mut p: Loaded, call: Call, name: str, remove: bool) -> (str, str) needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    let id = p.project.named(name)?
+    if call.fenced { fail Refusal { why: "a copy lies outside of this sandbox. Run this command outside" } }
+    p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+    let .Some(git) = p.code.clone() else { assert false }
+    // The copy itself if git made it, and a link to it if ovnfs did. git names a branch after the folder.
+    let place = "${p.dir}/copies/hound-$id"
+    let folder = std.sys.Fs.resolve(place)?
+    let (there, checkout) = (std.sys.Fs.exists(folder)?, "hound-${p.name}-$id")
+    // A project can be a folder of its repository, and the copy has all of it.
+    let inner = (git.theirs(p.options.top, ["rev-parse", "--show-prefix"]) ?? "").trim().clone()
+    let home = std.path.normalize("$folder/$inner")
+    if remove {
+        if !there { fail Refusal { why: "there is no copy for $id" } }
+        for r in p.project.runs() { if p.project.state(r) == .Running && "${p.project.started(r).copy}/".starts_with("$folder/") { fail Refusal { why: "$r is still running in $folder. First: hound stop $r" } } }
+        try {
+            let only = only_there(git, folder, std.path.normalize("${p.options.top}/${"../".repeat(inner.split("/").len() - 1)}"))?
+            if !only.is_empty() { fail Refusal { why: "${core.some_files(only)} in $folder isn't committed, and the project doesn't have it. Commit it, bring it over or delete it, then try again" } }
+            if folder == place && git.theirs(folder, ["for-each-ref", "--contains", "HEAD"])?.is_empty() { fail Refusal { why: "no branch holds the last commit in $folder. Give it one with git switch -c NAME, then try again" } }
+            if folder == place { let _ = git.theirs(p.options.top, ["worktree", "remove", "--force", folder.clone()])? } else { let _ = tool(p.options.top, ["ovnfs", "rm", checkout])? }
+        } catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+        std.sys.Fs.remove_tree(place)?
+        // git only takes a branch away if its commits are somewhere else too.
+        let merged: Option<str> = if folder == place { try git.theirs(p.options.top, ["branch", "-d", "hound-$id"]) } else { .Some("") }
+        return ("the copy in $folder is gone\n", if merged is .None { "its commits are on the branch hound-$id\n" } else { "" })
+    }
+    if there { return ("$home\n", "it was there already\n") }
+    std.sys.Fs.make_dir_all("${p.dir}/copies")?
+    // What ovnfs took away itself left a link behind.
+    std.sys.Fs.remove_tree(place)?
+    let made: Option<str> = try tool(p.options.top, ["ovnfs", "new", p.options.top.clone(), "--name", checkout])
+    if made is .Some(said) {
+        let lines = said.trim().lines()
+        std.sys.Fs.symlink(lines[lines.len() - 1], place)?
+        return ("${std.path.normalize("${std.sys.Fs.resolve(place)?}/$inner")}\n", "")
+    }
+    let _ = git.theirs(p.options.top, ["worktree", "add", "-q", place.clone()]) catch { code.GitError { text } => fail Refusal { why: "a copy needs ovnfs, or a git repository with a commit. $text" }, e => fail e }
+    // Without it nobody knows whose copy this is, and maybe it isn't committed.
+    std.sys.Fs.make_dir_all("$home/.hound")?
+    for file in ["project.json", ".gitignore"] {
+        if !std.sys.Fs.exists("$home/.hound/$file")? { let _ = std.sys.Fs.copy_file("${p.options.top}/.hound/$file", "$home/.hound/$file")? }
+    }
+    ("$home\n", "it has what is committed, and nothing else of the project\n")
+}
+
+/// Files of a copy that would be lost with it: not committed, and not the same in the project itself.
+priv fn only_there(git: code.Code, folder: str, top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { code.GitError, Refusal, std.sys.IoError } {
+    // Without git only ovnfs knows what changed.
+    if !std.sys.Fs.exists("$folder/.git")? { return tool(top, ["ovnfs", "diff", std.path.file_name(folder) ?? "", "--name-only"])?.lines() }
+    let changed = git.theirs(folder, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"])?.split("\0").filter { l => l.len() > 3 }.map { l => l[3..].clone() }
+    // Also what git ignores, such as a trained model.
+    changed.append_move(git.theirs(folder, ["ls-files", "-z", "--others"])?.split("\0").filter { l => !l.is_empty() })
+    changed.sort()
+    changed.dedup()
+    let only: Vec<str> = []
+    for path in changed {
+        // Caches come back by themselves.
+        if path.split("/").any({ part => part != ".hound" && files.skipped(part) }) { continue }
+        let (here, there) = ("$folder/$path", "$top/$path")
+        let was: Option<std.sys.Stat> = try std.sys.Fs.lstat(there)
+        let is: Option<std.sys.Stat> = try std.sys.Fs.lstat(here)
+        if is is .Some(a) && was is .Some(b) {
+            // The same time and length are enough. A copy can have a hundred thousand ignored files.
+            if a.kind != .Dir && a.len == b.len && a.modified.ns == b.modified.ns { continue }
+            // Another repository, whose commits go with its folder.
+            if a.kind == .Dir && std.sys.Fs.exists("$there/.git")? {
+                let commits = (git.theirs(here, ["show-ref", "--head", "-s"]) ?? "").lines()
+                for commit in commits { 
+                    let known: Option<str> = try git.theirs(there, ["cat-file", "-e", commit.clone()])
+                    if known is .None { only.push("$path (a commit)"); break }
+                }
+                only.append_move(only_there(git, here, there)?.map { p => "$path$p" })
+                continue
+            }
+            let print = git.now(here)
+            if !print.is_empty() && print == git.now(there) { continue }
+        }
+        if is is .None && was is .None { continue }
+        only.push(path.clone())
+    }
+    only
+}
+
+/// Runs a program and returns what it printed. If it fails, its own words say why.
+priv fn tool(dir: str, words: Vec<str>) -> str needs { std.sys.Process } fails { Refusal, std.sys.IoError } {
+    let said = std.sys.Process.run_status(std.sys.Command { args: words.slice(1, words.len()), cwd: dir.clone(), ..std.sys.command(words[0]) })?
+    if said.status != std.sys.Exit.Code(0) { fail Refusal { why: said.stderr.trim() } }
+    said.stdout
+}
+
+/// Says what deleting something means, and does it after a yes. The files go first and the record last: if
+/// something fails on the way, everything is still named, and the same command goes on.
+fn Loaded.delete(mut p: Loaded, by: core.Call, name: str, yes: bool, seen: Option<str>) -> str needs { Machine } fails { Refusal, core.Refusal, core.Misfit, std.sys.IoError } {
+    let (before, all) = (p.project.entries.len(), p.project.prints())
+    let gone = p.project.delete(by, name)?
+    let paths: Vec<str> = []
+    for id in gone.threads {
+        if std.sys.Fs.exists("${p.dir}/copies/hound-$id")? { fail Refusal { why: "there is a copy for $id. First: hound copy $id --remove" } }
+        paths.push("${p.options.top}/.hound/files/$id")
+        if id.kind() == .Run { paths.push(p.run_dir(id)) }
+    }
+    if gone.chat is .Some(id) { for e in std.sys.Fs.list("${p.dir}/chats") ?? [] { if e.name.starts_with("$id.") { paths.push("${p.dir}/chats/${e.name}") } } }
+    let quoted = gone.authors.filter { c => std.sys.Fs.exists("${p.dir}/chats/$c.jsonl") ?? false }
+    if !quoted.is_empty() { gone.say.add("stays in", "${core.listed(quoted)}, what these chats wrote about it. hound delete ${quoted[0]} deletes a chat") }
+    let size = size_of(disk(paths))
+    if !yes {
+        p.project.rewind(before)
+        gone.say.add("frees", "$size, and the code that nothing else needs")
+        let post = core.Place.parse(name) is .Post { .. }
+        gone.say.add("instead", if gone.chat is .Some(_) || name == "hidden" { "leave it. Nobody sees it in a list" } else { "${if post { "hound undo $name" } else { "hound hide $name \"why\"" }} is enough most of the time" })
+        gone.say.add("for good", "hound delete $name --yes --seen ${gone.key}")
+        return gone.say.text
+    }
+    if seen is .Some(key) && key != gone.key { fail Refusal { why: "something else would go by now, so nothing was deleted. Look again: hound delete $name" } }
+    let needed = p.project.prints()
+    if needed.len() < all.len() {
+        try {
+            p.open_code()?
+            // A mark can point at a file that was too big to keep, and a delete that broke off left a run without its code.
+            if p.code is .Some(git) { git.forget(git.have(needed.items())?)? }
+        } catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+    }
+    // What readers are reading can quote it, and is put together again.
+    paths.push("${p.dir}/reads")
+    for path in paths { std.sys.Fs.remove_tree(path)? }
+    p.rewrite()?
+    p.writers = Map.new()
+    p.knows_writers = false
+    p.differs_for = ""
+    gone.say.text = "deleted ${gone.say.text}"
+    gone.say.add("freed", size)
+    gone.say.text
+}
+
+/// What hound keeps about a project.
+fn Loaded.say_kept(p: Loaded) -> str needs { std.sys.Fs, std.sys.Process } {
+    let parts = [("outputs", "runs"), ("code", "code.git"), ("chats", "chats")]
+    let sizes = ["$what ${size_of(disk(["${p.dir}/$name"]))}" for (what, name) in parts]
+    "${core.wide("on the disk", 12)}${size_of(disk([p.dir.clone()]))}: ${std.text.join(sizes, ", ")}. hound tidy packs it"
+}
+
+/// How many KB these take on the disk. Those that aren't there take nothing.
+priv fn disk(paths: Vec<str>) -> u64 needs { std.sys.Fs, std.sys.Process } {
+    let there = paths.filter { path => std.sys.Fs.exists(path) ?? false }
+    let (all, from) = (0u64, 0u64)
+    while from < there.len() {
+        // A command line can't hold all the runs of a big project.
+        let to = std.num.min(from + 1_000, there.len())
+        let words: Vec<str> = ["du", "-sk"]
+        words.append_move(there.slice(from, to))
+        for line in (tool("/", words) ?? "").lines() { all += std.num.parse_u64(line[0..line.find("\t") ?? 0]) ?? 0 }
+        from = to
+    }
+    all
+}
+
+priv fn size_of(kb: u64) -> str {
+    if kb < 1_000 { "$kb KB" } else if kb < 1_000_000 { "${kb / 1_000}.${kb % 1_000 / 100} MB" } else { "${kb / 1_000_000}.${kb % 1_000_000 / 100_000} GB" }
+}
+
+/// Packs outputs, saved chats and the saved code. It runs in the command and not in the server, because it can take
+/// minutes. A Mac packs files so that every program reads them as before.
+fn tidy() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { Refusal, std.sys.IoError } {
+    let dir = "${home_dir()?}/projects/${(find_project(".")?).name}"
+    // A delete waits for this, or git could pack again what it takes out.
+    let lock = std.sys.Fs.lock_path("$dir/tidy")?
+    defer std.sys.Fs.Lock.release(move lock)
+    let before = disk([dir.clone()])
+    if std.os.target() is .MacOs {
+        for run in std.sys.Fs.list("$dir/runs") ?? [] {
+            // The holder of a run that is going has them open.
+            if std.sys.Fs.exists("$dir/runs/${run.name}/end.json")? { for name in ["out", "out.idx", "files.json"] { pack("$dir/runs/${run.name}/$name")? } }
+        }
+        for c in std.sys.Fs.list("$dir/chats") ?? [] { if c.name.ends_with(".jsonl") { pack("$dir/chats/${c.name}")? } }
+    }
+    if std.sys.Fs.exists("$dir/code.git/HEAD")? {
+        try { code.Code.open("$dir/code.git")?.pack()? } catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+    }
+    "hound keeps ${size_of(disk([dir.clone()]))} about this project. It was ${size_of(before)}"
+}
+
+priv fn pack(path: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    let .Ok(is) = try std.os.lstat(path) else { return }
+    let was = std.sys.stat_meta(is)
+    // It takes less than it holds, so it is packed already.
+    if was.len < SMALL || std.sys.Clock.wall().ns - was.modified.ns < IDLE || std.sys.stat_blocks(is).to_u64() * 512 < was.len { return }
+    let new = "$path.new"
+    defer { std.sys.Fs.remove_tree(new) ?? () }
+    // Only what is the same to the last byte takes the place of the old one, and only if nobody wrote meanwhile.
+    let same: Option<str> = try { let _ = tool("/", ["ditto", "--hfsCompression", path.clone(), new.clone()])?; tool("/", ["cmp", path.clone(), new.clone()])? }
+    let now = std.sys.Fs.lstat(path)?
+    if same is .Some(_) && now.len == was.len && now.modified.ns == was.modified.ns { std.sys.Fs.rename(new, path)? }
+}
