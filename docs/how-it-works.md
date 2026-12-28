@@ -31,7 +31,7 @@ Use these words in code, commands and texts, and no others for the same things.
 |---|---|---|
 | command, `hound new ...` | an agent or the owner | sends its words, its folder and who called to the server, prints the answer. Starts a server if there is none |
 | server, `hound serve` | the first command | the only one that writes the record. Keeps all projects in memory, answers commands and the page, reads chats |
-| holder, `hound hold` | `hound run` | one per run. Holds the program in its own terminal and writes what it prints. Outlives everything else |
+| holder, `hound hold` | `hound run` | one per run. Holds the program and writes what it prints. Outlives everything else |
 
 A crash of one role never takes another one with it. If the server can't be reached, `hound run` still runs
 the program and says that nothing was recorded.
@@ -40,17 +40,21 @@ the program and says that nothing was recorded.
 
 ```
 ~/.hound/                      or $HOUND_HOME
-  server.json                  port, key and process of the running server
+  server.lock                  held as long as a server lives
+  server.json                  port and key of the page
+  mail/                        commands on their way to the server
   projects/concepts/
+    options.json               its folder, and what the owner switched on
     record.jsonl               the record, one entry per line
+    seen.json                  what the owner and each chat have already seen
     code.git                   the exact code of every run and every kept file, stored once each
-    runs/r213/                 start.json, out (every byte), files.jsonl, end.json, sock
+    runs/r213/                 start.json, out, out.idx, end.json, files.json, lock
     chats/c5.jsonl             the steps of a chat
 concepts/.hound/               in the project
   project.json                 the name. In git, so that copies know where they belong
   rules/  views/               the owner's own. In git
   files/e48/                   files of a thread. Ignored by git
-  mail/                        requests from inside a sandbox. Ignored by git
+  mail/                        commands from inside a sandbox. Ignored by git
 ```
 
 The record is written by one process, one line at a time, and flushed before the answer goes out.
@@ -58,7 +62,7 @@ A torn last line is cut off at the start and reported. Nothing in it changes lat
 can delete: the entries keep their places, names and links, and lose their texts. The first line is
 `{"format":1}`. A hound that is older than a record leaves it alone and asks for an update.
 
-What the owner has already seen is not part of the record. It is in `seen.json` and may be lost.
+`seen.json` is not part of the record and may be lost. Then everything is news again.
 
 ## What follows from the record
 
@@ -77,22 +81,67 @@ What the owner has already seen is not part of the record. It is in `seen.json` 
 
 ## A command
 
-1. The command sends `{args, dir, session, ...}` to `POST /do`. The page sends the same with the owner as
-   the caller, so there is one way to do everything and the page can do nothing that a command can't.
-2. `app` gathers what the command needs from outside: the changed code, a chat message, a file.
-3. `core` decides. It gets the project and plain data, and returns the entries to write and the answer.
-4. `app` writes the entries and sends the answer.
+Commands travel as files, because files also work from inside a sandbox, where sockets don't.
 
-An answer is one type with two forms: text for people and agents, JSON with `--json` and for the page.
-The most important line comes first. What is left out is counted. A refusal says what to type instead.
+1. The command writes `mail/ID.json` with `{args, dir, caller, ...}` and waits for `mail/ID.reply`. It tries
+   `~/.hound/mail/` first. If it may not write there, it sits in a sandbox and uses `.hound/mail/` of the
+   project. So the folder tells the server whether a caller was fenced in, and nobody can lie about it.
+2. The server takes one command after the other. It first catches up with runs that have ended, so that a
+   `done` right after a `run` knows its end. The page puts its clicks into the same line, as the owner.
+3. `app` gathers what the command needs from outside: the changed code, a chat message, a file.
+4. `core` decides. It gets the project and plain data, and returns the entries to write and the answer,
+   or a refusal that says what to type instead.
+5. `app` writes the entries and sends the answer.
+
+The most important line of an answer comes first. What is left out is counted. `--json` gives the same as data.
+
+**Who called.** The agent programs set variables with the id of their chat. If two are set, the closest agent
+among the parent processes counts. No agent anywhere means the owner.
 
 ## A run
 
 1. The server checks limits and rules, saves the code, gives out the name and writes `start.json`.
-2. The command starts a holder in the caller's own environment and passes the output through. For the
-   caller it is as if the program ran directly: same output, same exit code, pipes stay pipes.
-3. The holder writes `end.json`. The server adds what it learned: files read and written, numbers.
-4. If a holder ends while no server runs, the next server finds the `end.json` and catches up.
+2. The command starts the holder itself, so the program gets the caller's own variables, folder, input and
+   permissions. The holder leaves the caller completely (new session, second fork), then starts the program.
+   What is a terminal at the caller becomes a terminal, everything else becomes a pipe.
+3. The holder writes every byte to `out`, and to `out.idx` when it came and from where. The command, the page
+   and `hound attach` read these files at their own pace, so a slow reader never stops the program.
+4. The command passes the output through and ends with the program's exit code. Lines of hound itself go to
+   the error output.
+5. The holder writes `end.json`. If it is gone without one, the run is lost. `lock` tells whether it lives.
+
+When the caller is killed, the holder waits three seconds. If the agent is still there, it meant the program,
+and the program is stopped. If the agent is gone too, the program goes on. Ctrl-C always goes to the program.
+
+Only a command from inside a sandbox is different: there the server starts the holder, outside, with a fence of
+our own that allows writing in the project and no network.
+
+**Files.** Before a run the server sets the access time of the project's files to before their last change.
+After it, a newer access time means read, a changed file means written. It can't say who read a file.
+
+**Code.** `code.git` is a git repository of our own. The owner's index, branches and commits stay untouched.
+What git ignores is left out. An untracked file over 1 MB is named with its content but not kept.
+
+## A chat
+
+The server looks at the logs of the agent programs and turns new lines into numbered steps: typed, told,
+said, ran, edited, looked, helper, other. A number never changes. Lines that no reader understands are
+counted and shown. Only what the owner really typed counts as their words.
+
+## The parts of `app`
+
+| File | Does |
+|---|---|
+| `main` | picks the role |
+| `home` | folders, options, which project a folder belongs to |
+| `record` | loads and appends `record.jsonl` |
+| `caller`, `mail`, `client` | who called, the files between command and server, the command's side |
+| `server` | the line of commands, catching up, the clock |
+| `code` | saved code and what changed between two states of it |
+| `hold` | the holder, and following a run |
+| `files` | which files a run read and wrote |
+| `chats` | follows the logs, finds the owner's words |
+| `web` | the page |
 
 ## What an agent may not do
 

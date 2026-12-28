@@ -13,7 +13,8 @@ Read `docs/how-it-works.md` before you change code. It is short and it is the co
 |---|---|---|
 | `core/` | names, entries, threads, everything that can be decided from data | pure: `caps: []`, no files, clock or network |
 | `app/` | the program: command line, server, runs, chats | thin: reads, asks core, writes |
-| `page/` | the web page: HTML, CSS, plain JavaScript modules | no build step, no packages |
+| `chat/` | readers for the logs of agent programs | pure: lines in, steps out |
+| `page/` | the web page: finished HTML from the server, one small script | no build step, no framework |
 | `tests/` | tests that start the whole program | everything in a temporary home, never the real one |
 
 It is written in Blood. Load the skill `blood` first, then `blood guide TOPIC` and
@@ -21,14 +22,14 @@ It is written in Blood. Load the skill `blood` first, then `blood guide TOPIC` a
 
 ## How a change gets in
 
-1. One task, one branch, one folder of its own:
-   `git worktree add .claude/worktrees/NAME -b NAME origin/dev`. First look at the open pull requests,
-   `gh pr list --json number,title,files`. If one changes the same file, tell the orchestrator.
+1. One task, one branch, one checkout: `cd "$(ovnfs new ~/Development/hound --name hound-NAME --rev origin/dev)"`,
+   then `git switch -c NAME`. First look at the open pull requests, `gh pr list --json number,title,files`.
+   If one changes the same file, tell the orchestrator.
 2. Test what the change promises, through the public function or the real command.
 3. `./check` passes.
 4. Push the branch and open a pull request to `dev` with the template.
 5. A fresh agent reviews it. Fix every point or say why not.
-6. After the merge: remove the folder and the branch.
+6. After the merge the orchestrator removes the checkout.
 
 Nobody pushes to `dev` or `main`, and nobody force-pushes. `main` is what the owner accepted.
 
