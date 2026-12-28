@@ -10,6 +10,8 @@ pub enum Job {
     /// A browser asks. It waits for its answer at this desk.
     Page { desk: u64, socket: i32, ask: http.Ask }
     Tick
+    /// A search is over.
+    Found { key: str, said: std.Result<str, Refusal> }
 }
 
 pub struct Server {
@@ -20,6 +22,9 @@ pub struct Server {
     running: Vec<files.Before> = []
     /// Which disks keep the time when a file was read.
     disks: Map<u64, bool> = Map.new()
+    /// Searches that nobody has begun yet, and what became of the others: nothing as long as they run.
+    searches: Vec<(str, Search)> = []
+    found: Map<str, Option<std.Result<str, Refusal>>> = Map.new()
     /// None if no port was free.
     door: Option<http.Door> = .None
     watchers: Vec<Watcher> = []
@@ -46,6 +51,8 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
     defer std.sync.Channel.release(move jobs)
     let bells: std.sync.Channel<str> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move bells)
+    let wanted: std.sync.Channel<(str, Search)> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move wanted)
     let desks: Vec<std.sync.Channel<http.Reply>> = Vec.new_linear()
     defer desks.drain_with { move d => std.sync.Channel.release(move d) }
     for _ in 0..DESKS { desks.push_linear(std.sync.Channel.new(1)) }
@@ -73,6 +80,8 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
         }
         // If the line is full, the next tick finds the mail.
         ears.push_linear(fork { while true { let _ = jobs.try_send(.Tick); std.sys.Clock.sleep(TICK) } })
+        // Two, so that a long search in all projects doesn't hold up a short one.
+        for _i in 0..2 { ears.push_linear(fork { search(wanted, jobs) }) }
         let heard: u64 = 0
         while is_ours(home, lock) {
             while heard < s.folders.len() {
@@ -89,16 +98,48 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
                 }
                 .Tick => {
                     s.watch_runs()
-                    let again = std.mem.replace(mut waiting, Vec.new_linear())
-                    for l in move again { s.handle(l, mut waiting) }
+                    s.try_again(mut waiting)
                     for folder in s.folders.clone() { s.deliver(folder, mut waiting) }
                 }
+                .Found { key, said } => {
+                    s.found.insert(key.clone(), .Some(said))
+                    s.try_again(mut waiting)
+                    let _ = s.found.remove(key)
+                }
             }
+            for x in s.searches { let _ = wanted.try_send(x.clone()) }
+            s.searches.clear()
             for (desk, reply) in s.told() { let _ = desks[desk].send(reply.clone()) }
         }
         // The ears never stop listening.
         std.sys.Process.exit(0)
         ears.drain_with { move e => e.cancel() }
+    }
+}
+
+priv fn Server.try_again(mut s: Server, mut waiting: Vec<Letter>) needs { Machine } {
+    let again = std.mem.replace(mut waiting, Vec.new_linear())
+    for l in move again { s.handle(l, mut waiting) }
+}
+
+/// What a search found, or None if it still runs. The first call begins it.
+fn Server.found(mut s: Server, key: str, move search: Search) -> Option<str> fails { Refusal } {
+    if s.found.get_cloned(key) is .Some(state) {
+        return match state { .Some(.Ok(said)) => .Some(said), .Some(.Err(e)) => fail e, .None => .None }
+    }
+    s.found.insert(key.clone(), .None)
+    s.searches.push((key.clone(), search))
+    .None
+}
+
+/// Searches beside the loop, so that nobody else waits for it.
+priv fn search(wanted: std.sync.Channel<(str, Search)>, jobs: std.sync.Channel<Job>) needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } {
+    while (try wanted.recv()) is .Ok((key, search)) {
+        let said: std.Result<str, Refusal> = try { .Ok(search.run()?) } catch {
+            Refusal { why } => .Err(Refusal { why })
+            std.sys.IoError { path, kind } => .Err(Refusal { why: io_text(path, kind) })
+        }
+        jobs.send(.Found { key, said })
     }
 }
 

@@ -68,7 +68,7 @@ priv fn owls() -> Project fails { Misfit } {
 
 /// What `hound find` answers.
 priv fn Project.finds(p: Project, question: str, texts: Vec<LongText>) -> str {
-    p.find(Query.new(question, []), texts, []).show(Call { by: agent(), now: Time { ms: 0 }, zone: 0, words: [], files: [], heard: 0 })
+    p.find(Query.new(question, []), texts, [], "0 runs", []).show(Call { by: agent(), now: Time { ms: 0 }, zone: 0, words: [], files: [], heard: 0 })
 }
 
 test "a card holds the posts of its thread, and its head is the last result" {
@@ -90,7 +90,7 @@ test "an answer looks like every list and says which words a thread lacks" {
     let p = owls()?
     let row = p.rows([id("e2")])[0].text()
     assert p.finds("owls dropout", []).contains("  $row\n       e2.1 understood: first dropout, then the night photos\n       without: owls\n")
-    assert p.finds("dropout network", []).ends_with("network: in 0 threads and 0 long texts\nlooked at 2 experiments, 1 question, 0 long texts, not at 1 hidden")
+    assert p.finds("dropout network", []).ends_with("network: in 0 threads and 0 long texts\nlooked at 2 experiments, 1 question, 0 runs, not at 1 hidden")
     assert !p.finds("have we ever tried dropout before", []).contains("No thread")
 }
 
@@ -112,8 +112,63 @@ test "a long text gives its best line and never changes the order of the threads
     let run = look(Place.parse("r7"), Time { ms: 0 }, "loading\nresnet\nnight photos: 0.61\nnight", query)
     assert "${run.place} ${run.line}" == "r7:3 night photos: 0.61" && run.counts == [2, 1, 1]
     let other = look(Place.parse("c1:4"), Time { ms: 0 }, "nothing here", query)
-    let f = p.find(query, [run, other], ["read the chat of one helper"])
-    assert f.fits && f.threads[0].row.id == id("e1") && f.texts.len() == 1 && f.missed.len() == 1
+    let f = p.find(query, [run, other], [], "1 run", ["read the chat of one helper"])
+    assert f.fits == 2 && f.threads[0].row.id == id("e1") && f.texts.len() == 1 && f.missed.len() == 1
+}
+
+test "commands of runs and notes are texts of their own, without what is hidden" {
+    let p = owls()?
+    let start = Start { command: ["python", "leak.py", "--shuffle"], host: "", code: "", because: "seed 7" }
+    p.post(agent(), "e1", .Started { id: id("r1"), run: start.clone() })?
+    p.post(agent(), "e3", .Started { id: id("r2"), run: start })?
+    p.post(agent(), "e2", .Note { text: "the shuffle was off", on: .None })?
+    let texts = p.lines(Query.new("shuffle", []))
+    assert std.text.join(["${t.place}: ${t.line}" for t in texts], ", ") == "r1: python leak.py --shuffle seed 7, e2.3: the shuffle was off"
+}
+
+test "a text that was read in parts has one best line with its real number" {
+    let query = Query.new("night photos", [])
+    let at = Time { ms: 0 }
+    let all = look(Place.parse("r7"), at, "night\n", query)
+    all.join(look(Place.parse("r7"), at, "x\nnight photos\n", query), 1)
+    all.join(look(Place.parse("r7"), at, "night photos\n", query), 3)
+    assert "${all.place}" == "r7:3" && all.counts == [3, 2]
+}
+
+test "the same line in a chat and its copy counts once" {
+    let p = owls()?
+    let query = Query.new("night photos", [])
+    let steps = [look(Place.parse(s), Time { ms: 5 }, "night photos", query) for s in ["c1:4", "c2:4"]]
+    let f = p.find(query, [], steps, "", [])
+    assert f.chats.len() == 1 && f.more_chats == 0
+}
+
+test "a command that asks hound is known, a folder of that name isn't one" {
+    for c in ["hound find leak", "cd x && ./build/hound show r2:4", "$`hound check`"] { assert asks_hound(c) }
+    for c in ["cd hound && ls", "greyhound race", "hound "] { assert !asks_hound(c) }
+}
+
+test "a single name is enough in a long text" {
+    let query = Query.new("how many cores hw.physicalcpu here", [])
+    let texts = [look(Place.parse("r7"), Time { ms: 0 }, t, query) for t in ["sysctl hw.physicalcpu", "many"]]
+    assert owls()?.find(query, texts, [], "", []).texts.len() == 1
+}
+
+test "a line that ends in the middle of a terminal code is cut there" {
+    for code in ["\x1b[0m", "\x1b[", "\x1b[2Kx", "\x1b[ü"] {
+        for n in 70..90 { assert look(Place.parse("r7"), Time { ms: 0 }, "bittern ${std.text.repeat("x", n)}$code and more", Query.new("bittern", [])).line.starts_with("bittern x") }
+    }
+    assert found("\x1b[2Kleak", "leak") == "leak"
+}
+
+test "what was said to the project or to a run is a text, and what has too few words is counted" {
+    let p = owls()?
+    p.post(.Owner, "project", .Decided { text: "use the lynx split" })?
+    let query = Query.new("why does the lynx crash at night", [])
+    let texts = p.lines(query)
+    assert texts.len() == 1 && "${texts[0].place}" == "project.3"
+    let f = p.find(query, texts, [], "", [])
+    assert f.texts.is_empty() && f.left == ["1 text with too few of the words"]
 }
 
 test "when nothing fits it says what it looked for and doesn't call it untried" {

@@ -42,6 +42,13 @@ int hold_quiet(int on) {
 #endif
 }
 
+// The same for the files that this thread reads, also while the process isn't quiet.
+void hold_quiet_here(void) {
+#ifdef __APPLE__
+    setiopolicy_np(IOPOL_TYPE_VFS_ATIME_UPDATES, IOPOL_SCOPE_THREAD, IOPOL_ATIME_UPDATES_OFF);
+#endif
+}
+
 // Takes back what is behind this length. Under a file size limit macOS looks at the old position, even
 // when it appends, and refuses all that follows.
 void hold_cut(int file, uint64_t length) {

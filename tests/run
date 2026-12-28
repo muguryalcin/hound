@@ -77,6 +77,8 @@ is "how it ended" "failed with 3" "$("$hound" show r1)"
 is "it read what the first one wrote" "r2 " "$("$hound" show e1)"
 is "so it builds on that" '"in":"r2","by":{"who":"hound"},"what":{"kind":"linked","to":"r1","tie":"builds_on","source":"seen","through":"src/made.txt"' "$(grep '"linked"' "$record")"
 is "the same again" "ran already r2 did the same" "$("$hound" run e1 -- cat made.txt 2>&1 >/dev/null)"
+is "find what it printed" "r1:1      bird,1" "$("$hound" find "bird,1")"
+is "find a thread" "e1   the split" "$("$hound" find split --also nothing)"
 echo other >made.txt
 is "not the same again" "[]" "[$("$hound" run e1 -- cat made.txt 2>&1 >/dev/null | grep already)]"
 "$hound" run e1 --bg -- sleep 60 2>/dev/null

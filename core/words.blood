@@ -125,9 +125,9 @@ priv fn Needle.stands(x: Needle, t: [u8], at: u64) -> bool {
     x.open || !is_letter(t, i) && !(x.number && i < t.len() && t[i] == '.' && is_digit(t, i + 1))
 }
 
-/// Whether a colour code of a terminal ends right before this. Its `m` is no letter.
-priv fn after_colour(t: [u8], at: u64) -> bool {
-    if t[at - 1] != 'm' { return false }
+/// Whether a code of a terminal ends right before this, a colour or "clear the line". Its last letter is none.
+priv fn after_code(t: [u8], at: u64) -> bool {
+    if !std.text.is_ascii_alpha(t[at - 1]) { return false }
     let i = at - 1
     while i > 0 && (is_digit(t, i - 1) || t[i - 1] == ';') { i -= 1 }
     i > 1 && t[i - 1] == '[' && t[i - 2] == 0x1b
@@ -139,7 +139,7 @@ pub fn scan(text: str, query: Query) -> Vec<Match> {
     let t: [u8] = text
     let found: Vec<Match> = []
     for at in 0..t.len() {
-        if !query.first[t[at].to_u64()] || at > 0 && is_letter(t, at - 1) && !after_colour(t, at) { continue }
+        if !query.first[t[at].to_u64()] || at > 0 && is_letter(t, at - 1) && !after_code(t, at) { continue }
         for x in query.needles { if x.stands(t, at) { found.push(Match { at, word: x.word }) } }
     }
     found

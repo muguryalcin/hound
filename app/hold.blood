@@ -10,7 +10,7 @@ namespace app.hold
 // in is a pipe with a name, for messages to the holder: a letter, how many of the next six bytes
 // count, the six bytes. So a message never arrives in pieces.
 
-pub extern service Sys {
+pub shareable extern service Sys {
     fn hear(signals: [u8]) -> i32 fails { std.os.Errno } = "hold_hear"
     fn leave(words: [u8], bell: i32) -> i32 fails { std.os.Errno } = "hold_leave"
     fn run(words: [u8]) = "hold_run"
@@ -20,6 +20,7 @@ pub extern service Sys {
     fn mkfifo(@ptr path: [u8], mode: u32) -> i32 fails { std.os.Errno } = "mkfifo"
     fn cut(file: i32, length: u64) = "hold_cut"
     fn quiet(on: i32) -> i32 = "hold_quiet"
+    fn quiet_here() = "hold_quiet_here"
     fn foreground(terminal: i32) -> i32 = "tcgetpgrp"
     fn group() -> i32 = "getpgrp"
 }

@@ -1,0 +1,107 @@
+namespace app
+
+priv fn at(text: str) -> core.Id fails { std.NotFound } { core.Id.parse(text) ?? fail std.NotFound {} }
+
+/// A project `aa` with the chats c1 and c2 and one run.
+priv fn project() needs { std.sys.Fs } fails { Refusal, core.Misfit, std.NotFound, std.sys.IoError } {
+    for dir in ["/h/mail", "/aa/data", "/bb"] { std.sys.Fs.make_dir_all(dir)? }
+    for dir in ["/aa", "/bb"] { let _ = create_project("/h", dir)? }
+    let p = Loaded.load("/h", "aa")?
+    for c in ["c1", "c2"] { p.tell(core.Time { ms: 1 }, .Hound, core.Id.project(), .Met { id: at(c)?, program: "claude", session: c.clone(), parent: .None })? }
+    p.tell(core.Time { ms: 1 }, .Owner, core.Id.project(), .Started { id: at("r1")?, run: core.Start { command: ["python", "owls.py"], host: "", code: "" } })?
+    p.flush()?
+    for dir in ["runs/r1", "chats"] { std.sys.Fs.make_dir_all("/h/projects/aa/$dir")? }
+    let q = Loaded.load("/h", "bb")?
+    q.tell(core.Time { ms: 1 }, .Owner, core.Id.project(), .Note { text: "owls in fog", on: .None })?
+    q.flush()?
+}
+
+priv fn step(n: u64, kind: chat.Kind, text: str) -> str {
+    "${std.json.encode(chat.Step { n, key: "k$n", kind, who: .Agent, text: text.clone(), output: .None, code: .None, at: .Some(core.Time { ms: n.to_i64() }), source: 0 })}\n"
+}
+
+priv fn finds(words: str, chats: bool, all: bool, fenced: bool, top: str = "/aa") -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } fails { Refusal, std.NotFound, std.sys.IoError } {
+    let by = core.Call { by: .Agent { chat: at("c1")? }, now: core.Time { ms: 9 }, zone: 0, words: [], files: [], heard: 0 }
+    (Search { query: core.Query.new(words, []), home: "/h", name: "aa", top: top.clone(), chats, all, fenced, asker: .Some(Caller { program: "claude", session: "c1" }), by }).run()?
+}
+
+test "a line behind the first piece of an output keeps its number, also when a line crosses the border" {
+    provide { Quiet, hold.Sys } {
+        project()?
+        let lines = ["line $n ${std.text.repeat("x", 90)}" for n in 1..=25_000]
+        lines[21_333] = "owls in fog"
+        lines[9_999] = "${std.text.repeat("y", 1_200_000)} barn swallow"
+        std.sys.write_text("/h/projects/aa/runs/r1/out", std.text.join(lines, "\n"))?
+        assert finds("owls fog", false, false, true)?.contains("r1:21334  owls in fog")
+        assert finds("barn swallow", false, false, true)?.contains("r1:10000 ")
+        // Each border is read once: every line has one of these.
+        let pieces: Vec<Piece> = []
+        assert add(mut pieces, "/h/projects/aa/runs/r1/out", .Whole { id: at("r1")? }, .None) && pieces.len() > 4
+        let all = std.bytes.Bytes.new()
+        for x in pieces { all.push_bytes(Piece.bytes(x)?) }
+        assert all.to_str()? == std.text.join(lines, "\n")
+    }
+}
+
+test "chats are counted, shown when asked for, and without the asking one and answers of hound" {
+    provide { Quiet, hold.Sys } {
+        project()?
+        std.sys.write_text("/h/projects/aa/chats/c1.jsonl", step(1, .Said, "owls in fog"))?
+        let first = step(1, .Ran, "make\nowls in fog")
+        std.sys.write_text("/h/projects/aa/chats/c2.jsonl", "$first${step(2, .Ran, "hound find owls fog")}${step(1, .Ran, "make all\nowls in fog")}owls {\n")?
+        let counted = finds("owls fog", false, false, false)?
+        assert counted.contains("1 place in chats: add --chats") && !counted.contains("c2:1") && counted.contains("could not understand 1 line of saved chats")
+        let shown = finds("owls fog", true, false, false)?
+        assert shown.contains("in chats\n  c2:1      owls in fog") && !shown.contains("c1:") && !shown.contains("c2:2")
+        assert finds("said", true, false, false)?.contains("said: in 0 threads and 0 long texts")
+    }
+}
+
+test "notes of the project are found with their line, and other projects only outside a sandbox" {
+    provide { Quiet, hold.Sys } {
+        project()?
+        std.sys.write_text("/aa/data/old.md", "# Birds\n\nowls in fog\n")?
+        std.sys.write_text("/aa/data/owls.py", "owls in fog")?
+        std.sys.write_text("/aa/big.txt", std.text.repeat("owls ", 300_000))?
+        let text = finds("owls fog", false, false, false)?
+        assert text.contains("data/old.md:3 owls in fog") && !text.contains("owls.py:")
+        assert text.contains("could not read 1 text file over 1 MB") && text.contains("could not read what 1 run printed")
+        assert text.contains("left out outputs, files and chats of 1 other project: add --all\n") && text.contains("1 place in the records of 1 other project") && !text.contains("project.1")
+        assert finds("owls fog", false, true, false)?.contains("IN bb, /bb\n")
+        assert !finds("owls fog", false, false, true)?.contains("other project")
+    }
+}
+
+test "rules and the files of the own folder are found from a copy, those of hidden threads aren't, and links are counted" {
+    provide { Quiet, hold.Sys } {
+        project()?
+        let p = Loaded.load("/h", "aa")?
+        p.tell(core.Time { ms: 1 }, .Owner, core.Id.project(), .Opened { id: at("e1")?, title: "x" })?
+        p.tell(core.Time { ms: 1 }, .Owner, at("e1")?, .Hidden { why: "x" })?
+        p.flush()?
+        for dir in ["/copy/.hound/rules", "/aa/.hound/files/e1", "/aa/.hound/files/e7", "/else"] { std.sys.Fs.make_dir_all(dir)? }
+        for file in ["/copy/.hound/rules/a.md", "/aa/.hound/files/e1/b.md", "/aa/.hound/files/e7/c", "/else/d.md"] { std.sys.write_text(file, "smew")? }
+        std.sys.Fs.symlink("/else", "/copy/more")?
+        let text = finds("smew", false, false, true, "/copy")?
+        assert text.contains(".hound/rules/a.md:1 smew") && text.contains("/aa/.hound/files/e7/c:1 smew") && !text.contains("b.md")
+        assert text.contains("could not follow 1 link out of the project")
+    }
+}
+
+test "one long line is read by one piece only" {
+    provide { Quiet, hold.Sys } {
+        std.sys.write_text("/out", std.text.repeat("x", 1_000_000))?
+        let pieces: Vec<Piece> = []
+        assert add(mut pieces, "/out", .Whole { id: at("r1")? }, .None)
+        assert [Piece.bytes(x)?.len() for x in pieces] == [1_000_000, 0, 0, 0]
+    }
+}
+
+test "a word behind a terminal code in a chat is found" {
+    provide { Quiet, hold.Sys } {
+        project()?
+        std.sys.write_text("/h/projects/aa/chats/c2.jsonl", "${step(1, .Said, "\x1b[31mturnstone")}${step(2, .Ran, "hound find turnstone")}")?
+        let text = finds("turnstone", true, false, true)?
+        assert text.contains("c2:1      turnstone") && text.contains("left out 1 command of hound in chats")
+    }
+}

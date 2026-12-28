@@ -150,6 +150,14 @@ for a file of another one isn't tied to it: `hound link` says it.
 **Code.** `code.git` is a git repository of our own. The owner's index, branches and commits stay untouched.
 What git ignores is left out. An untracked file over 1 MB is named with its content but not kept.
 
+## A search
+
+`hound find` has no index and keeps nothing in memory. Each time it reads the record, what runs printed, the
+project's text files, `.hound/files`, `.hound/rules` and the saved chats, in pieces and side by side. The server
+goes on with other commands meanwhile. Only threads are ranked. Long texts stand below them and never change their order.
+Chats are counted until `--chats`. Of other projects only the record is counted until `--all`. The chat that asks
+is left out, and in chats every command of hound with its answer.
+
 ## The page
 
 The server serves it on 127.0.0.1. Twelve desks read and write the sockets, each serves one browser at a time.
@@ -208,6 +216,7 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 | `runs` | the start and the end of a run, and what it builds on |
 | `code` | saved code and what changed between two states of it |
 | `hold` | the holder, and following a run |
+| `search` | the texts for `hound find`, read beside the loop |
 | `files` | which files a run read and wrote |
 | `reading` | what a reader gets: code, outputs and files |
 | `chats` | follows the logs, finds the owner's words |
