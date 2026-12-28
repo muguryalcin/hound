@@ -300,7 +300,7 @@ priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { Machine } fails
     let fenced = l.folder != "${s.home}/mail"
     if !fenced && find_top(asked.dir, [".hound/project.json"])? is .None {
         if c is .Overview { return .Now(Answer { code: 0, out: "${s.all_projects()?}\n" }) }
-        if c is .Open { name: .None } { return .Now(s.address("", false)?) }
+        if c is .Open { names } && names.is_empty() { return .Now(s.address("", false)?) }
     }
     let made = if c is .Init && !fenced { s.set_up(asked.dir)? } else { [] }
     let found = find_project(asked.dir)?

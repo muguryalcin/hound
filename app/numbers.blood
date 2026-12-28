@@ -10,8 +10,9 @@ priv const FILES: u64 = 100
 /// How long a command waits for the numbers, in milliseconds.
 priv const READING: i64 = 5_000
 
-/// What a run left: its folder in hound, the top of its project, and the files as it left them.
-pub struct Left { run: core.Id, dir: str, top: str, over: bool, files: Vec<files.Stamp> }
+/// What a run left: its folder in hound, the top of its project, and the files as it left them. Those of a run
+/// that is `going` are found out beside the loop too, there can be very many.
+pub struct Left { run: core.Id, dir: str, top: str, over: bool, files: Vec<files.Stamp>, going: Option<files.Before> = .None }
 
 /// Work beside the loop: read the numbers of one run, or look for `wanted` in everything that several runs left.
 pub struct Look { left: Vec<Left>, wanted: Vec<core.Wanted> }
@@ -19,17 +20,23 @@ pub struct Look { left: Vec<Left>, wanted: Vec<core.Wanted> }
 /// Which numbers were found, and what wasn't searched.
 pub struct Hits { pub found: Vec<bool> = [], pub missed: Vec<str> = [] }
 
-pub fn Look.run(e: Look) -> Option<Hits> needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
-    if !e.wanted.is_empty() { return .Some(e.search()) }
-    for l in e.left {
+pub fn Look.run(e: Look) -> Option<Hits> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc } {
+    let now = Look { left: [l.looked() for l in e.left], wanted: e.wanted.clone() }
+    if !now.wanted.is_empty() { return .Some(now.search()) }
+    for l in now.left {
         let (numbers, curves) = l.read()
         try {
-            // Only a page needs the points, and they are many.
-            std.sys.Fs.write_atomic("${l.dir}/points.json", std.json.encode(core.telling(curves)))?
+            // Only a page needs the points, and they are many. It looks at the time of the file to see news.
+            let (file, points, known) = ("${l.dir}/points.json", std.json.encode(core.telling(curves)), read_json<core.Numbers>("${l.dir}/numbers.json") ?? core.Numbers {})
             std.sys.Fs.write_atomic("${l.dir}/numbers.json", std.json.encode(numbers))?
+            if known.series != numbers.series || (std.sys.Fs.read_text(file) ?? "") != points { std.sys.Fs.write_atomic(file, points)? }
         } catch { std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind)) }
     }
     .None
+}
+
+priv fn Left.looked(l: Left) -> Left needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    Left { run: l.run.clone(), dir: l.dir.clone(), top: l.top.clone(), over: l.over, files: if l.going is .Some(b) { files.look(b).made() } else { l.files.clone() } }
 }
 
 priv fn Left.read(l: Left) -> (core.Numbers, Vec<core.Curve>) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
@@ -101,8 +108,8 @@ priv fn each_line(path: str, take: |[u8]| -> bool) -> bool needs { std.sys.Fs } 
 /// What a run left so far, or in the end.
 priv fn Server.left(s: Server, p: Loaded, run: core.Id) -> Left needs { Machine } {
     let (dir, start) = (p.run_dir(run), p.project.started(run))
-    let did = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { files.look(s.running[i]) } else { p.did(run) }
-    Left { run: run.clone(), top: if start.copy.is_empty() { p.options.top.clone() } else { start.copy }, over: p.project.state(run) != .Running, files: did.made(), dir }
+    let going: Option<files.Before> = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { .Some(s.running[i].clone()) } else { .None }
+    Left { run: run.clone(), top: if start.copy.is_empty() { p.options.top.clone() } else { start.copy }, over: p.project.state(run) != .Running, files: if going is .None { p.did(run).made() } else { [] }, going, dir }
 }
 
 /// Has the numbers of a run read, if nobody does it already.

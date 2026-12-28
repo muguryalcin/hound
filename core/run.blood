@@ -171,7 +171,7 @@ pub fn Project.runs_behind(p: Project, on: Place) -> Vec<Id> {
     if !p.there(on) { return [] }
     if on is .Post { id, n } && p.entry(p.thread(id).posts[n - 1]).what is .Result { runs, .. } { return runs.clone() }
     match on {
-        .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => p.runs().filter { r => p.path(r).contains(id) },
+        .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => p.inside([id.clone()]),
         _ => [],
     }
 }
@@ -254,10 +254,10 @@ fn named(command: Vec<str>) -> Map<str, str> {
     found
 }
 
-priv fn is_number(text: str) -> bool { (try std.num.parse_f64(text)).is_ok() }
+fn is_number(text: str) -> bool { (try std.num.parse_f64(text)).is_ok() }
 
 /// The words of a text. `batch_size` is two and `train.py` too, 0.26 is one.
-priv fn words(text: str) -> Vec<str> {
+fn words(text: str) -> Vec<str> {
     let (all, from): (Vec<str>, u64) = ([], 0)
     let small = text.lower()
     for i in 0..=small.len() {

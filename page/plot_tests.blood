@@ -1,0 +1,62 @@
+namespace page
+
+/// Runs of e1, or of one experiment each, that all printed these values of `loss`.
+priv fn shown(count: u64, values: Vec<f64>, apart: bool = false) -> Shown {
+    let (t, n, curves): (core.Table, core.Numbers, Vec<core.Curve>) = (core.Table.new(""), core.Numbers {}, [])
+    for v in values { let _ = t.take("loss $v") }
+    t.end(true, mut n, mut curves)
+    let all = [core.Sample {
+        run: core.Id.new(.Run, i), of: core.Id.new(.Experiment, if apart { i } else { 1 }), state: if i == 2 { "failed with 1" } else { "ok" }, doubt: "", hidden: false
+        settings: Map.new(), curves: curves.clone()
+    } for i in 1..count + 1]
+    core.give_numbers(mut all, [n.clone() for _ in 0..count])
+    Shown { all, of: count, names: ["loss", "a\"<b"], drawn: ["loss"], at: "e1?" }
+}
+
+priv fn drawing(s: Shown) -> str fails { core.Misfit } {
+    let story = Story.new()?
+    for i in 1..9 { story.open("project", "e$i", "<b>")? }
+    let h = Html.new()
+    h.plots(story.p, s)
+    h.done()
+}
+
+priv fn wave(count: u64) -> Vec<f64> { [if i == 777 { 50.0 } else { (i % 7).to_f64() } for i in 0..count] }
+
+test "every line leads to its run, and what failed is hollow" {
+    let html = drawing(shown(3, wave(20)))?
+    for run in ["r1", "r2", "r3"] { assert html.contains("href=\"$run\"") }
+    assert html.contains("<a class=\"hollow\" href=\"r2\">") && html.contains("3 runs, 1 of them failed, drawn hollow")
+    assert html.contains("href=\"e1?plot=a%22%3Cb\">a&quot;&lt;b</a>") && !html.contains("<b>&lt;b&gt;")
+    assert html.split("class=\"c1\"").len() == 2 && !html.contains("tabindex")
+}
+
+test "a spike stays in a plot of three hundred lines" {
+    let points = core.thinned([(i.to_f64(), wave(1000)[i]) for i in 0..1000], 51, { p => p.1 })
+    assert points.len() <= 42 && points[0].0 == 0.0 && points.any({ p => p == (777.0, 50.0) }) && points[points.len() - 1].0 == 999.0
+    let html = drawing(shown(300, wave(1000)))?
+    assert html.len() < 250_000 && html.contains("tabindex=\"-1\"")
+}
+
+test "more than six experiments are grey, and each colour is named" {
+    let html = drawing(shown(8, wave(20), true))?
+    assert html.contains("<a class=\"c6\" href=\"e6\">e6 &lt;b&gt;</a><span class=\"c0\">2 more</span>")
+    assert html.contains("<g class=\"c6\">") && html.split("<g class=\"c0\">").len() == 3
+}
+
+priv fn ticks(values: Vec<f64>) -> Vec<str> { [text.clone() for (_, text) in Axis.new(values, 1000.0, 0.04, 0.0, 100.0).labels()] }
+
+test "axes have round values, also over powers of ten and for a single value" {
+    assert ticks([0.0, 4000.0]) == ["0", "2000", "4000"]
+    assert ticks([0.00001, 1.0]) == ["1e-4", "0.01", "1"]
+    assert ticks([2.3412, 2.3416]) == ["2.3412", "2.3414", "2.3416"] && ticks([0.0, 0.00002])[1] == "1e-5"
+    assert !ticks([3.0]).is_empty() && !ticks([0.0]).is_empty() && !ticks([]).is_empty()
+}
+
+test "one number of one run is a text, and runs side by side have a row each" {
+    let one = shown(1, wave(1))
+    let html = drawing(one)?
+    assert html.contains("loss</b> 0</figcaption>") && !html.contains("<svg")
+    let table = compare(plain()?, look(), [id("e1"), id("r1")], Shown { at: "compare?of=e1,r1&", ..shown(3, wave(20)) })
+    assert table.contains("data-of=\"e1,r1\"") && table.contains("<td class=\"bad\">failed with 1</td>") && table.split("<tr id=\"run-").len() == 4
+}

@@ -3,11 +3,11 @@ namespace page
 
 /// A question, an experiment or the project itself: what came out and what is open, then every post.
 /// Of a run also what is known besides the record.
-pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None) -> str {
+pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None, shown: Option<Shown> = .None) -> str {
     let k = Known.of(p)
     let news = look.news(p, id)
     let whole = id == core.Id.project()
-    frame(p, look, k, "$id ${p.title(id)}", id, "$id") { h =>
+    frame(p, look, k, "$id ${p.title(id)}", id, "$id", "$id") { h =>
         h.el("header", "", [("id", "top")]) { h =>
             h.el("p", "path", []) { h =>
                 h.link("", "inbox", "./")
@@ -25,6 +25,7 @@ pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None
                 if ran is .Some(r) { h.facts(p, look, id, r) }
             }
         }
+        if shown is .Some(s) { h.plots(p, s) }
         if ran is .Some(r) { h.printed(id, r) }
         let inside = p.thread(id).inside.filter { t => t.kind() != .Run && p.state(t) != .Deleted && !p.is_hidden(t) }
         h.list(p, look, k, "questions", "Questions", inside.filter { t => t.kind() == .Question })
@@ -190,7 +191,7 @@ priv fn Html.runs(mut h: Html, p: core.Project, look: Look, k: Known, runs: Vec<
                 for n in runs {
                     let r = k.row(about(p.entry(n)))
                     h.el("tr", "", [("id", "${p.name(n)}")]) { h =>
-                        h.el("td", "", []) { h => h.link("", "${r.id}", "${r.id}") }
+                        h.el("td", "", []) { h => h.link("", "${r.id}", "${r.id}"); h.pick(r.id) }
                         h.put("td", if is_bad(r.end) { "bad" } else { "" }, if r.end.is_empty() { "running" } else { r.end })
                         h.put("td", "", r.title)
                     }

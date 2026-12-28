@@ -101,7 +101,10 @@ pub fn Project.ground(p: Project, place: Place) -> Option<str> {
 /// The doubt starts at what is marked wrong, at results that were taken back and at what was deleted. It goes from a
 /// run or a file to the results that name it, from a result to the threads that build on it and their
 /// results, and it stops where somebody has checked since.
-pub fn Project.doubts(p: Project) -> Map<str, u64> {
+pub fn Project.doubts(p: Project) -> Map<str, u64> { p.doubts_and_wrong().0 }
+
+/// The doubts, and what they start at.
+fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>) {
     let users: Map<str, Vec<str>> = Map.new()
     let checked: Map<str, u64> = Map.new()
     let wrong: Vec<(u64, str)> = []
@@ -132,16 +135,16 @@ pub fn Project.doubts(p: Project) -> Map<str, u64> {
         if claims.is_empty() { claims.push("${t.id}") } else { users.push_entry(claims[claims.len() - 1].clone(), "${t.id}") }
         for ground in grounds { for claim in claims { users.push_entry(ground.clone(), claim.clone()) } }
     }
-    let doubts: Map<str, u64> = Map.new()
+    let (doubts, starts): (Map<str, u64>, std.Set<str>) = (Map.new(), std.Set.new())
     for (n, start) in wrong {
         let seen: std.Set<str> = std.Set.new()
         let next: Vec<str> = [start.clone()]
         while next.len() > 0 {
             let ground = next.pop() ?? ""
             if (checked.get_cloned(ground) ?? 0) > n || !seen.insert(ground.clone()) { continue }
-            if ground != start { doubts.insert(ground.clone(), std.num.max(n, doubts.get_cloned(ground) ?? 0)) }
+            if ground != start { doubts.insert(ground.clone(), std.num.max(n, doubts.get_cloned(ground) ?? 0)) } else { let _ = starts.insert(start.clone()) }
             next.append_cloned(users.get_cloned(ground) ?? [])
         }
     }
-    doubts
+    (doubts, starts)
 }

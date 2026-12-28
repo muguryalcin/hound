@@ -260,11 +260,23 @@ requests can make the page wait, but not the commands.
 | `/`, `/P/` | all projects, the first screen of one |
 | `/P/e48`, `/P/r213`, `/P/project` | a thread, a run, the project itself |
 | `/P/r213?line=41#out` | a run with what it printed around line 41. Lines count as a terminal shows them, everywhere |
+| `/P/compare?of=e2,e3,r9` | their curves in one plot, and a row for each run |
+| `/P/e48?plot=val.loss` | the same page with the plot of this number first |
 | `/P/file?at=train.py:41` | a file of the project now, with `&of=r213` as this run found it |
 | `/P/changes?since=N&of=e48` | waits until the page of `e48` would look different, 25 s at most |
 | `/P/do`, `/P/seen?e48=N` | a click as a list of words, and up to where the owner has read |
 
 Four pages can wait at the same time, the next one is told to come again.
+
+**Plots.** The page of a run, an experiment or a question shows the two most telling numbers, with more than 100
+runs only one. The others are links.
+A number with one value in each run is a point for each run, over the setting that changes if it is only one, not
+counting the seed. Everything else is a line, over the column `step` or `epoch` of its file if all runs have one that
+tells their rows apart, else over the rows. At most the last 300 runs are drawn, and a line above says how many there are, and
+which of them have no such number, a gap of NaN in between, or no points because of too many columns. What failed, is
+hidden or doesn't stand is drawn hollow, never left out. An experiment has one colour, the seventh and later ones are
+grey. The server draws finished SVG from `points.json`. While somebody looks at a run that goes on, its numbers are
+read again every 5 s, or less often if reading takes over half a second.
 
 **Who gets in.** The page lives at `http://hound.localhost:4717`. Browsers take that name for this machine, and a
 cookie goes to every port of a name, so under 127.0.0.1 other servers would get the key too. A request has to name
@@ -327,6 +339,7 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 | `search` | the texts for `hound find`, read beside the loop |
 | `files` | which files a run read and wrote |
 | `numbers` | reads the numbers of a run, and looks for those of a result |
+| `plots` | what the page draws of the numbers, and when they are read again |
 | `look` | `hound show` for runs, lines and files, and `hound diff` |
 | `reading` | what a reader gets: code, outputs and files |
 | `keep` | copies, deleting, and what hound keeps on the disk |

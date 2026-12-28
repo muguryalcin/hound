@@ -23,6 +23,8 @@ pub struct Series {
     pub high: f64 = 0.0
     /// Since which row it is NaN or infinite, up to its end.
     @std.Json(omit_empty) pub lost: Option<u64> = .None
+    /// How often it was NaN and came back.
+    pub holes: u64 = 0
 }
 
 /// The points of a series for a plot. Rows without a value are left out.
@@ -48,6 +50,7 @@ priv fn Series.take(mut s: Series, row: u64, value: f64) {
     // A list inside a row has several values for it.
     let at = if s.count > 0 { std.num.max(row, s.last.at + 1) } else { row }
     if !std.f64.is_finite(value) { if s.lost is .None { s.lost = .Some(at) }; return }
+    if s.lost is .Some(_) && s.count > 0 { s.holes += 1 }
     s.lost = .None
     s.last = Point { at, value }
     if s.count == 0 { s.first = s.last; s.low = value; s.high = value }
@@ -59,13 +62,8 @@ priv fn Series.take(mut s: Series, row: u64, value: f64) {
 /// Takes the point after `count` others.
 priv fn Curve.take(mut c: Curve, count: u64, p: Point) {
     if count % c.wide == 0 {
-        if c.points.len() == 2 * PIECES {
-            for i in 0..PIECES / 2 {
-                let (a, b, x, y) = (c.points[4 * i], c.points[4 * i + 1], c.points[4 * i + 2], c.points[4 * i + 3])
-                c.points[2 * i] = if x.value < a.value { x } else { a }
-                c.points[2 * i + 1] = if y.value > b.value { y } else { b }
-            }
-            c.points.truncate(PIECES)
+        if c.points.len() + 2 > 2 * PIECES {
+            c.points = thinned(c.points, 4, { x => x.value })
             c.wide *= 2
         }
         c.points.push(p)
@@ -76,10 +74,27 @@ priv fn Curve.take(mut c: Curve, count: u64, p: Point) {
     if p.value > c.points[end - 1].value { c.points[end - 1] = p }
 }
 
-/// Those that a page shows first. A run can write thousands of columns.
+/// Fewer points: both ends, and of every `wide` the lowest and the highest, so a single spike stays too.
+pub fn thinned<T: std.Clone>(points: Vec<T>, wide: u64, value: T -> f64) -> Vec<T> {
+    let kept: Vec<u64> = [0]
+    for piece in 0..(points.len() + wide - 1) / wide {
+        let (low, high) = (piece * wide, piece * wide)
+        for i in piece * wide..std.num.min((piece + 1) * wide, points.len()) {
+            if value(points[i]) < value(points[low]) { low = i }
+            if value(points[i]) > value(points[high]) { high = i }
+        }
+        kept.push(std.num.min(low, high))
+        kept.push(std.num.max(low, high))
+    }
+    kept.push(points.len() - 1)
+    kept.dedup()
+    [points[i].clone() for i in kept]
+}
+
+/// The steps, and those that a page shows first. A run can write thousands of columns.
 pub fn telling(curves: Vec<Curve>) -> Vec<Curve> {
     let all = curves.clone()
-    all.sort_by { a, b => std.Ord.cmp(weight(b.name), weight(a.name)) }
+    all.sort_by { a, b => std.Ord.cmp((is_step(b.name), weight(b.name)), (is_step(a.name), weight(a.name))) }
     all.truncate(std.num.min(CURVES, all.len()))
     all
 }
@@ -284,7 +299,7 @@ priv const COUNTING: [str; 19] = [
 ]
 
 /// How much a number says about what came out: one that was measured on held out data most, a counter nothing.
-priv fn weight(name: str) -> u64 {
+pub fn weight(name: str) -> u64 {
     let all = words(name)
     if has(all, COUNTING) { 0 } else { (if has(all, TELLING) { 4u64 } else { 1 }) + (if has(all, ["val", "test", "eval", "held"]) { 1 } else { 0 }) }
 }
@@ -302,7 +317,7 @@ fn Numbers.ranked(n: Numbers) -> Vec<Series> {
 }
 
 /// Four digits are enough to tell two numbers apart.
-fn brief(x: f64) -> str {
+pub fn brief(x: f64) -> str {
     let size = std.f64.abs(x)
     let power = if size > 0.0 { std.f64.floor(std.f64.log10(size) + 0.000000001).to_i64() } else { 0 }
     let s = ""
@@ -315,7 +330,7 @@ fn brief(x: f64) -> str {
 }
 
 /// `0.31 (first 2.3, lowest 0.29)`
-priv fn Series.text(s: Series) -> str {
+pub fn Series.text(s: Series) -> str {
     if s.lost is .Some(at) { return "NaN since row $at${if s.count > 0 { " (before ${brief(s.last.value)})" } else { "" }}" }
     let (a, z) = (s.first.value, s.last.value)
     let more: Vec<str> = if s.count > 1 && a != z { ["first ${brief(a)}"] } else { [] }

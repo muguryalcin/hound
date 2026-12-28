@@ -89,9 +89,12 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
         .Init => .Now(Answer { code: 0, out: "${p.switch_on(call, by)?}\n" })
         .Options => .Now(Answer { code: 0, out: "${p.change_options(call, by, c)?}\n" })
         .Off => .Now(Answer { code: 0, out: "${p.switch_off(by)?}\n" })
-        .Open { name } => {
+        .Open { names } => {
             let leaf = ""
-            if name is .Some(n) {
+            if names.len() > 1 {
+                for n in names { let _ = p.project.named(n)? }
+                leaf = "compare?of=${std.text.join(names, ",")}"
+            } else if names.get_cloned(0) is .Some(n) {
                 let place = core.Place.parse(n)
                 let thread = match place { .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => "$id", _ => n.clone() }
                 let _ = p.project.named(thread)?

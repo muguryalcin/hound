@@ -263,10 +263,10 @@ pub enum Command {
         @cli.Command(positional: true)
         about: Option<str>
     }
-    /// Opens the page
+    /// Opens the page. Several experiments or runs come side by side: hound open e2 e3
     Open {
         @cli.Command(positional: true)
-        name: Option<str>
+        names: Vec<str>
     }
     /// Deletes a thread with everything in it, a post, a chat or everything hidden. Only the owner can
     Delete {

@@ -47,19 +47,21 @@ function patch(live, was, now) {
 const atEnd = e => e.scrollHeight - e.scrollTop - e.clientHeight < 9
 async function follow() {
   for (;;) try {
-    const { open, last, seen } = main.dataset
+    const { open, of, last, seen } = main.dataset
     if (open && !document.hidden) await fetch(`seen?${open}=${last}`, { method: 'POST' })
-    const news = await fetch(`changes?since=${last}&of=${open}`)
+    const news = await fetch(`changes?since=${last}&of=${of}`)
     if (!news.ok) throw news
     if (await news.text() === last) continue
     const page = await fetch(`?seen=${seen}${location.search.replace('?', '&')}`)
     if (!page.ok) throw page
     const next = new DOMParser().parseFromString(await page.text(), 'text/html')
     const out = $('#out'), up = out && !atEnd(out) && out.scrollTop
+    const picked = all('.pick:checked').map(b => b.value)
     for (const id of ['#tabs', '#main', '#aside']) patch($(id), $(id, shown), $(id, next))
     if (out) $('#out').scrollTop = up === false ? 1e9 : up
     shown = next
     sweep()
+    for (const b of all('.pick')) b.checked = picked.includes(b.value)
     if (chosen !== lead(next)) show(all('.row .id, #map a').some(a => leads(a, chosen)) ? chosen : lead(next))
   } catch { await new Promise(r => setTimeout(r, 2000)) }
 }
@@ -77,6 +79,7 @@ async function send(at, words, field) {
   sweep()
 }
 document.addEventListener('submit', e => {
+  if (e.target.id === 'compare') return
   e.preventDefault()
   const field = $('textarea', e.target), text = field.value.trim()
   if (text) send(e.target, [...JSON.parse(e.target.dataset.do), text], field)
@@ -85,14 +88,14 @@ document.addEventListener('click', e => {
   const [button, dot, row] = ['button[data-do]', '#map .d', '.row'].map(q => e.target.closest(q))
   if (button) send(button.closest('article') ?? button.closest('output')?.parentNode ?? button.parentNode, JSON.parse(button.dataset.do))
   else if (dot && !leads(dot, chosen) && !e.metaKey && !e.ctrlKey) { e.preventDefault(); show(dot.getAttribute('href')) }
-  else if (row && !e.target.closest('a, form')) show($('.id', row).getAttribute('href'), row)
+  else if (row && !e.target.closest('a, form, input')) show($('.id', row).getAttribute('href'), row)
 })
 document.addEventListener('keydown', e => {
   const plain = !e.metaKey && !e.ctrlKey && !e.altKey, field = e.target.closest('textarea')
   if (field && plain && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); field.form.requestSubmit() }
   if (!plain || field) return
   const rows = all('.row'), at = rows.indexOf($('.row.on')), to = rows[at + ({ j: 1, k: -1 }[e.key] ?? 0)]
-  if (e.key === 'Enter' && rows[at] && !e.target.closest('button, a, summary')) $('.id', rows[at]).click()
+  if (e.key === 'Enter' && rows[at] && !e.target.closest('button, a, summary, input')) $('.id', rows[at]).click()
   else if ('jk'.includes(e.key) && to) { show($('.id', to).getAttribute('href'), to); to.scrollIntoView({ block: 'nearest' }) }
 })
 if ($('li.at')) $('li.at').scrollIntoView({ block: 'center' })

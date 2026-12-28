@@ -26,6 +26,8 @@ pub struct Loaded {
     pub differs_for: str = ""
     /// Where the last lines of an output begin: the byte and the line.
     pub counted: Map<core.Id, (u64, core.Spot)> = Map.new()
+    /// Runs whose numbers a page wanted to show and that nobody has read yet.
+    pub lacks: Vec<core.Id> = []
     /// The last entry that the owner and each chat have heard of.
     priv heard: Map<str, u64>
     priv file: str

@@ -14,7 +14,7 @@ fn Desk.start(mut d: Desk, name: str, command: str, code: str = "", because: str
     } catch { Refusal { say } => { d.project.rewind(before); "NO $say" } }
 }
 
-priv fn Desk.end(mut d: Desk, run: str, code: u8 = 0) fails { Misfit } {
+fn Desk.end(mut d: Desk, run: str, code: u8 = 0) fails { Misfit } {
     let n = d.project.entries.len() + 1
     d.project.add(Entry { n, at: d.now(), thread: Id.parse(run) ?? Id.project(), by: .Hound, what: .Ended { how: .Code(code), ms: 420_000, files: .All } })?
 }

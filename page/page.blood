@@ -57,16 +57,17 @@ fn Look.news(look: Look, p: core.Project, id: core.Id) -> Vec<u64> {
 fn Look.said(look: Look, at: core.Time) -> str { at.said(look.now, look.zone) }
 
 /// A whole page. On the left a list, or the thread `open`. On the right the map and the chosen thread.
-/// What can change has an id, and so have all its neighbours: the script swaps by id.
-fn frame(p: core.Project, look: Look, k: Known, title: str, chosen: core.Id, open: str, main: (mut Html) -> ()) -> str {
+/// The page waits for news of `of`. What can change has an id, and so have all its neighbours: the script swaps by id.
+fn frame(p: core.Project, look: Look, k: Known, title: str, chosen: core.Id, open: str, of: str, main: (mut Html) -> ()) -> str {
     let h = Html.page()
     h.head(look, title)
     let seen = look.seen.get_cloned(chosen) ?? 0
-    h.el("main", "", [("id", "main"), ("data-last", if look.mark.is_empty() { "${p.entries.len()}" } else { look.mark.clone() }), ("data-open", open.clone()), ("data-seen", "$seen")], main)
+    h.el("main", "", [("id", "main"), ("data-last", if look.mark.is_empty() { "${p.entries.len()}" } else { look.mark.clone() }), ("data-open", open.clone()), ("data-of", of.clone()), ("data-seen", "$seen")], main)
     h.el("aside", "", [("id", "aside")]) { h =>
         h.map(p, look, k, chosen)
         h.el("section", "", [("id", "side")]) { h => h.about(p, look, k, chosen, open.is_empty()) }
     }
+    h.el("form", "", [("id", "compare"), ("action", "compare")]) { h => h.put("button", "", "side by side") }
     h.done()
 }
 
@@ -148,7 +149,7 @@ pub fn inbox(p: core.Project, look: Look) -> str {
     let first: u64 = 0
     for of in [i.running.clone(), i.answers.clone(), i.broken.clone(), i.needs.clone()] { if !of.is_empty() { first = of[0] } }
 
-    frame(p, look, k, look.name, if first == 0 { core.Id.project() } else { p.entry(first).thread.clone() }, "") { h =>
+    frame(p, look, k, look.name, if first == 0 { core.Id.project() } else { p.entry(first).thread.clone() }, "", "") { h =>
         h.group(look, "needs", "Needs you", i.needs) { h, n =>
             let open = k.row(p.entry(n).thread).open
             h.row(p, look, p.entry(n).thread, n, n == first, "${p.entry(n).what.label()}${if open > 1 { ", $open open" } else { "" }}") { h => h.ask(p, n) }
@@ -211,7 +212,13 @@ fn Html.row(mut h: Html, p: core.Project, look: Look, id: core.Id, n: u64, on: b
         h.el("span", "do", [], act)
         h.put("span", "who", p.who(hand(e.by), .Owner))
         h.put("time", "", "${if e.what is .Started { id: run, .. } && p.state(run) == .Running { "since " } else { "" }}${look.said(e.at)}")
+        h.pick(id)
     }
+}
+
+/// A box that puts an experiment or a run side by side with others. The page of all projects has none.
+fn Html.pick(mut h: Html, id: core.Id) {
+    if h.at.is_empty() && (id.kind() == .Experiment || id.kind() == .Run) { h.open("input", "pick", [("type", "checkbox"), ("name", "of"), ("value", "$id"), ("form", "compare"), ("title", "$id side by side with others")]) }
 }
 
 /// Only what failed or is wrong is red.

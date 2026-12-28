@@ -1,6 +1,6 @@
 namespace page
 
-priv fn id(text: str) -> core.Id { core.Id.parse(text) ?? core.Id.project() }
+fn id(text: str) -> core.Id { core.Id.parse(text) ?? core.Id.project() }
 
 priv const NOON: i64 = 1_798_000_000_000
 priv const DAY: i64 = 86_400_000
@@ -8,9 +8,9 @@ priv const DAY: i64 = 86_400_000
 priv fn agent() -> core.By { .Agent { chat: id("c1") } }
 
 /// A project that is told in few words. Every entry comes a second after the last, from `start` on.
-priv struct Story { p: core.Project, start: i64 }
+struct Story { p: core.Project, start: i64 }
 
-priv fn Story.new() -> Story fails { core.Misfit } {
+fn Story.new() -> Story fails { core.Misfit } {
     let s = Story { p: core.Project.new(), start: NOON - 30 * DAY }
     s.tell(.Hound, "project", .Met { id: id("c1"), program: "claude", session: "5c01233b", parent: .None })?
     s
@@ -21,7 +21,7 @@ priv fn Story.tell(mut s: Story, move by: core.By, thread: str, move what: core.
     s.p.add(core.Entry { n, at: core.Time { ms: s.start + n.to_i64() * 1000 }, thread: id(thread), by, what })?
 }
 
-priv fn Story.open(mut s: Story, thread: str, name: str, title: str) fails { core.Misfit } { s.tell(.Owner, thread, .Opened { id: id(name), title: title.clone() })? }
+fn Story.open(mut s: Story, thread: str, name: str, title: str) fails { core.Misfit } { s.tell(.Owner, thread, .Opened { id: id(name), title: title.clone() })? }
 
 priv fn Story.runs(mut s: Story, thread: str, name: str, code: u8) fails { core.Misfit } {
     s.tell(agent(), thread, .Started { id: id(name), run: core.Start { command: ["python", "train.py"], host: "mac", code: "" } })?
@@ -32,7 +32,7 @@ priv fn Story.result(mut s: Story, thread: str, text: str, runs: Vec<str>) fails
     s.tell(agent(), thread, .Result { text: text.clone(), runs: [id(r) for r in runs], file: .None })?
 }
 
-priv fn look() -> Look { Look { name: "birds", now: core.Time { ms: NOON }, zone: 0, seen: Map.new(), projects: [] } }
+fn look() -> Look { Look { name: "birds", now: core.Time { ms: NOON }, zone: 0, seen: Map.new(), projects: [] } }
 
 /// The owner has read everything up to the entry `n`.
 priv fn read_until(p: core.Project, n: u64) -> Look {
@@ -64,7 +64,7 @@ priv fn prose(p: core.Project, text: str) -> str {
     h.done()
 }
 
-priv fn plain() -> core.Project fails { core.Misfit } {
+fn plain() -> core.Project fails { core.Misfit } {
     let s = Story.new()?
     s.open("project", "q1", "is it the side channel?")?
     s.open("q1", "e1", "without it")?

@@ -98,9 +98,9 @@ test "whatever a run writes, hound reads on" {
 }
 
 test "a page gets the most telling curves" {
-    let (_, curves) = read_all("a.csv", "${std.text.join(["c$i" for i in 0..150], ",")},val_loss\n${std.text.join(["$i" for i in 0..151], ",")}")
+    let (_, curves) = read_all("a.csv", "${std.text.join(["c$i" for i in 0..150], ",")},val_loss,step\n${std.text.join(["$i" for i in 0..152], ",")}")
     let kept = telling(curves)
-    assert kept.len() == 100 && kept[0].name == "val_loss"
+    assert kept.len() == 100 && kept[0].name == "step" && kept[1].name == "val_loss"
 }
 
 test "a number stands for all that is rounded to it" {

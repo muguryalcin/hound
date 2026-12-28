@@ -1,0 +1,64 @@
+/// Gets the page the numbers of runs, and has those read that are missing or old.
+namespace app
+
+/// How often the numbers of a run that is going are read again for a page, in milliseconds.
+priv const AGAIN: i64 = 5_000
+
+/// The runs that a page shows. `of` is a thread, or several: `e2,e3,r9`. The page of the project shows none.
+priv fn Loaded.drawn(p: Loaded, of: str) -> Vec<core.Id> {
+    p.project.inside([id.clone() for word in of.split(",") if core.Id.parse(word) is .Some(id) && id != core.Id.project()])
+}
+
+/// What is known of the numbers of these runs. `at` is the address of the page, `want` a number that it asks for.
+fn Loaded.shown(mut p: Loaded, of: str, at: str, want: str) -> page.Shown needs { std.sys.Fs } {
+    let runs = p.drawn(of)
+    let (all, numbers): (Vec<core.Sample>, Vec<core.Numbers>) = (p.project.samples(runs), [])
+    for s in mut all {
+        let known = read_json<core.Numbers>("${p.run_dir(s.run)}/numbers.json") ?? core.Numbers {}
+        // A run can have ended since.
+        if known.at.ms < (p.project.over(s.run) ?? core.Time { ms: 1 }).ms { s.unread = true; p.lacks.push(s.run.clone()) }
+        numbers.push(known)
+    }
+    core.give_numbers(mut all, numbers)
+    let (names, drawn): (Vec<str>, Vec<str>) = (core.all_numbers(all), [])
+    if names.contains(want) { drawn.push(want.clone()) }
+    // Three hundred lines weigh as much as the rest of the page three times over.
+    let most = if all.len() > page.MANY { 1u64 } else { 2 }
+    for name in names { if drawn.len() < most && core.weight(name) > 0 && !drawn.contains(name) { drawn.push(name.clone()) } }
+    for s in mut all {
+        let wanted = [n.clone() for name in drawn if s.numbers.get_cloned(name) is .Some(n)]
+        if wanted.is_empty() { continue }
+        s.curves = read_curves("${p.run_dir(s.run)}/points.json", wanted) ?? []
+    }
+    page.Shown { all, of: runs.len(), names, drawn, at: at.clone() }
+}
+
+/// Only understands the curves that are drawn. A file can have a hundred of them, and a page three hundred files.
+priv fn read_curves(file: str, wanted: Vec<core.Series>) -> Vec<core.Curve> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let bytes = std.sys.Fs.read(file)?
+    let (all, curves): (std.json.Cursor, Vec<core.Curve>) = (std.json.Cursor.new(bytes), [])
+    while all.next_elem()? is .Some(c) {
+        if core.is_drawn(c.field("file")?.as_str()?, c.field("name")?.as_str()?, wanted) { curves.push(c.decode<core.Curve>()?) }
+    }
+    curves
+}
+
+/// When the curves of a page last changed. They are only written if they did.
+fn Loaded.drawn_at(p: Loaded, of: str) -> i64 needs { std.sys.Fs } {
+    let last: i64 = 0
+    for run in p.drawn(of) { if (try std.sys.Fs.stat("${p.run_dir(run)}/points.json")) is .Ok(s) { last = std.num.max(last, s.modified.ns) } }
+    last
+}
+
+/// Has the numbers of runs that are going read again while somebody looks at them. What takes long is read less often.
+fn Server.keep_drawing(mut s: Server, p: Loaded, of: str) needs { Machine } {
+    for run in p.drawn(of) {
+        let file = "${p.run_dir(run)}/numbers.json"
+        if p.project.state(run) != .Running { continue }
+        if (try std.sys.Fs.stat(file)) is .Ok(is) {
+            let (began, ended) = ((read_json<core.Numbers>(file) ?? core.Numbers {}).at.ms, is.modified.ns / 1_000_000)
+            if now() - ended < std.num.max(AGAIN, 10 * (ended - began)) { continue }
+        }
+        s.read_numbers(p, run)
+    }
+}

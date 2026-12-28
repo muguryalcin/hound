@@ -1,0 +1,203 @@
+/// What plots, tables and views show of runs: which numbers, over what, and how many of the runs are wrong.
+namespace core
+
+/// How many runs are shown at once. A page says how many there are.
+priv const SHOWN: u64 = 300
+/// Columns that count how far a run is, the most exact first.
+priv const STEPS: [str; 6] = ["global_step", "step", "iteration", "iter", "epoch", "ep"]
+
+/// One run with what it left.
+pub struct Sample {
+    pub run: Id
+    /// What it ran for.
+    pub of: Id
+    /// `ok`, `running`, `failed with 1`
+    pub state: str
+    /// `wrong`, `check again`, or nothing if it stands.
+    pub doubt: str
+    pub hidden: bool
+    pub settings: Map<str, str>
+    /// By a name that means the same in all runs.
+    pub numbers: Map<str, Series> = Map.new()
+    /// Only those that somebody asked for.
+    pub curves: Vec<Curve> = []
+    /// Somebody still has to read its numbers.
+    pub unread: bool = false
+}
+
+/// The owner or an agent ended the run. That is no failure.
+priv fn Sample.failed(s: Sample) -> bool { !["ok", "running", "stopped"].any({ x => s.state == x }) }
+
+/// Whether it ended as it should, stands and is in the lists. The others are drawn hollow.
+pub fn Sample.is_sound(s: Sample) -> bool { s.doubt.is_empty() && !s.hidden && (s.state == "ok" || s.state == "running") }
+
+/// `failed with 1, wrong`
+pub fn Sample.says(s: Sample) -> str { std.text.join([x.clone() for x in [s.state.clone(), s.doubt.clone(), if s.hidden { "hidden" } else { "" }] if !x.is_empty()], ", ") }
+
+/// The runs behind some threads.
+pub fn Project.inside(p: Project, ids: Vec<Id>) -> Vec<Id> { p.runs().filter { r => p.path(r).any({ t => ids.contains(t) }) } }
+
+/// The last of these runs, those of one experiment next to each other. None is left out because it failed, is
+/// hidden or wrong.
+pub fn Project.samples(p: Project, runs: Vec<Id>) -> Vec<Sample> {
+    let (doubts, wrong) = p.doubts_and_wrong()
+    let all = [Sample {
+        run: r.clone(), of: p.thread(r).parent.clone(), hidden: p.is_hidden(r), settings: named(p.started(r).command)
+        state: if (p.posts(r).find { n => p.entry(n).what is .Ended }) is .Some(n) { p.text(n).split(",")[0].clone() } else { "running" }
+        doubt: if wrong.contains("$r") { "wrong" } else if doubts.contains("$r") { "check again" } else { "" }
+    } for r in runs.slice(std.num.max(runs.len(), SHOWN) - SHOWN, runs.len())]
+    all.sort_by { a, b => std.Ord.cmp((p.thread(a.of).opened, a.run.number()), (p.thread(b.of).opened, b.run.number())) }
+    all
+}
+
+/// `12 of 87 runs, 1 of them wrong, 2 failed`
+pub fn count_runs(shown: Vec<Sample>, all: u64) -> str {
+    let parts: Vec<str> = [if shown.len() == all { some(all, "run") } else { "${shown.len()} of ${some(all, "run")}" }]
+    for (n, what) in [
+        (shown.count({ s => s.doubt == "wrong" }), "wrong"), (shown.count({ s => s.doubt == "check again" }), "to check again")
+        (shown.count({ s => s.failed() }), "failed"), (shown.count({ s => s.state == "stopped" }), "stopped"), (shown.count({ s => s.hidden }), "hidden"), (shown.count({ s => s.state == "running" }), "running")
+    ] { if n > 0 { parts.push("$n ${if parts.len() == 1 { "of them " } else { "" }}$what") } }
+    std.text.join(parts, ", ")
+}
+
+/// Gives the runs their numbers. The file joins the name only if a run has the same name in two files, because
+/// many programs write a file with another name in every run.
+pub fn give_numbers(mut all: Vec<Sample>, found: Vec<Numbers>) {
+    let (ranked, exact): (Vec<Vec<Series>>, Map<str, u64>) = ([n.ranked() for n in found], Map.new())
+    for level in 1..3 {
+        let twice: Vec<str> = []
+        for list in ranked {
+            let seen: std.Set<str> = std.Set.new()
+            for s in list { if !seen.insert(s.called(exact)) { twice.push(s.name.clone()) } }
+        }
+        for name in twice { exact.insert(name.clone(), level) }
+    }
+    for i in 0..ranked.len() { for s in ranked[i] { all[i].numbers.insert(s.called(exact), s.clone()) } }
+}
+
+priv fn Series.called(s: Series, exact: Map<str, u64>) -> str {
+    match exact.get_cloned(s.name) ?? 0 { 0 => s.name.clone(), 1 => "${s.name} in ${std.path.file_name(s.file) ?? s.file}", _ => "${s.name} in ${s.file}" }
+}
+
+/// The names of all numbers. The most telling come first, of those the ones that most runs have.
+pub fn all_numbers(all: Vec<Sample>) -> Vec<str> {
+    let found: Map<str, (u64, u64)> = Map.new()
+    for s in all { for (name, n) in s.numbers.entries() { found.insert(name.clone(), (weight(n.name), 1 + (found.get_cloned(name) ?? (0, 0)).1)) } }
+    let names = found.keys_view().to_vec()
+    names.sort_by { a, b => std.Ord.cmp(found.get_cloned(b) ?? (0, 0), found.get_cloned(a) ?? (0, 0)) }
+    names
+}
+
+/// The settings that aren't the same in all of these runs.
+pub fn differing(all: Vec<Sample>) -> Vec<str> {
+    let names: Vec<str> = []
+    let known: std.Set<str> = std.Set.new()
+    for s in all { for name in s.settings.keys_view() { let _ = known.insert(name.clone()) } }
+    for name in known.items_view() { if all.any({ s => value(s.settings, name) != value(all[0].settings, name) }) { names.push(name.clone()) } }
+    names
+}
+
+/// What a run has for a setting, as people read it.
+pub fn Sample.setting(s: Sample, name: str) -> str { value(s.settings, name) }
+
+/// A run in a plot. `at` is its place among the samples.
+pub struct Trace {
+    pub at: u64
+    pub points: Vec<(f64, f64)>
+    pub lost: Option<f64> = .None
+    /// Of a run with very many columns hound only keeps the points of some.
+    pub kept: bool = true
+}
+
+/// Where it stops, on the way to the right.
+pub fn Trace.end(t: Trace) -> f64 { t.lost ?? (if t.points.is_empty() { 0.0 } else { t.points[t.points.len() - 1].0 }) }
+
+pub struct Plot {
+    pub name: str
+    /// Lines over the steps, or one point for each run.
+    pub lines: bool
+    /// What goes to the right. Empty: the runs side by side.
+    pub over: str
+    /// The names along the bottom if they are no numbers.
+    pub places: Vec<str> = []
+    pub traces: Vec<Trace>
+}
+
+/// What the lines and points don't show: `; 1 with NaN in between; 2 failed without it`
+pub fn Plot.silent(p: Plot, all: Vec<Sample>) -> str {
+    let without = [all[i].clone() for i in 0..all.len() if !p.traces.any({ t => t.at == i })]
+    let read = without.filter { s => !s.unread }
+    std.text.join(["; $n $what" for (n, what) in [
+        (p.traces.count({ t => !t.kept }), "whose points weren't kept"), (p.traces.count({ t => all[t.at].numbers.get_cloned(p.name) is .Some(s) && s.holes > 0 }), "with NaN in between")
+        (without.len() - read.len(), "not read yet"), (read.count({ s => s.failed() }), "failed without it")
+        (read.count({ s => s.state == "stopped" }), "stopped without it"), (read.count({ s => s.state == "running" }), "running without it")
+    ] if n > 0], "")
+}
+
+/// How one number is drawn: a line if a run has several values of it, else a point for each run, over the
+/// setting that changes if there is just one. Another seed is no other setting.
+pub fn plot(all: Vec<Sample>, name: str) -> Plot {
+    let having = [i for i in 0..all.len() if all[i].numbers.contains(name)]
+    let series = [all[i].numbers.get_cloned(name) ?? Series { file: "", name: "" } for i in having]
+    if series.any({ s => s.count > 1 }) {
+        let places = [k for k in 0..having.len()]
+        // The same row is another moment in a run that writes more often.
+        let every = [step.clone() for step in STEPS if places.all({ k => all[having[k]].climbs(series[k], step) })]
+        let over = every.get_cloned(0) ?? "row"
+        let traces: Vec<Trace> = []
+        for k in 0..having.len() {
+            let s = series[k]
+            let run = all[having[k]]
+            let steps = run.steps(s.file, over)
+            let points = run.points(s)
+            let lost: Option<f64> = if s.lost is .Some(row) { .Some(step_at(steps, row)) } else { .None }
+            traces.push(Trace { at: having[k], points: [(step_at(steps, x.at), x.value) for x in points], lost, kept: s.count == 0 || !points.is_empty() })
+        }
+        return Plot { name: name.clone(), lines: true, over, traces }
+    }
+    let changed = differing([all[i].clone() for i in having]).filter { x => !words(x).contains("seed") }
+    let over = if changed.len() == 1 { changed[0].clone() } else { "" }
+    let labels = [if over.is_empty() { "${all[i].run}" } else { all[i].setting(over) } for i in having]
+    let places: Vec<str> = []
+    if !labels.all({ x => is_number(x) }) { for x in labels { if !places.contains(x) { places.push(x.clone()) } } }
+    let traces: Vec<Trace> = []
+    for k in 0..having.len() {
+        let x = if places.find_index({ x => x == labels[k] }) is .Some(i) { i.to_f64() } else { std.num.parse_f64(labels[k]) ?? 0.0 }
+        traces.push(Trace { at: having[k], points: if series[k].count > 0 { [(x, series[k].last.value)] } else { [] }, lost: if series[k].lost is .Some(_) { .Some(x) } else { .None } })
+    }
+    Plot { name: name.clone(), lines: false, over, places, traces }
+}
+
+/// The column that counts the steps in a file, unless it ever goes back.
+priv fn Sample.steps(s: Sample, file: str, step: str) -> Option<Curve> {
+    let c = s.curves.find { c => c.file == file && c.name.lower() == step }?
+    for i in 1..c.points.len() { if c.points[i].value < c.points[i - 1].value { return .None } }
+    .Some(c)
+}
+
+priv fn Sample.points(run: Sample, s: Series) -> Vec<Point> {
+    if (run.curves.find { c => c.file == s.file && c.name == s.name }) is .Some(c) { c.points } else if s.count == 1 { [s.first] } else { [] }
+}
+
+/// Whether a step column tells the points of a series apart. Of a thousand rows in one epoch it doesn't.
+priv fn Sample.climbs(run: Sample, s: Series, step: str) -> bool {
+    let steps = run.steps(s.file, step)
+    if steps is .None { return false }
+    let xs = [step_at(steps, x.at) for x in run.points(s)]
+    let same = [i for i in 1..xs.len() if xs[i] == xs[i - 1]]
+    2 * same.len() <= xs.len()
+}
+
+/// The step in a row. Between two points that were kept it goes straight.
+priv fn step_at(steps: Option<Curve>, row: u64) -> f64 {
+    let .Some(c) = steps else { return row.to_f64() }
+    if c.points.len() == 1 { return c.points[0].value }
+    let i = std.num.clamp(std.slice.partition_point(c.points, { x => x.at < row }), 1, c.points.len() - 1)
+    let (a, b) = (c.points[i - 1], c.points[i])
+    a.value + (b.value - a.value) * (row.to_f64() - a.at.to_f64()) / (b.at - a.at).to_f64()
+}
+
+/// Whether a plot of these numbers needs the points of a curve.
+pub fn is_drawn(file: str, name: str, wanted: Vec<Series>) -> bool { wanted.any { s => s.file == file && (s.name == name || is_step(name)) } }
+
+fn is_step(name: str) -> bool { STEPS.any({ step => name.lower() == step }) }

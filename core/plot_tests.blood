@@ -1,0 +1,83 @@
+namespace core
+
+/// A run that printed what `text` says, one JSON object in a line.
+priv fn sample(n: u64, command: str, text: str, state: str = "ok") -> (Sample, Numbers) {
+    let (t, numbers, curves): (Table, Numbers, Vec<Curve>) = (Table.new("m.jsonl"), Numbers {}, [])
+    for line in text.lines() { let _ = t.take(line) }
+    t.end(true, mut numbers, mut curves)
+    let id = Id.new(.Run, n)
+    (Sample { run: id, of: Id.new(.Experiment, 1), state: state.clone(), doubt: "", hidden: false, settings: named(command.split(" ")), curves }, numbers)
+}
+
+priv fn drawn(move runs: Vec<(Sample, Numbers)>, name: str) -> str {
+    let all = [r.0.clone() for r in runs]
+    give_numbers(mut all, [r.1.clone() for r in runs])
+    let p = plot(all, name)
+    let rows = ["${all[t.at].run}${std.text.join([" ${brief(x)}:${brief(y)}" for (x, y) in t.points], "")}${if t.lost is .Some(x) { " lost ${brief(x)}" } else { "" }}" for t in p.traces]
+    "${if p.lines { "lines" } else { "points" }} over ${p.over} [${std.text.join(p.places, " ")}] ${std.text.join(rows, ", ")}"
+}
+
+test "one value for each run is a point over the setting that changes, whatever the seed is" {
+    let acc = "{\"acc\": 0.5}"
+    assert drawn([sample(1, "fit --lr 1e-4 --seed 0", acc), sample(2, "fit --lr 0.01 --seed 1", acc)], "acc") == "points over --lr [] r1 1e-4:0.5, r2 0.01:0.5"
+    assert drawn([sample(1, "fit --opt sgd", acc), sample(2, "fit --opt adam", acc), sample(3, "fit", acc)], "acc") == "points over --opt [sgd adam nothing] r1 0:0.5, r2 1:0.5, r3 2:0.5"
+    // Two settings can't share one axis, and seeds alone are no order.
+    assert drawn([sample(1, "fit --lr 1 --wd 1", acc), sample(2, "fit --lr 2 --wd 2", acc)], "acc") == "points over  [r1 r2] r1 0:0.5, r2 1:0.5"
+    assert drawn([sample(4, "fit --seed 1", acc), sample(7, "fit --seed 2", "{\"acc\": NaN}")], "acc") == "points over  [r4 r7] r4 0:0.5, r7 lost 1"
+}
+
+test "curves lie over the step that they were written at, and NaN ends them" {
+    let often = "{\"step\": 0, \"loss\": 3}\n{\"step\": 10, \"loss\": 2}\n{\"step\": 20, \"loss\": 1}"
+    let rarely = "{\"step\": 0, \"loss\": 3}\n{\"step\": 20, \"loss\": NaN}"
+    assert drawn([sample(1, "t", often), sample(2, "t", rarely)], "loss") == "lines over step [] r1 0:3 10:2 20:1, r2 0:3 lost 20"
+    // One that broke off early, or was NaN from the start, takes the steps from nobody. Some write two rows for a step.
+    let once = "{\"step\": 7, \"loss\": 3}"
+    let twice = "{\"step\": 0, \"loss\": 3}\n{\"step\": 0, \"val\": 3}\n{\"step\": 9, \"loss\": 2}\n{\"step\": 9, \"val\": 2}"
+    assert drawn([sample(1, "t", often), sample(2, "t", once), sample(3, "t", twice), sample(4, "t", "{\"step\": 5, \"loss\": NaN}")], "loss") == "lines over step [] r1 0:3 10:2 20:1, r2 7:3, r3 0:3 9:2, r4 lost 5"
+    // All rows of an epoch would stand above each other.
+    let epoch = std.text.join(["{\"epoch\": ${i / 10}, \"loss\": $i}" for i in 0..20], "\n")
+    assert drawn([sample(1, "t", epoch)], "loss").starts_with("lines over row")
+    // A step that begins again is no place on an axis.
+    let again = "{\"step\": 0, \"loss\": 3}\n{\"step\": 1, \"loss\": 2}\n{\"step\": 0, \"loss\": 1}"
+    assert drawn([sample(1, "t", often), sample(2, "t", again)], "loss").starts_with("lines over row [] r1 0:3 1:2 2:1, r2")
+}
+
+test "what is not drawn is said" {
+    let (all, numbers): (Vec<Sample>, Vec<Numbers>) = ([], [])
+    for (s, n) in [sample(1, "t", "{\"loss\": 3}\n{\"loss\": NaN}\n{\"loss\": 1}"), sample(2, "t", "{\"loss\": 3}\n{\"loss\": 99}\n{\"loss\": 1}"), sample(3, "t", "", "failed with 1"), sample(4, "t", "", "stopped"), sample(5, "t", "")] { all.push(s.clone()); numbers.push(n.clone()) }
+    all[1].curves = []
+    all[4].unread = true
+    give_numbers(mut all, numbers)
+    let p = plot(all, "loss")
+    assert p.traces[1].points.is_empty() && p.silent(all) == "; 1 whose points weren't kept; 1 with NaN in between; 1 not read yet; 1 failed without it; 1 stopped without it"
+    assert count_runs(all, 5) == "5 runs, 1 of them failed, 1 stopped"
+}
+
+priv fn of(file: str, name: str) -> Series { Series { file: file.clone(), name: name.clone(), count: 1 } }
+
+test "a name that a run has in two files says which one, and the most telling come first" {
+    let all: Vec<Sample> = [sample(1, "t", "").0, sample(2, "t", "").0]
+    give_numbers(mut all, [Numbers { series: [of("r1/a.csv", "step"), of("r1/a.csv", "loss"), of("r1/b.csv", "loss"), of("r1/b.csv", "size")] }, Numbers { series: [of("r2/a.csv", "loss"), of("r2/b.csv", "val_acc")] }])
+    assert all_numbers(all).slice(0, 3) == ["val_acc", "loss in a.csv", "loss in b.csv"]
+    let twice: Vec<Sample> = [sample(1, "t", "").0]
+    give_numbers(mut twice, [Numbers { series: [of("x/a.csv", "loss"), of("y/a.csv", "loss")] }])
+    assert all_numbers(twice) == ["loss in x/a.csv", "loss in y/a.csv"]
+}
+
+test "runs that failed, are hidden or wrong are shown and counted" {
+    let d = day()?
+    for i in 3..7 { let _ = d.start("e1", "python train.py --lr $i") }
+    d.end("r3")?
+    d.end("r4", 1)?
+    d.end("r5")?
+    d.chat = ""
+    let _ = d.type("wrong r3 twice")
+    let _ = d.type("hide r5 no")
+    let runs = d.project.inside([Id.new(.Experiment, 1)]).filter { r => r.number() > 2 }
+    let all = d.project.samples(runs)
+    assert std.text.join([s.says() for s in all], "; ") == "ok, wrong; failed with 1; ok, hidden; running"
+    assert count_runs(all, 87) == "4 of 87 runs, 1 of them wrong, 1 failed, 1 hidden, 1 running"
+    assert [s.is_sound() for s in all] == [false, false, false, true]
+    d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: Id.new(.Run, 3), by: .Owner, what: .Mark { sign: .Checked, on: .Whole { id: Id.new(.Run, 3) }, text: "only one of them" } })?
+    assert d.project.samples(runs)[0].is_sound()
+}
