@@ -49,8 +49,9 @@ the program and says that nothing was recorded.
     record.jsonl               the record, one entry per line
     seen.json                  what the owner and each chat have heard of, and what the owner saw of each thread
     code.git                   the exact code of every run and every kept file, stored once each
+    runs/r213/                 out, out.idx, end.json, files.json, numbers.json, points.json, fence, and in, a
+                               pipe for messages to the holder
     reads/c7-e48.json          the parts that a reader is reading, until the end of the reading
-    runs/r213/                 out, out.idx, end.json, files.json, fence, and in, a pipe for messages to the holder
     chats/c5.jsonl, c5.json    the steps of a chat, and how far its log is read
 concepts/.hound/               in the project
   project.json                 the name. In git, so that copies know where they belong
@@ -65,7 +66,7 @@ can delete: the entries keep their places, names and links, and lose their texts
 `{"format":1}`. A hound that is older than a record leaves it alone and asks for an update.
 
 `seen.json` and `reads/` are not part of the record and may be lost. Then nobody hears again what they missed,
-and a reader begins again.
+and a reader begins again. `seen.json` also has what each chat asked about, as `c5 e12`.
 
 ## What follows from the record
 
@@ -181,6 +182,22 @@ for a file of another one isn't tied to it: `hound link` says it.
 **Code.** `code.git` is a git repository of our own. The owner's index, branches and commits stay untouched.
 What git ignores is left out. An untracked file over 1 MB is named with its content but not kept.
 
+**Numbers.** When a run is over, hound reads the .json, .jsonl, .csv and .tsv files that changed while it was
+going, and the printed lines that are nothing but names and numbers. That happens beside the loop of the
+server, line by line. `numbers.json` has a series for every column: count, first, last, lowest and highest
+value. `points.json` is only for plots: at most 258 points of the 100 most telling columns, among them every
+spike. A run that still goes is read again whenever somebody asks. What wasn't read is said: a file that
+changed since, over 2 GB, with a line over 64 MB, broken, or with more than 200 columns.
+
+**A result.** `hound done` looks for the numbers of the text that have a point, a percent sign or an
+exponent, each with its own rounding: in the numbers of its runs, the results that the experiment builds on,
+their commands, then in everything that the runs printed and the files that changed. Differences and factors
+are left out: "by 0.15", "± 0.01", "2.3x". The mean of the last values of runs that differ in one setting
+only, such as the seed, is fine too if the text has a word of their name. If one is nowhere, a line says so,
+with what the runs reached. Then it asks about changes, runs that failed and experiments that the chat looked
+at, if nobody mentioned them. A short number can match by chance, so this proves nothing. It never refuses a
+result, and waits 20 seconds at most.
+
 ## A search
 
 `hound find` has no index and keeps nothing in memory. Each time it reads the record, what runs printed, the
@@ -265,6 +282,7 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 | `hold` | the holder, and following a run |
 | `search` | the texts for `hound find`, read beside the loop |
 | `files` | which files a run read and wrote |
+| `numbers` | reads the numbers of a run, and looks for those of a result |
 | `look` | `hound show` for runs, lines and files, and `hound diff` |
 | `reading` | what a reader gets: code, outputs and files |
 | `chats` | follows the logs, finds the owner's words |

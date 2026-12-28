@@ -88,10 +88,11 @@ pub fn Loaded.tell(mut l: Loaded, at: core.Time, move by: core.By, move thread: 
 pub fn Loaded.heard(l: Loaded, by: core.By) -> u64 { l.heard.get_cloned(name_of(by)) ?? l.project.entries.len() }
 
 pub fn Loaded.hears(mut l: Loaded, by: core.By, all: u64) needs { std.sys.Fs } {
-    if l.heard.get_cloned(name_of(by)) != .Some(all) { l.hear(name_of(by), all) }
+    l.hear(name_of(by), all)
 }
 
 priv fn Loaded.hear(mut l: Loaded, move who: str, all: u64) needs { std.sys.Fs } {
+    if l.heard.get_cloned(who) == .Some(all) { return }
     l.heard.insert(who, all)
     // If this is lost, nobody hears again what they missed. It stays in the record.
     std.sys.write_text("${l.dir}/seen.json", std.json.encode(l.heard)) ?? ()
@@ -108,6 +109,20 @@ pub fn Loaded.seen(l: Loaded) -> Map<core.Id, u64> {
 pub fn Loaded.sees(mut l: Loaded, id: core.Id, n: u64) needs { std.sys.Fs } {
     if n > l.project.entries.len() || n <= (l.heard.get_cloned("$id") ?? 0) { return }
     l.hear("$id", n)
+}
+
+/// Notes that a chat asked about a thread, next to what it has heard: "c5 e12".
+pub fn Loaded.looks(mut l: Loaded, by: core.By, id: core.Id) needs { std.sys.Fs } {
+    if by.chat() is .Some(chat) { l.hear("$chat $id", l.project.entries.len()) }
+}
+
+/// The threads that a chat asked about, and how many entries there were.
+pub fn Loaded.looked(l: Loaded, by: core.By) -> Vec<(core.Id, u64)> {
+    let found: Vec<(core.Id, u64)> = []
+    for (key, n) in l.heard.entries() {
+        if (try std.text.strip_prefix(key, "${name_of(by)} ")) is .Ok(name) { if core.Id.parse(name) is .Some(id) { found.push((id, n)) } }
+    }
+    found
 }
 
 priv fn name_of(by: core.By) -> str { if by.chat() is .Some(chat) { "$chat" } else { "owner" } }

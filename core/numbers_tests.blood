@@ -1,0 +1,208 @@
+namespace core
+
+priv fn read(file: str, text: [u8], over: bool = true) -> Numbers { read_all(file, text, over).0 }
+
+priv fn read_all(file: str, text: [u8], over: bool = true) -> (Numbers, Vec<Curve>) {
+    let (t, n, curves, from): (Table, Numbers, Vec<Curve>, u64) = (Table.new(file), Numbers {}, [], 0)
+    for i in 0..=text.len() {
+        if i < text.len() && text[i] != '\n' { continue }
+        if !t.take(text[from..i]) { break }
+        from = i + 1
+    }
+    t.end(over, mut n, mut curves)
+    (n, curves)
+}
+
+/// `loss 3: 0.9 0.5 0.4`, the points of each series.
+priv fn points(file: str, text: [u8]) -> str {
+    let (n, curves) = read_all(file, text)
+    let counts: Map<str, u64> = Map.new()
+    for s in n.series { counts.insert(s.name.clone(), s.count) }
+    std.text.join(["${c.name} ${counts.get_cloned(c.name) ?? 0}: ${std.text.join([brief(p.value) for p in c.points], " ")}" for c in curves], ", ")
+}
+
+test "JSON is read in every form that programs write" {
+    assert points("a.jsonl", "{\"step\": 1, \"val\": {\"loss\": 0.9}}\n{\"step\": 2, \"val\": {\"loss\": 5e-1}}") == "step 2: 1 2, val.loss 2: 0.9 0.5"
+    assert points("a.json", "{\n  \"loss\": [3,\n 2, 1],\n  \"name\": \"a \\\" 7\", \"ok\": true, \"none\": null, \"runs\": [{\"f1\": 0.5}, {\"f1\": 0.6}]\n}") == "loss 3: 3 2 1, runs.f1 2: 0.5 0.6"
+    assert points("", "{'loss': 0.31, 'epoch': 1.0}") == "loss 1: 0.31, epoch 1: 1"
+    let rows = read("a.jsonl", "{\"a\": 1}\n{\"b\": 1}\n{\"a\": 1}").series
+    assert rows[0].last.at == 2 && rows[1].first.at == 1
+}
+
+test "tables are read with and without names, quotes and gaps" {
+    assert points("a.csv", "\u{feff},name,\"val, loss\"\r\n0,\"b,1\",0.5\r\n1,\"c\nd\",\r\n2,e,0.25\r\n") == "val, loss 2: 0.5 0.25"
+    assert points("a.csv", "a;b\n1;2") == "a 1: 1, b 1: 2"
+    assert points("a.TSV", "1\t2\n3\t4") == "column 1 2: 1 3, column 2 2: 2 4"
+}
+
+test "only lines of names and numbers count as printed numbers" {
+    let text = "Epoch 3/10 - val loss: \x1b[1;32m0.31\x1b[0m, acc=91% | time 12ms\nstep 100: train loss 1.5\n2026-12-28 10:00:01 INFO loss 0.9\nSaved 3 files\nwarning"
+    assert points("", text) == "Epoch 1: 3, val loss 1: 0.31, acc 1: 91, time 1: 12, step 1: 100, train loss 1: 1.5"
+}
+
+test "a long curve stays short and keeps its spikes and its ends" {
+    let t = Table.new("a.csv")
+    let _ = t.take("loss")
+    for i in 0..100_000 { let _ = t.take(std.bytes.of_str(if i == 77_777 { "99" } else if i == 500 { "-3" } else { "0.${i % 7 + 1}" })) }
+    let (n, curves): (Numbers, Vec<Curve>) = (Numbers {}, [])
+    t.end(true, mut n, mut curves)
+    let (s, c) = (n.series[0].clone(), telling(curves)[0].clone())
+    assert c.points.len() <= 2 * PIECES + 2 && s.count == 100_000 && s.low == -3.0 && s.high == 99.0
+    assert c.points.contains(Point { at: 77_778, value: 99.0 }) && c.points.contains(Point { at: 501, value: -3.0 })
+    assert c.points[0].at == 1 && c.points[c.points.len() - 1].at == 100_000
+}
+
+test "what couldn't be read is said, and the rest counts" {
+    let torn = read("a.jsonl", "{\"a\": 1}\n{\"a\": oops}\n{\"a\": 3}")
+    assert torn.series[0].count == 2 && torn.series[0].last.value == 3.0 && torn.missed == ["line 2 of a.jsonl, it is broken"]
+    assert read("a.json", "[{\"a\": 1},").missed == ["the end of a.json, it is torn"]
+    assert read("a.json", "[{\"a\": 1},", false).missed.is_empty()
+    let many = read("a.csv", std.text.join(["c$i" for i in 0..300], ","))
+    assert many.missed == ["more than 200 columns of a.csv"]
+}
+
+test "the last values come first by what they tell" {
+    let n = read("log.csv", "epoch,lr,width,train_loss,val_loss\n1,0.1,3,2.3,2.4\n2,0.1,3,0.2,0.29\n3,0.1,3,0.10004,0.31")
+    let out = Lines.new("")
+    n.say(Id.new(.Run, 1), false, mut out)
+    assert out.text == "\nnumbers     val_loss 0.31 (first 2.4, lowest 0.29), train_loss 0.1 (first 2.3), width 3, epoch 3 (first 1), 1 more with --full"
+    let nan = Lines.new("")
+    read("a.jsonl", "{\"loss\": 0.5}\n{\"loss\": NaN}\n{\"loss\": NaN}").say(Id.new(.Run, 1), true, mut nan)
+    assert nan.text == "\nnumbers     loss NaN since row 1 (before 0.5)   a.jsonl"
+}
+
+test "two runs are compared by the names of their numbers" {
+    let (a, b) = (read("r1/log.csv", "epoch,loss,acc,f1\n3,0.41,0.8,0.5"), read("r2/log.csv", "epoch,loss,acc,auc\n9,0.26,0.8,0.5"))
+    let out = Lines.new("")
+    compare(a, b, mut out)
+    assert out.text == "\nnumbers     loss 0.41 -> 0.26, 1 the same"
+}
+
+test "whatever a run writes, hound reads on" {
+    assert points("", "temp 31°C\ntemp 32°C.") == "temp 2: 31 32"
+    let cut = std.bytes.of_str("temp 31°")
+    assert read("", cut[0..cut.len() - 1]).series[0].last.value == 31.0
+    assert read("a.csv", cut[0..cut.len() - 1]).series.is_empty()
+    for text in ["", "\n", "loss,acc", "loss,acc\n", "\"", "\\", "\x1b", "\x1b[", "1e-320", "{\"a\": 1e-320}", "{\"a\\"] {
+        for name in ["", "a.csv", "a.tsv", "a.json", "a.jsonl"] {
+            let (out, found): (Lines, Vec<bool>) = (Lines.new(""), [false])
+            read(name, text).say(Id.new(.Run, 1), true, mut out)
+            seek(text, wanted("0.5"), mut found)
+        }
+    }
+    let deep = std.bytes.Bytes.new()
+    for _i in 0..20_000 { deep.push_str("{\"a\":") }
+    assert read("a.json", deep.view_of()).missed == ["line 1 of a.json, it is broken"]
+    // Only a quote at the beginning of a cell holds it together.
+    assert points("a.csv", "note,loss\n5\" pipe,0.3\n6\" pipe,0.2\n\"a \"\"b\"\", c\",0.1") == "loss 3: 0.3 0.2 0.1"
+}
+
+test "a page gets the most telling curves" {
+    let (_, curves) = read_all("a.csv", "${std.text.join(["c$i" for i in 0..150], ",")},val_loss\n${std.text.join(["$i" for i in 0..151], ",")}")
+    let kept = telling(curves)
+    assert kept.len() == 100 && kept[0].name == "val_loss"
+}
+
+test "a number stands for all that is rounded to it" {
+    let list = wanted("From 0.41 to 0.26 (37%) with 5 seeds, lr 3e-4, gpt-4.1, v1.2, 1.2.3, e48.7 and 0.26 on 2026-12-28")
+    assert [w.text.clone() for w in list] == ["0.41", "0.26", "37%", "3e-4"]
+    assert list[1].fits(0.2551) && list[1].fits(0.2649) && !list[1].fits(0.2549) && !list[1].fits(0.27) && !list[1].fits(0.0026)
+    assert list[2].fits(0.3702) && list[2].fits(36.6) && list[3].fits(0.0003) && !list[3].fits(0.0004)
+    let found: Vec<bool> = [false, false, false, false]
+    seek("loss=\x1b[32m0.4102\x1b[0m rate:3.0E-04 id0.26", list, mut found)
+    assert found == [true, false, false, true]
+}
+
+test "a number can be written in many ways" {
+    let list = wanted("91.4 %, 91.37 and 91.0-91.4%, 1,234.5 then 1.23M and 45.7k")
+    assert [w.text.clone() for w in list] == ["91.4%", "91.37", "91.0", "1234.5", "1.23M", "45.7k"]
+    let found: Vec<bool> = Vec.filled(6, false)
+    seek("0.9137 0.9102 1234.5 1234567 45678", list, mut found)
+    assert found.all { x => x }
+}
+
+test "differences and factors are not looked for" {
+    assert wanted("up by 0.15, +0.2, (-37%), -0.3, 0.82x, 2.3 times, 0.5 points, 1.1 pp").is_empty()
+    assert [w.text.clone() for w in wanted("0.81 ± 0.01, 0.82 +/- 0.02\n- 0.83 at last")] == ["0.81", "0.82", "0.83"]
+}
+
+priv fn check(ends: Vec<str>, commands: Vec<str>, text: str) -> Checked {
+    let c = Checked { wanted: wanted(text) }
+    c.found = Vec.filled(c.wanted.len(), false)
+    c.seek([read("log.csv", "step,val_accuracy,loss\n1,0.5,0.9\n2,$x,0.3") for x in ends], [[w.clone() for w in line.split(" ")] for line in commands], text)
+    c
+}
+
+test "a mean over runs that differ in one setting is fine" {
+    let seeds: Vec<str> = ["train.py --lr 1 --seed 0", "train.py --lr 1 --seed 1", "train.py --lr 1 --seed 2"]
+    let ends: Vec<str> = ["0.8123", "0.8245", "0.8311"]
+    assert check(ends, seeds, "Mean accuracy is 0.8226, at best 83.1%").found == [true, true]
+    let bad = check(ends, seeds, "The accuracy is 0.80")
+    assert bad.found == [false] && bad.ends == "val_accuracy ended at 0.8123, 0.8245, 0.8311"
+    assert check(ends, seeds, "It is 0.8226").found == [false]
+    // Two seeds of two settings, in any order. A mean over everything means nothing.
+    let grid: Vec<str> = ["train.py --seed 0 --lr 1", "train.py --lr 3 --seed 0", "train.py --lr 3 --seed 1", "train.py --lr 1 --seed 1"]
+    assert check(["0.6", "0.8", "0.9", "0.7"], grid, "accuracy 0.65, 0.85 and 0.75").found == [true, true, false]
+}
+
+test "a wrong number in a sweep isn't fine only because it lies between the others" {
+    let sweep: Vec<str> = ["train.py --lr 1", "train.py --lr 2", "train.py --lr 3", "train.py --lr 4"]
+    let c = check(["0.657", "0.825", "0.853", "0"], sweep, "3 is the best with accuracy 0.84")
+    assert c.found == [false] && c.ends == "val_accuracy ended at 0.657, 0.825, 0.853, 0"
+}
+
+/// What hound asks after a result of e2, which builds on e1.
+priv fn Desk.asks(d: Desk, c: Checked) -> str {
+    let id = Id.new(.Experiment, 2)
+    let out = Lines.new("")
+    let call = Call { by: .Agent { chat: Id.new(.Chat, 1) }, now: d.now(), zone: 180, words: [], files: [], heard: 0 }
+    d.project.say_checked(call, d.project.result(id) ?? 0, c, mut out)
+    out.text
+}
+
+test "a result is asked about what it leaves open, and about nothing else" {
+    let d = day()?
+    let _ = d.type("done e1 'the leak is 0.412 bits'")
+    let _ = d.type("new smaller --from e1 -u 'smaller' -w x")
+    d.runs("e2", "r3", "python train.py --drop hard", 0)?
+    d.runs("e2", "r4", "python train.py --drop none", 1)?
+    d.runs("e2", "r5", "python leak.py --fast", 1)?
+    d.runs("e2", "r6", "python leak.py --fast", 0)?
+    let _ = d.type("done e2 '0.26 instead of 0.41, r2 falls to 0.7'")
+    assert d.project.step(Id.new(.Experiment, 2), [Id.new(.Run, 3)]) == .Some((Id.new(.Run, 1), Id.new(.Run, 3)))
+    let list = wanted("0.26 instead of 0.41, falls to 0.7")
+    assert d.asks(Checked { wanted: list.clone(), found: [true, true, true] }).lines().len() == 3
+    assert d.asks(Checked {
+        wanted: list, found: [true, false, false], ends: "loss ended at 0.26, 0.3", runs: .Some((Id.new(.Run, 1), Id.new(.Run, 3))), changes: [("--drop", "all -> hard")]
+    }) == """
+
+        numbers     0.41 is the result of e1, 0.7 is nowhere in r3, r6. loss ended at 0.26, 0.3
+        not mentioned  changed since r1 of e1:
+                       --drop  all -> hard
+                       r4   python train.py --drop none                                          failed with 1, 6m
+        Does one of these change the result? hound note e2 -d "..."
+        """.trim_end()
+    let _ = d.type("note e2 'r4 had no data'")
+    assert d.asks(Checked {}) == ""
+}
+
+test "a chat is asked about the experiments it looked at since its last result" {
+    let d = day()?
+    let _ = (d.type("new b -u b -w b"), d.type("done e1 'fine'"), d.type("new c -u c -w c"))
+    let _ = (d.type("new d --from e1 -u d -w d"), d.type("new later -u later -w x"), d.type("done e4 'good'"))
+    let at = d.project.entries.len()
+    let out = Lines.new("")
+    let call = Call { by: .Agent { chat: Id.new(.Chat, 1) }, now: d.now(), zone: 180, words: [], files: [], heard: 0 }
+    let looked: Vec<(Id, u64)> = [(Id.new(.Run, 1), at), (Id.new(.Experiment, 2), 1), (Id.new(.Experiment, 3), at), (Id.new(.Experiment, 4), at), (Id.new(.Experiment, 5), at)]
+    d.project.say_checked(call, d.project.result(Id.new(.Experiment, 4)) ?? 0, Checked { looked }, mut out)
+    assert out.text == "\nlooked at   e3 too. Does e4 build on it? hound link e4 e3"
+}
+
+test "a file can be the result" {
+    let d = day()?
+    assert d.type("done e1") == "NO say what came out: hound done e1 \"...\", or with a file: --file result.md"
+    assert d.type("done e1 good --file gone.csv") == "NO there is no gone.csv here"
+    assert d.type("done e1 good --file proposal.md").starts_with("e1 done")
+    let n = d.project.result(Id.new(.Experiment, 1)) ?? 0
+    assert d.project.entry(n).what is .Result { file: .Some(f), .. } && f.path == "proposal.md"
+}

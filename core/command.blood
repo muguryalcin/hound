@@ -33,7 +33,9 @@ pub enum Command {
         name: str
         /// What came out, in a sentence or two
         @cli.Command(positional: true)
-        text: str
+        text: Option<str>
+        /// A file that is the result, or belongs to it
+        file: Option<str>
         /// The runs behind it. Without this: all that ended well since the last result
         @cli.Command(delimiter: ",")
         runs: Vec<str>
@@ -346,8 +348,14 @@ pub fn Command.quotes(c: Command) -> Vec<str> {
     }
 }
 
+/// The threads that somebody looks at with this command.
+pub fn Command.looks(c: Command) -> Vec<str> {
+    match c { .Show { name, .. } => [name.clone()], .Diff { a, b, .. } => [a.clone(), b.clone()], _ => [] }
+}
+
 /// Files whose content has to be looked up before the command can run.
 pub fn Command.files(c: Command) -> Vec<Kept> {
+    if c is .Done { file: .Some(path), .. } { return [Kept { path: path.clone(), print: "" }] }
     let place = match c { .Wrong { name, .. } => name.clone(), .Link { to, .. } => to.clone(), .Note { place, .. } | .Mark { place, .. } => place.clone(), _ => return [] }
     if Place.parse(place) is .File { path, print, .. } { [Kept { path: path.clone(), print: print.clone() }] } else { [] }
 }
@@ -387,7 +395,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Overview => p.overview(call),
         .New(new) => p.open(call, new)?,
         .Note { place, text, with } => p.note(call, place, text ?? "", with)?,
-        .Done { name, text, runs, with } => p.done(call, name, text, runs, with)?,
+        .Done { name, text, file, runs, with } => p.done(call, name, text ?? "", file, runs, with)?,
         .Show { name, full, .. } => p.show(call, name, full)?,
         .Check => "nothing new",
         .Ask { name, question } => p.ask(call, name, question)?,

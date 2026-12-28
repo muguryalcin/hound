@@ -168,7 +168,7 @@ fn Loaded.mark(p: Loaded, of: str) -> str needs { std.sys.Fs } {
 /// A click is a command of the owner. The browser has shown the key, so it is theirs.
 priv fn Server.click(mut s: Server, name: str, body: str) -> http.Reply needs { Machine } fails { Refusal, std.sys.IoError } {
     let words = std.json.decode<Vec<str>>(body) ?? []
-    if words.is_empty() || ["run", "attach", "wait", "stop"].any({ w => words[0] == w }) { return http.said("400 Bad Request", "this only works in a terminal") }
+    if words.is_empty() || ["run", "attach", "wait", "stop", "show", "diff", "done"].any({ w => words[0] == w }) { return http.said("400 Bad Request", "this only works in a terminal") }
     let p = s.take(name)?
     // What an answer tells besides goes to nobody here, so the terminal still has to say it.
     let heard = p.heard(.Owner)

@@ -72,12 +72,18 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
 
 /// What is different from an earlier run. Outputs of runs are only named.
 fn Loaded.say_since(p: Loaded, run: core.Id, since: core.Id, top: str, mut say: core.Lines) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let (files, made) = p.edits(run, since, top)
+    p.project.say_changes(run, since, files, made, mut say)
+}
+
+/// The files that are different in the code of two runs, and the names of those that are outputs.
+fn Loaded.edits(p: Loaded, run: core.Id, since: core.Id, top: str) -> (Vec<core.Change>, Vec<str>) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
     let (old, new) = (p.project.started(since).code, p.project.started(run).code)
     let files = if p.code is .Some(c) && !old.is_empty() && !new.is_empty() { c.changes(old, new) ?? [] } else { [] }
     // What the earlier run had read itself is no output, but its data or settings.
     let read = set_of(p.did(since).read.map { f => f.path.clone() })
     let made = [f.path.clone() for f in files if p.is_output(f.path, top) && !read.contains(f.path)]
-    p.project.say_changes(run, since, [f.clone() for f in files if !made.contains(f.path)], made, mut say)
+    ([f.clone() for f in files if !made.contains(f.path)], made)
 }
 
 /// Whether everything is as a run found and left it. If hound couldn't see all of that, it claims nothing.
@@ -119,6 +125,7 @@ fn Server.book(mut s: Server, mut p: Loaded) needs { Machine } fails { Refusal, 
             if core.Id.parse(std.path.file_name(b.dir) ?? "") is .Some(other) { going.push((other, b.since)) }
         }
         p.end_run(run, end, did, going) catch { core.Misfit { why } => fail Refusal { why } }
+        s.read_numbers(p, run)
     }
 }
 

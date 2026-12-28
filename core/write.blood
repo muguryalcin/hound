@@ -136,8 +136,10 @@ pub fn Project.note(mut p: Project, call: Call, place: str, text: str, with: Wit
     out.text
 }
 
-pub fn Project.done(mut p: Project, call: Call, name: str, text: str, runs: Vec<str>, with: With) -> str fails { Refusal } {
+pub fn Project.done(mut p: Project, call: Call, name: str, text: str, file: Option<str>, runs: Vec<str>, with: With) -> str fails { Refusal } {
     let id = p.named(name)?
+    if file is .Some(path) && call.files.is_empty() { fail no("there is no $path here") }
+    if text.trim().is_empty() { fail no("say what came out: hound done $id \"...\", or with a file: --file result.md") }
     if id.kind() == .Run { fail no("a result belongs to an experiment: hound done ${p.thread(id).parent} \"...\"") }
     let named = [p.named(r)? for r in runs]
     let before = p.entries.len()
@@ -148,7 +150,8 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, runs: Vec<
         if said.is_empty() { good.clone() } else { said }
     } else { named }
     p.write_with(call, id, with)?
-    let result = p.write(call, call.by, id, .Result { text: text.trim(), runs: behind.clone(), file: .None })?
+    let kept: Option<Kept> = if file is .Some(_) { .Some(Kept { path: call.files[0].path.clone(), print: call.files[0].print.clone() }) } else { .None }
+    let result = p.write(call, call.by, id, .Result { text: text.trim(), runs: behind.clone(), file: kept })?
     p.link_names(call, id, text)?
     let out = Lines.new("$id done")
     out.add("runs", if behind.is_empty() { "none. If it stands on a run, say so: hound done $id \"...\" --runs r213" } else { listed(behind) })

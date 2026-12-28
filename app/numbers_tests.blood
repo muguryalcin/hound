@@ -1,0 +1,23 @@
+namespace app
+
+test "numbers come from files as the run left them, also from a long one" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-numbers")?
+        defer t.close()?
+        let long = "loss\n"
+        for i in 0..400_000 { long.push("0.${i % 9 + 1}\n") }
+        for (name, text) in [("long.csv", long), ("new.json", "{\"acc\": 0.5}"), ("old.json", "{\"acc\": 0.7}"), ("note.txt", "it was 0.77"), ("empty.csv", ""), ("m.pkl", "\0 0.123"), ("out", "loss 0.33")] {
+            std.sys.write_text(t.join(name)?, text)?
+        }
+        let left = [files.stamp_of(t.path(), name) ?? files.Stamp { path: name.clone(), size: 0, changed: 0 } for name in ["long.csv", "new.json", "old.json", "gone.csv", "note.txt", "empty.csv", "m.pkl"]]
+        std.sys.write_text(t.join("old.json")?, "{\"acc\": 0.123}")?
+        let run = Left { run: core.Id.new(.Run, 1), dir: t.path().clone(), top: t.path().clone(), over: true, files: left }
+        assert Look { left: [run.clone()], wanted: [] }.run() is .None
+        let n = read_json<core.Numbers>(t.join("numbers.json")?)?
+        assert [s.count for s in n.series] == [400_000, 1, 1] && n.series[2].file == ""
+        assert n.missed.len() == 2 && n.missed[0] == "old.json, it changed since r1" && n.missed[1].starts_with("gone.csv, ")
+        let .Some(found) = Look { left: [run], wanted: core.wanted("0.77, 0.33 and 0.123") }.run() else { assert false }
+        assert found.found == [true, true, false] && found.missed.contains("m.pkl, it is no text")
+        assert (read_json<Vec<core.Curve>>(t.join("points.json")?)?)[0].points.len() <= 258
+    }
+}

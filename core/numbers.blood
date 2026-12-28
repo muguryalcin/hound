@@ -1,0 +1,618 @@
+/// The numbers that a run leaves in its files and prints: read line by line, compared, and searched for what a
+/// result says.
+namespace core
+
+/// A curve is kept in this many pieces, each with its lowest and its highest point. So no spike is lost.
+priv const PIECES: u64 = 128
+/// How many columns of a file are kept.
+priv const COLUMNS: u64 = 200
+/// How many curves of a run are kept.
+priv const CURVES: u64 = 100
+
+@derive(Copy, Eq, std.Json)
+pub struct Point { pub at: u64, pub value: f64 }
+
+/// One column of a file, or one number that a run printed again and again. Then `file` is empty.
+@derive(Eq, std.Json)
+pub struct Series {
+    pub file: str
+    pub name: str
+    pub count: u64 = 0
+    pub first: Point = Point { at: 0, value: 0.0 }
+    pub last: Point = Point { at: 0, value: 0.0 }
+    pub low: f64 = 0.0
+    pub high: f64 = 0.0
+    /// Since which row it is NaN or infinite, up to its end.
+    @std.Json(omit_empty) pub lost: Option<u64> = .None
+}
+
+/// The points of a series for a plot. Rows without a value are left out.
+@derive(Eq, std.Json)
+pub struct Curve {
+    pub file: str
+    pub name: str
+    pub points: Vec<Point> = []
+    /// How many values a piece has.
+    priv wide: u64 = 1
+}
+
+@derive(Eq, std.Json)
+pub struct Numbers {
+    /// When hound began to read them.
+    pub at: Time = Time { ms: 0 }
+    pub series: Vec<Series> = []
+    /// What wasn't read, and why.
+    pub missed: Vec<str> = []
+}
+
+priv fn Series.take(mut s: Series, row: u64, value: f64) {
+    // A list inside a row has several values for it.
+    let at = if s.count > 0 { std.num.max(row, s.last.at + 1) } else { row }
+    if !std.f64.is_finite(value) { if s.lost is .None { s.lost = .Some(at) }; return }
+    s.lost = .None
+    s.last = Point { at, value }
+    if s.count == 0 { s.first = s.last; s.low = value; s.high = value }
+    s.low = std.f64.min(s.low, value)
+    s.high = std.f64.max(s.high, value)
+    s.count += 1
+}
+
+/// Takes the point after `count` others.
+priv fn Curve.take(mut c: Curve, count: u64, p: Point) {
+    if count % c.wide == 0 {
+        if c.points.len() == 2 * PIECES {
+            for i in 0..PIECES / 2 {
+                let (a, b, x, y) = (c.points[4 * i], c.points[4 * i + 1], c.points[4 * i + 2], c.points[4 * i + 3])
+                c.points[2 * i] = if x.value < a.value { x } else { a }
+                c.points[2 * i + 1] = if y.value > b.value { y } else { b }
+            }
+            c.points.truncate(PIECES)
+            c.wide *= 2
+        }
+        c.points.push(p)
+        c.points.push(p)
+    }
+    let end = c.points.len()
+    if p.value < c.points[end - 2].value { c.points[end - 2] = p }
+    if p.value > c.points[end - 1].value { c.points[end - 1] = p }
+}
+
+/// Those that a page shows first. A run can write thousands of columns.
+pub fn telling(curves: Vec<Curve>) -> Vec<Curve> {
+    let all = curves.clone()
+    all.sort_by { a, b => std.Ord.cmp(weight(b.name), weight(a.name)) }
+    all.truncate(std.num.min(CURVES, all.len()))
+    all
+}
+
+/// A list or an object of JSON that hasn't ended. `row` is the place in the list.
+priv struct Level { list: bool, name: str, key: str = "", row: u64 = 0 }
+
+/// Reads one file line by line, so it can be of any size.
+pub struct Table {
+    priv file: str
+    /// What stands between two cells, or 0 for JSON.
+    priv between: u8
+    priv series: Vec<Series> = []
+    priv curves: Vec<Curve> = []
+    priv index: Map<str, u64> = Map.new()
+    /// The series of each column.
+    priv columns: Vec<Option<u64>> = []
+    priv levels: Vec<Level> = []
+    priv line: u64 = 0
+    priv row: u64 = 0
+    /// The beginning of a row whose cell goes on in the next line.
+    priv open: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv broken: u64 = 0
+    priv full: bool = false
+}
+
+/// Whether hound reads the numbers in such a file.
+pub fn has_numbers(path: str) -> bool { [".json", ".jsonl", ".csv", ".tsv"].any({ end => path.lower().ends_with(end) }) }
+
+/// An empty name stands for what a run printed.
+pub fn Table.new(file: str) -> Table {
+    let small = file.lower()
+    Table { file: file.clone(), between: if small.ends_with(".csv") { ',' } else if small.ends_with(".tsv") { '\t' } else { 0 } }
+}
+
+/// Takes the next line. False if the rest can't be read.
+pub fn Table.take(mut t: Table, line: [u8]) -> bool {
+    t.line += 1
+    if t.file.is_empty() { t.printed(line); return true }
+    if t.between != 0 { t.cells(line); return true }
+    if t.json(line) { return true }
+    if t.broken == 0 { t.broken = t.line }
+    t.levels.clear()
+    // Every line of a JSONL file stands for itself.
+    t.file.lower().ends_with(".jsonl")
+}
+
+/// Puts what was read to the rest. A file that still grows may end anywhere.
+pub fn Table.end(move t: Table, over: bool, mut into: Numbers, mut curves: Vec<Curve>) {
+    if t.broken > 0 { into.missed.push("line ${t.broken} of ${t.file}, it is broken") }
+    else if over && (!t.levels.is_empty() || !t.open.is_empty()) && !t.file.is_empty() { into.missed.push("the end of ${t.file}, it is torn") }
+    if t.full { into.missed.push("more than $COLUMNS columns of ${if t.file.is_empty() { "what it printed" } else { t.file.clone() }}") }
+    for i in 0..t.series.len() {
+        let (s, c) = (t.series[i].clone(), t.curves[i].clone())
+        if s.count == 0 && s.lost is .None { continue }
+        into.series.push(s.clone())
+        if s.count == 0 { continue }
+        c.points.push(s.first)
+        c.points.push(s.last)
+        c.points.sort_by { a, b => std.Ord.cmp(a.at, b.at) }
+        c.points.dedup()
+        curves.push(c)
+    }
+}
+
+priv fn Table.column(mut t: Table, name: str) -> Option<u64> {
+    if t.index.get_cloned(name) is .Some(i) { return .Some(i) }
+    if t.series.len() == COLUMNS { t.full = true; return .None }
+    t.index.insert(name.clone(), t.series.len())
+    t.series.push(Series { file: t.file.clone(), name: name.clone() })
+    t.curves.push(Curve { file: t.file.clone(), name: name.clone() })
+    .Some(t.series.len() - 1)
+}
+
+priv fn Table.add(mut t: Table, column: Option<u64>, row: u64, value: f64) {
+    let .Some(i) = column else { return }
+    let count = t.series[i].count
+    t.series[i].take(row, value)
+    if t.series[i].count > count { t.curves[i].take(count, t.series[i].last) }
+}
+
+priv fn Table.cells(mut t: Table, line: [u8]) {
+    let row = line
+    if !t.open.is_empty() { t.open.push_byte(' '); t.open.push_bytes(line) }
+    let whole = std.mem.replace(mut t.open, std.bytes.Bytes.new())
+    if !whole.is_empty() { row = whole.view_of() }
+    let (cells, from, quoted): (Vec<(u64, u64)>, u64, bool) = ([], 0, false)
+    if t.row == 0 && t.between == ',' && std.bytes.find_byte_opt(row, ',') is .None && std.bytes.find_byte_opt(row, ';') is .Some(_) { t.between = ';' }
+    for i in 0..row.len() {
+        // A quote in the middle of a cell is only a letter: 5" pipe.
+        if row[i] == '"' && row[from] == '"' { quoted = !quoted } else if row[i] == t.between && !quoted { cells.push((from, i)); from = i + 1 }
+    }
+    // One quote too many must not swallow the file.
+    if quoted && row.len() < 100_000 { t.open.push_bytes(row); return }
+    cells.push((from, row.len()))
+    if t.row == 0 {
+        let names = [std.text.trim_matches(std.text.from_utf8_lossy(row[a..b]), " \"\r\u{feff}") for (a, b) in cells]
+        let bare = names.any({ name => is_number(name) })
+        for i in 0..names.len() {
+            let name = if bare { "column ${i + 1}" } else { names[i].clone() }
+            t.columns.push(if name.is_empty() { .None } else { t.column(name) })
+        }
+        t.row = 1
+        if !bare { return }
+    }
+    for i in 0..std.num.min(cells.len(), t.columns.len()) {
+        let (a, b) = cells[i]
+        while a < b && (row[a] == ' ' || row[a] == '"') { a += 1 }
+        while a < b && (row[b - 1] == ' ' || row[b - 1] == '"' || row[b - 1] == '\r') { b -= 1 }
+        if (try std.num.parse_f64_bytes(row[a..b])) is .Ok(value) { t.add(t.columns[i], t.row, value) }
+    }
+    t.row += 1
+}
+
+/// Goes on in the middle of whatever the lines before began. Python writes NaN, and dicts with single quotes.
+priv fn Table.json(mut t: Table, line: [u8]) -> bool {
+    let i: u64 = 0
+    while i < line.len() {
+        let b = line[i]
+        let depth = t.levels.len()
+        i += 1
+        match b {
+            ' ' | '\t' | '\r' => {}
+            ',' => if depth > 0 && t.levels[depth - 1].list { t.levels[depth - 1].row += 1 },
+            // The names get longer with every level.
+            '{' | '[' if depth == 100 => return false,
+            '{' | '[' => t.levels.push(Level { list: b == '[', name: t.name() }),
+            '}' | ']' => {
+                if depth == 0 || t.levels[depth - 1].list != (b == ']') { return false }
+                t.levels.truncate(depth - 1)
+                if depth == 1 { t.row += 1 }
+            }
+            '"' | '\'' => {
+                let from = i
+                while i < line.len() && line[i] != b { i += if line[i] == '\\' { 2 } else { 1 } }
+                if i >= line.len() { return false }
+                let text = line[from..i]
+                i += 1
+                while i < line.len() && line[i] == ' ' { i += 1 }
+                if i < line.len() && line[i] == ':' {
+                    if depth == 0 || t.levels[depth - 1].list { return false }
+                    t.levels[depth - 1].key = std.text.from_utf8_lossy(text)
+                    i += 1
+                }
+            }
+            _ => {
+                let from = i - 1
+                while i < line.len() && std.bytes.find_byte(",]} \t\r", 0, 6, line[i]) == 6 { i += 1 }
+                let word = line[from..i]
+                if (try std.num.parse_f64_bytes(word)) is .Ok(value) {
+                    let row = t.row
+                    for l in t.levels { if l.list { row = l.row } }
+                    t.add(t.column(t.name()), row, value)
+                } else if !["true", "false", "null", "None", "True", "False"].any({ known => word == std.bytes.of_str(known).view_of() }) { return false }
+            }
+        }
+    }
+    true
+}
+
+/// What the next value is called: `val.loss`.
+priv fn Table.name(t: Table) -> str {
+    if t.levels.is_empty() { return "" }
+    let l = t.levels[t.levels.len() - 1]
+    if l.list || l.key.is_empty() { l.name.clone() } else if l.name.is_empty() { l.key.clone() } else { "${l.name}.${l.key}" }
+}
+
+/// Only lines that are nothing but names and numbers: "Epoch 3/10, val loss: 0.31" or {"loss": 0.31}.
+priv fn Table.printed(mut t: Table, line: [u8]) {
+    if line.len() > 2000 { return }
+    if std.bytes.find_byte_opt(line, 0x1b) is .Some(_) { t.printed(uncolored(line).view_of()); return }
+    if line.len() > 0 && line[0] == '{' { t.row = t.line; let _ = t.json(line); t.levels.clear(); return }
+    let (name, found): (str, Vec<(str, f64)>) = ("", [])
+    for word in std.text.split_whitespace(std.text.from_utf8_lossy(line).replace(",", " ").replace(";", " ").replace("|", " ").replace("=", " ").replace(": ", " ")) {
+        if word == "-" { continue }
+        let short = std.text.trim_matches(word, "()[]:")
+        if short.is_empty() { return }
+        let value = value_of(short)
+        if value is .Some(x) && !name.is_empty() { found.push((name, x)); name = ""; continue }
+        if value is .Some(_) || !std.text.is_ascii_alpha(short.byte(0)) || name.len() > 30 { return }
+        name = "$name $short".trim()
+    }
+    if name.is_empty() { for (name, value) in found { t.add(t.column(name), t.line, value) } }
+}
+
+/// Without the color codes of a terminal. Their last letter would belong to the number behind it.
+priv fn uncolored(line: [u8]) -> std.bytes.Bytes {
+    let (clean, i) = (std.bytes.Bytes.new(), 0u64)
+    while i < line.len() {
+        i += 1
+        if line[i - 1] != 0x1b { clean.push_byte(line[i - 1]); continue }
+        if i < line.len() && line[i] == '[' { i += 1; while i < line.len() && line[i] < 0x40 { i += 1 }; i += 1 }
+    }
+    clean
+}
+
+/// `3/10` is 3, `31ms` and `31°C` are 31. By bytes, because a unit can end in the middle of a letter.
+priv fn value_of(word: [u8]) -> Option<f64> {
+    let end = std.bytes.find_byte_opt(word, '/') ?? word.len()
+    if (try std.num.parse_f64_bytes(word[0..end])) is .Ok(x) { return .Some(x) }
+    if !is_digit(word, 0) && word[0] != '-' { return .None }
+    let last = end
+    while last > 0 && end - last < 4 && !is_digit(word, last - 1) { last -= 1 }
+    (try std.num.parse_f64_bytes(word[0..last])).ok()
+}
+
+priv const TELLING: [str; 28] = [
+    "loss", "acc", "auc", "auroc", "f1", "err", "score", "mse", "rmse", "mae", "r2", "bleu", "rouge", "perplexity"
+    "ppl", "reward", "return", "precision", "recall", "iou", "dice", "leak", "bits", "nll", "elbo", "kl", "corr", "win"
+]
+priv const COUNTING: [str; 19] = [
+    "epoch", "step", "iter", "seed", "lr", "time", "sec", "id", "idx", "index", "batch", "n", "count", "size", "mem", "eta", "row", "line", "ms"
+]
+
+/// How much a number says about what came out: one that was measured on held out data most, a counter nothing.
+priv fn weight(name: str) -> u64 {
+    let all = words(name)
+    if has(all, COUNTING) { 0 } else { (if has(all, TELLING) { 4u64 } else { 1 }) + (if has(all, ["val", "test", "eval", "held"]) { 1 } else { 0 }) }
+}
+
+priv fn has(all: Vec<str>, list: [str]) -> bool { all.any { w => list.any({ x => w == x || x.len() > 2 && w.starts_with(x) }) } }
+
+/// The most telling first. What a run writes it often prints too, then the file is enough.
+priv fn Numbers.ranked(n: Numbers) -> Vec<Series> {
+    let all = n.series.filter { s => !s.file.is_empty() || !n.series.any({ x => x.name == s.name && !x.file.is_empty() }) }
+    all.sort_by { a, b => std.Ord.cmp(weight(b.name), weight(a.name)) }
+    all
+}
+
+/// Four digits are enough to tell two numbers apart.
+fn brief(x: f64) -> str {
+    let size = std.f64.abs(x)
+    let power = if size > 0.0 { std.f64.floor(std.f64.log10(size) + 0.000000001).to_i64() } else { 0 }
+    let s = ""
+    if power < -3 || power > 6 {
+        std.text.push_f64_trimmed(mut s, x / std.f64.pow(10.0, power.to_f64()), 3)
+        return "${s}e$power"
+    }
+    std.text.push_f64_trimmed(mut s, x, std.num.max(3 - power, 0).to_u8())
+    s
+}
+
+/// `0.31 (first 2.3, lowest 0.29)`
+priv fn Series.text(s: Series) -> str {
+    if s.lost is .Some(at) { return "NaN since row $at${if s.count > 0 { " (before ${brief(s.last.value)})" } else { "" }}" }
+    let (a, z) = (s.first.value, s.last.value)
+    let more: Vec<str> = if s.count > 1 && a != z { ["first ${brief(a)}"] } else { [] }
+    if s.low < std.f64.min(a, z) { more.push("lowest ${brief(s.low)}") }
+    if s.high > std.f64.max(a, z) { more.push("highest ${brief(s.high)}") }
+    if more.is_empty() { brief(z) } else { "${brief(z)} (${std.text.join(more, ", ")})" }
+}
+
+/// The last values of a run in one line, or all of them.
+pub fn Numbers.say(n: Numbers, run: Id, full: bool, mut out: Lines) {
+    let all = n.ranked()
+    let shown = std.num.min(4, all.len())
+    if full {
+        for i in 0..all.len() { out.add(if i == 0 { "numbers" } else { "" }, "${all[i].name} ${all[i].text()}   ${if all[i].file.is_empty() { "printed" } else { all[i].file.clone() }}") }
+    } else if shown > 0 {
+        let more = if all.len() > shown { ", ${all.len() - shown} more with --full" } else { "" }
+        out.add("numbers", "${std.text.join(["${s.name} ${s.text()}" for s in all.slice(0, shown)], ", ")}$more")
+    }
+    if !n.missed.is_empty() { out.add("not read", if full { std.text.join(n.missed, "; ") } else { some_files(n.missed) }) }
+}
+
+/// The numbers with the same name in two runs. Of a file with another name in every run only the last part counts.
+pub fn compare(a: Numbers, b: Numbers, mut out: Lines) {
+    let (was, rows, same): (Vec<Series>, Vec<str>, u64) = (a.ranked(), [], 0)
+    for s in b.ranked() {
+        let like = was.filter { x => x.name == s.name && (std.path.file_name(x.file) ?? "") == (std.path.file_name(s.file) ?? "") }
+        if like.is_empty() || weight(s.name) == 0 { continue }
+        let old = like.find({ x => x.file == s.file }) ?? like[0].clone()
+        let (before, after) = (if old.lost is .Some(_) { "NaN" } else { brief(old.last.value) }, if s.lost is .Some(_) { "NaN" } else { brief(s.last.value) })
+        if before == after { same += 1 } else { rows.push("${s.name} $before -> $after") }
+    }
+    let most = std.num.min(8, rows.len())
+    if most > 0 { out.add("numbers", "${std.text.join(rows.slice(0, most), ", ")}${if rows.len() > most { ", ${rows.len() - most} more differ" } else { "" }}${if same > 0 { ", $same the same" } else { "" }}") }
+    else { out.add("numbers", if same > 0 { "${some(same, "number")} with the same name, all the same" } else { "none with the same name" }) }
+    let missed = a.missed.clone()
+    missed.append_cloned(b.missed)
+    if !missed.is_empty() { out.add("not read", some_files(missed)) }
+}
+
+/// A number that somebody wrote. It stands for everything that is rounded to it: 0.26 for 0.255 to 0.265.
+/// 91.4 can also mean 0.914.
+pub struct Wanted { pub text: str, priv value: f64, priv slack: f64, priv percent: bool }
+
+/// Where the next number stands that is part of no name, version or date.
+priv fn next_number(t: [u8], from: u64) -> Option<(u64, u64)> {
+    let i = from
+    while i < t.len() {
+        if !std.text.is_ascii_digit(t[i]) { i += 1; continue }
+        let (start, dot) = (i, false)
+        while is_digit(t, i) { i += 1 }
+        if i < t.len() && t[i] == '.' && is_digit(t, i + 1) { dot = true; i += 1 }
+        while is_digit(t, i) { i += 1 }
+        if i < t.len() && t[i] | 32 == 'e' && (is_digit(t, i + 1) || i + 1 < t.len() && (t[i + 1] == '-' || t[i + 1] == '+') && is_digit(t, i + 2)) {
+            i += 2
+            while is_digit(t, i) { i += 1 }
+        }
+        let named = start > 0 && (is_letter(t, start - 1) || t[start - 1] == '_' || t[start - 1] == '.' || start > 1 && t[start - 1] == '-' && std.text.is_ascii_alpha(t[start - 2]))
+        // A unit can follow: 2.3x, 0.5s.
+        let goes_on = i < t.len() && (t[i] == '_' || is_letter(t, i) && !dot || t[i] == '.' && is_digit(t, i + 1))
+        if !named && !goes_on { return .Some((start, i)) }
+        while i < t.len() && (is_letter(t, i) || t[i] == '_' || t[i] == '.') { i += 1 }
+    }
+    .None
+}
+
+/// `1,234.5` as 1234.5. Only for what somebody wrote: in a table the comma stands between two cells.
+priv fn ungrouped(t: [u8]) -> str {
+    let clean = std.bytes.Bytes.new()
+    for i in 0..t.len() {
+        let start = i
+        if t[i] == ',' && is_digit(t, i + 1) && is_digit(t, i + 2) && is_digit(t, i + 3) && !is_digit(t, i + 4) {
+            while start > 0 && i - start < 4 && is_digit(t, start - 1) { start -= 1 }
+        }
+        if start == i || i - start == 4 || start > 0 && t[start - 1] == '.' { clean.push_byte(t[i]) }
+    }
+    std.text.from_utf8_lossy(clean.view_of())
+}
+
+/// The numbers of a text that must come from somewhere. Whole ones are mostly counts: "5 seeds", "64 birds".
+/// Differences and factors are worked out: "by 0.15", "± 0.01", "2.3x".
+pub fn wanted(given: str) -> Vec<Wanted> {
+    let (text, all, at): (str, Vec<Wanted>, u64) = (ungrouped(given), [], 0)
+    while next_number(text, at) is .Some((from, to)) {
+        at = to
+        let digits = text[from..to].lower()
+        let before = text[0..from]
+        let after = text[to..].trim_start()
+        let unit = after[0..std.text.find_byte_from(after, 0, { b => !std.text.is_ascii_alpha(b) }) ?? after.len()]
+        // The second half of 91.0-91.4% is a value.
+        let range = from > 1 && text.byte(from - 1) == '-' && (is_digit(text, from - 2) || text.byte(from - 2) == '%')
+        if ["+", "-"].any({ sign => before.ends_with(sign) }) && !range { continue }
+        if [" by", "±", "+/-", "\u{2212}"].any({ word => before.trim_end().ends_with(word) }) { continue }
+        if ["x", "times", "point", "points", "pp", "percentage"].any({ word => unit == word }) || after.starts_with("×") { continue }
+        let percent = after.starts_with("%") || unit == "percent"
+        if !percent && !digits.contains(".") && !digits.contains("e") { continue }
+        let power = match unit { "k" | "K" => 3.0, "M" => 6.0, "B" => 9.0, _ => 0.0 }
+        let name = "$digits${if percent { "%" } else if power > 0.0 { unit.clone() } else { "" }}"
+        if all.any({ w => w.text == name }) { continue }
+        let parts = digits.split("e")
+        let decimals = if (try parts[0].find(".")) is .Ok(dot) { (parts[0].len() - dot - 1).to_f64() } else { 0.0 }
+        let value = (std.num.parse_f64(digits) ?? 0.0) * std.f64.pow(10.0, power)
+        if parts.len() > 1 { power += std.num.parse_f64(parts[1]) ?? 0.0 }
+        // A little more, because 0.265 isn't exactly 0.265 in a computer.
+        all.push(Wanted { text: name, value, slack: 0.500000001 * std.f64.pow(10.0, power - decimals), percent: percent || value > 1.0 })
+    }
+    all
+}
+
+/// Whether a value is what somebody meant. The sign is often in the words.
+fn Wanted.fits(w: Wanted, value: f64) -> bool {
+    let size = std.f64.abs(value)
+    std.f64.abs(size - w.value) <= w.slack || w.percent && std.f64.abs(size * 100.0 - w.value) <= w.slack
+}
+
+/// Marks the numbers that stand in this text.
+pub fn seek(text: [u8], wanted: Vec<Wanted>, mut found: Vec<bool>) {
+    if std.bytes.find_byte_opt(text, 0x1b) is .Some(_) { seek(uncolored(text).view_of(), wanted, mut found); return }
+    let at: u64 = 0
+    while next_number(text, at) is .Some((from, to)) {
+        at = to
+        let value = std.num.parse_f64_bytes(text[from..to]) ?? 0.0
+        for i in 0..wanted.len() { if !found[i] && wanted[i].fits(value) { found[i] = true } }
+    }
+}
+
+/// Looks at what came out of other experiments.
+pub fn Project.seek(p: Project, ids: Vec<Id>, wanted: Vec<Wanted>, mut found: Vec<bool>) {
+    for on in ids { if p.result(on) is .Some(n) { seek(p.text(n), wanted, mut found) } }
+}
+
+/// The runs that differ in one setting only, for every setting: those with other seeds, those with another lr.
+priv fn alike(commands: Vec<Vec<str>>) -> Vec<Vec<u64>> {
+    let (all, names, groups): (Vec<Map<str, str>>, Vec<str>, Vec<Vec<u64>>) = ([named(words) for words in commands], [], [])
+    for one in all { for name in one.keys_view() { if !names.contains(name) { names.push(name.clone()) } } }
+    for name in names {
+        let rests: Map<str, Vec<u64>> = Map.new()
+        for i in 0..all.len() {
+            let parts = ["$k=$is" for (k, _, is) in settings(all[i], all[i]) if k != name]
+            parts.sort()
+            let key = std.text.join(parts, "\n")
+            let group = rests.get_cloned(key) ?? []
+            group.push(i)
+            rests.insert(key, group)
+        }
+        for group in rests.values_view() { if group.len() > 1 { groups.push(group.clone()) } }
+    }
+    groups
+}
+
+/// Looks at the ends and extremes of the numbers of all runs. The mean of the last values of runs that differ in
+/// one setting only is fine too, if the text has a word of its name. Notes the ends that the text is most likely about.
+pub fn Checked.seek(mut c: Checked, all: Vec<Numbers>, commands: Vec<Vec<str>>, text: str) {
+    let (said, index, best): (Vec<str>, Map<str, u64>, u64) = (words(text), Map.new(), 0)
+    // Each end with its run, and which one of that name it is there: a run can write several files.
+    let (names, ends): (Vec<str>, Vec<Vec<(u64, u64, f64)>>) = ([], [])
+    for run in 0..all.len() {
+        for s in all[run].ranked() {
+            if s.count == 0 { continue }
+            for x in [s.first.value, s.last.value, s.low, s.high] {
+                for i in 0..c.wanted.len() { if c.wanted[i].fits(x) { c.found[i] = true } }
+            }
+            if weight(s.name) == 0 || s.lost is .Some(_) { continue }
+            let at = index.get_cloned(s.name) ?? names.len()
+            if at == names.len() { index.insert(s.name.clone(), at); names.push(s.name.clone()); ends.push([]) }
+            let nth = ends[at].count({ e => e.0 == run })
+            ends[at].push((run, nth, s.last.value))
+        }
+    }
+    let groups = alike(commands)
+    for at in 0..names.len() {
+        let shared = words(names[at]).filter({ w => has(said, [w.clone()]) }).len()
+        if shared > 0 {
+            for group in groups {
+                for nth in 0..ends[at].count({ e => e.0 == group[0] }) {
+                    let (sum, count) = (0.0f64, 0u64)
+                    for (run, n, x) in ends[at] { if n == nth && group.contains(run) { sum += x; count += 1 } }
+                    if count > 1 { for i in 0..c.wanted.len() { if c.wanted[i].fits(sum / count.to_f64()) { c.found[i] = true } } }
+                }
+            }
+        }
+        if at > 0 && shared <= best { continue }
+        best = shared
+        let last = [x for (_, _, x) in ends[at]]
+        let (low, high) = (last[0], last[0])
+        for x in last { low = std.f64.min(low, x); high = std.f64.max(high, x) }
+        c.ends = "${names[at]} ended ${if last.len() > 6 { "between ${brief(low)} and ${brief(high)}" } else { "at ${std.text.join([brief(x) for x in last], ", ")}" }}"
+    }
+}
+
+/// What was found out about a result, to ask its agent about it.
+pub struct Checked {
+    pub wanted: Vec<Wanted> = []
+    pub found: Vec<bool> = []
+    /// What the runs reached: "accuracy ended at 0.825, 0.82".
+    pub ends: str = ""
+    /// What couldn't be searched.
+    pub missed: Vec<str> = []
+    /// The two runs that were compared, and what nobody mentioned of their differences.
+    pub runs: Option<(Id, Id)> = .None
+    pub changes: Vec<(str, str)> = []
+    /// What the chat looked at, and before which entry.
+    pub looked: Vec<(Id, u64)> = []
+}
+
+/// The run that shows what an experiment changed, and the last one of the same program in what it builds on.
+pub fn Project.step(p: Project, id: Id, runs: Vec<Id>) -> Option<(Id, Id)> {
+    for on in p.grounds(id) {
+        for k in 1..=runs.len() {
+            let run = runs[runs.len() - k]
+            let like = p.runs().filter { r => p.path(r).contains(on) && r != run && script(p.started(r).command) == script(p.started(run).command) }
+            if like.try_pop() is .Some(old) { return .Some((old, run.clone())) }
+        }
+    }
+    .None
+}
+
+/// Asks about what a result leaves open. If all is fine it says nothing.
+pub fn Project.say_checked(p: Project, call: Call, result: u64, c: Checked, mut out: Lines) {
+    let .Result { runs, text, .. } = p.entry(result).what else { return }
+    let id = p.entry(result).thread
+    p.say_missing(id, runs, c, mut out)
+    let rows = [("$name  $change") for (name, change) in c.changes]
+    if c.runs is .Some((old, _)) && !rows.is_empty() { rows.insert(0, "changed since $old of ${p.thread(old).parent}:") ?? () }
+    for row in p.rows(p.untold(result)) { rows.push(row.text()) }
+    for i in 0..std.num.min(rows.len(), 9) { out.text.push("\n${wide(if i == 0 { "not mentioned" } else { "" }, 15)}${rows[i]}") }
+    if rows.len() > 9 { out.text.push("\n${wide("", 15)}${rows.len() - 9} more${if c.runs is .Some((old, new)) { ": hound diff $old $new" } else { "" }}") }
+    if !rows.is_empty() { out.text.push("\nDoes one of these change the result? hound note $id -d \"...\"") }
+    for on in p.unlinked(call, id, c.looked) { out.add("looked at", "$on too. Does $id build on it? hound link $id $on") }
+}
+
+priv fn Project.say_missing(p: Project, id: Id, runs: Vec<Id>, c: Checked, mut out: Lines) {
+    if runs.is_empty() || c.found.all({ x => x }) { return }
+    let (found, said): (Vec<bool>, Vec<str>) = (c.found.clone(), [])
+    let others = p.within(Id.project()).filter { on => on != id && on.kind() == .Experiment }
+    others.sort_by { a, b => std.Ord.cmp(b.number(), a.number()) }
+    for on in others {
+        let before = found.clone()
+        p.seek([on.clone()], c.wanted, mut found)
+        for i in 0..found.len() { if found[i] && !before[i] { said.push("${c.wanted[i].text} is the result of $on") } }
+    }
+    let nowhere = [c.wanted[i].text.clone() for i in 0..found.len() if !found[i]]
+    let most = std.num.min(nowhere.len(), 6)
+    if most > 0 {
+        let rest = if nowhere.len() > most { " and ${nowhere.len() - most} more are" } else if most > 1 { " are" } else { " is" }
+        said.push("${std.text.join(nowhere.slice(0, most), ", ")}$rest nowhere in ${span(runs)}${if c.ends.is_empty() { "" } else { ". ${c.ends}" }}")
+    }
+    out.add("numbers", std.text.join(said, ", "))
+    if most > 0 && !c.missed.is_empty() { out.add("not read", some_files(c.missed)) }
+}
+
+/// `r1 to r5`, or `r1, r4`
+priv fn span(ids: Vec<Id>) -> str {
+    let last = ids.len() - 1
+    let row = last > 1 && [i for i in 0..ids.len()].all { i => ids[i].number() == ids[0].number() + i }
+    if row { "${ids[0]} to ${ids[last]}" } else { listed(ids) }
+}
+
+/// The runs since the last result that didn't end well, unless somebody said a word about them or the same
+/// command worked later. The good ones are "not used".
+priv fn Project.untold(p: Project, result: u64) -> Vec<Id> {
+    let .Result { runs, .. } = p.entry(result).what else { return [] }
+    let id = p.entry(result).thread
+    let last: u64 = 0
+    for n in p.posts(id) { if n < result && p.entry(n).what is .Result { .. } { last = n } }
+    let told: Vec<Id> = []
+    for n in p.posts(id) { told.append_move(names(p.entry(n).what.words() ?? "")) }
+    let all = p.within(id).filter { r => r.kind() == .Run }
+    all.filter { r =>
+        p.thread(r).opened > last && !runs.contains(r) && !told.contains(r) && !p.ended_well(r)
+            && !p.posts(r).any({ n => p.entry(n).what is .Note { text, .. } && text != "stopped" && p.entry(n).by != .Hound })
+            && !all.any({ x => x.number() > r.number() && p.ended_well(x) && p.started(x).command == p.started(r).command })
+    }
+}
+
+/// The experiments that a chat looked at since its last result elsewhere, and that this one has no link to.
+priv fn Project.unlinked(p: Project, call: Call, id: Id, looked: Vec<(Id, u64)>) -> Vec<Id> {
+    let (opened, since) = (p.thread(id).opened, 0u64)
+    for e in p.entries { if e.n < opened && e.what is .Result { .. } && e.by.chat() == call.by.chat() { since = e.n } }
+    let linked: Vec<Place> = []
+    for n in p.posts(id) { linked.append_move(p.entry(n).what.places()) }
+    let found: Vec<Id> = []
+    for (place, at) in looked {
+        if !p.has(place) { continue }
+        let on = if place.kind() == .Run { p.thread(place).parent.clone() } else { place.clone() }
+        if on.kind() != .Experiment || at < since || p.thread(on).opened > opened || p.state(on) == .Deleted || found.contains(on) { continue }
+        if p.path(id).contains(on) || p.within(id).contains(on) || p.grounds(id).contains(on) { continue }
+        if linked.any({ to => to is .Whole { id: x } | .Post { id: x, .. } && x == on }) { continue }
+        found.push(on)
+    }
+    found.slice(0, std.num.min(3, found.len()))
+}

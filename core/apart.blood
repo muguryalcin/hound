@@ -112,7 +112,7 @@ pub fn Project.say_apart(p: Project, a: Id, b: Id, f: Apart) -> str fails { Refu
     if !f.outputs.is_empty() { out.add("outputs", "probably. They differ, and changed while runs were going: ${counted(f.outputs)}") }
     if !f.unknown.is_empty() { out.add("not known", "what was in these when they were read: ${counted(f.unknown)}") }
     for why in f.blind { out.add("not seen", why) }
-    if first.len() + second.len() > 2 { out.add("compared", "the files of $x and $y") }
+    if first.len() + second.len() > 2 { out.add("compared", "the files and numbers of $x and $y") }
     if f.changes.any({ c => c.line is .None && c.how == .Edited }) { out.add("one file", "hound diff $a $b FILE") }
     out.text
 }

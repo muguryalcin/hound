@@ -9,9 +9,11 @@ pub enum Errand {
     List { program: chat.Program, db: str, logs: Vec<Log> }
     Search { key: str, search: Search }
     Found { key: str, said: std.Result<str, Refusal> }
+    /// Reads the numbers of a run, or looks for those of a result.
+    Look { key: str, look: Look, hits: Option<Hits> }
 }
 
-fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, hold.Sys } {
+fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, hold.Sys } {
     match move e {
         .Read { part } => { part.read(); .Read { part } }
         .List { program, db, logs } => {
@@ -29,5 +31,6 @@ fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Process, std
             .Found { key, said }
         }
         .Found { key, said } => .Found { key, said }
+        .Look { key, look, .. } => { let hits = look.run(); .Look { key, look, hits } }
     }
 }

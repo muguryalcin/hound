@@ -26,6 +26,8 @@ pub struct Server {
     /// What has to be done beside the loop, and what became of the searches: nothing as long as they run.
     errands: Vec<Errand> = []
     found: Map<str, Option<std.Result<str, Refusal>>> = Map.new()
+    /// Which numbers of a result were found. None as long as the search goes on.
+    hits: Map<str, Option<Hits>> = Map.new()
     /// None if no port was free.
     door: Option<http.Door> = .None
     watchers: Vec<Watcher> = []
@@ -99,6 +101,10 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
                         s.try_again(mut waiting)
                         // Its command may be gone.
                         let _ = s.found.remove(key)
+                    }
+                    .Look { key, hits, .. } => {
+                        if hits is .Some(_) { s.hits.insert(key, hits) } else { let _ = s.hits.remove(key) }
+                        s.try_again(mut waiting)
                     }
                     e => s.took(move e),
                 },

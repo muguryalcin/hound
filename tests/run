@@ -238,6 +238,16 @@ end_server
 is "the same address after a restart" "$page" "$(BROWSER=true "$hound" open)"
 is "and the same key" "Folded away" "$(get "$page")"
 
+# The numbers of a run, and what a result leaves open.
+"$hound" new "the leak" --own "to see it" -u "read it" >/dev/null
+leak=$("$hound" run e3 -- sh -c 'printf "step,leak\n1,0.9\n2,0.2589\n" >leak.csv; echo "acc 0.8"' 2>&1 | sed -n 's/ started.*//p')
+is "the numbers of a run" "numbers     leak 0.2589 (first 0.9), acc 0.8" "$("$hound" show "$leak")"
+echo "It is 0.26 and 0.8, not 0.7" >result.md
+said=$("$hound" done e3 --file result.md)
+is "a number from nowhere" "0.7 is nowhere in $leak. leak ended at 0.2589" "$said"
+is "a file from elsewhere" "outside of the project" "$(cd .. && "$hound" done e3 --file ../err 2>&1)"
+is "the file is kept" "\"text\":\"It is 0.26 and 0.8, not 0.7\",\"runs\":[\"$leak\"],\"file\":{\"path\":\"src/result.md\"" "$(cat "$record")"
+
 # hound is never the reason that a program doesn't run.
 is "no home" "[hi]" "[$(HOUND_HOME=/dev/null/x "$hound" run -- echo hi 2>/dev/null)]"
 if [ "$(uname)" = Darwin ]; then

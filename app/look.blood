@@ -12,14 +12,14 @@ priv const LAST: u64 = 15
 /// How many lines of a file or of a change are shown.
 priv const CUT: u64 = 200
 
-pub fn Loaded.show(mut p: Loaded, call: Call, by: core.Call, name: str, full: bool) -> Answer needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+pub fn Loaded.show(mut p: Loaded, call: Call, by: core.Call, name: str, full: bool, numbers: core.Numbers = core.Numbers {}) -> Answer needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
     if name == "waiting" || p.project.list(name) is .Some(_) { return Answer { code: 0, out: p.project.show(by, name, full)? } }
     try {
         if core.Place.in_run(name) is .Some((place, run)) {
             if place is .File { path, line, .. } { return Answer { code: 0, out: p.show_old(call, path, line, p.a_run("$run")?, full)? } }
         }
         match core.Place.parse(name) {
-            .Whole { id } if id.kind() == .Run => p.show_run(call, by, p.a_run(name)?, full)?,
+            .Whole { id } if id.kind() == .Run => p.show_run(call, by, p.a_run(name)?, full, numbers)?,
             .Line { run, line } => Answer { code: 0, out: p.show_line(p.a_run("$run")?, line)? },
             .File { path, line, print } if !print.is_empty() => {
                 p.open_code()?
@@ -35,7 +35,7 @@ pub fn Loaded.show(mut p: Loaded, call: Call, by: core.Call, name: str, full: bo
     }
 }
 
-priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, full: bool) -> Answer
+priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, full: bool, numbers: core.Numbers) -> Answer
     needs { Machine } fails { core.Refusal, code.GitError, std.sys.IoError } {
     let out = core.Lines.new(p.project.show(by, "$run", full)?)
     p.project.say_start(by, run, mut out)
@@ -46,6 +46,7 @@ priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, 
         p.say_since(run, since, call.top, mut out)
         if out.text.len() == before { out.add("changed", "nothing that hound can see since $since") }
     }
+    numbers.say(run, full, mut out)
     let did = p.did(run)
     let seen = [("read", paths(did.read)), ("read late", did.late.clone()), ("changed", paths(did.wrote)), ("new", paths(did.new)), ("deleted", did.gone.clone())]
     if seen.any({ s => !s.1.is_empty() }) { out.add("files", "what happened to them while it was going, whoever did it") }

@@ -104,8 +104,21 @@ pub fn Project.makers(p: Project, reader: Id, going: Vec<Id>) -> (Vec<Id>, bool)
 /// `made` are files that changed while runs were going, so they are probably outputs.
 pub fn Project.say_changes(p: Project, run: Id, since: Id, files: Vec<Change>, made: Vec<str>, mut out: Lines) {
     let to = p.thread(run).parent
+    let rows = p.told(to, run, since, files)
+    if !made.is_empty() { out.add("changed", "${some_files(made)}, while runs were going") }
+    if rows.is_empty() { return }
+    out.add("changed", "since $since for ${p.thread(since).parent}")
+    for i in 0..rows.len() {
+        if i == 8 { out.text.push("\n  ${rows.len() - 8} more: hound diff $since $run"); break }
+        let (name, change, known) = rows[i]
+        out.text.push("\n  ${wide("$name", 26)}${wide(change, 26)}${if known { "" } else { "not mentioned in $to" }}".trim_end())
+    }
+}
+
+/// Every difference between two runs, and whether it was mentioned in a thread or in `also`.
+pub fn Project.told(p: Project, to: Id, run: Id, since: Id, files: Vec<Change>, also: str = "") -> Vec<(str, str, bool)> {
     // What people wrote. The commands of the runs say every setting.
-    let said = words("${p.title(to)} ${std.text.join([p.entry(n).what.words() ?? "" for n in p.posts(to)], " ")}")
+    let said = words("${p.title(to)} ${std.text.join([p.entry(n).what.words() ?? "" for n in p.posts(to)], " ")} $also")
     let rows: Vec<(str, str, bool)> = []
     for (name, before, after) in settings(named(p.started(since).command), named(p.started(run).command)) {
         if before == after { continue }
@@ -117,14 +130,7 @@ pub fn Project.say_changes(p: Project, run: Id, since: Id, files: Vec<Change>, m
         let (place, change) = c.row()
         rows.push((place, change, if c.line is .Some(l) && !l.name.is_empty() { is_said("${l.name} ${l.after}", said) } else { named }))
     }
-    if !made.is_empty() { out.add("changed", "${some_files(made)}, while runs were going") }
-    if rows.is_empty() { return }
-    out.add("changed", "since $since for ${p.thread(since).parent}")
-    for i in 0..rows.len() {
-        if i == 8 { out.text.push("\n  ${rows.len() - 8} more: hound diff $since $run"); break }
-        let (name, change, known) = rows[i]
-        out.text.push("\n  ${wide("$name", 26)}${wide(change, 26)}${if known { "" } else { "not mentioned in $to" }}".trim_end())
-    }
+    rows
 }
 
 /// `train.py:41` and "batch 64 -> 32", or `src/loss.py` and "+14 -3".

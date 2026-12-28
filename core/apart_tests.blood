@@ -43,7 +43,7 @@ test "experiments are compared by the runs behind their results" {
         same        train.py, --drop all, folder, machine
         settings    --seed                    2, nothing -> 1
         only e1     r2 python leak.py --random
-        compared    the files of r3 and r5
+        compared    the files and numbers of r3 and r5
         """.trim()
 }
 

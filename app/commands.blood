@@ -8,6 +8,7 @@ pub bundle Machine = { hold.Machine, std.sys.Env, std.tasks.Tasks, Processes }
 /// A refused command leaves nothing behind, the server sees to that.
 pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> Reply needs { Machine } fails { Refusal, core.Refusal, core.Misfit, std.sys.IoError } {
     let .Some(by) = s.facts(mut p, call, c)? else { return .Later }
+    for name in c.looks() { if core.Id.parse(name) is .Some(id) && p.project.has(id) { p.looks(by.by, id) } }
     match c {
         .Show { name, full, steps } if steps || core.Place.parse(name) is .Step || core.Place.parse(name) is .Whole { id } && id.kind() == .Chat => {
             let say = p.show_steps(by, name, full)?
@@ -30,7 +31,10 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             let id = p.project.named(name)?
             if id.kind() == .Run {
                 if p.project.state(id) == .Running { return .Later }
-                return .Now(Answer { code: 0, out: p.tell_news(by, c, p.project.show(by, name, false)?) })
+                let out = core.Lines.new(p.project.show(by, name, false)?)
+                let .Some(n) = s.numbers(p, call, id) else { return .Later }
+                n.say(id, false, mut out)
+                return .Now(Answer { code: 0, out: p.tell_news(by, c, out.text) })
             }
             if p.project.waiting().any({ n => p.project.path(p.project.entry(n).thread).contains(id) }) { return .Later }
             .Now(Answer { code: 0, out: p.tell_news(by, c, "nothing in $id waits for the owner") })
@@ -49,14 +53,6 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             let id = p.a_run(run)?
             if p.project.state(id) != .Running { fail Refusal { why: "$run is over. Look at it with: hound show $run" } }
             .Now(Answer { code: 0, run: p.run_dir(id) })
-        }
-        .Show { name, full, .. } => {
-            let answer = p.show(call, by, name, full)?
-            .Now(Answer { out: p.tell_news(by, c, answer.out), ..answer })
-        }
-        .Diff { a, b, file } => {
-            let say = p.diff(call, a, b, file)?
-            .Now(Answer { code: 0, out: p.tell_news(by, c, say) })
         }
         .Find { words, also, chats, all } => {
             if all && call.fenced { fail Refusal { why: "from inside a sandbox hound only looks into its own project. Leave out --all" } }
@@ -80,6 +76,38 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             if core.Id.parse(place) is .Some(id) && id.kind() == .Chat { fail Refusal { why: "there is no page for a chat yet" } }
             .Now(s.address("${p.name}/$place", call.fenced)?)
         }
+        .Show { name, full, .. } => {
+            let n = core.Numbers {}
+            if core.Id.parse(name) is .Some(id) && id.kind() == .Run {
+                let .Some(known) = s.numbers(p, call, p.a_run(name)?) else { return .Later }
+                n = known
+            }
+            let answer = p.show(call, by, name, full, n)?
+            .Now(Answer { out: p.tell_news(by, c, answer.out), ..answer })
+        }
+        .Diff { a, b, file } => {
+            let (first, second) = p.project.pair(p.project.behind(p.project.named(a)?)?, p.project.behind(p.project.named(b)?)?)
+            let numbers = core.Lines.new("")
+            if file is .None {
+                let .Some(old) = s.numbers(p, call, first) else { return .Later }
+                let .Some(new) = s.numbers(p, call, second) else { return .Later }
+                core.compare(old, new, mut numbers)
+            }
+            .Now(Answer { code: 0, out: p.tell_news(by, c, "${p.diff(call, a, b, file)?}${numbers.text}") })
+        }
+        .Done { name, text, file, runs, with } => {
+            let title = ""
+            if by.files.get_cloned(0) is .Some(f) {
+                if f.path.starts_with("..") { fail Refusal { why: "${f.named} is outside of the project. Copy it into .hound/files/$name" } }
+                title = title_of(f.path, read_note("${call.top}/${f.path}"))
+            }
+            let out = core.Lines.new(p.project.done(by, name, text ?? title, file, runs, with)?)
+            let id = p.project.named(name)?
+            let .Some(checked) = s.check_result(mut p, call, by, p.project.result(id) ?? 0) else { return .Later }
+            if file is .Some(_) { p.keep(by.files[0].path, call.top)? }
+            p.project.say_checked(by, p.project.result(id) ?? 0, checked, mut out)
+            .Now(Answer { code: 0, out: p.tell_news(by, c, out.text) })
+        }
         _ => {
             let answer = p.project.run(by, c)?
             if c is .New { .. } {
@@ -90,6 +118,18 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             .Now(Answer { code: 0, out: "${answer.say}\n" })
         }
     }
+}
+
+/// The first line of a file that is a result, or its name.
+priv fn title_of(path: str, text: str) -> str {
+    let line = text.lines().find { l => !std.text.trim_matches(l, "#-= \t\r").is_empty() }
+    core.short(std.text.trim_matches(line ?? path, "# "), 200)
+}
+
+/// Keeps the content that a file has now.
+priv fn Loaded.keep(p: Loaded, path: str, top: str) needs { std.sys.Fs, std.sys.Process } fails { Refusal, std.sys.IoError } {
+    let .Some(c) = p.code else { return }
+    let _ = c.keep(std.path.join(top, path)) catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
 }
 
 fn Loaded.a_run(p: Loaded, name: str) -> core.Id fails { Refusal, core.Refusal } {
