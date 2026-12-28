@@ -18,7 +18,7 @@ Read `docs/how-it-works.md` before you change code. It is short and it is the co
 | `tests/` | tests that start the whole program | everything in a temporary home, never the real one |
 
 It is written in Blood. Load the skill `blood` first, then `blood guide TOPIC` and
-`blood map --sig 'NAME.*'`. Our bugs and missing pieces in Blood go into `docs/blood.md`.
+`blood map --sig 'NAME.*'`. Trouble with Blood goes into `docs/blood.md`.
 
 ## How a change gets in
 
@@ -41,6 +41,9 @@ The orchestrator tags each version there: `v0.0.1`.
   Two ways to do the same thing are a bug. A cleanup that adds lines, tests included, is no cleanup.
 - **Wrong states can't be written down.** Fix the type before you add a check.
 - **Fail loudly at the edge, never inside.** Texts from outside are checked once, where they come in.
+- **Say what was seen, never more.** "Changed while r1 was going", not "r1 wrote it". What couldn't be
+  seen is said too.
+- **Nothing holds up the server.** Read in parts what can be big. What takes long runs beside its loop.
 - **An error says what to type next.**
 - **Comments say why,** never what. A function that needs a long comment needs a better shape.
 - **Tests don't wait.** No sleeps and no real clock: pass the time in, or wait for the event. A fix
@@ -50,9 +53,6 @@ The orchestrator tags each version there: `v0.0.1`.
 - **Text for people and agents:** short plain English sentences, the important thing first, words from
   the list in `docs/how-it-works.md`, no long dashes, no praise, no filler.
 
-Taste and design decisions that nobody asked for go into the pull request under "Decisions", with
-the other options.
-
 ## Reviewing
 
 Read the task first, then the change, then run it. Look for, in this order: does it do what was asked,
@@ -60,16 +60,15 @@ can it lose or invent data, what happens when it fails halfway, can it be smalle
 its promise. Say what you ran. Report at most seven points, the worst first, each with a place and
 a failing example. "Nothing found" is a good answer. Taste is not a finding.
 
-Judge a fix on `dev` and on the branch. If the third round still finds the same kind of problem, stop
-patching: make it simpler or do it another way.
+If the third round still finds the same kind of problem, stop patching: make it simpler.
 
 ## This Mac belongs to somebody
 
 - Heavy commands go through `./slot`. `./check` does that by itself.
 - Temporary files go into `tmp/` of your folder. Clean up what you start: programs, folders, ports.
-- Never touch the owner's sessions, Tern, Rex, `~/.claude`, `~/.codex` or other projects. Reading a
-  chat log for a test is fine, copying one into the repository is not.
-- Tests use made-up texts. Nothing private goes into the repository, a pull request or a web search.
+- The owner's chats, sessions, settings and other projects are off limits, also for reading or counting.
+  Tests and trials use made-up data. Never stop Tern or Rex.
+- Nothing private goes into the repository, a pull request or a web search.
 
 ## Changing these rules
 
