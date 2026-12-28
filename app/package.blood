@@ -1,5 +1,7 @@
 Package {
     name: "app"
     entry: "app.main"
+    // std.sys.Fs doesn't tell access times, std.os.Libc does.
+    ffi: Ffi {}
     deps: [Dep { name: "core" }]
 }

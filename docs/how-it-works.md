@@ -118,6 +118,7 @@ our own that allows writing in the project and no network.
 
 **Files.** Before a run the server sets the access time of the project's files to before their last change.
 After it, a newer access time means read, a changed file means written. It can't say who read a file.
+The real last access is lost, so keep hound away from disks that are cleaned by access time.
 
 **Code.** `code.git` is a git repository of our own. The owner's index, branches and commits stay untouched.
 What git ignores is left out. An untracked file over 1 MB is named with its content but not kept.
