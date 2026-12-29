@@ -27,23 +27,12 @@ fn Html.open(mut h: Html, tag: str, class: str = "", with: Vec<(str, str)> = [])
 }
 
 priv fn Html.attribute(mut h: Html, name: str, value: str) requires is_plain(name) {
-    h.text.push(" $name=\"")
-    h.say(value)
-    h.text.push("\"")
+    h.text.push(" $name=\"${html.escape_attr(value)}\"")
 }
 
 fn Html.shut(mut h: Html, tag: str) requires is_plain(tag) { h.text.push("</$tag>") }
 
-fn Html.say(mut h: Html, text: str) {
-    let from: u64 = 0
-    for i in 0..text.len() {
-        let safe = match text.byte(i) { '<' => "&lt;", '>' => "&gt;", '&' => "&amp;", '"' => "&quot;", _ => continue }
-        h.text.push(text[from..i])
-        h.text.push(safe)
-        from = i + 1
-    }
-    h.text.push(text[from..])
-}
+fn Html.say(mut h: Html, text: str) { h.text.push(html.escape_text(text)) }
 
 fn Html.el(mut h: Html, tag: str, class: str, with: Vec<(str, str)>, inside: (mut Html) -> ()) {
     h.open(tag, class, with)

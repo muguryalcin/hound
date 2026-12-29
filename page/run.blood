@@ -24,7 +24,7 @@ pub struct Ran {
 fn Html.ended(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
     if p.state(id) == .Deleted { return }
     let (start, by) = (p.started(id), p.entry(p.thread(id).opened))
-    let ((end, colour), took) = (outcome(k.row(id).end.split(",")[0]), core.lasted(p.took(id, look.now)))
+    let ((end, colour), took) = (outcome(p.row(id, k.doubts, k.waiting).end.split(",")[0]), core.lasted(p.took(id, look.now)))
     h.put("p", "a $colour", if p.instead.get_view(id) is .Some(does) { "It $does, for $took" } else if end == "running" { "Running for $took" } else if end == "ok" { "Went well in $took" } else { "${end[0..1].upper()}${end[1..]} after $took" })
     let dir = "${start.copy} ${start.dir}".trim().clone()
     h.el("p", "meta", []) { h => h.put("b", "", p.known_as(by.by)); h.say(" started it"); if by.from is .Some(step) { h.say(" in "); h.link("u", "$step", address(step) ?? "") }; h.say(", ${look.said(by.at)}, on ${start.host}${if dir.is_empty() { "" } else { " in $dir" }}${if start.because.is_empty() { "" } else { ". Because: ${start.because}" }}") }

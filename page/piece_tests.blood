@@ -32,7 +32,7 @@ test "what can't be shown is one sentence, and what nobody looked up is named" {
     let all: Map<str, Piece> = Map.new()
     all.insert("a.png", Piece { shape: .Gone { why: "hound didn't keep it" }, from: "" })
     let html = post("![a](a.png)\n\n![b](b.png)", all)?
-    assert html.contains("can't be shown: hound didn't keep it") && html.contains("[picture &quot;b&quot;: b.png]")
+    assert html.contains("can&#39;t be shown: hound didn&#39;t keep it") && html.contains("[picture &quot;b&quot;: b.png]")
 }
 
 test "a drawing that is none, or too big, says so" {

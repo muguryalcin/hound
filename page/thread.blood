@@ -97,14 +97,14 @@ priv fn Html.top(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id
             if !rest.is_empty() && p.result(id) is .Some(n) { h.el("div", "rest-of", []) { h => h.long(p, look, v, rest, p.entry(n).by, "answer-$id", 300) } }
             let people = p.people(id, look.now, look.zone)
             let tags = p.posts(id).filter { n => p.entry(n).what is .Tagged && !p.is_gone(n) }
-            if !people.is_empty() || !tags.is_empty() || k.row(id).verdict is .Some(_) {
+            if !people.is_empty() || !tags.is_empty() || p.row(id, k.doubts, k.waiting).verdict is .Some(_) {
                 h.el("div", "meta", []) { h =>
                     let few = std.num.min(3, people.len())
                     for i in 0..few { h.say(if i > 0 { " · " } else { "" }); h.put("b", "", people[i].0); h.say(" ${people[i].1}"); if i == 0 && p.result(id) is .Some(n) { h.kept(p, n); h.more(p, n) } }
                     if people.len() > few { h.say(" · ${people.len() - few} more") }
                     for n in tags { h.say(" · #${p.text(n)} by ${p.who(p.entry(n).by, .Owner)}") }
                     h.undo(p, tags)
-                    if k.row(id).verdict is .Some(yes) { h.say(if yes { " · you said yes" } else { " · you said no" }) }
+                    if p.row(id, k.doubts, k.waiting).verdict is .Some(yes) { h.say(if yes { " · you said yes" } else { " · you said no" }) }
                 }
             }
         }
@@ -168,8 +168,8 @@ priv fn Html.side(mut h: Html, p: core.Project, look: Look, k: Known, id: core.I
         for n in news.slice(0, std.num.min(if news.len() > 6 { 5 } else { 6 }, news.len())) {
             let (e, (verb, bad)) = (p.entry(n), p.verb(n))
             h.el("a", "", [("href", "${e.thread}#${p.name(n)}")]) { h =>
-                h.face(p, hand(e.by), true)
-                h.el("span", "", []) { h => h.put("b", if bad { "bad" } else { "" }, "${p.known_as(hand(e.by))} $verb"); let (text, kinds) = core.unpieced(if e.thread == id || e.what is .Mark { p.text(n) } else { p.title(e.thread) }); h.say(" ${core.short(core.headline(text).0, 90)}"); h.kinds(kinds) }
+                h.face(p, e.by, true)
+                h.el("span", "", []) { h => h.put("b", if bad { "bad" } else { "" }, "${p.known_as(e.by)} $verb"); let (text, kinds) = core.unpieced(if e.thread == id || e.what is .Mark { p.text(n) } else { p.title(e.thread) }); h.say(" ${core.short(core.headline(text).0, 90)}"); h.kinds(kinds) }
             }
         }
         if news.len() > 6 { h.put("p", "s dim", "and ${news.len() - 5} more") }

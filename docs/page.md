@@ -59,7 +59,7 @@ drawn: what builds on a run without an experiment, on a question or on something
 names it, and so does `hound show graph`. The head names three of each and counts the others. A click on a card opens the thread beside the graph.
 
 **Plots.** The page of a run or an experiment shows the two most telling numbers, with more than 60 runs only a link to all
-of them side by side. There it is one number with more than 100 runs. The others are links.
+of them side by side. There it is one number with more than 100 runs, and on the page of the project always. The others are links.
 A number with one value in each run is a point for each run, over the setting that changes if it is only one, not
 counting the seed. Everything else is a line, over the column `step` or `epoch` of its file if all runs have one that
 tells their rows apart, else over the rows. A table that a run printed is no line: several columns in the same rows, and none that counts steps,

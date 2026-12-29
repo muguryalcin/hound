@@ -63,7 +63,7 @@ pub fn Project.rows(p: Project, ids: Vec<Id>) -> Vec<Row> {
     [p.row(id, doubts, waiting) for id in ids]
 }
 
-fn Project.row(p: Project, id: Id, doubts: Map<str, u64>, waiting: Vec<u64>) -> Row {
+pub fn Project.row(p: Project, id: Id, doubts: Map<str, u64>, waiting: Vec<u64>) -> Row {
     let title = p.title(id)
     let result = p.result(id)
     let verdict: Option<bool> = .None

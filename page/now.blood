@@ -77,9 +77,9 @@ priv fn Html.news(mut h: Html, p: core.Project, look: Look, k: Known) {
 priv fn Html.fell(mut h: Html, p: core.Project, look: Look, f: core.Fallen) {
     let e = p.entry(f.why)
     h.el("div", "msg found", [("id", "${h.at}fell-${p.name(f.why)}")]) { h =>
-        h.face(p, hand(e.by))
+        h.face(p, e.by)
         h.el("div", "", []) { h =>
-            h.el("div", "who", []) { h => h.name(p, hand(e.by)); h.say(" "); h.put("span", "bad", if e.what is .Mark { "found a mistake" } else { "took something back" }); h.put("time", "", look.said(e.at)) }
+            h.el("div", "who", []) { h => h.name(p, e.by); h.say(" "); h.put("span", "bad", if e.what is .Mark { "found a mistake" } else { "took something back" }); h.put("time", "", look.said(e.at)) }
             if !p.text(f.why).is_empty() { h.long(p, look, Voice.of(p, e.thread), p.text(f.why), e.by, "${h.at}fell-${p.name(f.why)}", 260) }
             for (say, ids) in [("To be checked again", f.first.clone()), ("Stands on that", f.on.clone())] {
                 if ids.is_empty() { continue }

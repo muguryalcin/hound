@@ -43,17 +43,9 @@ pub struct Look {
 pub struct Tab { pub name: str, pub waiting: u64, pub running: u64, pub last: Option<core.Time> }
 
 /// What is worked out from the whole project and needed all over a page.
-struct Known { waiting: Vec<u64>, doubts: Map<str, u64>, ties: core.Ties, rows: Vec<core.Row>, priv at: Map<core.Id, u64> }
+struct Known { waiting: Vec<u64>, doubts: Map<str, u64>, ties: core.Ties }
 
-fn Known.of(p: core.Project) -> Known {
-    // Deleted ones too: others still name them.
-    let ids = [t.id.clone() for t in p.threads]
-    let at: Map<core.Id, u64> = Map.new()
-    for i in 0..ids.len() { at.insert(ids[i].clone(), i) }
-    Known { waiting: p.waiting(), doubts: p.doubts(), ties: p.ties(), rows: p.rows(ids), at }
-}
-
-fn Known.row(k: Known, id: core.Id) -> view core.Row from { k } { k.rows[k.at.get(id) ?? k.rows.len()] }
+fn Known.of(p: core.Project) -> Known { Known { waiting: p.waiting(), doubts: p.doubts(), ties: p.ties() } }
 
 /// Whether the owner hasn't seen the last result yet.
 fn Look.is_new(look: Look, p: core.Project, id: core.Id) -> bool { if p.result(id) is .Some(n) { n > (look.seen.get_cloned(id) ?? 0) && !p.entry(n).by.is_owner() } else { false } }
@@ -168,7 +160,7 @@ fn Html.name(mut h: Html, p: core.Project, by: core.By) {
 fn Html.id(mut h: Html, id: core.Id) { h.say(" "); h.put("span", "id", "$id") }
 
 /// A box that puts an experiment or a run side by side with others.
-fn Html.pick(mut h: Html, id: core.Id) { h.open("input", "pick", [("type", "checkbox"), ("name", "of"), ("value", "$id"), ("form", "compare"), ("title", "$id side by side with others"), ("aria-label", "$id side by side with others")]) }
+fn Html.pick(mut h: Html, id: core.Id) { h.open("input", "pick", [("type", "checkbox"), ("name", "of"), ("value", "$id"), ("form", "compare"), ("title", "$id side by side")]) }
 
 /// How a run ended, and the colour of that. `end` is what its row says.
 fn outcome(end: str) -> (str, str) {
@@ -176,15 +168,19 @@ fn outcome(end: str) -> (str, str) {
     if end.contains("breaks") { ("breaks a rule", "bad") } else if first.is_empty() { ("running", "") } else { (first.clone(), if ["ok", "running", "stopped"].any({ x => x == first }) { "" } else { "bad" }) }
 }
 
-/// Who wrote an entry down. Of a quote that nobody could check this is the agent.
-fn hand(by: core.By) -> core.By { if by is .Quoted { chat, .. } { .Agent { chat: chat.clone() } } else { by.clone() } }
+/// What came out in one line, or what a thread is instead of answered, and what is shown with it.
+fn gist(p: core.Project, id: core.Id) -> (str, str) {
+    let .Some(n) = p.result(id) else { return (p.unanswered(id), "") }
+    let (text, kinds) = core.unpieced(p.text(n))
+    let (first, rest) = core.headline(text)
+    (if first.is_empty() { core.short(rest, 160) } else { first }, kinds)
+}
 
 /// What came out, struck through if it no longer holds, without links.
 fn Html.answer(mut h: Html, p: core.Project, k: Known, v: Voice, id: core.Id) {
-    let .Some(n) = p.result(id) else { return h.put("p", "a none", "${p.unanswered(id)}.") }
-    let (text, kinds) = core.unpieced(p.text(n))
-    let (first, rest) = core.headline(text)
-    h.el("p", if k.doubts.contains("$id") { "a off" } else { "a" }, []) { h => h.line(p, v, if first.is_empty() { core.short(rest, 160) } else { first }); h.kinds(kinds) }
+    let (text, kinds) = gist(p, id)
+    if p.result(id) is .None { return h.put("p", "a none", "$text.") }
+    h.el("p", if k.doubts.contains("$id") { "a off" } else { "a" }, []) { h => h.line(p, v, text); h.kinds(kinds) }
 }
 
 /// What a list says about a thread in one or two words, and the colour of that.
