@@ -14,6 +14,8 @@ priv fn parse_changes(text: str) -> Vec<core.Change> {
         all.push(core.Change { path: items[2 * all.len() + 1].clone(), how, added: 0, removed: 0 })
     }
     let at = 2 * all.len()
+    // Nobody asked for the counts.
+    if items.len() == at + 1 { return all }
     for x in mut all {
         let counts = items[at].split("\t")
         x.added = std.num.parse_u64(counts[0]) ?? 0

@@ -6,7 +6,7 @@ priv const SLACK: i64 = 10_000_000
 
 /// A file or a folder as it was. `changed` is about the entry itself, so nobody can set it back. All 0 if there was none.
 @derive(Eq, std.Json)
-priv struct Mark { path: str, size: u64 = 0, changed: i64 = 0, inode: u64 = 0 }
+struct Mark { path: str, size: u64 = 0, changed: i64 = 0, modified: i64 = 0, inode: u64 = 0 }
 
 /// Lost notes only cost time.
 @derive(std.Json)
@@ -19,10 +19,9 @@ pub fn Code.save_beside(c: Code, top: str) -> Saved needs { std.sys.Fs, std.sys.
     let known: Option<Notes> = try { std.json.decode_bytes<Notes>(std.sys.Fs.read(file)?)? }
     if known is .Some(k) && k.marks.all({ m => mark(top, m.path) == m }) { return k.saved.clone() }
     let began = std.sys.Clock.wall().ns - SLACK
-    let saved = git.save(top)?
-    let marks = git.marks(top)?
+    let (saved, marks) = all { git.save(top)?, git.marks(top)? }
     // What changed in the meantime can be newer than what git saw.
-    if !marks.any({ m => m.changed >= began }) { std.sys.Fs.write_atomic(file, std.json.encode(Notes { saved: saved.clone(), marks }))? }
+    if !marks.any({ m => m.changed >= began }) { std.sys.Fs.write_atomic(file, std.json.encode(Notes { saved: Saved { marks: Map.new(), ..saved.clone() }, marks }))? }
     saved
 }
 
@@ -50,10 +49,13 @@ priv fn Code.marks(c: Code, top: str) -> Vec<Mark> needs { std.sys.Fs, std.sys.P
     [mark(top, path) for path in paths]
 }
 
-priv fn mark(top: str, path: str) -> Mark needs { std.sys.Fs } {
-    let .Ok(is) = try std.sys.Fs.lstat(std.path.join(top, path)) else { return Mark { path: path.clone() } }
+fn mark(top: str, path: str) -> Mark needs { std.sys.Fs } {
+    if (try std.sys.Fs.lstat(std.path.join(top, path))) is .Ok(is) { mark_of(path, is) } else { Mark { path: path.clone() } }
+}
+
+priv fn mark_of(path: str, is: std.sys.Stat) -> Mark {
     // A folder has another size on every disk.
-    Mark { path: path.clone(), size: if is.kind is .Dir { 0 } else { is.len }, changed: is.changed.ns, inode: is.inode }
+    Mark { path: path.clone(), size: if is.kind is .Dir { 0 } else { is.len }, changed: is.changed.ns, modified: is.modified.ns, inode: is.inode }
 }
 
 /// Those of the files that git ignores.

@@ -28,7 +28,8 @@ class Page:
         self.chrome.loads[self.tab].get(timeout=5)
         self.until("[...document.querySelectorAll('#views iframe')].every(f => f.style.height)") # they say late how high they are
     def run(self, script): return self.chrome.run(self.tab, script)
-    def until(self, script): return until(lambda: self.run(script))
+    # What isn't on the page yet is no error while we wait for it.
+    def until(self, script): return until(lambda: self.run(f"(() => {{ try {{ return {script} }} catch {{ return false }} }})()"))
     def mouse(self, kind, at): self.chrome.ask("Input.dispatchMouseEvent", self.tab, type=kind, x=at[0], y=at[1], button="none" if kind == "mouseMoved" else "left", clickCount=1)
     def middle(self, of): return self.run(f"(e => {{ const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }})({of})")
     def click(self, at):

@@ -49,7 +49,7 @@ fn Server.judge(mut s: Server, mut p: Loaded, call: Call, by: core.Call, id: cor
 }
 
 /// What a rule sees of a run.
-fn Loaded.case(p: Loaded, run: core.Id, top: str) -> core.Case needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+fn Loaded.case(p: Loaded, run: core.Id, top: str) -> core.Case needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, std.os.Libc } {
     let (changes, read, made): (Option<core.Edits>, Option<Vec<str>>, Option<Vec<str>>) = (.Some(core.Edits {}), .None, .None)
     if p.project.compared(run) is .Some(since) { changes = p.edits(run, since, top) }
     let did: Option<files.Files> = try read_json("${p.run_dir(run)}/files.json")

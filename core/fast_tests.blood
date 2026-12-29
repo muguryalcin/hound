@@ -1,0 +1,74 @@
+/// What was made fast has to say the same as the plain rule behind it.
+namespace core
+
+/// A small record that nobody would write, but could: moved, hidden, deleted and taken back in any order.
+priv fn Odd.project(mut o: Odd) -> Project {
+    let p = Project.new()
+    for i in 1..=4 { p.keep(.Hound, Id.project(), .Met { id: Id.new(.Chat, i), program: "claude", session: "s$i", parent: if i > 2 { .Some(Id.new(.Chat, 1)) } else { .None } }) }
+    for _ in 0..o.below(70) {
+        let chat = Id.new(.Chat, o.below(4) + 1)
+        let by: By = match o.below(6) {
+            0 => .Owner,
+            1 => .Passed { chat: chat.clone(), step: 1 },
+            2 => .Agent { chat: chat.clone(), unsure: true },
+            _ => .Agent { chat: chat.clone() },
+        }
+        let (at, to) = (o.thread(p), o.thread(p))
+        let post = o.below(p.thread(at).posts.len() + 1)
+        match o.below(12) {
+            0 => p.keep(by, at, .Opened { id: p.next(.Question), title: "a question" }),
+            1 | 2 => p.keep(by, at, .Opened { id: p.next(.Experiment), title: "a try" }),
+            3 | 4 => p.keep(by, at, .Started { id: p.next(.Run), run: Start { command: ["x"], host: "mac", code: "" } }),
+            5 => p.keep(by, at, .Moved { to }),
+            6 => p.keep(by, at, .Hidden { why: "old" }),
+            7 => p.keep(by, at, .TakenBack { post }),
+            8 => p.keep(.Owner, at, .Deleted { on: if o.below(2) == 0 { .Whole { id: at.clone() } } else { .Post { id: at.clone(), n: post } } }),
+            9 => p.keep(by, at, .Heard { of: .Whole { id: to } }),
+            10 => p.keep(.Hound, Id.project(), .Typed { of: [o.below(p.entries.len()) + 1], chat, step: 1 }),
+            _ => p.keep(by, at, .Note { text: "see this", on: .None }),
+        }
+    }
+    p
+}
+
+priv fn Odd.thread(mut o: Odd, p: Project) -> Id { p.threads[o.below(p.threads.len())].id.clone() }
+
+/// What doesn't fit is left out.
+priv fn Project.keep(mut p: Project, by: By, thread: Id, what: What) {
+    let n = p.entries.len() + 1
+    let _ = try p.add(Entry { n, at: Time { ms: n.to_i64() }, thread: thread.clone(), by: by.clone(), what: what.clone() })
+}
+
+priv fn plain_hidden_by(p: Project, id: Id) -> Option<u64> {
+    for t in p.path(id) { if p.thread(t).posts.find({ n => p.entry(n).what is .Hidden && !p.is_gone(n) }) is .Some(n) { return .Some(n) } }
+    .None
+}
+
+priv fn plain_last_ones(p: Project, id: Id) -> Vec<u64> {
+    let (places, all): (Vec<Id>, Vec<u64>) = (p.within(id), [])
+    places.push(id.clone())
+    for i in 1..=p.entries.len() {
+        let e = p.entry(p.entries.len() + 1 - i)
+        if e.by is .Agent && !(e.what is .Heard) && places.contains(e.thread) && !all.any({ n => p.entry(n).by.chat() == e.by.chat() }) { all.push(e.n) }
+    }
+    all
+}
+
+priv fn plain_hearers(p: Project, id: Id, text: str) -> Vec<Id> {
+    let all = calls(text).filter { c => p.first.contains(c) }
+    if !all.is_empty() { return all }
+    for n in plain_last_ones(p, Id.project()) { if p.entry(n).by.chat() is .Some(chat) && p.is_near(id, p.places_of(chat)) { all.push(chat) } }
+    all
+}
+
+test "who hid a thread, who was there last and who hears of it is the same as by the plain rule" (seed: u64) {
+    let o = Odd.new(seed)
+    for _ in 0..40 {
+        let p = o.project()
+        for t in p.threads {
+            assert p.hidden_by(t.id) == plain_hidden_by(p, t.id)
+            assert p.last_ones(t.id) == plain_last_ones(p, t.id)
+            for text in ["", "@c2 look"] { assert "${t.id}: ${listed(p.hearers(t.id, text))}" == "${t.id}: ${listed(plain_hearers(p, t.id, text))}" }
+        }
+    }
+}

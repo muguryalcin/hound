@@ -165,9 +165,23 @@ pub fn Project.calls_in(p: Project, id: Id) -> Vec<(u64, Id)> {
 pub fn Project.hearers(p: Project, id: Id, text: str, now: Option<Time> = .None) -> Vec<Id> {
     let all = calls(text).filter { c => p.first.contains(c) }
     if !all.is_empty() { return all }
+    // Once over the record for all chats. Asking `places_of` for each of them reads all of it as often as there are chats.
+    let (there, near): (std.Set<Id>, std.Set<Id>) = (std.Set.new(), std.Set.new())
+    // Not `within`: who wrote in something that was deleted since still hears.
+    for t in p.threads { if p.path(t.id).contains(id) { let _ = there.insert(t.id.clone()) } }
+    // Whoever works in an experiment is near all of its runs.
+    let around = p.thread(id).parent.clone()
+    if id.kind() == .Run && around != Id.project() { let _ = there.insert(around) }
+    for e in p.entries {
+        let .Some(chat) = e.by.chat() else { continue }
+        let sure = e.by is .Agent { unsure: false, .. }
+        let wrote = sure && !(e.what is .Heard) && there.contains(e.thread)
+        let began = match e.what { .Opened { id: t, .. } => there.contains(t), .Started { id: t, .. } => sure && there.contains(t), _ => false }
+        if wrote || began { let _ = near.insert(chat) }
+    }
     for n in p.last_ones(Id.project()) {
         if (if now is .Some(t) { t.ms - p.entry(n).at.ms >= AN_HOUR } else { all.len() == 6 }) { break }
-        if p.entry(n).by.chat() is .Some(chat) && p.is_near(id, p.places_of(chat)) { all.push(chat) }
+        if p.entry(n).by.chat() is .Some(chat) && (id == Id.project() || near.contains(chat)) { all.push(chat) }
     }
     all
 }

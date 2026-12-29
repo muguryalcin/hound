@@ -141,18 +141,23 @@ fn Loaded.delete(mut p: Loaded, by: core.Call, name: str, yes: bool, seen: Optio
     p.rewrite()?
     p.writers = Map.new()
     p.reads = Map.new()
+    p.made = Set.new()
     p.knows_writers = false
     p.changes = Map.new()
+    p.texts = .None
     gone.say.text = "deleted ${gone.say.text}"
     gone.say.add("freed", size)
     gone.say.text
 }
 
 /// What hound keeps about a project.
-fn Loaded.say_kept(p: Loaded) -> str needs { std.sys.Fs, std.sys.Process } {
+fn Loaded.say_kept(p: Loaded) -> str needs { std.sys.Process } {
     let parts = [("outputs", "runs"), ("code", "code.git"), ("chats", "chats")]
-    let sizes = ["$what ${size_of(disk(["${p.dir}/$name"]))}" for (what, name) in parts]
-    "${core.wide("on the disk", 12)}${size_of(disk([p.dir.clone()]))}: ${std.text.join(sizes, ", ")}. hound tidy packs it"
+    // One look at all of it.
+    let sizes: Map<str, str> = Map.new()
+    for line in (tool("/", ["du", "-k", "-d", "1", p.dir.clone()]) ?? "").lines() { let words = line.split("\t"); sizes.insert(words[words.len() - 1].clone(), size_of(std.num.parse_u64(words[0]) ?? 0)) }
+    let said = ["$what ${sizes.get_cloned("${p.dir}/$name") ?? "0 KB"}" for (what, name) in parts]
+    "${core.wide("on the disk", 12)}${sizes.get_cloned(p.dir) ?? "0 KB"}: ${std.text.join(said, ", ")}. hound tidy packs it"
 }
 
 /// How many KB these take on the disk. Those that aren't there take nothing.

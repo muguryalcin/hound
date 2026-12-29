@@ -20,7 +20,7 @@ fn sh(dir: str, script: str) -> str needs { std.sys.Process } fails { std.sys.Io
 }
 
 /// The names in a saved state, in order, with a space between them.
-priv fn names(d: Desk, tree: str) -> str needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+priv fn names(d: Desk, tree: str) -> str needs { std.sys.Process, std.tasks.Tasks } fails { GitError, std.sys.IoError } {
     let empty = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     std.text.join([x.path.clone() for x in d.c.changes(empty, tree)?], " ")
 }

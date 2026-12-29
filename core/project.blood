@@ -13,6 +13,8 @@ pub struct Project {
     priv index: Map<Id, u64>
     /// Entries that were taken back or deleted, each with the entry that did it.
     priv gone: Map<u64, u64>
+    /// The entries that took a thread out of the lists.
+    priv hides: Vec<u64> = []
     /// What runs on other machines do instead of running, as "waits in the queue of lab, job 4711". Not in the record.
     pub instead: Map<Id, str> = Map.new()
     /// The lines under YOUR TURN that each chat was shown last, and when. Not in the record.
@@ -61,6 +63,7 @@ pub fn Project.add(mut p: Project, move e: Entry) fails { Misfit } {
             p.threads[at].inside.push(id.clone())
             p.begin(e.n, id.clone(), e.thread.clone())
         }
+        .Hidden => p.hides.push(e.n),
         .Moved { to } => {
             let from = p.at(p.threads[at].parent)
             let there = p.at(to)
@@ -159,7 +162,7 @@ pub fn Project.is_hidden(p: Project, id: Id) -> bool { p.hidden_by(id) is .Some(
 
 /// The entry that says who took it out of the lists, and why.
 pub fn Project.hidden_by(p: Project, id: Id) -> Option<u64> {
-    for t in p.path(id) { if p.thread(t).posts.find({ n => p.entry(n).what is .Hidden { .. } && !p.gone.contains(n) }) is .Some(n) { return .Some(n) } }
+    for t in p.path(id) { if p.hides.find({ n => p.entry(n).thread == t && !p.gone.contains(n) }) is .Some(n) { return .Some(n) } }
     .None
 }
 

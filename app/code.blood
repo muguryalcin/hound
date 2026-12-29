@@ -10,9 +10,10 @@ pub struct GitError { pub text: str }
 
 /// The files of a folder at one moment. `big` has what isn't in the tree: untracked files over 1 MB, and
 /// untracked repositories inside the folder. Those end in `/` and have no print.
-/// `files` are the names of those in the tree.
+/// `files` are the names of those in the tree. What `changed` meanwhile can be in it as before or after, so the tree may
+/// never have been on the disk like that. `marks` are the files after git had read them.
 @derive(std.Json)
-pub struct Saved { pub tree: str, pub big: Vec<core.Kept> = [], pub files: Vec<str> = [] }
+pub struct Saved { pub tree: str, pub big: Vec<core.Kept> = [], pub files: Vec<str> = [], pub changed: Vec<str> = [], marks: Map<str, Mark> = Map.new() }
 
 /// Nothing points at our trees, so git must never clean up.
 priv const CONFIG: str = "[core]\n\tquotePath = false\n[gc]\n\tauto = 0\n\tpruneExpire = never\n"
@@ -55,15 +56,38 @@ pub fn Code.save(c: Code, top: str, more: Vec<(str, str)> = []) -> Saved needs {
         c.update(top, "$index-big", "--info-only", found.large.items())?
         for f in c.stored(top, "$index-big")? { if found.large.contains(f.path) { found.big.push(f.clone()) } }
     }
+    // The time before git reads them, so what changes meanwhile is another one, too.
+    let scripts = [mark(top, m.1) for m in more]
     if !more.is_empty() {
         let prints = c.text(c.dir, ["hash-object", "-w", "--no-filters", "--stdin-paths"], c.ours(c.dir, ""), std.text.join(["${m.1}\n" for m in more], ""))?.lines()
         let _ = c.text(top, ["update-index", "-z", "--add", "--replace", "--index-info"], c.ours(top, index), std.text.join(["100644 ${prints[i]}\t${more[i].0}\0" for i in 0..more.len()], ""))?
         for (name, _) in more { let _ = found.files.insert(name.clone()) }
     }
-    let tree = c.text(top, ["write-tree"], c.ours(top, index), "")?.trim().clone()
+    // git has read everything by now. If all of it still looks as before that, the tree is what was there in between.
+    let (said, now) = all { c.text(top, ["write-tree"], c.ours(top, index), "")?, c.found(top)? }
+    let changed = [path.clone() for (path, was) in found.marks.entries() if now.marks.get_cloned(path) != .Some(was.clone())]
+    changed.append_move([path.clone() for path in now.marks.keys_view() if !found.marks.contains(path)])
     // On most systems git compares times only to the second. It reads a file again that isn't older than its own list, but none if that has the time 0.
     for list in [index.clone(), "$index-big"] { std.sys.Fs.set_times_nofollow(list, .Omit, .At { value: std.time.Timestamp { ns: std.num.max(found.oldest, SECOND) } }) ?? () }
-    Saved { tree, big: found.big, files: found.files.items() }
+    for i in 0..more.len() { now.marks.insert(more[i].0.clone(), scripts[i].clone()) }
+    Saved { tree: said.trim().clone(), big: found.big, files: found.files.items(), changed, marks: now.marks }
+}
+
+/// What changed or is new until the files of the folder were watched, too. `seen` has those by their full paths, and `began` is the time before the save.
+pub fn Code.changed_until(c: Code, s: Saved, top: str, seen: Map<str, app.files.Seen>, began: i64) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let all = s.changed.clone()
+    for (name, was) in s.marks.entries() {
+        let same = if seen.get_view(std.path.join(top, was.path)) is .Some(is) { (is.size, is.changed, is.inode) == (was.size, was.modified, was.inode) } else { mark(top, was.path) == was }
+        if !same && !all.contains(name) { all.push(name.clone()) }
+    }
+    // Hardly any file is that young, so git rarely has to say which ones it ignores. It says nothing about those in a submodule or in a
+    // repository that it doesn't know. Then a second look tells which ones a save would take.
+    let new = [path[top.len() + 1..].clone() for (path, is) in seen.entries() if is.changed >= began - SLACK && path.starts_with("$top/")].filter { f => !s.marks.contains(f) && !all.contains(f) }
+    let ignored = c.ignored(top, new)
+    let left = new.filter { f => !ignored.contains(f) }
+    let now: Option<Found> = if left.is_empty() { .None } else { try { c.found(top)? } }
+    all.append_move(left.filter { f => if now is .Some(n) { n.marks.contains(f) } else { true } })
+    all
 }
 
 /// The same state without some of its files.
@@ -75,11 +99,11 @@ pub fn Code.without(c: Code, tree: str, files: Vec<str>) -> str needs { std.sys.
 }
 
 /// `oldest` is when we began to look, or the time of a file that changed in the same second and is older by its time, as after `cp -p`.
-priv struct Found { files: Set<str>, large: Set<str>, big: Vec<core.Kept>, began: i64, oldest: i64 }
+priv struct Found { files: Set<str>, large: Set<str>, big: Vec<core.Kept>, marks: Map<str, Mark>, began: i64, oldest: i64 }
 
 priv fn Code.found(c: Code, top: str) -> Found needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { GitError, std.sys.IoError } {
     let began = std.sys.Clock.wall().ns - SLACK
-    let found = Found { files: Set.new(), large: Set.new(), big: [], began, oldest: began }
+    let found = Found { files: Set.new(), large: Set.new(), big: [], marks: Map.new(), began, oldest: began }
     c.find(top, "", mut found)?
     found
 }
@@ -105,6 +129,7 @@ priv fn Code.find(c: Code, top: str, under: str, mut found: Found) needs { std.s
         if !std.sys.Fs.exists("$top/$path")? || is_behind_link(top, path)? { continue }
         let stat = std.sys.Fs.lstat("$top/$path")?
         if stat.changed.ns / SECOND >= found.began / SECOND { found.oldest = std.num.min(found.oldest, stat.modified.ns) }
+        if !(stat.kind is .Dir) { found.marks.insert(path.clone(), mark_of(path, stat)) }
         if stat.kind is .Dir {
             if std.sys.Fs.exists("$top/$path/.git")? { c.find(top, "$path/", mut found)? }
         } else if new && stat.len > 1_048_576 { found.large.insert(path) } else if stat.kind is .File | .Symlink { found.files.insert(path) }
@@ -127,21 +152,25 @@ priv fn is_behind_link(top: str, path: str) -> bool needs { std.sys.Fs } fails {
 }
 
 /// Without `values` it only counts lines, with one git instead of up to three.
-pub fn Code.changes(c: Code, old: str, new: str, values: bool = true) -> Vec<core.Change> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+pub fn Code.changes(c: Code, old: str, new: str, values: bool = true) -> Vec<core.Change> needs { std.sys.Process, std.tasks.Tasks } fails { GitError, std.sys.IoError } {
     if old == new { return [] }
     let all = parse_changes(c.diff(["-z", "--raw", "--numstat", old.clone(), new.clone()])?)
     if !values { return all }
     // One word of a long line can be all that is different. With a few lines more every one has to be a setting.
     let one = [x.path.clone() for x in all if x.how == .Edited && x.added == 1 && x.removed == 1]
     let few = [x.path.clone() for x in all if x.how == .Edited && x.added + x.removed > 0 && x.added + x.removed <= FEW && !one.contains(x.path)]
-    let words = c.patches(old, new, ["--word-diff=porcelain", "--word-diff-regex=[^$BETWEEN]+|[[:blank:]\r]"], one)?
-    let lines = c.patches(old, new, [], few)?
+    let (words, lines) = all { c.patches(old, new, ["--word-diff=porcelain", "--word-diff-regex=[^$BETWEEN]+|[[:blank:]\r]"], one)?, c.patches(old, new, [], few)? }
     for x in mut all {
         let head = "a/${x.path} b/${x.path}"
         if words.get_cloned(head) is .Some(patch) { if parse_line(patch) is .Some(line) { x.lines = [line] } }
         if lines.get_cloned(head) is .Some(patch) { x.lines = parse_settings(patch, x.path.ends_with(".json")) }
     }
     all
+}
+
+/// Only which files are different: to count lines git has to open all of them.
+fn Code.touched(c: Code, old: str, new: str) -> Vec<core.Change> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    if old == new { [] } else { parse_changes(c.diff(["-z", "--raw", old.clone(), new.clone()])?) }
 }
 
 /// What git says about each of these files. One git for all of them.
@@ -237,32 +266,30 @@ priv fn Code.main_branch(c: Code, top: str) -> str needs { std.sys.Process } {
 
 /// Those of the files that are now as in the main branch and weren't there like that when the older commit left it. So a
 /// merge brought them. What a commit from here touched is own work, also if it is in the main branch by now. Nothing if git doesn't know one of the commits any more.
-pub fn Code.merged(c: Code, top: str, old: str, now: core.Start, files: Vec<str>) -> Vec<str> needs { std.sys.Process } {
+pub fn Code.merged(c: Code, top: str, old: str, now: core.Start, files: Vec<str>) -> Vec<str> needs { std.sys.Process, std.tasks.Tasks } {
     let (new, tree) = (now.commit.clone(), now.code.clone())
     if files.is_empty() || old.is_empty() || new.is_empty() || old == new { return [] }
     let found: Option<Vec<str>> = try {
         let main = "refs/remotes/origin/HEAD"
         // For A...B git says A, B and then ^ with each commit where they parted. The first one counts.
-        let said = (c.theirs(top, ["rev-parse", "$old...$main", "$new...$main", "$old...$new"]) ?? { main = c.main_branch(top); c.theirs(top, ["rev-parse", "$old...$main", "$new...$main", "$old...$new"])? }).lines()
+        let said = (c.theirs(top, ["rev-parse", "$old...$main", "$new...$main", "$old...$new"]) ?? { main = c.main_branch(top); if main.contains("/") { return [] }; c.theirs(top, ["rev-parse", "$old...$main", "$new...$main", "$old...$new"])? }).lines()
         let parted = [said[i][1..].clone() for i in 1..said.len() if said[i].starts_with("^") && !said[i - 1].starts_with("^")]
         if parted.len() != 3 || parted[0] == parted[1] { return [] }
         // What came into the main branch in between: ":MODES PRINTS HOW", PATH.
         let args: Vec<str> = ["--literal-pathspecs", "diff-tree", "-r", "-z", "--no-renames", "--relative", parted[0].clone(), parted[1].clone(), "--"]
         args.append_cloned(files.slice(0, std.num.min(files.len(), 1_000)))
-        let (rows, came): (Vec<str>, Map<str, str>) = (c.theirs(top, args)?.split("\0"), Map.new())
-        for i in 0..rows.len() / 2 { came.insert(rows[2 * i + 1].clone(), if rows[2 * i].ends_with("D") { "" } else { rows[2 * i].split(" ")[3].clone() }) }
-        if came.is_empty() { return [] }
         // After a rebase the commits of the main branch lie in between too. On that branch itself nobody can tell them from own ones.
         let known = if parted[2] == old || parted[1] == new { old.clone() } else { main.clone() }
-        let own = c.theirs(top, ["-c", "core.quotePath=false", "log", "--first-parent", "--no-merges", "--no-renames", "--relative", "--format=", "--name-only", "$old...$new", "^$known"])?.lines()
-        let ours = c.prints(tree, came.keys_view().to_vec())?
+        let (said, own, ours) = all { c.theirs(top, args)?, c.theirs(top, ["-c", "core.quotePath=false", "log", "--first-parent", "--no-merges", "--no-renames", "--relative", "--format=", "--name-only", "$old...$new", "^$known"])?.lines(), c.prints(tree, files.slice(0, std.num.min(files.len(), 1_000)))? }
+        let (rows, came): (Vec<str>, Map<str, str>) = (said.split("\0"), Map.new())
+        for i in 0..rows.len() / 2 { came.insert(rows[2 * i + 1].clone(), if rows[2 * i].ends_with("D") { "" } else { rows[2 * i].split(" ")[3].clone() }) }
         files.filter { path => !own.contains(path) && came.get_cloned(path) is .Some(print) && print == (if ours.find({ k => k.path == path }) is .Some(k) { k.print.clone() } else { "" }) }
     }
     found ?? []
 }
 
 /// The changes without those that a merge brought.
-pub fn Code.own_changes(c: Code, top: str, old: str, now: core.Start, all: Vec<core.Change>) -> Vec<core.Change> needs { std.sys.Process } {
+pub fn Code.own_changes(c: Code, top: str, old: str, now: core.Start, all: Vec<core.Change>) -> Vec<core.Change> needs { std.sys.Process, std.tasks.Tasks } {
     let merged = c.merged(top, old, now, [f.path.clone() for f in all])
     all.filter { f => !merged.contains(f.path) }
 }

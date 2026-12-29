@@ -327,8 +327,9 @@ priv fn Loaded.apart(mut p: Loaded, a: core.Id, b: core.Id) -> core.Apart needs 
     let (old, new) = (p.project.started(a).code, p.project.started(b).code)
     let known: Vec<str> = []
     if p.code is .Some(c) && !old.is_empty() && !new.is_empty() {
-        f.changes = c.changes(old, new)?
-        known = c.files(new)?
+        let (changes, all) = all { c.changes(old, new)?, c.files(new)? }
+        f.changes = changes
+        known = all
         f.equal = known.len() - f.changes.count({ x => x.how != .Gone })
         for x in f.changes { if x.how == .Gone { known.push(x.path.clone()) } }
     } else { f.blind.push("the code, because it wasn't saved for both") }
@@ -354,11 +355,9 @@ priv fn Loaded.apart(mut p: Loaded, a: core.Id, b: core.Id) -> core.Apart needs 
     read.sort()
     read.dedup()
     f.unknown = read.filter { path => !known.contains(path) }
-    let made: Set<str> = Set.new()
-    for r in p.project.runs() { for x in p.did(r).new { if !core.is_by_hand(x.path) { let _ = made.insert(x.path.clone()) } } }
     // What one of the two read, and no run had left like that, was changed in between by somebody.
-    f.outputs = [x.path.clone() for x in f.changes if made.contains(x.path) && !others.contains(x.path)]
-    f.outputs.append_move(f.big.filter { path => made.contains(path) && !others.contains(path) })
+    f.outputs = [x.path.clone() for x in f.changes if p.made.contains(x.path) && !others.contains(x.path)]
+    f.outputs.append_move(f.big.filter { path => p.made.contains(path) && !others.contains(path) })
     f.changes.retain { x => !f.outputs.contains(x.path) }
     f.big.retain { path => !f.outputs.contains(path) }
     for run in [a.clone(), b.clone()] {

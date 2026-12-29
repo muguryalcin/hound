@@ -425,9 +425,9 @@ priv fn Desk.tried_by(mut d: Desk, run: u64, who: str, copy: str = "", code: Opt
 }
 
 /// The run that `--fixed last` finds for e1.6 when this one types it, or why none.
-priv fn Desk.last(d: Desk, copy: str = "", own: Vec<u64> = [], who: str = "c1") -> str {
+priv fn Desk.last(d: Desk, copy: str = "", who: str = "c1") -> str {
     let typed = Command.Answer { place: "e1.6", answer: .Some("x"), fixed: .Some("last"), no: false, said: Said { words: [] } }
-    try { if d.project.with_last_run(Call { own: own.clone(), by: by_name(who), ..d.call() }, typed, copy)? is .Answer { fixed: .Some(run), .. } { run.clone() } else { "" } } catch { Refusal { say } => "NO $say" }
+    try { if d.project.with_last_run(Call { by: by_name(who), ..d.call() }, typed, copy)? is .Answer { fixed: .Some(run), .. } { run.clone() } else { "" } } catch { Refusal { say } => "NO $say" }
 }
 
 test "--fixed last is the last run here since the last word, if it ended well and nobody else can have run something" {
@@ -437,7 +437,7 @@ test "--fixed last is the last run here since the last word, if it ended well an
     d.tried_by(11, "c1")?
     d.tried_by(12, "c2", "/copy")?
     d.tried_by(13, "c1")?
-    assert d.last() == "r13" && d.last("/copy", [], "c2") == "r12" && d.last("/other").starts_with("NO no run")
+    assert d.last() == "r13" && d.last("/copy", "c2") == "r12" && d.last("/other").starts_with("NO no run")
     // An objection asks for a new one.
     worked(d.as("c1", "answer e1.6 'it is 3 now' --fixed r13"))?
     worked(d.as("c2", "answer e1.6 'it still says 0.71'"))?
@@ -455,18 +455,17 @@ test "--fixed last never takes the run of somebody else, or of somebody who can 
     let d = read_day()?
     worked(d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71"))?
     d.tried_by(10, "c1?")?
-    let first = d.project.entries.len() - 1
-    for who in ["c1", "c1?", "c2"] { assert d.last("", [], who).contains(": r10 (claude c1 or a helper). Name the one that repaired it: --fixed RUN") }
-    // From this copy both are taken as the one helper that works there, but only for itself.
-    d.tried_by(11, "c1?")?
-    assert d.last("", [first, first + 2], "c1?") == "r11" && d.last("", [first], "c1?").starts_with("NO ") && d.last("", [first, first + 2]).starts_with("NO ")
+    for who in ["c1", "c1?", "c2"] { assert d.last("", who).contains(": r10 (claude c1 or a helper). Name the one that repaired it: --fixed RUN") }
+    // From one copy both are taken as the one helper that works there, but only for itself.
+    for run in [11u64, 12] { d.tried_by(run, "c1?", "/copy")? }
+    assert d.last("/copy", "c1?") == "r12" && d.last("/copy").starts_with("NO ")
     // Its log can tell later which helper of c1 ran one of them.
     d.keep(.Met { id: Id.new(.Chat, 3), program: "claude", session: "agent-7", parent: .Some(Id.new(.Chat, 1)) })?
-    d.tried_by(12, "c3")?
-    let named = d.project.entries.len() - 1
-    assert d.last("", [first, first + 2, named], "c1?") == "r12" && d.last("", [first, first + 2], "c1?").starts_with("NO ") && d.last("", [first, first + 2, named]).starts_with("NO ")
-    d.tried_by(13, "c2")?
-    for who in ["c1", "c1?", "c2"] { assert d.last("", [first, first + 2, named, named + 2], who).contains(", r13 (") }
+    d.keep(.Typed { of: [d.project.thread(Id.new(.Run, 12)).opened], chat: Id.new(.Chat, 3), step: 1 })?
+    assert d.last("/copy", "c1?") == "r12" && d.last("/copy").starts_with("NO ") && d.last("/copy", "c3").starts_with("NO ")
+    // One that was known at once is somebody else.
+    d.tried_by(13, "c3", "/copy")?
+    for who in ["c1", "c1?", "c2"] { assert d.last("/copy", who).contains(", r13 (") }
 }
 
 test "what the owner took back reaches no agent, and who has read it hears that it doesn't hold" {

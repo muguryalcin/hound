@@ -16,20 +16,26 @@ pub fn Compare.run(e: Compare) -> str needs { std.sys.Fs, std.sys.Process, std.s
         now.files = e.git.files(now.tree) ?? []
     }
     let lines: Vec<str> = []
-    for (check, all) in e.checks {
+    for (check, tried) in e.checks {
+        let some = core.relevant(tried, now.tree)
+        // Only a check that failed tells how many lines are different.
+        let counts = some.any { t => !t.passed }
         // Each run asks git several things, so all of them do it at the same time.
-        let runs = std.tasks.par_map_dynamic(core.relevant(all, now.tree), 1, { was =>
+        let runs = std.tasks.par_map_dynamic(some, 1, { was =>
             let t = was.clone()
             if t.code.is_empty() { return t }
             let did: Option<files.Files> = try { read_json<files.Files>("${e.dir}/runs/${t.run}/files.json")? }
             // Files of a thread are no code. Whoever works there meanwhile reads them, not the check.
             did = did.map { move d => files.Files { read: d.read.filter { f => !f.path.starts_with(".hound/files/") }, ..d } }
             let here = e.commit.is_empty() && t.copy == e.copy
-            t.drift = try { drift(e.git, did, e.git.changes(t.code, now.tree, false)?, t.end, e.top, here, now, e.data) } catch { code.GitError { .. } | std.sys.IoError { .. } => { t.code = ""; core.Drift {} } }
-            t.drift.packages = ["${l.name} ${l.before} -> ${l.after}" for l in core.other_packages(packages_of(e.dir, t.run), look_again(around_of(e.dir, t.run)).1)]
-            let tests = [c.path.clone() for c in t.drift.files.clone() if t.passed && core.is_test(check, c.path)]
+            let changes = try { if counts { e.git.changes(t.code, now.tree, false)? } else { e.git.touched(t.code, now.tree)? } } catch { code.GitError { .. } | std.sys.IoError { .. } => { t.code = ""; return t } }
+            let tests = [c.path.clone() for c in changes if t.passed && core.is_test(check, c.path)]
             let head = if e.commit.is_empty() { "HEAD" } else { e.commit.clone() }
-            t.drift.merged = e.git.merged(e.top, t.commit, core.Start { command: [], host: "", code: now.tree.clone(), commit: head }, tests)
+            let (found, merged) = all {
+                drift(e.git, did, changes.clone(), t.end, e.top, here, now, e.data)
+                e.git.merged(e.top, t.commit, core.Start { command: [], host: "", code: now.tree.clone(), commit: head.clone() }, tests)
+            }
+            t.drift = core.Drift { merged, packages: ["${l.name} ${l.before} -> ${l.after}" for l in core.other_packages(packages_of(e.dir, t.run), look_again(around_of(e.dir, t.run)).1)], ..found }
             t
         })
         lines.push(core.say_check(check, runs, if e.commit.is_empty() { "" } else { " on exactly this code" }))
@@ -43,6 +49,7 @@ fn drift(git: code.Code, saw: Option<files.Files>, move changes: Vec<core.Change
     let out = core.Drift { files: changes }
     let .Some(did) = saw else { out.unseen.push("what it did with files is lost"); return out }
     for part in did.partly.split("; ") { if part.starts_with(files.BLIND) { out.blind = true } else if !part.is_empty() { out.unseen.push(part.clone()) } }
+    for path in now.changed { out.unseen.push("$path changed while hound looked") }
     core.add_big(did.big, now.big, mut out.files)
     let (known, made, dirs) = (set_of(now.files), set_of(paths(did.made())), Set.new<str>())
     for c in out.files { let _ = known.insert(c.path.clone()) }

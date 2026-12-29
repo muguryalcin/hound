@@ -336,7 +336,7 @@ pub fn Project.answer(mut p: Project, call: Call, place: str, answer: str, fixed
 }
 
 /// `--fixed last` with the name of the run: the last one of this experiment in the folder `copy` since the last word on the comment. Only
-/// if whoever types it ran all of them there: of "c1 or a helper" that is what came from the same copy.
+/// if whoever types it ran all of them there: of "c1 or a helper" that is what one of them began in the same copy. In the project's own folder several can work.
 pub fn Project.with_last_run(p: Project, call: Call, c: Command, copy: str) -> Command fails { Refusal } {
     let .Answer { place, answer, fixed: .Some("last"), no: declines, said } = c else { return c.clone() }
     let .Some(n) = p.post_at(Place.parse(place)) else { fail no("name the comment that the last run repaired: hound answer e48.7 \"...\" --fixed last") }
@@ -348,7 +348,7 @@ pub fn Project.with_last_run(p: Project, call: Call, c: Command, copy: str) -> C
     if runs.is_empty() { fail no("no run of $id began in this folder since ${p.name(since)}. Name what repaired it, a run or a new result: --fixed RUN") }
     let last = runs[runs.len() - 1].clone()
     // Its log may have told meanwhile which helper ran one of them, while whoever types this is still "c1 or a helper".
-    if ![p.thread(r).opened for r in runs].all({ n => if call.by.is_unsure() { call.own.contains(n) && p.may_be(p.entry(n).by, call.by) } else { p.entry(n).by == call.by } }) {
+    if ![p.thread(r).opened for r in runs].all({ n => if call.by.is_unsure() { !copy.is_empty() && p.was_unsure(n) && p.may_be(p.entry(n).by, call.by) } else { p.entry(n).by == call.by } }) {
         let names = ["$r (${p.who(p.entry(p.thread(r).opened).by, call.by)})" for r in runs]
         fail no("hound isn't sure that you ran all of these here since ${p.name(since)}: ${std.text.join(names, ", ")}. Name the one that repaired it: --fixed RUN")
     }

@@ -59,6 +59,9 @@ pub fn Project.typed_by(mut p: Project, w: Written, chat: Id, step: u64, since: 
     p.add(Entry { n: p.entries.len() + 1, at: e.at, thread: Id.project(), by: .Hound, what: .Typed { of, chat: chat.clone(), step } })?
 }
 
+/// Whether hound couldn't tell which of a family typed an entry when it was written. A log can have told since.
+fn Project.was_unsure(p: Project, n: u64) -> bool { p.entry(n).by.is_unsure() || p.entries.any { e => e.what is .Typed { of, .. } && of.contains(n) } }
+
 /// The experiments that a chat worked on at a time: it wrote down what it understood or decided, or
 /// started a run there, and they had no result yet. Comments, answers and readings are no work.
 pub fn Project.worked_on(p: Project, chat: Id, at: Time) -> Vec<Id> {

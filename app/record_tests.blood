@@ -68,6 +68,32 @@ test "entries are on the disk after a flush" {
     }
 }
 
+test "what an unknown helper wrote in a copy is noted until a log tells who it was or the copy is gone" {
+    provide { std.sys.MemFs } {
+        let _ = loaded("$FORMAT_LINE$MET")?
+        let l = Loaded.load("/h", "birds")?
+        for top in ["/a", "/b"] { std.sys.Fs.make_dir_all(top)? }
+        let (at, main, helper) = (core.Time { ms: 0 }, core.Id.new(.Chat, 1), core.Id.new(.Chat, 2))
+        l.tell(at, .Hound, core.Id.project(), .Met { id: main.clone(), program: "claude", session: "s1", parent: .None })?
+        l.tell(at, .Hound, core.Id.project(), .Met { id: helper.clone(), program: "claude", session: "s2", parent: .Some(main.clone()) })?
+        l.works("/a", "e1")
+        for top in ["/a", "/b", "/a", "/birds"] {
+            let n = l.project.entries.len()
+            l.tell(at, .Agent { chat: main.clone(), unsure: true }, core.Id.project(), .Note { text: "one", on: .None })?
+            l.tell(at, .Agent { chat: main.clone(), unsure: true }, core.Id.project(), .Started { id: l.project.next(.Run), run: core.Start { command: ["x"], host: "mac", code: "" } })?
+            l.typed(top, n)
+        }
+        l.looks(.Agent { chat: main.clone() }, core.Id.project())
+        assert l.typed_in("/a") == [4, 8] && l.typed_in("/b") == [6] && l.typed_in("/birds").is_empty()
+        l.tell(at, .Hound, core.Id.project(), .Typed { of: [4], chat: helper.clone(), step: 1 })?
+        std.sys.Fs.remove_tree("/b")?
+        let n = l.project.entries.len()
+        l.tell(at, .Agent { chat: main.clone(), unsure: true }, core.Id.project(), .Note { text: "two", on: .None })?
+        l.typed("/a", n)
+        assert std.sys.Fs.read_text("/h/projects/birds/seen.json")? == "{\"/a 8\":8,\"c1 project\":11,\"/a 13\":13}"
+    }
+}
+
 priv fn minute(m: i64) -> core.Time { core.Time { ms: 1_700_000_000_000 + m * 60_000 } }
 
 test "what is new stays new during a visit, and half an hour without a look ends it" {

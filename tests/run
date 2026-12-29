@@ -2,7 +2,7 @@
 # Starts the real program with a home of its own and goes the whole way: command, mail, server, record.
 cd "$(dirname "$0")/.." || exit 2
 export PATH="$HOME/.blood/bin:$PATH"
-mkdir -p build && blood build app.main -o build/hound && blood build app.hold_try -o build/hold_try || exit 1
+mkdir -p build && { [ -n "${HOUND_BUILT:-}" ] || blood build app.main -o build/hound; } && blood build app.hold_try -o build/hold_try || exit 1
 hound=$PWD/build/hound
 # Enough for somebody who knows nothing of it. Less than that is refused.
 why="We want to know whether it works, so we try it once and look at what hound says."

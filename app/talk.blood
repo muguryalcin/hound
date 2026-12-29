@@ -11,7 +11,11 @@ fn Loaded.texts_at(mut p: Loaded, comments: Vec<u64>) -> Map<str, str> needs { M
     for n in comments { for on in p.project.entry(n).what.places() { if on is .File { print, .. } && !print.is_empty() && !prints.contains(print) { prints.push(print.clone()) } } }
     if prints.is_empty() { return Map.new() }
     p.open_code() ?? ()
-    if p.code is .Some(c) { c.contents(prints) ?? Map.new() } else { Map.new() }
+    if p.texts is .Some((asked, texts)) && asked == prints { return texts.clone() }
+    let .Some(c) = p.code else { return Map.new() }
+    let texts = c.contents(prints) ?? return Map.new()
+    p.texts = .Some((prints, texts.clone()))
+    texts
 }
 
 /// What became of the lines that these comments point at: the place, and ` (now line 44)` or nothing.

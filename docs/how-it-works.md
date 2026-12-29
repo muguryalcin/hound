@@ -86,7 +86,8 @@ can delete: the entries keep their places, names and links, and lose their texts
 
 `seen.json` and `reads/` are not part of the record and may be lost. Then nobody hears again what they missed,
 and a reader begins again. `seen.json` also has what each chat asked about, as `c5 e12`, and
-which experiment was last worked on in each copy.
+which experiment was last worked on in each copy. As `/checkouts/birds-split 97` it has what one of a family wrote from a
+copy, until a log tells who it was or the copy is gone.
 
 ## What follows from the record
 

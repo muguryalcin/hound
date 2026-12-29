@@ -68,6 +68,8 @@ trap 'for one in $all; do kill -- "-$one" 2>/dev/null; while kill -0 -- "-$one" 
 trap 'exit 130' INT TERM HUP
 # Not beside the build: on GitHub that takes all cores, and a test that compiles rules ran out of its 30 s. It did on a busy Mac too.
 step build sh -c 'mkdir -p build && blood build app.main -o build/hound' || exit 1
+# A server ends when its program is a new one, so no part may build it again while another one uses it.
+export HOUND_BUILT=1
 along tests blood test --timeout 120
 along looks sh -c './see --wrong && tests/clicks.py'
 if [ "${1:-}" != --fast ] && [ -x tests/run ]; then along whole tests/run; fi

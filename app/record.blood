@@ -19,7 +19,9 @@ pub struct Loaded {
     pub writers: Map<str, Vec<core.Id>> = Map.new()
     /// What people write by hand and the runs of a program were seen to read, and whether one of them was seen in full.
     pub reads: Map<str, (Set<str>, bool)> = Map.new()
-    /// Whether these two are filled.
+    /// The files that were new after a run, without those that people write by hand.
+    pub made: Set<str> = Set.new()
+    /// Whether these three are filled.
     pub knows_writers: bool = false
     /// What the page has compared: the files that differ between the code of two runs, and how many a merge brought.
     pub changes: Map<str, (Vec<core.Change>, u64)> = Map.new()
@@ -27,6 +29,8 @@ pub struct Loaded {
     pub checked: Map<core.Id, Checked> = Map.new()
     /// What stood in the lines that somebody points at, by their places. Empty if nobody knows.
     pub lines: Map<str, str> = Map.new()
+    /// The last kept files that comments asked for, by their prints. A command that waits asks again for the same ones.
+    pub texts: Option<(Vec<str>, Map<str, str>)> = .None
     /// Where the last lines of an output begin: the byte and the line.
     pub counted: Map<core.Id, (u64, core.Spot)> = Map.new()
     /// Runs whose numbers a page wanted to show and that nobody has read yet.
@@ -178,10 +182,26 @@ pub fn Loaded.works(mut l: Loaded, top: str, name: str) needs { std.sys.Fs } {
     if top != l.options.top && id.kind() == .Experiment && l.project.has(id) { l.hear(top.clone(), id.number()) }
 }
 
-/// Notes what somebody wrote from a copy while hound couldn't tell who it was: "/checkouts/birds-split 97".
+/// Notes what somebody wrote from a copy while hound couldn't tell who it was: "/checkouts/birds-split 97". Only `news` asks for it.
+/// So it is forgotten once a log told who it was, or nobody can type in that copy any more.
 fn Loaded.typed(mut l: Loaded, top: str, after: u64) needs { std.sys.Fs } {
-    if top == l.options.top { return }
-    for e in l.project.entries.slice(after, l.project.entries.len()) { if e.by is .Agent { unsure: true, .. } && !(e.what is .Heard) { l.hear("$top ${e.n}", e.n) } }
+    let news = [n for n in after + 1..=l.project.entries.len() if l.is_unclear(n)]
+    if top == l.options.top || news.is_empty() { return }
+    let gone: Map<str, bool> = Map.new()
+    for (key, n) in l.heard.entries() {
+        let .Ok(dir) = try std.text.strip_suffix(key, " $n") else { continue }
+        if !dir.starts_with("/") { continue }
+        if !gone.contains(dir) { gone.insert(dir.clone(), !(std.sys.Fs.exists(dir) ?? true)) }
+        let known = n > l.project.entries.len() || !l.is_unclear(n)
+        if known || gone.get_cloned(dir) == .Some(true) { let _ = l.heard.shift_remove(key) }
+    }
+    for n in news { l.heard.insert("$top $n", n) }
+    l.keep_heard()
+}
+/// Whether nobody knows who wrote it and a chat could be told of it.
+priv fn Loaded.is_unclear(l: Loaded, n: u64) -> bool {
+    let e = l.project.entry(n)
+    e.by.is_unsure() && !(e.what is .Heard | .Read | .Started)
 }
 fn Loaded.typed_in(l: Loaded, top: str) -> Vec<u64> { [n for (key, n) in l.heard.entries() if key == "$top $n"] }
 

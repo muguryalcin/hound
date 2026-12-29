@@ -317,7 +317,7 @@ def main():
     for end in signal.SIGINT, signal.SIGTERM, signal.SIGHUP: signal.signal(end, lambda *_: sys.exit("see: stopped"))
     CACHE.mkdir(parents=True, exist_ok=True)
     # Before the lock: a build waits for a place of ./slot, and who has one can wait for the lock.
-    make(TOP)
+    if not os.environ.get("HOUND_BUILT"): make(TOP)
     old = None if ask.names or ask.wrong else built(run("git", "rev-parse", ask.rev or run("git", "merge-base", "HEAD", "origin/dev")))
     with open(CACHE / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX) # one at a time on this computer
