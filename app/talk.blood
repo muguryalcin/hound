@@ -5,18 +5,24 @@ namespace app
 priv const MOST_FILES: u64 = 6
 priv const LONGEST: u64 = 4_194_304
 
+/// The files that these comments point at, as they were then, by their prints. One git for all.
+fn Loaded.texts_at(mut p: Loaded, comments: Vec<u64>) -> Map<str, str> needs { Machine } {
+    let prints: Vec<str> = []
+    for n in comments { for on in p.project.entry(n).what.places() { if on is .File { print, .. } && !print.is_empty() && !prints.contains(print) { prints.push(print.clone()) } } }
+    if prints.is_empty() { return Map.new() }
+    p.open_code() ?? ()
+    if p.code is .Some(c) { c.contents(prints) ?? Map.new() } else { Map.new() }
+}
+
 /// What became of the lines that these comments point at: the place, and ` (now line 44)` or nothing.
-fn Loaded.moved(mut p: Loaded, top: str, comments: Vec<u64>) -> Vec<(str, str)> needs { Machine } {
-    let (all, texts): (Vec<(str, str)>, Map<str, Option<str>>) = ([], Map.new())
+fn Loaded.moved(p: Loaded, top: str, comments: Vec<u64>, texts: Map<str, str>) -> Vec<(str, str)> needs { Machine } {
+    let all: Vec<(str, str)> = []
     for n in comments {
         for on in p.project.entry(n).what.places() {
             let .File { path, line, print } = on else { continue }
             if print.is_empty() || all.len() == MOST_FILES { continue }
-            p.open_code() ?? ()
             let size = if (try std.sys.Fs.stat("$top/$path")) is .Ok(s) { s.len } else { all.push(("$on", " (not in this folder)")); continue }
-            // Many comments can be about one file.
-            if size <= LONGEST && !texts.contains(print) { texts.insert(print.clone(), p.content(print)) }
-            let old: Option<str> = if size > LONGEST { .None } else { texts.get_cloned(print) ?? .None }
+            let old: Option<str> = if size > LONGEST { .None } else { texts.get_cloned(print) }
             let now = if old is .None { "" } else { std.text.from_utf8_lossy(std.sys.Fs.read("$top/$path") ?? []) }
             all.push(("$on", if old is .Some(was) { core.line_now(was, now, line) } else { " (not compared with now)" }))
         }

@@ -78,19 +78,20 @@ test "a reader of changed code gets one page with what is claimed and open, howe
     for i in 0..60 { let _ = d.type("note e1 -d 'decision $i ${std.text.repeat("because ", 60)}'") }
     let _ = d.as("c2", "wrong r1 'wrong split'")
     d.chat = ""
-    let packet = d.project.code_packet(d.call(), Id.new(.Experiment, 1), "All of it: git diff\n  a.py +3 -1", 1)
+    let change: Vec<Patch> = [Patch { path: "a.py", print: "", text: .Some("@@ -0,0 +1 @@\n+x = 1") }, Patch { path: "big.py", print: "3fa9c1e0aa", text: .None }]
+    let packet = d.project.packet(d.call(), Id.new(.Experiment, 1), Work { folder: "/copy", since: "main", change: .Some(change) })
     let text = packet.parts[0]
-    assert packet.parts.len() == 1 && text.len() < 10_000 && text.contains("check again: r1") && text.contains("nobody answered this") && text.contains("a.py +3 -1") && text.contains("WHAT THE AGENT REPORTS")
+    assert packet.parts.len() == 1 && text.len() < 10_000 && text.contains("check again: r1") && text.contains("nobody answered this") && text.contains("a.py\n@@ -0,0 +1 @@\n     1|+x = 1") && packet.cut_files == 1 && text.contains("big.py is too long to show: hound read big.py@3fa9c1e") && text.contains("WHAT THE AGENT REPORTS")
 }
 
-test "a thread shows the last result, every run, and nothing that was taken back" {
+test "a thread shows the last result, its runs in one line, and nothing that was taken back" {
     let d = day()?
     for run in ["r3", "r4"] { d.runs("e1", run, "python eval.py", 0)? }
     let _ = (d.type("done e1 'the first ${std.text.repeat("long ", 80)} end, r3'"), d.type("done e1 'the second, r4'"), d.type("note e1 'a slip'"))
     let _ = d.type("undo ${d.project.name(d.project.entries.len())}")
     let show = d.type("show e1")
     assert show.contains("older, e1.") && !show.contains(" end, r3") && show.contains("the second, r4") && !show.contains("a slip") && !show.contains("taken back")
-    assert show.contains("\n  r3 ") && show.contains("\n  r4 ")
+    assert show.contains("\nruns        4 runs, the last r4 ") && !show.contains("\n  r3 ") && d.type("show e1 --full").contains("\n  r3 ")
 }
 
 test "many open comments stay short, and each names its command" {

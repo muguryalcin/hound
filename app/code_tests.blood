@@ -327,7 +327,7 @@ test "a run knows its commit and whether something wasn't committed" {
 
 priv fn at(commit: str, code: str) -> core.Start { core.Start { command: [], host: "", code: code.clone(), commit: commit.clone() } }
 
-test "what a merge brought is told apart from own changes, and a branch says what it has" {
+test "what a merge brought is told apart from own changes, and a branch differs from where it began, also in what git has not seen" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "git init -q -b main .; echo 1 > a; echo 1 > b; echo 1 > c; git add .; git commit -qm 1; git switch -qc mine; echo 2 > c; git commit -qam 'change c'")?
@@ -344,14 +344,10 @@ test "what a merge brought is told apart from own changes, and a branch says wha
             sh(d.top, "git reset -q --hard $new; echo 3 > b")?
             assert d.c.merged(d.top, old, at(old, is), changed).is_empty() && d.c.merged(d.top, "gone", at(new, is), changed).is_empty()
             sh(d.top, "echo new > fresh")?
-            let (text, files) = d.c.branch(d.top)
-            assert files == 2 && text.starts_with("All of it: git -C '${d.top}' diff --merge-base main\n") && text.contains(" change c\n") && text.contains("\n  c +1 -1\n")
-            assert !text.contains("\n  a +") && text.contains("\n## mine\n M b\n?? fresh")
-            sh(d.top, "for i in $$(seq 41); do echo 1 > n$$i; done; git add n*")?
-            let (all, _) = d.c.branch(d.top)
-            for i in 1..=41 { assert all.contains("\n  n$i +1 -0\n") }
-            sh(d.top, "git reset -q --hard; git switch -q main; rm fresh")?
-            assert d.c.branch(d.top).0 == ""
+            let .Some((git, base, commit)) = d.c.since_main(d.top) else { assert false }
+            let tree = d.c.save(d.top)?.tree
+            assert [x.path.clone() for x in git.changes(base, tree)?] == ["b", "c", "fresh"] && commit.len() == 7
+            assert (git.patches(base, tree, ["-U3"], ["c"])?.get_cloned("a/c b/c") ?? "").contains("\n-1\n+2")
         }?
     }
 }

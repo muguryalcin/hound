@@ -19,7 +19,7 @@
 
 **A word of the owner.** What they wrote and the agent hasn't seen stands above the output of its next `hound run`, before the program
 starts. hound holds nothing back for it, only the owner's own rules do that. `hound wait r213` ends with exit code 1 when the owner writes, and says that
-the run goes on. `hound wait e48` ends when it is the agent's turn there, when a check is over, or when nothing is open.
+the run goes on. `hound wait e48` ends when it is the agent's turn there, when a result, a repair or a check is new, when a check broke off, or when it was checked and nothing is open. Its last lines say where e48 stands and what to give to a fresh agent.
 `hound wait` alone ends as soon as the owner or a reader says something to any agent of the project.
 
 When the caller is killed, the holder waits three seconds. If the agent is still there, it meant the program,

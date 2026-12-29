@@ -277,7 +277,7 @@ priv fn Loaded.show_file(mut p: Loaded, call: Call, typed: str, line: u64, full:
         if !is_file && touched.is_empty() && marks.is_empty() { continue }
         let now = if p.code is .Some(c) && is_file && size <= COMPARED { c.now(there) } else { "" }
         let out = core.Lines.new("$path  ${p.since(call, path, touched, now)}".trim_end())
-        let moved = p.moved(call.top, marks)
+        let moved = p.moved(call.top, marks, p.texts_at(marks))
         for n in marks {
             let is = if moved.find({ m => m.0 == "${p.project.entry(n).what.places()[0]}" }) is .Some(m) { m.1.clone() } else { " (not compared with now)" }
             out.text.push("\n${p.project.tells(n)}$is")

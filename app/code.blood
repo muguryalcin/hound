@@ -138,7 +138,7 @@ pub fn Code.changes(c: Code, old: str, new: str, values: bool = true) -> Vec<cor
 }
 
 /// What git says about each of these files. One git for all of them.
-priv fn Code.patches(c: Code, old: str, new: str, how: Vec<str>, paths: Vec<str>) -> Map<str, str> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+fn Code.patches(c: Code, old: str, new: str, how: Vec<str>, paths: Vec<str>) -> Map<str, str> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
     let (patches, args): (Map<str, str>, Vec<str>) = (Map.new(), ["-U0"])
     if paths.is_empty() { return patches }
     args.append_cloned(how)
@@ -244,23 +244,15 @@ pub fn Code.own_changes(c: Code, top: str, old: str, now: core.Start, all: Vec<c
     all.filter { f => !merged.contains(f.path) }
 }
 
-/// So many names fit into the first part of a reading.
-priv const MOST_NAMES: u64 = 200
-
-/// What a folder has that the main branch hasn't, as git says it: commits, files with their numbers and what isn't committed. Also how
-/// many files that are. Empty if there is nothing.
-pub fn Code.branch(c: Code, top: str) -> (str, u64) needs { std.sys.Process } {
-    let said: Option<(str, u64)> = try {
-        let main = c.main_branch(top)
-        let more = c.theirs(top, ["log", "--oneline", "--no-decorate", "-10", "$main..HEAD"])?
-        let rows = [line.split("\t") for line in c.theirs(top, ["diff", "--no-ext-diff", "--numstat", "--merge-base", main.clone(), "--", "."])?.lines()]
-        for r in rows.slice(0, std.num.min(rows.len(), MOST_NAMES)) { more.push("  ${r[2]} +${r[0]} -${r[1]}\n") }
-        if rows.len() > MOST_NAMES { more.push("  ${rows.len() - MOST_NAMES} more files\n") }
-        let now = c.theirs(top, ["status", "--short", "--branch", "--", "."])?.lines()
-        if now.len() > MOST_NAMES { let left = now.len() - MOST_NAMES; now.truncate(MOST_NAMES); now.push("${left} more that aren't committed") }
-        if more.is_empty() && now.len() < 2 { ("", 0) } else { ("All of it: git -C '$top' diff --merge-base $main\n$more${std.text.join(now, "\n")}", rows.len()) }
+/// Where a folder left the main branch: a git that knows the files of both, the files there and the commit. None without git or a main branch.
+pub fn Code.since_main(c: Code, top: str) -> Option<(Code, str, str)> needs { std.sys.Process } {
+    try {
+        let base = c.theirs(top, ["merge-base", "HEAD", c.main_branch(top)])?.trim().clone()
+        let lines = c.theirs(top, ["rev-parse", "--path-format=absolute", "--git-path", "objects", "$base:./"])?.lines()
+        let env = c.env.clone()
+        env.push("GIT_ALTERNATE_OBJECT_DIRECTORIES=${lines[0]}")
+        (Code { env, ..c.clone() }, lines[1].clone(), base[0..7].clone())
     }
-    said ?? ("", 0)
 }
 
 /// The files of a saved state.

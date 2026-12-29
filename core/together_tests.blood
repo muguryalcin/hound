@@ -40,7 +40,7 @@ test "a disagreement stands on both sides and at the question above, and goes wi
 
 test "a thread says who works on it since when, until an hour passed or it is done" {
     let d = day()?
-    assert d.type("show e1").contains("working     you since ")
+    assert d.type("show e1").contains("now         in work by you since ")
     let (since, last) = (d.project.at_work(Id.new(.Experiment, 1), d.now())[0].1, d.project.entry(d.project.entries.len()).at)
     // The work before a long pause was another time.
     assert since.ms <= last.ms && d.project.at_work(Id.new(.Experiment, 1), Time { ms: last.ms + 3_700_000 }).is_empty()

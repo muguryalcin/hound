@@ -25,7 +25,8 @@ Use these words in code, commands and texts, and no others for the same things.
 | agent | a program such as Claude Code that works for the owner. A chat, `c5`, is one session of it, the fifth that hound met in this project |
 | mark | an entry that points at a place: mistake, decision, request, look, checked, wrong |
 | turn | who has to say the next word in a conversation: the owner, an agent or nobody |
-| check | somebody asked for a reader. It is over when one has ended a reading that began after that |
+| check | a reading that opened every part and was ended by a known chat that did no work there |
+| stands | where the work on an experiment is, as `core/stand.blood` works it out: nobody has worked on it, in work, done, being checked, comments to repair, repaired, checked. Every command says it in the same words |
 | result | what somebody says came out, with the runs it stands on: those that its text or `--runs` names, else all that ended well since the last result. An experiment can have several, the last one counts |
 | doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted. It ends when the owner or a known chat that did no work there says that it holds |
 | rule | one sentence of the owner about runs or answers, as a small Blood program in `.hound/rules` |
@@ -67,7 +68,7 @@ the program and says that nothing was recorded.
                                and in, a pipe for messages to the holder. On another machine also away.json, what to do there,
                                and job.json, what the job does
     packages/                  lists of installed packages, each content once
-    reads/c7-e48.json          the parts that a reader is reading, until the end of the reading
+    reads/c7-e48.json          the parts that a chat or its helpers read, until the end of the reading
     chats/c5.*                 the steps of a chat in .jsonl, what its tools printed in .out, the packed part of both in .zst.
                                c5.json says how much of each counts, and how far the log is read
     copies/hound-e48           a copy of the project for an agent, or a link to the one that ovnfs made

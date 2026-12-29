@@ -220,7 +220,7 @@ test "the overview starts with news and leaves out nothing without counting it" 
 
         OPEN QUESTIONS
           q1   is it the side channel?, 1 of 5 experiments used
-            e1   without the side channel: Mostly
+            e1   without the side channel: Mostly                                     done, nobody else has checked it
 
         NOTES FOR THE WHOLE PROJECT
           always use the new split
@@ -337,13 +337,12 @@ test "a thread shows who said what, and what came out" {
     assert d.type("show e1") == """
         e1  without the side channel   done
         under q1 is it the side channel?
+        now         done, nobody else has checked it
+        result      Mostly   (you, 07:41)
         asked       what if we drop it, please   (owner in c1:12, 07:31)
         understood  $WHY   (you, 07:31)
         decided     left out r2   (you, 07:41)
-        result      Mostly   (you, 07:41)
-          r1   python train.py --drop all                                           ok, 6m
-          r2   python leak.py --random                                              ok, 6m
-          r3   python train.py --lr 9                                               failed with 1, 6m
+        runs        3 runs, 1 ended badly, the last r3   python train.py --lr 9, failed with 1, 6m. All: hound show e1 --full
         limit       1 of 5 experiments used in q1
         note        always use the new split
         """.trim()

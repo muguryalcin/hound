@@ -10,7 +10,7 @@ priv fn helper_day() -> Desk fails { Misfit } {
 
 test "a helper may check the work of its main agent, and its marks say whose helper it is" {
     let d = helper_day()?
-    assert d.packet([]).parts[0].contains("\nYou may mark it, the end says how.\n")
+    assert d.packet([]).parts[0].starts_with("NOW: a check (done, nobody else has checked it)\ne1  ")
     d.reads()?
     assert d.mark("r1:1", "it says \"0.71\"", "mistake", "loss 0.71").contains("mistake on r1:1")
     d.chat = "c2"
@@ -28,6 +28,12 @@ test "without a proof who typed it hound names both and lets nobody check" {
     let n = d.project.write(either, either.by, e1, .Note { text: "it is slow", on: .None })?
     assert d.project.who(d.project.entry(n).by, d.call().by) == "claude c1 or a helper"
     assert d.project.who(d.project.entry(n).by, .Agent { chat: Id.new(.Chat, 1) }) == "claude c1 or a helper"
+    // It can be the work of a helper that was there, never of one that came later.
+    let _ = d.project.write(either, either.by, e1, .Decided { text: "the old split stays" })?
+    d.keep(.Met { id: Id.new(.Chat, 4), program: "claude", session: "agent-8", parent: .Some(Id.new(.Chat, 1)) })?
+    assert d.packet([]).parts[0].contains("you can't check it")
+    d.chat = "c4"
+    assert d.packet([]).parts[0].starts_with("NOW: a check")
 }
 
 test "on a line of a file a mark has room for the smallest fix" {
@@ -78,7 +84,7 @@ test "what a helper may have done itself it can't check" {
     assert n > 0 && d.mark("r1:1", "it says \"0.71\"", "mistake", "loss 0.71").contains("mistake on r1:1")
     let _ = d.project.write(either, either.by, e1, .Decided { text: "the old split stays" })?
     let k = d.packet([]).parts[0].clone()
-    assert k.contains("You can't mark it, because your own chat worked on e1, or hound can't tell whether it did") && !k.contains("HOW TO MARK")
+    assert k.starts_with("NOW: a repair (1 comment to repair)") && k.contains("it says \"0.71\"") && !k.contains("HOW TO MARK") && !k.contains("REPORTS")
     assert d.mark("r1:1", "still \"0.71\"", "mistake", "loss 0.71").starts_with("NO your own chat worked on e1, or hound can't tell")
     // A stranger is none of them.
     d.chat = "c2"
@@ -106,15 +112,14 @@ test "a reading and a mark count once the log says who it was, and only if they 
     let e1 = Id.new(.Experiment, 1)
     for (chat, parts, counts) in [("c3", 2u64, true), ("c3", 1, false), ("c1", 2, false)] {
         let d = helper_day()?
-        let _ = d.type("ask e1 --check")
         d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: e1.clone(), by: .Owner, what: .Mark { sign: .Wrong, on: Place.parse("r1"), text: "bad data" } })?
         let (from, said) = d.checks(parts)?
         assert said == "this counts as a check once hound knows who read, if that chat opened all 2 parts and did no work on e1"
-        assert d.project.check(e1) is .Some(_) && d.project.reader(e1, 0) is .None && !d.project.rows([e1.clone()])[0].doubt.is_empty()
+        assert d.project.stand(e1, d.call()).since == 0 && d.project.reader(e1, 0) is .None && !d.project.rows([e1.clone()])[0].doubt.is_empty()
         assert d.type("show e1").contains("claude c1 or a helper: no check yet, because hound doesn't know who it was")
         assert !d.project.people(e1, d.now(), 0).any({ who => who.1.contains("checked") })
         for n in from..=d.project.entries.len() { d.typed(n, chat)? }
-        assert (d.project.check(e1) is .None) == counts && (d.project.reader(e1, 0) is .Some(_)) == counts
+        assert (d.project.stand(e1, d.call()).since > 0) == counts && (d.project.reader(e1, 0) is .Some(_)) == counts
         // The mark has a rule of its own work, not of the parts.
         assert d.project.rows([e1.clone()])[0].doubt.is_empty() == (chat == "c3")
         let show = d.type("show e1 --full")
@@ -132,10 +137,10 @@ test "two unsure readers don't get into each other's way" {
     let from = d.project.entries.len() + 1
     for part in [1u64, 1, 2] { d.project.read_part(d.either(), e1, part, k)? }
     let _ = d.project.end_reading(d.either(), e1)?
+    assert d.project.packet(d.either(), e1, Work {}).parts[0].contains("Your check counts once hound knows who you are, if you did no work on e1.")
     // The other one goes on after that, and leaves as many marks as the first.
     d.project.read_part(d.either(), e1, 2, k)?
     for i in 0..7 { assert d.project.mark(d.either(), "r1:1", "\"0.71\" $i", .Some("e1"), "mistake", [Held { place: Place.parse("r1:1"), text: "0.71" }])?.contains("mistake on") }
-    assert d.project.packet(d.either(), e1, [], [], []).parts[0].contains("It counts once hound knows who you are, if you did no work on e1.")
     // One whose first part is still unsure can end it under its own name.
     d.chat = "c4"
     assert d.ends().starts_with("this counts as a check once")

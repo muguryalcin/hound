@@ -1,0 +1,91 @@
+/// Where the work on an experiment stands and what comes next. It follows from the record, and nobody writes it down.
+namespace core
+
+/// What somebody who goes on with an experiment has to do.
+@derive(Copy, Eq, Show)
+pub enum Step { Begin, GoOn, Check, Repair, Recheck, Over }
+
+/// `at` is the entry that brought it there, `broke` the beginning of a check that broke off, or 0, and `since` where the last check began, or 0. `comments` are all of them with their answers, and whether each is still to repair.
+pub struct Stand { pub step: Step, pub say: str, pub busy: bool = false, pub at: u64 = 0, pub broke: u64 = 0, pub since: u64 = 0, pub comments: Vec<(Vec<u64>, bool)> = [] }
+
+pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
+    let (posts, result) = (p.posts(id), p.result(id) ?? 0)
+    let ends = posts.filter { n => p.checked_since(n) is .Some(_) }
+    let (times, end) = (ends.len(), ends.try_pop() ?? 0)
+    let s = Stand { step: .GoOn, say: "", since: if end > 0 { p.checked_since(end) ?? 0 } else { 0 } }
+    let threads = p.within(id)
+    threads.push(id.clone())
+    let (open, answered, asked, fixed) = (0u64, 0u64, 0u64, 0u64)
+    let owners: Vec<str> = []
+    for t in threads {
+        for (chain, is_open) in p.comments(t) {
+            let by = p.entry(chain[0]).by
+            let waits = is_open && p.standing(chain).0 == .Owner
+            // What somebody writes on their own work is no comment for whoever repairs it.
+            let ours = is_open && !waits && (by.is_owner() || !p.has_worked(by, id, chain[0]))
+            if waits { owners.push("${p.name(chain[0])}") }
+            if ours { open += 1; asked = std.num.max(asked, chain[0]) }
+            for n in chain { if n > s.since && p.entry(n).by is .Agent && p.entry(n).what is .Answered { fixed: .Some(_), .. } | .Answered { yes: .Some(_), .. } { answered = std.num.max(answered, n) } }
+            for n in chain { if p.entry(n).what is .Answered { fixed: .Some(_), .. } { fixed = std.num.max(fixed, n) } }
+            s.comments.push((chain.clone(), ours))
+        }
+    }
+    s.comments.sort_by { a, b => std.Ord.cmp(a.0[0], b.0[0]) }
+    // Who began before the last work can't have checked it.
+    let last = std.num.max(end, std.num.max(result, fixed))
+    let readers = posts.filter { n => n > last && p.entry(n).what is .Read { part: 1, .. } && p.may_check(p.entry(n).by, id, std.u64.MAX) && p.readings(id, p.entry(n).by).any({ r => r.begun == n && r.end == 0 }) }
+    let next: Step = if s.since > 0 { .Recheck } else { .Check }
+    if result == 0 && end == 0 {
+        let first = p.entry(p.thread(id).opened).by.chat()
+        let busy = p.at_work(id, call.now)
+        if !p.worked(id).any({ w => first != .Some(w.1.clone()) }) && p.runs_of(id).is_empty() { s.step = .Begin; s.say = "nobody has worked on it" }
+        else if busy.is_empty() { s.say = "stopped without a result" }
+        else { s.busy = true; s.say = "in work by ${std.text.join(["${p.who(by, call.by)} since ${at.said(call.now, call.zone)}" for (by, at) in busy], ", ")}" }
+        if open > 0 { s.say.push(", ${some(open, "comment")} to repair") }
+    } else {
+        s.at = std.num.max(end, if open > 0 { asked } else { std.num.max(result, answered) })
+        if open > 0 { s.step = .Repair; s.say = "${some(open, "comment")} to repair" }
+        else if answered > 0 { s.step = next; s.say = "repaired, not checked again" }
+        else if end == 0 { s.step = next; s.say = "done, nobody else has checked it" }
+        else if result > s.since { s.step = next; s.say = "done again, not checked since" }
+        else { s.step = .Over; s.say = "checked ${if times == 1 { "" } else if times == 2 { "twice, last " } else { "$times times, last " }}by ${p.who(p.entry(end).by, call.by)}${if owners.is_empty() { ", nothing open" } else { "" }}" }
+        // Who only looks at a checked one begins no check.
+        if s.step != .Over && readers.try_pop() is .Some(n) {
+            let by = p.entry(n).by
+            let seen = p.last_ones(id).find({ m => p.entry(m).by == by }) ?? n
+            s.busy = call.now.ms - p.entry(seen).at.ms < AN_HOUR
+            if s.busy { s.step = next; s.say = "${p.who(by, call.by)} began to check it at ${p.entry(n).at.said(call.now, call.zone)}" }
+            else { s.broke = n; s.say = "${if open > 0 { "${s.say}, " } else { "" }}the check by ${p.who(by, call.by)} broke off" }
+        }
+    }
+    if !owners.is_empty() { s.say.push(", ${either(owners)} ${if owners.len() == 1 { "waits" } else { "wait" }} for the owner") }
+    s
+}
+
+/// One line, the same for everybody. Praise from whoever made it would change what a reader finds.
+fn go_on(id: Id) -> str { "Go on with $id: type hound read $id and do what it says." }
+
+/// Where an experiment stands, and the line for a fresh agent if there is something to do.
+pub fn Project.hand_on(p: Project, call: Call, id: Id) -> str {
+    if id.kind() != .Experiment { return "" }
+    let s = p.stand(id, call)
+    "\n$id: ${s.say}${if s.step == .Over || s.busy { "" } else { "\n${go_on(id)}" }}"
+}
+
+/// What brought an experiment to where it stands and a chat wasn't told yet.
+fn Project.unheard(p: Project, s: Stand, me: Id) -> Vec<u64> {
+    let shown = p.shown_to(.Some(me.clone()))
+    [n for n in [s.at, s.broke] if n > 0 && !shown.contains(n)]
+}
+
+/// Writes down that a chat was told where an experiment stands.
+pub fn Project.told_stand(mut p: Project, call: Call, id: Id) {
+    let .Some(me) = call.by.chat() else { return }
+    for n in p.unheard(p.stand(id, call), me) { let _ = p.write(call, call.by, p.entry(n).thread.clone(), .Heard { of: p.name(n) }) ?? 0 }
+}
+
+/// Threads in a list, each experiment with where it stands.
+fn Project.stood(p: Project, call: Call, move rows: Vec<Row>) -> Vec<Row> {
+    for r in mut rows { if r.id.kind() == .Experiment && r.state is .Open | .Done { r.stand = p.stand(r.id, call).say } }
+    rows
+}

@@ -6,6 +6,8 @@ priv const MOST_OUTPUT: u64 = 64_000_000
 /// How many changed files of one run are shown, and how many are named.
 priv const MOST_PATCHES: u64 = 12
 priv const MOST_NAMES: u64 = 200
+/// A file with more changed lines is only named.
+priv const MOST_LINES: u64 = 1_500
 /// git knows this one without having it: a folder with nothing in it.
 priv const EMPTY: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -24,7 +26,10 @@ fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, e
         return say
     }
     if id.kind() != .Experiment { fail Refusal { why: "a reader reads an experiment, a run or a file of a run: hound read e48" } }
-    let file = "${p.dir}/reads/${if by.by.chat() is .Some(chat) { "$chat" } else { "owner" }}-$id.json"
+    // All of a family share it, because hound can know the name of a helper at one part and not at the next.
+    let family = if by.by.chat() is .Some(chat) { p.project.starters(chat) } else { [] }
+    let reader = if family.is_empty() { by.by.chat() ?? core.Id.project() } else { family[family.len() - 1].clone() }
+    let file = "${p.dir}/reads/$reader-$id.json"
     if end {
         let say = p.project.end_reading(by, id)?
         // Other helpers of the same chat may still read it.
@@ -35,26 +40,64 @@ fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, e
         read_json<core.Packet>(file) catch { _ => fail Refusal { why: "begin with: hound read $id" } }
     }
     let say = k.page(name, part)?
-    p.project.read_part(by, id, part, k)?
-    if part == 1 {
+    // Only who checks has to have opened everything.
+    if k.is_check { p.project.read_part(by, id, part, k)? }
+    // One part that is no check, as the line to pass on, leaves the parts of a helper alone.
+    if part == 1 && (k.is_check || k.parts.len() > 1) {
         std.sys.Fs.make_dir_all("${p.dir}/reads")?
         std.sys.write_text(file, std.json.encode(k))?
     }
     say
 }
 
-priv fn Loaded.packet(mut p: Loaded, call: Call, by: core.Call, id: core.Id, checks: Vec<str>) -> core.Packet needs { Machine } fails { code.GitError, std.sys.IoError } {
-    let top = p.folder_of(id)
-    let (state, files): (str, u64) = if p.code is .Some(git) { git.branch(top) } else { ("", 0) }
-    let has_changes = !state.is_empty()
-    for line in checks { state = "$state\ncheck: $line".trim().clone() }
-    // Who changes code works in a copy, and there git shows the change better than hound can.
-    if has_changes && top != p.options.top { return p.project.code_packet(by, id, state, files) }
+priv fn Loaded.packet(mut p: Loaded, call: Call, asked_by: core.Call, id: core.Id, checks: Vec<str>) -> core.Packet needs { Machine } fails { code.GitError, std.sys.IoError } {
+    let (s, top) = (p.project.stand(id, asked_by), p.folder_of(id))
+    let roots = [chain[0] for (chain, is_open) in s.comments if is_open || chain[chain.len() - 1] > s.since]
+    let w = core.Work { folder: top.clone(), checks: checks.clone(), texts: p.texts_at(roots) }
+    let by = core.Call { moved: p.moved(top, roots, w.texts), ..asked_by.clone() }
+    if !p.project.needs_work(by.by, id, s) { return p.project.packet(by, id, w) }
+    if p.code is .Some(c) {
+        // Who changes code works in a copy, and there git knows what is new better than the runs do.
+        if top != p.options.top { p.code_since(c, top, id, if s.step == .Recheck { s.since } else { 0 }, mut w)? }
+    }
+    if w.change is .Some(_) || s.step == .Begin { return p.project.packet(by, id, w) }
     p.know_writers()
-    let runs = [p.look_at(call, run)? for run in p.project.runs_of(id)]
-    let missing = p.project.workers(id).filter { chat => !(std.sys.Fs.exists("${p.dir}/chats/$chat.json") ?? false) }
-    p.project.packet(by, id, runs, p.changed_later(id)?, missing, state)
+    w.runs = [p.look_at(call, run)? for run in p.project.runs_of(id) if s.step != .Recheck || p.project.thread(run).opened > s.since]
+    w.missing = p.project.workers(id).filter { chat => !(std.sys.Fs.exists("${p.dir}/chats/$chat.json") ?? false) }
+    w.later = p.changed_later(id)?
+    p.project.packet(by, id, w)
 }
+
+/// How the code in a copy differs from the main branch, or from the last run before an entry, without what a merge brought.
+priv fn Loaded.code_since(p: Loaded, c: code.Code, top: str, id: core.Id, before: u64, mut w: core.Work) needs { Machine } fails { code.GitError, std.sys.IoError } {
+    let starts = [r.clone() for r in p.project.runs_of(id) if p.project.started(r).copy == top && !p.project.started(r).code.is_empty()]
+    let more = if starts.is_empty() { [] } else { p.scripts(p.project.started(starts[starts.len() - 1]), top) }
+    let now = core.Start { command: [], host: "", code: c.save(top, more)?.tree }
+    let (git, base, all): (code.Code, str, Vec<core.Change>) = (c.clone(), "", [])
+    starts.retain { r => p.project.thread(r).opened < before }
+    if starts.try_pop() is .Some(run) {
+        let old = p.project.started(run)
+        now.commit = c.commit(top).0
+        w.after = .Some(run.clone())
+        base = old.code.clone()
+        all = c.own_changes(top, old.commit, now, c.changes(base, now.code, false)?)
+    } else if c.since_main(top) is .Some((theirs, tree, commit)) {
+        w.since = commit.clone()
+        git = theirs.clone()
+        base = tree.clone()
+        all = git.changes(base, now.code, false)?
+    }
+    // Then it is what differs between the runs.
+    if all.is_empty() { return }
+    all.sort_by { a, b => std.Ord.cmp((is_beside(a.path), a.path.clone()), (is_beside(b.path), b.path.clone())) }
+    let (short, long) = ([f.path.clone() for f in all if f.added + f.removed <= MOST_LINES], [f.path.clone() for f in all if f.added + f.removed > MOST_LINES])
+    let texts = git.patches(base, now.code, ["-U3"], short)?
+    let prints = if long.is_empty() { [] } else { c.prints(now.code, long)? }
+    w.change = .Some([core.Patch { path: f.path.clone(), print: if prints.find({ k => k.path == f.path }) is .Some(k) { k.print.clone() } else { "" }, text: texts.get_cloned("a/${f.path} b/${f.path}") } for f in all])
+}
+
+/// Tests and documents are read after the code.
+priv fn is_beside(path: str) -> bool { core.is_test("", path) || path.ends_with(".md") || path.starts_with("docs/") }
 
 /// A run with what changed before it. Files that are still as a run left them are only named.
 priv fn Loaded.look_at(p: Loaded, call: Call, run: core.Id) -> core.Seen needs { Machine } fails { code.GitError, std.sys.IoError } {

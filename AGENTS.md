@@ -5,7 +5,7 @@ agent understood and decided, what ran, what came out, and what was said. The ba
 **it knows and keeps track of everything by itself, and people and agents can ask it.** Everything
 else is an extra.
 
-Read `docs/how-it-works.md` and the page of the part that you change. They are the contract.
+`docs/` is the contract. Read the sections about what you change: `grep -n "^#" docs/*.md`.
 
 ## The code
 

@@ -322,13 +322,14 @@ test "who typed a command is only said when the logs of the family are read" {
         std.sys.write_text(main_log(box), "$main${prompt(box, "u2", long)}")?
         s.catch_up(mut p, MAIN)?
         assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false, 2))
-        // Once that call is over, a script that the main chat runs can have typed the same.
+        // Once that call is over, any other that wrote something since can have typed the same.
+        let (old, late) = ("2026-12-28T17:40:28.209Z", "2100-01-01T00:00:00.000Z")
         let over = "$ls${ran("t3", "hound note project 'not yet'")}${answered("t1")}${answered("t3")}"
-        std.sys.write_text(other, over)?
+        std.sys.write_text(other, over.replace(old, late))?
         std.sys.write_text(helper_log(box), "$ls${ran("t2", "hound note project 'it is clean'")}${answered("t1")}${answered("t2")}")?
         s.catch_up(mut p, MAIN)?
         assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false, 2))
-        std.sys.write_text(main_log(box), "$main${ran("t4", "python3 batch.py")}")?
+        std.sys.write_text(other, over)?
         s.catch_up(mut p, MAIN)?
         let later = Call { args: ["note", "project", "not yet"], at: core.Time { ms: 60_000 }, ..call.clone() }
         assert s.typist(p, later, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
@@ -338,7 +339,7 @@ test "who typed a command is only said when the logs of the family are read" {
         assert s.typist(p, Call { args: ["note", "project", "nests"], ..later.clone() }, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
         // What still runs can type the words of an older call again: then the name is known and the step isn't.
         for path in [helper_log(box), other.clone()] { std.sys.write_text(path, "${std.sys.Fs.read_text(path)?}${answered("t7")}")? }
-        std.sys.write_text(main_log(box), "$main${ran("t4", "hound run -- ./check")}${answered("t4")}${ran("t5", "./check")}")?
+        std.sys.write_text(main_log(box), "$main${ran("t4", "hound run -- ./check")}${answered("t4")}${ran("t5", "./check")}".replace(old, late))?
         s.catch_up(mut p, MAIN)?
         assert s.typist(p, Call { args: ["run", "--", "./check"], ..later }, MAIN) == .Some(("claude ${MAIN.session}", false, 0))
     }

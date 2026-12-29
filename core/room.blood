@@ -217,7 +217,7 @@ pub fn Project.people(p: Project, id: Id, now: Time, zone: i64) -> Vec<(str, str
         if result > 0 && p.entry(result).by.chat() == .Some(chat.clone()) { continue }
         if workers.contains(chat) { if result > 0 { helped.push(p.known_as(by)) } else if now_at_it.contains(by.chat()) { busy.push(p.known_as(by)) } else { left.push(p.known_as(by)) }; continue }
         let ends = p.readings(id, by).filter { r => r.end > 0 && p.checked_since(r.end) is .Some(_) }
-        if ends.try_pop() is .Some(r) { all.push((p.known_as(by), "checked it ${p.entry(r.end).at.said(now, zone)}${if r.first < result { ", before the last answer" } else { "" }}")); continue }
+        if ends.try_pop() is .Some(r) { all.push((p.known_as(by), "checked it ${p.entry(r.end).at.said(now, zone)}${if r.begun < result { ", before the last answer" } else { "" }}")); continue }
         let marks = p.posts(id).count { n => p.entry(n).by.chat() == by.chat() && p.is_remark(n) }
         if marks > 0 { all.push((p.known_as(by), "left ${some(marks, "remark")}")) }
     }

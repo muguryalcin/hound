@@ -449,7 +449,7 @@ priv fn Server.is_behind(s: Server, project: str, key: str) -> bool {
 
 /// Who of a family typed a command. Claude Code gives its helpers the id of the main chat, but a call is in the log
 /// before it runs. So it is the chat whose call holds the command, the latest if there are several. If no call holds
-/// all of it, or only one that is over while another chat runs something, it can be any of them: then this names the main chat and says that it isn't sure. Nobody, if one of their
+/// all of it, or only one that is over and another chat wrote something since, it can be any of them: then this names the main chat and says that it isn't sure. Nobody, if one of their
 /// logs is being read beside the loop: then the command has to come again. Also the number of the step, or 0 if hound can't
 /// tell which one it was.
 fn Server.typist(s: Server, p: Loaded, call: Call, caller: Caller) -> Option<(str, bool, u64)> {
@@ -464,7 +464,7 @@ fn Server.typist(s: Server, p: Loaded, call: Call, caller: Caller) -> Option<(st
         if now > fits { best = part.log.key(); fits = now }
     }
     if several { return .Some((key, true, 0)) }
-    let others = family.any { name => s.chats.parts.get_view(name) is .Some(part) && part.log.key() != best && part.done.reader.is_running() }
+    let others = family.any { name => s.chats.parts.get_view(name) is .Some(part) && part.log.key() != best && s.chats.logs.get_view(part.log.key()) is .Some(l) && l.changed / 1_000_000 > fits.1.ms }
     if fits.0 == 3 || fits.0 == 2 && !others {
         // In a log that isn't read to its end a later call can hold the same words.
         let sure = fits.0 == 3 || !s.is_behind(p.name, best)

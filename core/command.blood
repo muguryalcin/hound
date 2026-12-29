@@ -120,8 +120,6 @@ pub enum Command {
         question: Option<str>
         /// An answer that the owner can click, two to four of them: --or "Yes, run it" --or "No, leave it"
         or: Vec<str>
-        /// Asks for a check instead, and prints the line that you give to a fresh agent. It takes no text of yours
-        check: bool
     }
     /// Answers a comment. Without --fixed or --no it stays open. Questions and proposals are for the owner
     Answer {
@@ -458,7 +456,8 @@ pub fn Project.run(mut p: Project, call: Call, c: Command) -> Answer fails { Ref
 /// Puts what this chat has to answer and what is new for it next to an answer.
 pub fn Project.with_news(mut p: Project, call: Call, c: Command, move say: str) -> Answer {
     // What stands in the answer already isn't said twice.
-    let turns = p.turns(call.by).filter { n => !say.contains("${p.name(n)}  ") }
+    // Who reads a step is told all of it there.
+    let turns = if c is .Read { .. } { [] } else { p.turns(call.by).filter { n => !say.contains("${p.name(n)}  ") } }
     let news = p.news(call).filter { one => !say.contains("${p.name(one.0)}  ") && !say.contains(" on ${p.name(one.0)}: ") && !turns.contains(p.chain_of(one.0)[0]) && (p.entry(one.0).by != .Hound || !say.contains(p.text(one.0))) }
     // Who is called hears it now, however much else is new.
     let calls = if call.by.chat() is .Some(me) { news.filter { one => p.called(one.0).contains(me) } } else { [] }
@@ -495,7 +494,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Done { name, text, file, runs, with, .. } => p.done(call, name, text ?? "", file, runs, with)?,
         .Show { name, full, .. } => p.show(call, name, full)?,
         .Check => "nothing new",
-        .Ask { name, question, or, check } => p.ask(call, name, question, or, check)?,
+        .Ask { name, question, or } => p.ask(call, name, question, or)?,
         .Answer { place, answer, fixed, no: declines, .. } => p.answer(call, place, answer, fixed, declines)?,
         .Wrong { name, why } => p.wrong(call, name, why)?,
         .Link { name, to, r#as: tie } => p.link(call, name, to, tie)?,

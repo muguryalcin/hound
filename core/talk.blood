@@ -192,10 +192,11 @@ priv fn Project.due(p: Project, chain: Vec<u64>) -> (Turn, Option<Id>) {
         _ => .Nobody,
     }
     // Who has to answer, whether it was repaired, whether the owner has closed it, and how often both sides spoke since the owner did.
-    let (to, fixed, closed, asked, others): (Option<Id>, bool, bool, u64, u64) = (.None, false, false, 0, 0)
+    let (to, fixed, closed, asked, others, closer): (Option<Id>, bool, bool, u64, u64, Option<Id>) = (.None, false, false, 0, 0, .None)
     for n in answers {
         let e = p.entry(n)
-        let mine = e.by.chat() == root.by.chat()
+        // Who checks a repair speaks for whoever began.
+        let mine = e.by.chat() == root.by.chat() || closer is .Some(_) && e.by.chat() != closer
         if mine { asked += 1 } else { others += 1 }
         // A quote that hound can't find is only a text of the agent.
         let (yes, repair): (Option<bool>, bool) = if e.what is .Answered { yes, fixed: with, .. } && !(e.by is .Quoted) { (yes, with is .Some(_)) } else { (.None, false) }
@@ -206,11 +207,11 @@ priv fn Project.due(p: Project, chain: Vec<u64>) -> (Turn, Option<Id>) {
             to = .None
             asked = 0
             others = 0
-        } else if repair { turn = .Nobody; fixed = true }
+        } else if repair { turn = .Nobody; fixed = true; closer = e.by.chat() }
         else if closed { continue }
         else if decides { turn = .Owner }
         else if mine { if others > 0 || turn == .Agent { turn = .Agent; to = .None; fixed = false } }
-        else if yes is .Some(_) { turn = .Nobody }
+        else if yes is .Some(_) { turn = .Nobody; closer = e.by.chat() }
         else if turn == .Agent { to = root.by.chat() }
     }
     if !decides && !closed && asked >= MOST_ANSWERS && others >= MOST_ANSWERS { return (.Owner, .None) }
@@ -243,13 +244,16 @@ pub fn Project.turns(p: Project, by: By) -> Vec<u64> {
     let (mine, shown) = (p.places_of(chat), p.shown_to(.None))
     let new = [e.n for e in p.entries if e.by == .Owner && e.what is .Note | .Mark | .Answered && p.is_word(e.n) && !shown.contains(e.n) && !p.is_told(e.n) && p.is_for(e.n, chat, mine)]
     new.reverse()
-    let open = [root for (root, turn, to) in p.all_open() if (if to.is_empty() { turn == .Agent && p.is_near(p.entry(root).thread, mine) } else { to.contains(chat) && !p.is_handed(root, chat) })]
+    let open = [root for (root, turn, to) in p.all_open() if p.may_concern(root, by) && (if to.is_empty() { turn == .Agent && p.is_near(p.entry(root).thread, mine) } else { to.contains(chat) && !p.is_handed(root, chat) })]
     open.sort_by { a, b => std.Ord.cmp((p.entry(b).by.is_owner(), b), (p.entry(a).by.is_owner(), a)) }
     let all: Vec<u64> = []
     for n in new { let root = p.chain_of(n)[0]; if !all.contains(root) { all.push(root) } }
     all.append_move(open.filter { n => !all.contains(n) })
     all
 }
+
+/// "c1 or a helper" isn't told what another agent wrote about work that can be another helper's.
+priv fn Project.may_concern(p: Project, root: u64, by: By) -> bool { !by.is_unsure() || p.entry(root).by.is_owner() || !p.called(root).is_empty() }
 
 /// Whether a word of the owner is for this chat: it is called, or nobody is and it works there.
 priv fn Project.is_for(p: Project, n: u64, chat: Id, mine: std.Set<Id>) -> bool {
@@ -370,26 +374,13 @@ fn Project.note_seen(mut p: Project, call: Call, say: str) {
     for n in new { if !unsure || p.called(n).is_empty() { let _ = p.write(call, call.by, p.entry(n).thread.clone(), .Heard { of: p.name(n) }) ?? 0 } }
 }
 
-/// The check that somebody asked for and that nobody has ended yet. Only a reading that began after it counts, and never one of the own work.
-pub fn Project.check(p: Project, id: Id) -> Option<u64> {
-    let asked = p.posts(id).filter { n => p.entry(n).what is .Check }
-    let last = asked.try_pop() ?? return .None
-    if p.reader(id, last) is .Some(_) { .None } else { .Some(last) }
-}
-
 /// Who else began to read it after an entry, and ended last.
 pub fn Project.reader(p: Project, id: Id, after: u64) -> Option<By> {
     let ends = p.posts(id).filter { n => (p.checked_since(n) ?? 0) > after }
     ends.try_pop().map { move n => p.entry(n).by.clone() }
 }
 
-/// Whether a reading ended that somebody had asked for.
-fn Project.is_end_of_check(p: Project, n: u64) -> bool { p.entry(n).what is .ReadEnd && p.posts(p.entry(n).thread).any({ m => m < n && p.entry(m).what is .Check }) }
-
-/// One line, the same for everybody. Praise from whoever made it would change what a reader finds.
-fn check_line(id: Id) -> str { "Check an experiment that you didn't make: type hound read $id, do what stands at its end, and finish with hound read $id --end" }
-
-/// Marks of others that nobody has settled, with what was said to them. A reader shouldn't know them before the end.
+/// Marks of others that are still open, with what was said to them. A reader shouldn't know them before the end.
 fn Project.kept_from(p: Project, by: By, id: Id) -> std.Set<u64> {
     let kept: std.Set<u64> = std.Set.new()
     for chain in p.chains(id) {
@@ -406,16 +397,23 @@ pub fn Project.waited(p: Project, call: Call, name: Option<Id>, since: i64) -> O
     for e in p.entries {
         let is_new = (e.n > call.heard || e.at.ms >= since) && e.by != call.by && !p.is_gone(e.n)
         if is_new && is_main && p.is_begun(e.n) { said.push(e.n) }
-        if is_new && !e.by.is_owner() && (p.is_end_of_check(e.n) && !e.by.is_unsure() || all && e.by is .Agent && (p.asks(e.n) || e.what is .Answered)) && !said.contains(e.n) { said.push(e.n) }
+        if is_new && !e.by.is_owner() && (p.checked_since(e.n) is .Some(_) || all && e.by is .Agent && (p.asks(e.n) || e.what is .Answered)) && !said.contains(e.n) { said.push(e.n) }
     }
     said.sort()
     let lines = ["${p.tells(n)}   (${p.who(p.entry(n).by, call.by)})" for n in said if p.path(p.entry(n).thread).contains(id)]
     let mine = p.turns(call.by)
-    mine.append_move([n for (n, _, to) in p.all_open() if call.by.chat() is .Some(me) && to.contains(me)])
+    mine.append_move([n for (n, _, to) in p.all_open() if call.by.chat() is .Some(me) && to.contains(me) && p.may_concern(n, call.by)])
     if !all && mine.any({ n => p.path(p.entry(n).thread).contains(id) }) { return .Some("it is your turn in $id") }
     if !lines.is_empty() { return .Some(std.text.join(lines, "\n")) }
     let waits = p.waiting()
-    if call.by != .Owner { waits.append_move([n for (n, _, _) in p.all_open()]); waits.append_move([t.opened for t in p.threads if p.check(t.id) is .Some(_)]) }
+    if call.by != .Owner { waits.append_move([n for (n, _, _) in p.all_open()]) }
+    if call.by.chat() is .Some(me) && id.kind() == .Experiment {
+        let s = p.stand(id, call)
+        // Who was told already has started somebody for it, who may not have typed anything yet.
+        let new = p.unheard(s, me).filter { n => p.entry(n).by != call.by || call.by.is_unsure() }
+        if !s.busy && new.get_cloned(0) is .Some(n) { return .Some("${p.tells(n)}   (${p.who(p.entry(n).by, call.by)})") }
+        if s.step != .Over { return .None }
+    }
     if all || waits.any({ n => p.path(p.entry(n).thread).contains(id) }) { return .None }
     .Some("nothing in $id waits for the owner${if call.by == .Owner { "" } else { " or an agent" }}")
 }

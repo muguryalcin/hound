@@ -40,7 +40,7 @@ Long work? `hound wait` in the background ends when the owner or a checker write
 "check again": something under a result turned out wrong. Run again what it touches, and write a new result.
 You found a mistake: hound wrong r213 "64 birds are in it twice"
 
-To have e48 checked, give a fresh agent the line from: hound ask e48 --check
+Check or repair: tell a fresh agent "type hound read e48 and do what it says."
 A question to the owner: hound ask e48 "The new split lacks 2 of 28 concepts. Drop them? I would." --or "Drop" --or "Keep"
 To call one agent, name it with @: hound note e48 "@c7 take over the split"
 """

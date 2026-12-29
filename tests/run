@@ -129,7 +129,7 @@ scripted "'$hound' new 'do birds sing' --own 'to hear it' -u '$why'; '$hound' do
 logged b1 2
 written "\"kind\":\"typed\".*\"step\":3" >/dev/null
 scripted "'$hound' read e2; '$hound' mark e2 'I heard them' --as checked; '$hound' read e2 --end"
-is "a reader without a name may mark" "It counts once hound knows who you are" "$said"
+is "a reader without a name may check" "Your check counts once hound knows who you are" "$said"
 is "and is told what counts" "if that chat opened the only part and did no work on e2" "$said"
 sings() { (cd "$box/chatty" && "$hound" show e2 --full); }
 is "no check yet" "or a helper: no check yet" "$(sings)"
@@ -394,8 +394,43 @@ cd "$("$hound" copy e1 2>/dev/null)" || exit 2
 is "a run knows its name" "[r6 sh]" "[$("$hound" run -- sh -c 'echo $HOUND_RUN' 2>/dev/null)]"
 is "a run in a copy belongs to its experiment" "r6 " "$("$hound" show e1)"
 git commit --allow-empty -qm x 2>/dev/null || as commit --allow-empty -qm x; echo mine >mine.txt; as add . ; as commit -qm "add mine"
-is "a reader gets the commits" "add mine" "$("$hound" read e1)"
-is "and the files" "mine.txt +1 -0" "$("$hound" read e1)"
+is "a reader gets the change" "     1|+mine" "$(reader "read e1")"
+# Four agents, each with the same line. What it says depends on where the work stands.
+helper() { CODEX_SESSION_ID=$1 "$box/codex" "'$hound' $2" 2>&1; }
+cd "$box/wren" && walk=$(helper w1 "new 'Is the share right?' --own 'to see it' -u '$why'" | sed -n 's/ opened.*//p')
+is "nobody has begun" "NOW: the start (nobody has worked on it)" "$(helper w2 "read $walk")"
+cd "$(CODEX_SESSION_ID=w1 "$box/codex" "'$hound' copy $walk" 2>/dev/null)" || exit 2
+printf 'one\ntwo\n' >share.txt; seq 1501 >long.txt; helper w1 "run $walk -- cat share.txt" >/dev/null
+is "the builder ends" "Go on with $walk: type hound read $walk and do what it says." "$(helper w1 "done $walk 'It is right'" | tail -1)"
+kept=$(ls "$HOUND_HOME"/projects/wren/reads)
+is "and can't check it" "Pass this on to somebody else:" "$(helper w1 "read $walk")"
+is "and that line takes no parts from a helper" "[$kept]" "[$(ls "$HOUND_HOME"/projects/wren/reads)]"
+said=$(helper w2 "read $walk")
+is "a check" "NOW: a check (done, nobody else has checked it)" "$said"
+is "with the whole change" "     2|+two" "$said"
+is "without what is too long" "long.txt is too long to show: hound read long.txt@" "$said"
+for line in 1 2; do helper w2 "note share.txt:$line 'wrong $line' --on $walk"; done >"$box/out"
+first=$(sed -n '1s/written as //p' "$box/out") second=$(sed -n '2s/written as //p' "$box/out")
+helper w2 "read $walk --end" >/dev/null
+is "a wait says what is next" "$walk: 2 comments to repair
+Go on with $walk: type" "$(helper w5 "wait $walk")"
+said=$(helper w3 "read $walk")
+is "a repair" "NOW: a repair (2 comments to repair)" "$said"
+is "with every comment" "| wrong 2" "$said"
+all=$(echo "$said" | sed -n 's/.*All: \(git diff .*\)/\1/p')
+is "the command for the whole change runs" "[0]" "[$(sh -c "${all:-false}" >/dev/null 2>&1; echo $?)]"
+is "the builder knows the rest" "[]" "[$(helper w1 "read $walk" | grep 'THE CHANGE')]"
+printf 'one\n2\n' >share.txt; helper w3 "run $walk -- cat share.txt" >/dev/null
+again=$("$hound" show "$walk" --full | sed -n 's/^  \(r[0-9]*\) .*/\1/p' | tail -1)
+helper w3 "answer $first 'as meant' --no" >/dev/null; helper w3 "answer $second 'now 2' --fixed $again" >/dev/null
+is "who repaired can't check it" "NOW: repaired, not checked again" "$(helper w3 "read $walk")"
+said=$(helper w4 "read $walk")
+is "a second check" "NOW: a second check, only of what changed since" "$said"
+is "with the answers" "fixed in $again: now 2" "$said"
+is "and only what is new" "THE CHANGE since r" "$said"
+is "nothing else" "[]" "[$(echo "$said" | grep long.txt)]"
+helper w4 "read $walk --end" >/dev/null
+is "nothing is open" "now         checked twice, last by codex" "$("$hound" show "$walk")"
 # What an agent puts into .hound/files is a part of the run, though git ignores it.
 cd "$box/wren" || exit 2
 mkdir -p .hound/files/e1; echo 'echo one' >.hound/files/e1/try.sh
@@ -584,7 +619,6 @@ talk=$(author "new 'the talk' --own 'to see it' -u '$why'" | sed -n 's/ opened.*
 printf 'lr = 3\nseed = 1\n' >try.py
 first=$(author "run $talk -- cat try.py" | sed -n 's/ started for.*//p')
 author "done $talk 'it is slow' --runs $first" >/dev/null
-is "a check for a fresh agent" "type hound read $talk," "$(author "ask $talk --check")"
 reader "read $talk" >/dev/null
 mark=$(reader "mark try.py:1 'It has \"lr = 3\"' --on $talk --as mistake" | sed -n 's/  mistake on.*//p')
 reader "read $talk --end" >/dev/null
@@ -849,7 +883,7 @@ agrees "$(sed -nE 's/.*hound answer (.*) yes/\1/p' "$box/out")"
 "$hound" run "$ruled" -- sh -c 'cat split.csv' --seed 1 >/dev/null 2>"$box/err"
 "$hound" wait "$(sed -n 's/ started for.*//p' "$box/err")" >"$box/out"
 is "and at the end it knows the files" "broken rule reads: it read the split" "$(cat "$box/out")"
-is "the experiment says so too" "breaks reads" "$("$hound" show "$ruled")"
+is "the experiment says so too" "breaks reads" "$("$hound" show "$ruled" --full)"
 strict=$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new strict --own 'to see them' -u '$why'" | sed -n 's/ opened.*//p')
 rule never '.Broken("nothing runs here")'
 agrees "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule $strict never --stop" | sed -nE 's/.*hound answer (.*) yes/\1/p')"

@@ -17,7 +17,8 @@ pub fn Project.mark(mut p: Project, call: Call, place: str, text: str, on: Optio
     }
     let id = p.marked_thread(place, on)?
     let count = std.text.split_whitespace(text).len()
-    let most = if Place.parse(place) is .File { line, .. } && line > 0 { MOST_ON_CODE } else { MOST_WORDS }
+    let is_code = Place.parse(place) is .File { line, .. } && line > 0
+    let most = if is_code { MOST_ON_CODE } else { MOST_WORDS }
     if count > most && call.by != .Owner { fail no("a mark has at most $most words, and this one has $count") }
     if sign == .Checked {
         // Of a file that hound didn't keep, or of a thread, only the whole can be checked.
@@ -35,7 +36,8 @@ pub fn Project.mark(mut p: Project, call: Call, place: str, text: str, on: Optio
         if sign == .Look && mine.any({ n => p.entry(n).what is .Mark { sign: .Look, .. } }) { fail no("there is only one look for each reader. Is this one a mistake, a decision or a request?") }
     }
     let quotes = quoted(text)
-    let (to, proof) = p.proven(id, place, if call.by == .Owner { .None } else { .Some(quotes.clone()) }, held)?
+    // Lines of code are read with their numbers. So nobody has to quote one, and the answer says what stands there.
+    let (to, proof) = p.proven(id, place, if call.by == .Owner || is_code { .None } else { .Some(quotes.clone()) }, held)?
     if mine.any({ n => p.entry(n).what is .Mark { on: old, text: said, .. } && old == to && said == text.trim() }) { fail no("you have left this mark already") }
     if sign == .Request && call.by != .Owner {
         let asked = p.asked_of(id)
@@ -46,7 +48,7 @@ pub fn Project.mark(mut p: Project, call: Call, place: str, text: str, on: Optio
     }
     let n = p.write(call, call.by, id, .Mark { sign, on: to.clone(), text: text.trim() })?
     let where = match sign { _ if call.by == .Owner => "", .Decision => ". The owner decides", .Look => ". It stays in the thread", _ => ". Whoever works on $id answers it" }
-    "${p.name(n)}  $kind on ${to.brief()}$where"
+    "${p.name(n)}  $kind on ${to.brief()}$where${if is_code { ". There stands: $proof" } else { "" }}"
 }
 
 /// The thread that a mark is written into: the experiment that somebody read.
@@ -60,7 +62,7 @@ pub fn Project.marked_thread(p: Project, place: str, on: Option<str>) -> Id fail
     if id.kind() == .Run && p.thread(id).parent != Id.project() { p.thread(id).parent.clone() } else { id }
 }
 
-/// The exact place, and the quote that stands there. Without `quotes` the place only has to exist.
+/// The exact place, and the quote that stands there. Without `quotes` the place only has to exist, and it is the whole line.
 priv fn Project.proven(p: Project, id: Id, place: str, quotes: Option<Vec<str>>, held: Vec<Held>) -> (Place, str) fails { Refusal } {
     let on = Place.parse(place)
     let line = match on { .Line { line, .. } | .File { line, .. } => line, _ => 0 }
@@ -85,7 +87,7 @@ priv fn Project.proven(p: Project, id: Id, place: str, quotes: Option<Vec<str>>,
     if texts.is_empty() { fail no("no run of $id has $place as far as hound kept it") }
     let there = texts.filter { h => line <= h.text.lines().len() }
     if there.is_empty() { fail no("$place has only ${some(texts[0].text.lines().len(), "line")}") }
-    let .Some(all) = quotes else { return (there[0].place.clone(), "") }
+    let .Some(all) = quotes else { return (there[0].place.clone(), if line == 0 { "" } else { short(there[0].text.split("\n")[line - 1].trim(), 200) }) }
     if all.is_empty() { fail no("quote what stands there in double quotes: hound mark $place 'It says \"0.71\", but ...'") }
     for h in there {
         let said = if line == 0 { h.text.clone() } else { h.text.split("\n")[line - 1].clone() }

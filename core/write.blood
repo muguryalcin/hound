@@ -209,7 +209,6 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, file: Opti
     if !left.is_empty() { out.add("not named", "${either(["$r" for r in left])} ended well") }
     p.say_grounds(id, before, mut out)
     for (n, _, _) in p.all_open() { if p.path(p.entry(n).thread).contains(id) { out.add("open", "${p.point(call, n)}${p.next_step(n)}") } }
-    if p.check(id) is .Some(_) { out.add("open", "nobody has checked it yet: ${check_line(id)}") }
     let q = p.thread(id).parent
     if q.kind() == .Question {
         let again = if p.doubts().contains("$q") { "That has to be checked again. " } else { "" }
@@ -237,14 +236,9 @@ pub fn Project.unused(p: Project, result: u64) -> Vec<Id> {
 
 fn Project.ended_well(p: Project, run: Id) -> bool { p.end_of(run) is .Some(n) && p.entry(n).what is .Ended { how: .Code(0), .. } }
 
-pub fn Project.ask(mut p: Project, call: Call, name: str, question: Option<str>, or: Vec<str>, check: bool) -> str fails { Refusal } {
+pub fn Project.ask(mut p: Project, call: Call, name: str, question: Option<str>, or: Vec<str>) -> str fails { Refusal } {
     let id = p.named(name)?
-    if check {
-        if question is .Some(_) || !or.is_empty() || id.kind() != .Experiment { fail no("a check is for an experiment and takes no text, because what you say about your work changes what a reader finds: hound ask e48 --check") }
-        if p.check(id) is .None { p.write(call, call.by, id, .Check)? }
-        return check_line(id)
-    }
-    let .Some(text) = question else { fail no("what is the question? hound ask $id \"...\", or for a fresh reader: hound ask $id --check") }
+    let .Some(text) = question else { fail no("what is the question? hound ask $id \"...\"") }
     let choices = [c.trim().clone() for c in or]
     let is_odd = choices.any { c => c.is_empty() || c.contains("\n") || choices.count({ other => other == c }) > 1 }
     if !or.is_empty() && (is_odd || or.len() < 2 || or.len() > 4) { fail no("give two to four different answers of one line: --or \"Yes, run it\" --or \"No, leave it\"") }

@@ -15,7 +15,7 @@ fn Desk.call(d: Desk) -> Call {
 
 priv fn seen(run: str, printed: str) -> Seen { Seen { run: Id.parse(run) ?? Id.project(), since: .None, printed: .Some(printed.clone()) } }
 
-fn Desk.packet(d: Desk, runs: Vec<Seen>) -> Packet { d.project.packet(d.call(), Id.new(.Experiment, 1), runs, [], [Id.new(.Chat, 1)]) }
+fn Desk.packet(d: Desk, runs: Vec<Seen>) -> Packet { d.project.packet(d.call(), Id.new(.Experiment, 1), Work { runs: runs.clone(), missing: [Id.new(.Chat, 1)] }) }
 
 /// Opens every part of e1.
 fn Desk.reads(mut d: Desk) fails { Refusal } { d.project.read_part(d.call(), Id.new(.Experiment, 1), 1, Packet { parts: ["x"], cut: [Id.new(.Run, 2)] })? }
@@ -40,7 +40,10 @@ test "a packet has everything in order and the report last" {
         at = text.find_from(part, at)?
     }
     d.chat = "c1"
-    assert d.packet([]).parts[0].contains("You can't mark it, because your own chat worked on e1")
+    assert d.packet([]).parts[0].contains("Your own chat worked on e1, so you can't check it. Pass this on to somebody else:\nGo on with e1: type hound read e1 and do what it says.")
+    // A helper whose name isn't known yet can be anybody, so it gets everything.
+    let either = Call { by: .Agent { chat: Id.new(.Chat, 1), unsure: true }, ..d.call() }
+    assert d.project.packet(either, Id.new(.Experiment, 1), Work { runs: [], missing: [] }).parts[0].contains("WHAT THE OWNER SAID")
     assert std.text.split_whitespace(how_to_mark(Id.new(.Experiment, 1))).len() < 90
 }
 
@@ -71,7 +74,7 @@ test "parts are small enough for every agent and lose nothing" {
     let k = Packet.new(["one", long.clone(), std.text.repeat("x\n", 20_000)])
     for part in k.parts { assert part.len() <= PART && !part.is_empty() }
     assert std.text.join(k.parts, "").replace("\n", "") == "one$long${std.text.repeat("x", 20_000)}"
-    assert k.page("e1", 1)?.starts_with("e1, part 1 of ") && k.page("e1", 1)?.ends_with("hound read e1 --part 2")
+    assert k.page("e1", 1)?.starts_with("one") && k.page("e1", 1)?.contains("hound read e1 --part 2, --part 3") && k.page("e1", 2)?.starts_with("e1, part 2 of ")
     assert (try k.page("e1", 0)).is_err() && (try k.page("e1", 99)).is_err()
 }
 
@@ -92,7 +95,8 @@ test "a mark has to quote its place" {
     assert d.mark("e1.9", "It says \"0.71\"", "mistake", "").starts_with("NO e1 has ")
     assert d.mark("r1:2", "\"loss 0.71\" ${std.text.repeat("word ", 34)}", "mistake", "a\nloss 0.71").starts_with("NO a mark has at most 35 words, and this one has 36")
     assert d.mark("r1:2", "It says \"loss  0.71\"", "mistake", "a\nloss 0.71") == "e1.6  mistake on r1:2. Whoever works on e1 answers it"
-    assert d.mark("train.py:1", "It has \"lr = 3\"", "decision", "lr = 3").contains("decision on train.py:1@abab")
+    let said = d.mark("train.py:1", "three is too much", "decision", "lr = 3")
+    assert said.contains("decision on train.py:1@abab") && said.ends_with(". There stands: lr = 3")
     assert d.mark("r1", "It ran with \"--drop all\"", "mistake", "x").contains("on r1. Whoever works on e1 answers it")
 }
 

@@ -54,21 +54,29 @@ is left out, and in chats every command of hound with its answer.
 
 ## A reading
 
-hound starts no readers. `hound ask e48 --check` prints a line for a fresh agent, always the same one, because what the
-author says about the work would change what a reader finds. The reader types `hound read e48`. What it shows is put together once,
-at part 1, so that no part moves while somebody reads. If the work was done in a copy and git has a change there, that is one page: what was asked, understood, decided and claimed, the open comments,
-the files and the command of git that shows the change. Everybody can read and mark. Every opened part is an entry, so the thread can say how
-much was opened and what was cut. It never says that something is fine.
+hound starts no agents. One line is enough for whoever goes on, always the same, because what the author says about the work would
+change what a reader finds: "Go on with e48: type hound read e48 and do what it says." `hound wait` and `hound done` end with it.
+`hound read e48` says what is to do now and has what that needs. It is put together once, at part 1, so that no part moves while somebody reads.
+
+| It stands | Who types it gets |
+|---|---|
+| nobody has worked on it, or no result | what was asked and is known, what ran last, the change so far |
+| done | a check: what was asked and decided, how to try it, the whole change, the report last |
+| comments to repair | a repair: the comments with the code around them, then the same. Whoever worked there only the comments |
+| repaired | a second check: each comment with its answer and run, and only what changed since the last run before the first check |
+
+In a copy the change comes from git: against where the branch began, also what isn't committed, without what a merge brought. A file with more than
+1,500 changed lines is only named. Elsewhere it is what differs between the runs, with what they printed. If your own chat worked on it, a check is
+one line to pass on. Every opened part of a check is an entry, so the thread can say how much was opened. It never says that something is fine.
 A reading is a check, and a mark `checked` takes a doubt away, only by one rule: hound knows which chat it was, and that chat did no work there before.
 A reading also needs every part opened. "c1 or a helper" is no check yet, and `--end` says so. Once a log names the chat, the same entries count, or the thread says why not.
-hound can't count how many marks each of several unsure helpers left, so the limit of five doesn't hold for them. If they read at the same time, they share the parts that hound keeps for them.
-The first part says how to mark or why not, and names up to 200 changed files.
-Until `--end` the reader isn't told the open marks of others, only that there are some. What was declined or repaired it sees, with the reason.
+hound can't count how many marks each of several unsure helpers left, so the limit of five doesn't hold for them. A chat and its helpers share the parts that hound keeps of an experiment.
+Until `--end` whoever checks isn't told the open marks of others, only that there are some. What was declined or repaired it sees, with the reason.
 
-A mark is refused if its quote isn't at its place. A file is taken as the runs of the experiment had it, the
-latest first. One reader leaves at most five marks on an experiment, and none on work of its own chat, except
+A mark on a post or on what a run printed is refused if its quote isn't there. On a line of a file it needs none, and the answer says
+what stands there. A file is taken as the runs of the experiment had it, the latest first. One reader leaves at most five marks on an experiment, and none on work of its own chat, except
 `checked`. A helper with a chat of its own may check the work of its main agent, and its marks say whose helper it is. A mark has at
-most 35 words, on a line of a file 60, with room for the smallest fix. The reader also gets the branch, its commits and changed files, and the check. The owner's own
+most 35 words, on a line of a file 60, with room for the smallest fix. The owner's own
 marks need no quote.
 
 A comment on a line of a file keeps the file as it was. Later hound compares that with the file of now: a line that is

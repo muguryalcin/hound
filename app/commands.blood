@@ -46,6 +46,7 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
                 return .Now(Answer { code: 0, out: p.tell_news(by, c, out.text) })
             }
             let .Some(say) = p.project.waited(by, id, call.typed.ms) else { return .Later }
+            if id is .Some(at) && at.kind() == .Experiment { say.push(p.project.hand_on(by, at)); p.project.told_stand(by, at) }
             .Now(Answer { code: 0, out: p.tell_news(by, c, say) })
         }
         .Stop { run } => {
@@ -201,7 +202,7 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             if !s.judge(mut p, call, by, id, because ?? "", mut out)? { return .Later }
             if file is .Some(_) { p.keep(by.files[0].path, p.home_for(call.top, by.files[0].path))? }
             p.project.say_checked(p.project.result(id) ?? 0, checked, mut out)
-            .Now(Answer { code: 0, out: p.tell_news(by, c, with_checks(out.text, checks)) })
+            .Now(Answer { code: 0, out: p.tell_news(by, c, "${with_checks(out.text, checks)}${p.project.hand_on(by, id)}") })
         }
         _ => {
             let answer = p.project.run(by, c)?
@@ -276,7 +277,7 @@ priv fn Server.facts(mut s: Server, mut p: Loaded, call: Call, c: core.Command) 
     if !(c is .Check) { comments.truncate(3) } // Other commands show only two.
     for name in c.looks() { if core.Id.parse(name) is .Some(id) && p.project.has(id) { for chain in p.project.talks(id) { comments.append_cloned(chain) } } }
     let home = if call.top == p.options.top { "" } else { "${p.options.top}/" }
-    .Some(core.Call { home, moved: p.moved(call.top, comments), by, now: call.at, zone: zone_at(call.at), words, files: looked, used, own: p.typed_in(call.top), heard: p.heard(by) })
+    .Some(core.Call { home, moved: p.moved(call.top, comments, p.texts_at(comments)), by, now: call.at, zone: zone_at(call.at), words, files: looked, used, own: p.typed_in(call.top), heard: p.heard(by) })
 }
 
 /// Minutes east of Greenwich.

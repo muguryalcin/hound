@@ -150,16 +150,13 @@ test "a comment on a file belongs to an experiment, and follows its line" {
     assert line_now(old, "a\nend", 4) == " (changed since, it was: lr = 3)" && line_now(old, new, 1) == ""
 }
 
-test "a check takes no text, and a reader learns the open marks of others only at its end" {
+test "a reader learns the open marks of others only at its end" {
     let d = read_day()?
+    d.reads()?
     let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
     let _ = d.mark("r1:2", "It has \"0.72\"", "mistake", "\n0.72")
-    let _ = d.as("c1", "answer e1.7 'meant that way' --no")
-    assert d.type("ask e1 'it is good' --check").starts_with("NO a check is for an experiment")
-    let line = d.type("ask e1 --check").lines()[0].clone()
-    assert line.starts_with("Check an experiment that you didn't make: type hound read e1") && d.type("ask e1 --check").lines()[0] == line
-    let e1 = Id.new(.Experiment, 1)
-    assert d.project.check(e1) is .Some(_) && d.waited("c1", "e1", 99) == "it is your turn in e1"
+    let _ = d.as("c1", "answer e1.8 'meant that way' --no")
+    assert d.waited("c1", "e1", 99) == "it is your turn in e1"
     d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: Id.project(), by: .Hound, what: .Met { id: Id.new(.Chat, 3), program: "pi", session: "x", parent: .None } })?
     d.chat = "c3"
     let text = std.text.join(d.packet([]).parts, "")
@@ -167,14 +164,14 @@ test "a check takes no text, and a reader learns the open marks of others only a
     d.reads()?
     assert !d.type("show e1").contains("It says") && d.type("show e1").contains("kept back")
     assert d.ends().starts_with("read by pi c3")
-    assert d.project.check(e1) is .None && d.type("show e1").contains("It says")
+    assert d.type("show e1").contains("It says")
     assert d.as("c1", "check").contains("read by: pi c3")
 }
 
 test "a wait ends when somebody writes, when it is my turn, or when nothing is open" {
     let d = read_day()?
     let heard = d.project.entries.len()
-    assert d.waited("c1", "e1", heard) == "nothing in e1 waits for the owner or an agent" && d.waited("c1", "", heard) == "waits"
+    assert d.waited("", "e1", heard) == "nothing in e1 waits for the owner" && d.waited("c1", "e1", heard) == "waits" && d.waited("c1", "", heard) == "waits"
     let _ = d.type("ask e1 'which split?'")
     assert d.waited("c1", "e1", heard) == "waits" && d.waited("", "e1", heard) == "waits"
     let _ = d.as("", "note q1 'stop, wrong split'")
@@ -183,6 +180,20 @@ test "a wait ends when somebody writes, when it is my turn, or when nothing is o
     d.chat = "c2"
     let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
     assert d.waited("c1", "e1", heard) == "it is your turn in e1" && d.waited("c1", "", heard + 2).starts_with("e1.7  mistake on r1:1")
+}
+
+test "a wait says once that a step is due, and then waits for whoever does it" {
+    let d = read_day()?
+    assert d.waited("c2", "e1", 99).starts_with("e1.5  result: ") && d.waited("c1", "e1", 99) == "waits"
+    d.project.told_stand(d.call(), Id.new(.Experiment, 1))
+    assert d.waited("c2", "e1", 99) == "waits"
+    // A check that breaks off is news, also for whoever did the work, and also only once.
+    d.reads()?
+    d.chat = "c1"
+    let (e1, later) = (Id.new(.Experiment, 1), Call { now: Time { ms: d.now().ms + 3_700_000 }, heard: 99, ..d.call() })
+    assert d.waited("c1", "e1", 99) == "waits" && d.project.waited(later, .Some(e1.clone()), std.i64.MAX) is .Some(_)
+    d.project.told_stand(later, e1)
+    assert d.project.waited(later, .Some(e1), std.i64.MAX) is .None
 }
 
 test "whoever closes an experiment hears what is open there" {
@@ -210,7 +221,7 @@ test "who is called by name hears it once, wherever they work, and it is their t
     assert d.as("", "show e2.3").contains("\nseen ")
     assert d.waited("c1", "e2", 99) == "waits"
     let _ = d.as("c2", "note e2 'I have it'")
-    assert !d.type("show e2").contains("\nturn ") && d.waited("c1", "e2", 99).starts_with("nothing in e2")
+    assert !d.type("show e2").contains("\nturn ") && d.waited("c2", "e2", 99) == "waits"
 }
 
 test "a name in backticks, a step of a chat, a strange name and the own one call nobody" {
@@ -259,7 +270,6 @@ test "a question says once what it lacks, and odd choices are refused" {
     assert !d.type("ask e1 'which split?' --or old --or new").contains("answers to click")
     for odd in ["--or a", "--or a --or a", "--or a --or ''", "--or a --or b --or c --or d --or e"] { assert d.type("ask e1 what $odd").starts_with("NO give two to four") }
     for odd in ["--or 10 --or 20", "--or none --or 0.5"] { assert d.type("ask e1 what $odd").starts_with("NO a choice can't be only a number") }
-    assert d.type("ask e1 --check --or a --or b").starts_with("NO a check")
 }
 
 test "after an answer hound names what that agent began there next" {

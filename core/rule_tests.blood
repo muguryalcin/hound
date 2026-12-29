@@ -30,7 +30,7 @@ test "a broken rule is counted, stands in the line of its run and can't be taken
     for (run, broken) in [("r1", true), ("r2", false)] {
         d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: Id.parse(run) ?? e1.clone(), by: .Hound, what: .Judged { rule: d.project.name(n), broken, why: "one seed" } })?
     }
-    let lines = d.type("show e1").lines().filter { l => l.contains(", breaks seeds") }
+    let lines = d.type("show e1 --full").lines().filter { l => l.contains(", breaks seeds") }
     assert lines.len() == 1 && lines[0].trim().starts_with("r1 ")
     assert d.type("undo ${d.project.name(n + 1)}").starts_with("NO")
 }

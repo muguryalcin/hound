@@ -55,7 +55,7 @@ pub fn Reader.typed(r: Reader, args: Vec<str>) -> (u64, core.Time, u64) {
     (best.0, best.1, if best.0 < 2 || several || best.0 == 2 && r.is_running() { 0 } else { best.2 })
 }
 /// Whether a command of this chat is still going.
-pub fn Reader.is_running(r: Reader) -> bool { r.open.entries().any { e => e.1.kind == .Ran } }
+priv fn Reader.is_running(r: Reader) -> bool { r.open.entries().any { e => e.1.kind == .Ran } }
 /// Without what a shell or a script puts around words.
 priv fn bare(text: str) -> str { std.text.from_utf8_lossy([b for b in std.bytes.of_str(text) if std.text.is_ascii_alnum(b) || b >= 0x80]) }
 /// Takes the next full line of a file, without its newline.
