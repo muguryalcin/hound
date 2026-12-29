@@ -59,8 +59,11 @@ priv fn claude_result(mut r: Reader, row: std.json.DocNode, b: std.json.DocNode,
     if row.get("toolUseResult") is .Some(result) {
         step.file = first(result, ["persistedOutputPath", "backgroundOutputPath", "outputFile"])
         said = if result.get("stdout").is_some() { "${string(result, "stdout")}\n${string(result, "stderr")}".trim().clone() }
-            // A new file has no patch, it is all new.
-            else if result.get("structuredPatch").is_some() { first(result, ["structuredPatch", "content"]) }
+            // A new file has no patch, it is all new. Neither has one that was written again as it was.
+            else if result.get("structuredPatch").is_some() {
+                let (patch, content) = (string(result, "structuredPatch"), string(result, "content"))
+                if !patch.is_empty() { patch } else { match string(result, "type") { "create" => marked("+", content), "update" => "", _ => content } }
+            }
             else if !said.is_empty() { said }
             else if !string(result, "file.base64").is_empty() { "[image]" }
             else if result.get("file").is_some() || result.get("result").is_some() { first(result, ["file.content", "result"]) }

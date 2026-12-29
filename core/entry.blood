@@ -11,6 +11,8 @@ pub struct Entry {
     @std.Json(rename: "in") pub thread: Id
     pub by: By
     pub what: What
+    /// The step of a chat whose command wrote it. Not there if hound can't tell.
+    @std.Json(omit_empty) pub from: Option<Place> = .None
 }
 
 /// Who wrote an entry.

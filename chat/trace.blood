@@ -1,0 +1,44 @@
+/// Which step wrote a line into a file.
+namespace chat
+
+/// A line of a file, without the spaces around it. `path` is from the top of the project.
+pub struct Line { pub path: str, pub text: str }
+
+/// The longest part of a line without signs that a script writes in another way. Looking for it first saves taking all
+/// steps apart.
+pub fn Line.core(l: Line) -> str {
+    let (text, best) = (l.text.clone(), "")
+    for sign in ["\"", "'", "\\", "`", "$", "\t"] { text = text.replace(sign, "\n") }
+    for part in text.lines() { if part.len() > best.len() { best = part.clone() } }
+    best
+}
+
+/// All lines of a file that is new or gone, as a patch shows them.
+priv fn marked(sign: str, text: str) -> str { std.text.join(["$sign$x" for x in text.lines()], "\n") }
+
+/// The folders in which this edit brought the line into a file with this path, and whether that is sure. The folder is empty if
+/// the edit doesn't name it. What a patch also takes away was only moved. Older steps show a new file without signs, and
+/// then nobody knows whether it was new.
+pub fn Step.wrote(s: Step, l: Line) -> Vec<(str, bool)> {
+    if s.kind != .Edited { return [] }
+    let (lines, found): (Vec<str>, Vec<(str, bool)>) = ((s.output ?? "").lines(), [])
+    let patch = lines.all { x => x.is_empty() || " +-@\\*".contains(x[0..x.floor_char_boundary(1)]) }
+    if !patch && !s.text.starts_with("Write ") { return [] }
+    let (path, added, gone) = (s.text[(s.text.find(" ") ?? 0) + 1..].clone(), false, false)
+    for i in 0..=lines.len() {
+        if i == lines.len() || patch && lines[i].starts_with("*** ") {
+            if added && !gone && "/$path".ends_with("/${l.path}") { found.push((path[0..path.len() - std.num.min(path.len(), l.path.len() + 1)].clone(), patch)) }
+            if i < lines.len() { path = lines[i][4..].clone(); added = false; gone = false }
+            continue
+        }
+        let x = lines[i]
+        if !patch { added = added || x.trim() == l.text } else if !x.is_empty() && x[1..].trim() == l.text { added = added || x.starts_with("+"); gone = gone || x.starts_with("-") }
+    }
+    found
+}
+
+/// Whether a script holds the line and has something in it that writes files. It can still have only looked for it. In a
+/// script inside of a script a quote has several signs in front.
+pub fn Step.may_have_written(s: Step, l: Line) -> bool {
+    s.kind == .Ran && ["write", "edit", "<<", "tee ", "sed -i", "perl -", "patch", "git apply", "echo ", "printf "].any({ x => std.text.contains(s.text, x) }) && std.text.contains(s.text.replace("\\", ""), l.text.replace("\\", ""))
+}

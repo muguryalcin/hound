@@ -18,6 +18,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | project | a folder with `.hound/project.json`. Its copies and git worktrees are the same project |
 | thread | the project, a question `q9`, an experiment `e48` or a run `r213`. Any thread can hold others |
 | entry | one line of the record. In its thread it is a post: `e48.7` |
+| step | one thing in a chat, numbered: `c5:120`. An entry of an agent names the step whose command wrote it |
 | owner | the one person whose words count. Only what they typed or clicked is theirs |
 | agent | a program such as Claude Code that works for the owner. A chat, `c5`, is one session of it, the fifth that hound met in this project |
 | mark | an entry that points at a place: mistake, decision, request, look, checked, wrong |
@@ -380,6 +381,7 @@ requests can make the page wait, but not the commands.
 | `/P/q9`, `/P/project` | the room of a question, and the one of the project for what has no question |
 | `/P/e48`, `/P/r213` | the same room with this experiment or run open beside it. `?wide` leaves the room out, `?all` shows what is cut |
 | `/P/graph?open=q5&at=e48` | how the experiments hang together, with the lane of `q5` open and `e48` beside it |
+| `/P/c5?at=120#120` | a chat, with the 200 steps around this one. `?out=120` is all of one step as plain text |
 | `/P/find?q=leak` | the threads, runs and posts that have these words. Outputs, files and chats only `hound find` reads |
 | `/P/r213?line=41#out` | a run with what it printed around line 41. Lines count as a terminal shows them, everywhere |
 | `/P/compare?of=e2,e3,r9` | their curves in one plot, and a row for each run |
@@ -483,6 +485,17 @@ typed counts as their words.
   stays a quote if the chat isn't read or its program doesn't tell who typed. In a helper only what the owner typed
   straight into it counts, and only Claude Code tells that.
 
+- **Which step.** A call is in the log before its command runs. If one call holds all words of the command, the entries that
+  the command writes get `"from":"c5:120"`. If the call is over and the chat still runs something, the step isn't said. If two
+  chats of a family hold the words at once, or none does, hound says "or a helper". The time alone never counts. Claude Code logs what a script typed only when the script is over, so what a script types has no step.
+- **Who wrote a line.** `hound why train.py:41` reads the saved chats when somebody asks, in the process that also searches,
+  and keeps nothing. It takes the oldest edit that brought the line into the file with this path, in any copy of the project. A failed
+  edit, a deleted file and a line that a patch only moved don't count. "Perhaps" stands before a folder that is gone and where
+  no run ever was, and before a new file in a chat read by an older hound: its steps don't say what was new. Without an edit it takes the oldest script that holds the line and has something in it that writes files, and says that this
+  proves nothing. A line that changed since, or that was never in a chat, is unknown.
+
+The page of a chat doesn't move while the chat goes on: load it again.
+
 Known limits: a command inside a script file or behind an alias counts as typed by the main chat. Long outputs
 that Claude Code keeps in files of their own are only named, and it deletes them after about 30 days.
 
@@ -520,6 +533,7 @@ the same moves along, else it says "changed since" with the old line. It looks a
 | `fence` | the rules around a run, and the start for a command in a sandbox |
 | `code` | saved code and what changed between two states of it |
 | `hold` | the holder, and following a run |
+| `why` | who wrote a line, and the page of a chat |
 | `search` | the texts for `hound find`, read in a process of its own |
 | `pack` | files in packed pieces: append, pack, read any part |
 | `store` | the files of a saved chat, and what is packed when |

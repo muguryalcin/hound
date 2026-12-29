@@ -77,6 +77,11 @@ pub enum Command {
         /// The same as data, for programs
         json: bool
     }
+    /// Which step of a chat wrote a line, and what the owner had said before that: hound why train.py:41
+    Why {
+        @cli.Command(positional: true)
+        place: str
+    }
     /// What is different between two runs or experiments
     Diff {
         @cli.Command(positional: true)
@@ -313,7 +318,7 @@ pub enum Command {
 
 /// The commands in the order in which somebody needs them. A test finds the one that is missing.
 priv const GROUPS: [(str, str); 7] = [
-    ("Every day", "new run note done"), ("Looking something up", "find show diff check"), ("While something runs", "attach wait stop"), ("Pointing at things", "ask answer mark wrong link tag read")
+    ("Every day", "new run note done"), ("Looking something up", "find show why diff check"), ("While something runs", "attach wait stop"), ("Pointing at things", "ask answer mark wrong link tag read")
     ("Keeping order", "move hide undo copy limit rule fence view tidy"), ("Once", "init options skill open"), ("Only the owner", "delete off")
 ]
 
@@ -504,7 +509,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Fence { name, what, open, .. } => p.fence(call, name, what, open)?,
         .Skill { about } => skill(about),
         .View { name, view, .. } => p.show_view(call, name, view)?,
-        .Run | .Find | .Diff | .Attach | .Wait | .Stop | .Read | .Mark | .Copy | .Init | .Options | .Open | .Delete | .Tidy | .Off | .Rule => {
+        .Run | .Find | .Why | .Diff | .Attach | .Wait | .Stop | .Read | .Mark | .Copy | .Init | .Options | .Open | .Delete | .Tidy | .Off | .Rule => {
             fail no("hound can't do this yet")
         }
     }

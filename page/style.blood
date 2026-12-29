@@ -120,6 +120,8 @@ h1 + .why { margin-top: 5px; }
 .did > i { width: 7px; height: 7px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--dot) inset; justify-self: center; margin-top: 6px; }
 .did:has(+ .did) { padding-bottom: 7px; }
 .did:has(+ .did)::before { bottom: -4px; }
+.msg.at, .did.at { background: var(--needbg); }
+.did pre { max-height: 60vh; overflow: auto; margin: 4px 0; white-space: pre-wrap; }
 .did b, .thread .room .exp .q { font-weight: 500; }
 .did .row { flex-wrap: nowrap; align-items: baseline; }
 .runs { margin: 6px 0 12px; }

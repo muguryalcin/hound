@@ -1,0 +1,29 @@
+/// From an entry to the step of a chat that wrote it, and back.
+namespace core
+
+/// Says of everything after an entry that this step wrote it, except for what hound itself added.
+pub fn Project.came_from(mut p: Project, after: u64, step: Place) {
+    for i in after..p.entries.len() { if p.entries[i].by.chat() is .Some(_) { p.entries[i].from = .Some(step.clone()) } }
+}
+
+/// The runs and threads that began with a step.
+pub fn Project.began_in(p: Project, step: Place) -> Vec<Id> {
+    [id.clone() for e in p.entries if e.from == .Some(step.clone()) && !p.is_gone(e.n) && e.what is .Opened { id, .. } | .Started { id, .. }]
+}
+
+/// Everything that a step wrote into the record. What it was only shown is no work of its.
+pub fn Project.say_wrote(p: Project, step: Place, mut out: Lines) {
+    for row in p.rows(p.began_in(step)) { out.add("began", row.text()) }
+    for e in p.entries { if e.from == .Some(step.clone()) && !p.is_gone(e.n) && !(e.what is .Opened | .Started | .Heard | .Read) { out.add("wrote", p.tells(e.n)) } }
+}
+
+/// The experiment that a chat worked on at a time: the one it wrote into last, if it hadn't closed that yet.
+pub fn Project.worked_on(p: Project, chat: Id, at: Time) -> Option<Id> {
+    let last: Option<Id> = .None
+    for e in p.entries {
+        if e.at > at || p.is_gone(e.n) || e.by.chat() != .Some(chat.clone()) || e.what is .Heard | .Read | .ReadEnd { continue }
+        let on = if e.what is .Opened { id, .. } { id.clone() } else { e.thread.clone() }
+        if p.path(on).find({ t => t.kind() == .Experiment }) is .Some(id) { last = if e.what is .Result { .None } else { .Some(id) } }
+    }
+    last
+}

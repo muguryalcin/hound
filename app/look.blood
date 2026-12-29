@@ -186,7 +186,7 @@ fn print_all(file: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoEr
 }
 
 /// The file that somebody means: seen from their folder, or as hound writes it, from the top of the project.
-priv fn Call.paths(call: Call, typed: str) -> Vec<str> {
+fn Call.paths(call: Call, typed: str) -> Vec<str> {
     let full = std.path.normalize(std.path.join(call.dir, typed))
     [std.text.strip_prefix(full, "${call.top}/") ?? full, std.path.normalize(typed)]
 }

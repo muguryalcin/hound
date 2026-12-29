@@ -10,7 +10,7 @@ fn Voice.of(p: core.Project, id: core.Id) -> Voice {
     Voice { here: id.clone(), heard }
 }
 
-/// The address of a place in its project. There is no page for a chat yet.
+/// The address of a place in its project.
 pub fn address(place: core.Place) -> Option<str> {
     match place {
         .File => {
@@ -18,8 +18,8 @@ pub fn address(place: core.Place) -> Option<str> {
             std.url.encode_component(mut link, "$place")
             .Some(link)
         }
-        .Step => .None,
-        .Whole { id } | .Post { id, .. } if id.kind() == .Chat => .None,
+        .Step { chat, n } => .Some("$chat?at=$n#$n"),
+        .Post { id, .. } if id.kind() == .Chat => .None,
         .Whole => .Some("$place"),
         .Post { id, .. } => .Some("$id#$place"),
         .Line { run, line } => .Some("$run?line=$line#out"),

@@ -37,6 +37,8 @@ pub fn said(status: str, text: str) -> Reply { Reply { status: status.clone(), b
 pub fn whole(kind: str, text: str) -> Reply { Reply { kind: "$kind; charset=utf-8", ..said("200 OK", text) } }
 
 /// The value of a word in the part behind the question mark, or nothing.
+/// A number out of an address, 0 if it is none. It is never so large that adding to it could end the server.
+pub fn number(text: str) -> u64 { std.num.min(std.num.parse_u64(text) ?? 0, 9_000_000_000_000) }
 pub fn Ask.word(a: Ask, name: str) -> str { std.url.query_param(a.query, name) ?? "" }
 
 /// A request that comes in pieces. Everything is looked at once, because nobody has shown a key yet.

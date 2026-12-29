@@ -104,7 +104,7 @@ test "Codex: an item says more than its call, whichever comes first" {
     ])?
     assert short(steps) == ["1 Typed Owner go", "2 Told Unsure <send_user_message_question_reply>yes", "3 Ran Agent make",
         "3 Ran Agent make > built (0)", "4 Ran Agent test", "4 Ran Agent test > Process exited with code 2\nOutput:\nProcess exited with code 0 (2)",
-        "4 Ran Agent test > bad (2)", "5 Edited Agent apply_patch a.py > +b\n"]
+        "4 Ran Agent test > bad (2)", "5 Edited Agent apply_patch a.py > *** a.py\n+b\n"]
 }
 
 test "Codex: scripts and helpers don't type, and a helper's copy of its parent is left out" {

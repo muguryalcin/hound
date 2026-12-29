@@ -129,10 +129,10 @@ priv fn Html.who(mut h: Html, p: core.Project, look: Look, n: u64, verb: str, ba
     let e = p.entry(n)
     h.el("div", "who", []) { h =>
         h.name(p, hand(e.by))
-        if e.by.is_owner() && !(e.by == .Owner) && e.by.chat() is .Some(chat) { h.say(" "); h.put("span", "faint", "to $chat") }
+        if e.by is .Passed { chat, step, .. } { h.say(" "); h.link("faint", "to $chat", address(.Step { chat: chat.clone(), n: step }) ?? "") }
         h.say(" ")
         h.put("span", if bad { "bad" } else { "dim" }, verb)
-        h.put("time", "", look.said(e.at))
+        h.el("time", "", []) { h => if e.from is .Some(step) { h.put("a", "", look.said(e.at), [("href", address(step) ?? ""), ("title", "typed in $step")]) } else { h.say(look.said(e.at)) } }
         if dots { h.more(p, n) }
     }
 }

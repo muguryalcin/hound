@@ -309,26 +309,35 @@ test "who typed a command is only said when the logs of the family are read" {
         let p = s.take("birds")?
         assert s.typist(p, call, MAIN) is .None
         s.took(reading.run())
-        assert s.typist(p, call, MAIN) == .Some(("claude agent-b1", false))
+        assert s.typist(p, call, MAIN) == .Some(("claude agent-b1", false, 2))
         // Its call still runs and holds only the first word. That proves nothing.
-        assert s.typist(p, Call { args: ["note", "project", "something else"], ..call.clone() }, MAIN) == .Some(("claude ${MAIN.session}", true))
+        assert s.typist(p, Call { args: ["note", "project", "something else"], ..call.clone() }, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
         // A main chat that wrote a lot since then doesn't hide the call of another helper.
         std.sys.write_text(other, "$ls${ran("t3", "hound note project 'not yet'")}")?
         let long = "x"
         for _i in 0..21 { long.push(long.clone()) }
         std.sys.write_text(main_log(box), "$main${prompt(box, "u2", long)}")?
         s.catch_up(mut p, MAIN)?
-        assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false))
+        assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false, 2))
         // Once that call is over, a script that the main chat runs can have typed the same.
         let over = "$ls${ran("t3", "hound note project 'not yet'")}${answered("t1")}${answered("t3")}"
         std.sys.write_text(other, over)?
         std.sys.write_text(helper_log(box), "$ls${ran("t2", "hound note project 'it is clean'")}${answered("t1")}${answered("t2")}")?
         s.catch_up(mut p, MAIN)?
-        assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false))
+        assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false, 2))
         std.sys.write_text(main_log(box), "$main${ran("t4", "python3 batch.py")}")?
         s.catch_up(mut p, MAIN)?
-        let later = Call { args: ["note", "project", "not yet"], at: core.Time { ms: 60_000 }, ..call }
-        assert s.typist(p, later, MAIN) == .Some(("claude ${MAIN.session}", true))
+        let later = Call { args: ["note", "project", "not yet"], at: core.Time { ms: 60_000 }, ..call.clone() }
+        assert s.typist(p, later, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
+        // Two helpers type the same at once.
+        for path in [helper_log(box), other.clone()] { std.sys.write_text(path, "${std.sys.Fs.read_text(path)?}${ran("t7", "hound note project 'nests'")}")? }
+        s.catch_up(mut p, MAIN)?
+        assert s.typist(p, Call { args: ["note", "project", "nests"], ..later.clone() }, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
+        // What still runs can type the words of an older call again: then the name is known and the step isn't.
+        for path in [helper_log(box), other.clone()] { std.sys.write_text(path, "${std.sys.Fs.read_text(path)?}${answered("t7")}")? }
+        std.sys.write_text(main_log(box), "$main${ran("t4", "hound run -- ./check")}${answered("t4")}${ran("t5", "./check")}")?
+        s.catch_up(mut p, MAIN)?
+        assert s.typist(p, Call { args: ["run", "--", "./check"], ..later }, MAIN) == .Some(("claude ${MAIN.session}", false, 0))
     }
 }
 

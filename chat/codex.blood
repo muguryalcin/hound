@@ -58,7 +58,9 @@ priv fn codex_item(mut r: Reader, item: std.json.DocNode, at: Option<core.Time>,
             let (diffs, fields) = ("", changes.fields())
             while fields.next(changes) is .Some(change) {
                 step.text.push(" ${change.key_str()}")
-                diffs.push("${first(change.value, ["unified_diff", "content"])}\n")
+                let (diff, content) = (string(change.value, "unified_diff"), string(change.value, "content"))
+                if diff.is_empty() { diff = marked(if string(change.value, "type") == "delete" { "-" } else { "+" }, content) }
+                diffs.push("*** ${change.key_str()}\n$diff\n")
             }
             step.output = .Some(cut(diffs))
         },

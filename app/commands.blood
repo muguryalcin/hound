@@ -72,6 +72,14 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             let .Some(found) = s.fetched(key, .Search { key: key.clone(), search, program: s.program.clone() })? else { return .Later }
             .Now(Answer { code: 0, out: if json { "$found\n" } else { p.tell_news(by, c, found) } })
         }
+        .Why { place } => {
+            if !p.options.chats { fail Refusal { why: "hound doesn't read the chats of this project. The owner can allow it: hound options --chats on" } }
+            let .File { path, line, print: "" } = core.Place.parse(place) else { fail Refusal { why: "name one line of a file: hound why app/chats.blood:120. For a run or a post: hound show r214" } }
+            let key = "why ${by.by.chat() ?? core.Id.project()} ${call.top} ${call.typed.ms} $place"
+            let search = Search { question: "", home: s.home.clone(), name: p.name.clone(), top: call.top.clone(), chats: true, all: false, fenced: call.fenced, asker: .None, now: by.now, zone: by.zone, why: .Some(Wanted { paths: call.paths(path), line }) }
+            let .Some(said) = s.fetched(key, .Search { key: key.clone(), search, program: s.program.clone() })? else { return .Later }
+            .Now(Answer { code: 0, out: p.tell_news(by, c, said) })
+        }
         .Read { name, part, end } => {
             let checks: Vec<str> = []
             if part == 1 && !end && core.Id.parse(name) is .Some(id) && id.kind() == .Experiment && p.project.has(id) {
@@ -131,7 +139,7 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             } else if names.get_cloned(0) is .Some(n) {
                 let place = core.Place.parse(n)
                 let thread = match place { .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => "$id", _ => n.clone() }
-                let _ = p.project.named(thread)?
+                if !(place is .Whole { id } | .Step { chat: id, .. } && id.kind() == .Chat && p.project.there(place)) { let _ = p.project.named(thread)? }
                 let .Some(at) = page.address(place) else { fail Refusal { why: "there is no page for $n yet" } }
                 leaf = at
             }
@@ -239,10 +247,11 @@ priv fn Server.facts(mut s: Server, mut p: Loaded, call: Call, c: core.Command) 
     let (by, words) = (core.By.Owner, [core.Words { by: .Owner, text: said.clone() } for said in c.quotes()])
     if call.caller is .Some(caller) {
         if s.is_asking(call, caller) { return .None }
-        let .Some((typist, unsure)) = s.typist(p, call, caller) else { return .None }
+        let .Some((typist, unsure, n)) = s.typist(p, call, caller) else { return .None }
         let ids = p.met()
         let id = s.meet(mut p, typist, mut ids)?
         by = .Agent { chat: id.clone(), unsure }
+        p.step = if n > 0 { .Some(.Step { chat: id.clone(), n }) } else { .None }
         let .Some(found) = s.find_words(p, call, typist, id, c)? else { return .None }
         words = found
     }

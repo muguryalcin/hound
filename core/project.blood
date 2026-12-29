@@ -82,6 +82,7 @@ priv fn Project.misfit(p: Project, e: Entry) -> Option<str> {
     if !p.has(here) { return .Some("there is no $here") }
     let places = e.what.places()
     if e.by.chat() is .Some(chat) { places.push(.Whole { id: chat }) }
+    if e.from is .Some(step) { if step is .Step { places.push(step.clone()) } else { return .Some("only a step of a chat can write an entry") } }
     for place in places { if !p.there(place) { return .Some("there is no $place") } }
     if e.what.words() is .Some(text) { if text.trim().is_empty() { return .Some("the text is empty") } }
     match e.what {

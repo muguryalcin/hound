@@ -1,0 +1,35 @@
+namespace core
+
+priv fn Project.writes(mut p: Project, by: By, thread: str, move what: What) fails { Misfit } {
+    let n = p.entries.len() + 1
+    p.add(Entry { n, at: Time { ms: n.to_i64() * 1000 }, thread: id(thread), by: by.clone(), what })?
+}
+
+test "every entry of an agent leads to its step, and the step to what began there" {
+    let (p, me, step): (Project, By, Place) = (Project.new(), .Agent { chat: id("c1") }, .Step { chat: id("c1"), n: 120 })
+    p.writes(.Hound, "project", .Met { id: id("c1"), program: "claude", session: "s1", parent: .None })?
+    p.writes(me.clone(), "project", .Opened { id: id("e1"), title: "the split" })?
+    p.writes(me.clone(), "e1", .Understood { text: "it may leak" })?
+    p.writes(.Hound, "e1", .Linked { to: .File { path: "a.py", line: 0, print: "" }, tie: .SeeAlso, source: .Seen })?
+    p.came_from(1, step)
+    assert [e.from == .Some(step.clone()) for e in p.entries] == [false, true, true, false]
+    assert p.began_in(step) == [id("e1")]
+    let out = Lines.new("")
+    p.say_wrote(step, mut out)
+    assert out.text.contains("began       e1") && out.text.contains("wrote       e1.1  understood: it may leak")
+    let line = std.json.encode(p.entries[2])
+    assert line.contains("\"from\":\"c1:120\"") && std.json.decode<Entry>(line)? == p.entries[2]
+    // Entries of today have no step, and a wrong one is refused.
+    assert !std.json.encode(p.entries[0]).contains("from")
+    for from in ["e1", "c9:1"] { assert (try p.add(Entry { from: .Some(Place.parse(from)), n: 5, ..p.entries[2].clone() })).is_err() }
+}
+
+test "a chat works on an experiment until it writes the result" {
+    let (p, me): (Project, By) = (Project.new(), .Agent { chat: id("c1") })
+    p.writes(.Hound, "project", .Met { id: id("c1"), program: "claude", session: "s1", parent: .None })?
+    p.writes(me.clone(), "project", .Opened { id: id("e1"), title: "the split" })?
+    p.writes(me.clone(), "e1", .Result { text: "clean", runs: [], file: .None })?
+    p.writes(.Owner, "project", .Opened { id: id("e2"), title: "another" })?
+    let at = [p.worked_on(id("c1"), Time { ms }) for ms in [1500i64, 2500, 9000]]
+    assert at == [.None, .Some(id("e1")), .None]
+}

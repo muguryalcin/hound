@@ -89,6 +89,17 @@ is "the owner's words" 'asked       "Please use the new split"' "$(cat "$box/wor
 is "a step of a chat" "c1:1 typed, owner
 Please use the new split" "$(cd "$box/chatty" && "$hound" show c1:1)"
 
+# What an agent writes down leads to its step, the step to it, and a line of a file to who wrote it.
+codex_ran() { printf '{"type":"response_item","payload":{"type":"function_call","call_id":"%s","name":"exec_command","arguments":"{\\"cmd\\":\\"%s\\"}"}}\n' "$1" "$2" >>"$log"; }
+echo "rate = 3" >"$box/chatty/a.py"
+codex_ran k1 "echo 'rate = 3' >a.py"
+codex_ran k2 "hound note project 'it is three'"
+(cd "$box/chatty" && CODEX_THREAD_ID=$session "$box/codex" "'$hound' note project 'it is three'") >/dev/null
+is "an entry names its step" '"from":"c1:3"' "$(tail -1 "$HOUND_HOME/projects/chatty/record.jsonl")"
+is "a step names its entries" "it is three" "$(cd "$box/chatty" && "$hound" show c1:3 | grep '^wrote')"
+is "who wrote a line" "perhaps in  c1:2" "$(cd "$box/chatty" && "$hound" why a.py:1)"
+is "and what the owner had said" '"Please use the new split"' "$(cd "$box/chatty" && "$hound" why a.py:1)"
+
 # An answer can come later, and a command that was killed while it waited does no harm.
 question=$("$hound" ask project "which split?" | sed -nE 's/^asked as (project\.[0-9]+).*/\1/p')
 "$hound" wait project >"$box/late" & late=$!

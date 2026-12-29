@@ -2,7 +2,7 @@ namespace app
 
 priv const DOOR: http.Door = http.Door { port: 4717, key: "k3" }
 
-priv fn typed(first: str, heads: Vec<str>, body: str = "") -> http.Ask {
+fn typed(first: str, heads: Vec<str>, body: str = "") -> http.Ask {
     let all: Vec<str> = ["$first HTTP/1.1"]
     all.append_cloned(heads)
     all.push("Content-Length: ${body.len()}\r\n\r\n$body")

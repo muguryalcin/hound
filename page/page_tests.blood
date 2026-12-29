@@ -281,7 +281,7 @@ test "a deleted thread has a page, without its texts and without links to it" {
     for html in [thread(s.p, look(), Open { id: id("e1") }), now(s.p, look()), thread(s.p, look(), Open { id: id("e2") })] {
         assert !html.contains("without it") && !html.contains("same thing as before")
     }
-    assert thread(s.p, look(), Open { id: id("e2") }).contains("<p>see e1, c1 and c1:7</p>")
+    assert thread(s.p, look(), Open { id: id("e2") }).contains("<p>see e1, c1 and <a href=\"c1?at=7#7\">c1:7</a></p>")
 }
 
 test "a quote that nobody could check looks like the agent's" {

@@ -186,6 +186,7 @@ const there = () => { // a link can lead into something that is folded
   const e = document.getElementById(decodeURIComponent(location.hash.slice(1)))
   for (let d = e?.closest('details'); d; d = d.parentNode.closest('details')) d.open = true
   e?.scrollIntoView({ block: 'center' })
+  if (!e && /^#\d+$/.test(location.hash) && !location.search.includes('at=')) location.search = '?at=' + location.hash.slice(1) // a step of a chat that isn't on the page
   if (/[?&]to=/.test(location.search)) ($('.panel .write textarea') ?? $('.room .write textarea'))?.focus()
 }
 addEventListener('hashchange', there)

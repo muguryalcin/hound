@@ -361,7 +361,7 @@ fn Project.show_post(p: Project, call: Call, id: Id, n: u64) -> str fails { Refu
     if n == 0 || n > posts.len() { fail Refusal { say: "$id has ${posts.len()} posts" } }
     let e = p.entry(posts[n - 1])
     let gone = if p.is_gone(posts[n - 1]) { ", taken back" } else { "" }
-    "$id.$n ${e.what.label()}, ${p.signed(e.n, call.by)}, ${e.at.said(call.now, call.zone)}$gone\n${p.text(e.n)}${p.offers(e.n)}${if p.seen_by(e.n, call.now, call.zone) is .Some(seen) { "\n$seen" } else { "" }}"
+    "$id.$n ${e.what.label()}, ${p.signed(e.n, call.by)}, ${e.at.said(call.now, call.zone)}${if e.from is .Some(step) { ", typed in $step" } else { "" }}$gone\n${p.text(e.n)}${p.offers(e.n)}${if p.seen_by(e.n, call.now, call.zone) is .Some(seen) { "\n$seen" } else { "" }}"
 }
 
 /// A post as its thread shows it. Of the owner's message the line that was quoted, because it can be about ten other
@@ -386,6 +386,7 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     let row = p.rows([id.clone()])[0].clone()
     let out = Lines.new("$id  ${short(row.title, 200)}   ${if row.end.is_empty() { said(row.state) } else { row.end }}")
     if id != Id.project() { out.text.push("\n${p.where_is(id)}${if p.is_hidden(id) { ", hidden" } else { "" }}") }
+    if id.kind() is .Question | .Experiment && p.entry(p.thread(id).opened).from is .Some(step) { out.add("opened in", "$step   hound show $step") }
     if !row.doubt.is_empty() { out.add("check again", row.doubt) }
     let kept = if p.is_reading(id, call.by) { p.kept_from(call.by, id) } else { std.Set.new() }
     if kept.len() > 0 { out.add("kept back", "marks of others, until you are done: hound read $id --end") }

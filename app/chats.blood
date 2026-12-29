@@ -433,21 +433,28 @@ priv fn Server.is_behind(s: Server, project: str, key: str) -> bool {
 /// Who of a family typed a command. Claude Code gives its helpers the id of the main chat, but a call is in the log
 /// before it runs. So it is the chat whose call holds the command, the latest if there are several. If no call holds
 /// all of it, or only one that is over while another chat runs something, it can be any of them: then this names the main chat and says that it isn't sure. Nobody, if one of their
-/// logs is being read beside the loop: then the command has to come again.
-fn Server.typist(s: Server, p: Loaded, call: Call, caller: Caller) -> Option<(str, bool)> {
+/// logs is being read beside the loop: then the command has to come again. Also the number of the step, or 0 if hound can't
+/// tell which one it was.
+fn Server.typist(s: Server, p: Loaded, call: Call, caller: Caller) -> Option<(str, bool, u64)> {
     let key = "${caller.program} ${caller.session}"
-    let (best, fits) = (key.clone(), (0u64, core.Time { ms: 0 }))
-    if !p.options.chats { return .Some((key, false)) }
+    let (best, fits, several) = (key.clone(), (0u64, core.Time { ms: 0 }, 0u64), false)
+    if !p.options.chats { return .Some((key, false, 0)) }
     let family = s.family(p.name, key)
     for name in family {
         let .Some(part) = s.chats.parts.get_view(name) else { continue }
         let now = part.done.reader.typed(call.args)
+        several = several || now.0 == 3 && fits.0 == 3
         if now > fits { best = part.log.key(); fits = now }
     }
+    if several { return .Some((key, true, 0)) }
     let others = family.any { name => s.chats.parts.get_view(name) is .Some(part) && part.log.key() != best && part.done.reader.is_running() }
-    if fits.0 == 3 || fits.0 == 2 && !others { return .Some((best, false)) }
+    if fits.0 == 3 || fits.0 == 2 && !others {
+        // In a log that isn't read to its end a later call can hold the same words.
+        let sure = fits.0 == 3 || !s.is_behind(p.name, best)
+        return .Some((best, false, if sure { fits.2 } else { 0 }))
+    }
     if family.contains(s.chats.busy) && call.at.ms - call.typed.ms < MOMENT { return .None }
-    .Some((key, family.len() > 1))
+    .Some((key, family.len() > 1, 0))
 }
 
 // Reading them
@@ -629,11 +636,13 @@ fn Loaded.show_steps(p: Loaded, by: core.Call, name: str, full: bool) -> str nee
     if core.Place.parse(name) is .Step { chat: id, n } {
         let found = steps_in(p.steps_of(id)?, "{\"n\":$n,")
         if found.is_empty() { fail Refusal { why: "there is no $name. hound show $id lists the steps" } }
-        return p.with_outputs(id, [found[found.len() - 1].clone()], { _ => true })?[0].full(id, by.now, by.zone)
+        let say = p.with_outputs(id, [found[found.len() - 1].clone()], { _ => true })?[0].full(id, by.now, by.zone)
+        let (end, out) = (say.find("\n") ?? say.len(), core.Lines.new(""))
+        p.project.say_wrote(.Step { chat: id, n }, mut out)
+        return "${say[..end]}${out.text}${say[end..]}"
     }
     if core.Place.parse(name) is .Whole { id } && id.kind() == .Chat {
-        let file = p.steps_of(id)?
-        let done = read_json<Progress>("$file.json") catch { _ => fail Refusal { why: "$id isn't read. A new chat takes a moment, and one that works in a folder outside of this project is never read" } }
+        let (file, done) = (p.steps_of(id)?, p.progress(id)?)
         let steps = chat.latest(steps_in(file, ""))
         let .Met { program, parent, .. } = p.project.entry(p.project.chats[id.number() - 1]).what else { return "" }
         let lines: Vec<str> = ["$id  $program, ${core.some(steps.len(), "step")}${if parent is .Some(other) { ", started by $other" } else { "" }}"]
@@ -659,14 +668,18 @@ fn Loaded.show_steps(p: Loaded, by: core.Call, name: str, full: bool) -> str nee
     std.text.join(lines, "\n")
 }
 
+fn Loaded.progress(p: Loaded, id: core.Id) -> Progress needs { std.sys.Fs } fails { Refusal } {
+    read_json<Progress>("${p.steps_of(id)?}.json") catch { _ => fail Refusal { why: "$id isn't read. A new chat takes a moment, and one that works in a folder outside of this project is never read" } }
+}
+
 /// Reads the outputs of these steps, or of those that somebody wants.
-priv fn Loaded.with_outputs(p: Loaded, id: core.Id, move steps: Vec<chat.Step>, wants: |chat.Step| -> bool) -> Vec<chat.Step> needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+fn Loaded.with_outputs(p: Loaded, id: core.Id, move steps: Vec<chat.Step>, wants: |chat.Step| -> bool) -> Vec<chat.Step> needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     let k = kept(p.steps_of(id)?)?
     [if wants(s) { k.whole(s) ?? chat.Step { output: .Some("[can't be read: ${k.outs.path} is damaged]"), out: .None, ..s.clone() } } else { s.clone() } for s in steps]
 }
 
 /// Where the steps of a chat are, without the ending.
-priv fn Loaded.steps_of(p: Loaded, id: core.Id) -> str fails { Refusal } {
+fn Loaded.steps_of(p: Loaded, id: core.Id) -> str fails { Refusal } {
     if !p.options.chats { fail Refusal { why: "hound doesn't read the chats of this project. The owner can allow it: hound options --chats on" } }
     if id.number() > p.project.chats.len() { fail Refusal { why: "there is no $id here" } }
     if p.project.is_deleted(p.project.chats[id.number() - 1]) { fail Refusal { why: "$id was deleted" } }

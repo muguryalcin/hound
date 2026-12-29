@@ -281,7 +281,7 @@ fn Project.has_worked(p: Project, by: By, id: Id) -> bool {
 }
 
 /// The chats above a helper, the closest first.
-fn Project.starters(p: Project, chat: Id) -> Vec<Id> {
+pub fn Project.starters(p: Project, chat: Id) -> Vec<Id> {
     let all: Vec<Id> = [chat.clone()]
     while p.entry(p.chats[all[all.len() - 1].number() - 1]).what is .Met { parent: .Some(main), .. } && !all.contains(main) { all.push(main.clone()) }
     all.slice(1, all.len())

@@ -7,7 +7,7 @@ priv const PIECE: u64 = 250_000
 /// A text file with more than this is data and no note.
 priv const NOTE: u64 = 1_000_000
 /// How many pieces are looked at side by side. More are faster but take more memory: 1 MB for each at least.
-priv const SIDE_BY_SIDE: u64 = 6
+const SIDE_BY_SIDE: u64 = 6
 
 @derive(std.Json)
 pub struct Search {
@@ -28,13 +28,15 @@ pub struct Search {
     pub asker: Option<Caller>
     pub now: core.Time
     pub zone: i64
+    /// Looks for who wrote this line instead of words.
+    @std.Json(omit_empty) pub why: Option<Wanted> = .None
 }
 
 priv fn Search.query(s: Search) -> core.Query { core.Query.new(s.question, s.also) }
 priv fn Search.call(s: Search) -> core.Call { core.Call { by: .Hound, now: s.now, zone: s.zone, words: [], files: [], heard: 0 } }
 
 /// The lines that begin in this part of a file, or a packed part of it.
-priv struct Piece { path: str, place: core.Place, at: core.Time, from: u64, to: u64, packed: Option<(u64, u64)> = .None }
+struct Piece { path: str, place: core.Place, at: core.Time, from: u64, to: u64, packed: Option<(u64, u64)> = .None }
 
 priv struct Seen { texts: Vec<core.LongText> = [], lines: u64 = 0, unread: u64 = 0, ours: Vec<str> = [], failed: bool = false }
 
@@ -46,6 +48,7 @@ fn Search.run_apart(s: Search, program: str) -> str needs { std.sys.Fs, std.sys.
 }
 
 pub fn Search.run(s: Search) -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } fails { Refusal, std.sys.IoError } {
+    if s.why is .Some(w) { return s.who_wrote(w)? }
     let own = s.look(read_project(s.home, s.name)?, s.name, s.top, (read_options(s.home, s.name)?).top)
     if s.fenced && !s.json { return own.show(s.call()) }
     let as_data: Map<str, core.Found> = Map.new()
@@ -162,7 +165,7 @@ priv fn add(mut pieces: Vec<Piece>, path: str, size: u64, place: core.Place, at:
 }
 
 /// The same for a file that can be packed. False if it is shorter than it has to be.
-priv fn add_ours(mut pieces: Vec<Piece>, f: pack.File, place: core.Place, at: core.Time) -> bool needs { std.sys.Fs } {
+fn add_ours(mut pieces: Vec<Piece>, f: pack.File, place: core.Place, at: core.Time) -> bool needs { std.sys.Fs } {
     let (l, from) = (f.lengths.clone(), (0u64, 0u64))
     for i in 0..l.ends.len() {
         pieces.push(Piece { path: f.path.clone(), place: place.clone(), at, from: from.1, to: l.ends[i], packed: .Some((from.0, l.packed[i])) })
