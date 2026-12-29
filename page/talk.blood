@@ -84,6 +84,8 @@ fn wish(p: core.Project, look: Look, n: u64) -> str {
 /// The buttons or the field with which the owner answers. They send the words that somebody would type.
 fn Html.ask(mut h: Html, p: core.Project, look: Look, n: u64) {
     let (place, e) = ("${p.name(n)}", p.entry(n))
+    let choices = p.choices(n)
+    if !choices.is_empty() { h.el("div", "act", []) { h => for c in choices { h.button("btn", c.clone(), ["answer", place.clone(), "--", c.clone()]) } } }
     if e.what is .Asks || e.by.is_owner() { return h.field(["answer", place], "Your answer to ${called(p, p.entry(p.wants(n)).by)}") }
     let (yes, no) = match e.what { .Mark => ("It matters", "It is fine"), .Limit { of, most, .. } => ("Yes, ${core.amount(of, most)}", "No"), _ => ("Yes", "No") }
     h.el("div", "act", []) { h => for (word, say) in [("yes", yes.clone()), ("no", no.clone())] { h.button("btn", say, ["answer", place.clone(), word.clone()]) } }

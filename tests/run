@@ -126,6 +126,9 @@ is "a wrong quote" "It says: bird,1" "$(reader "mark r1:1 'it says \"bird,2\"' -
 is "a mark on a file" "decision on src/split.csv:1@" "$(reader "mark split.csv:1 'only one \"bird,1\"' --on e1 --as decision")"
 is "the end of a reading" "runs opened, 1 mark" "$(reader "read e1 --end")"
 is "it waits for the owner" "only one" "$("$hound" show waiting)"
+called=$(sed -n 's/.*"id":"\(c[0-9]*\)","program":"codex","session":"b3".*/\1/p' "$record")
+"$hound" note project "@$called please take over the split" >/dev/null
+is "a call by name" "@$called please take over the split" "$(reader "tag e1 split")"
 
 # A run goes on without a server, and the next one writes down how it ended.
 "$hound" run e1 --bg -- sh -c 'sleep 0.5; echo x >late.txt' 2>/dev/null
@@ -400,6 +403,8 @@ is "another name" "http://hound.localhost:" "$(curl -s -o /dev/null -w '%{redire
 is "another site" "another site" "$(get -H 'Origin: http://evil.com' -d '["note","project","x"]' "${page}do")"
 is "a click" "project." "$(get -H "Origin: ${page%/birds/}" -d '["note","project","--","clicked"]' "${page}do")"
 is "of the owner" '"who":"owner"' "$(grep clicked "$record")"
+question=$("$hound" ask e1 "Run it again?" --or "Yes, run it" --or "No, leave it" | sed -nE 's/^asked as (e1\.[0-9]+).*/\1/p')
+is "a click on a choice" "answer on $question: No, leave it" "$(get -H "Origin: ${page%/birds/}" -d '["answer","'"$question"'","2"]' "${page}do")"
 # Deleting. The code of the run is only gone if nothing else has it.
 kept() { git --git-dir "$HOUND_HOME/projects/birds/code.git" cat-file -e "$1" 2>/dev/null && echo yes; }
 click() { get -H "Origin: ${page%/birds/}" -d "$1" "${page}do"; }

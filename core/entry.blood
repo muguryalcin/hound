@@ -60,8 +60,8 @@ pub enum What {
     /// A result stands on the runs it names, and on everything its thread builds on.
     Result { text: str, runs: Vec<Id>, @std.Json(omit_empty) file: Option<Kept> }
     File { file: Kept }
-    /// A question to the owner.
-    Asks { text: str }
+    /// A question to the owner, with answers to choose from.
+    Asks { text: str, @std.Json(omit_empty) choices: Vec<str> = [] }
     /// An answer to a question, a comment, a proposal, a result or an idea in the same thread.
     /// `fixed` is what repaired it, and `saw` what hound could see of that. An agent's no is a reason, never a verdict.
     Answered { on: Place, @std.Json(omit_empty) yes: Option<bool>, @std.Json(omit_empty) text: str = "", @std.Json(omit_empty) fixed: Option<Place> = .None, @std.Json(omit_empty) saw: str = "" }

@@ -211,3 +211,120 @@ test "who somebody is depends on the experiment" {
     assert d.project.role(e[0], .Owner) == "you" && d.project.role(e[0], c1) == "author" && d.project.role(e[0], c2) == "checker"
     assert d.project.role(e[1], c1) == "claude from e1" && d.project.role(Id.new(.Run, 1), c1) == "author"
 }
+
+test "who is called by name hears it once, wherever they work, and it is their turn until they do something there" {
+    let d = read_day()?
+    let _ = d.type("new 'Does the colour matter?' -u why --own x")
+    // More news than a command shows.
+    for i in 0..4 { let _ = d.as("", "note project 'word $i for all of you'") }
+    let said = d.as("c1", "note e2 '@c2 please take over the split'")
+    assert said.contains("\nreaches     codex c2, with its next hound command")
+    let call = d.project.post_at(Place.parse("e2.3")) ?? 0
+    assert d.project.first_seen(call) is .None && d.type("show e2").contains("\nturn        e2.3 waits for codex c2")
+    // Where they work, a run or a wait goes on.
+    assert d.project.interrupts(Call { by: .Agent { chat: Id.new(.Chat, 2) }, heard: call - 1, ..d.call() }, std.i64.MAX) is .None
+    let heard = d.as("c2", "tag e1 x")
+    assert heard.contains("NEWS\ne2.3  note: @c2 please take over the split   (claude c1)") && !heard.contains("YOUR TURN\ne2")
+    assert d.project.first_seen(call) is .Some(_) && !d.type("check").contains("take over") && d.waited("c2", "e2", 99) == "it is your turn in e2"
+    assert d.as("", "show e2.3").contains("\nseen ")
+    assert d.waited("c1", "e2", 99) == "waits"
+    let _ = d.as("c2", "note e2 'I have it'")
+    assert !d.type("show e2").contains("\nturn ") && d.waited("c1", "e2", 99).starts_with("nothing in e2")
+}
+
+test "a name in backticks, a step of a chat, a strange name and the own one call nobody" {
+    let d = read_day()?
+    for text in ["c2: hello", "c2 found this", "see `@c2` there", "as in @c2:120", "me@c2 wrote", "@c9 hello", "@c1 goes on", "@c22 or @c2x"] {
+        assert !d.as("c1", "note e1 '$text'").contains("reaches")
+    }
+    for text in ["Please (@c2) look", "@c2: look", "over to @c2.", "@c1,@c2: hello"] { assert d.type("note e1 '$text'").contains("reaches     codex c2") }
+    assert d.type("note e1 -d '@c2 was right'").contains("written") && !d.as("c2", "check").contains("was right")
+}
+
+test "whom the owner calls has the turn, and nobody else" {
+    let d = read_day()?
+    let _ = d.type("ask e1 'which split?'")
+    let _ = d.as("", "answer e1.6 'the new one. @c2 please do it'")
+    let answer = d.project.entries.len()
+    assert !d.as("c1", "check").contains("YOUR TURN") && d.project.first_seen(answer) is .None
+    assert d.as("c2", "tag project x").contains("YOUR TURN\ne1.6  question: which split?") && d.project.first_seen(answer) is .Some(_)
+    // It stays until they do something about it.
+    assert d.type("check").contains("YOUR TURN\ne1.6") && d.type("show e1").contains("e1.7 waits for you")
+    assert listed(d.project.hearers(Id.new(.Experiment, 1), "nothing")) == "c2, c1" && listed(d.project.hearers(Id.new(.Experiment, 1), "@c1 this")) == "c1, c2"
+}
+
+test "the owner chooses by number, by a click or in their own words" {
+    let d = read_day()?
+    let ask = "ask e1 'Run it again on the old split? It takes an hour, I would do it.' --or 'Yes, run it' --or 'No, leave it'"
+    assert !d.type(ask).contains("missing")
+    assert d.type("show e1").contains("I would do it.  1) Yes, run it  2) No, leave it") && d.as("", "").contains("  2) No, leave it")
+    assert d.type("answer e1.6 2 -w 'the second'").contains("answer on e1.6: No, leave it")
+    d.chat = "c1"
+    for (typed, read) in [("1", "Yes, run it"), ("4", "4"), ("'only half of it'", "only half of it"), ("'No, leave it'", "No, leave it")] {
+        let _ = d.type(ask)
+        let n = d.project.entries.len()
+        while d.project.choices(n).is_empty() { n -= 1 }
+        let _ = d.as("", "answer ${d.project.name(n)} $typed")
+        assert d.as("c1", "check").contains("owner: $read")
+    }
+}
+
+test "a question says once what it lacks, and odd choices are refused" {
+    let d = read_day()?
+    let said = d.type("ask e1 'which split?'")
+    assert said.contains("missing: answers to click") && said.contains("And what a yes does") && said.contains("hound undo e1.6")
+    assert !d.type("ask e1 'which split?' --or old --or new").contains("answers to click")
+    for odd in ["--or a", "--or a --or a", "--or a --or ''", "--or a --or b --or c --or d --or e"] { assert d.type("ask e1 what $odd").starts_with("NO give two to four") }
+    for odd in ["--or 10 --or 20", "--or none --or 0.5"] { assert d.type("ask e1 what $odd").starts_with("NO a choice can't be only a number") }
+    assert d.type("ask e1 --check --or a --or b").starts_with("NO a check")
+}
+
+test "after an answer hound names what that agent began there next" {
+    let d = read_day()?
+    let _ = d.type("ask e1 'which split?'")
+    let _ = d.as("", "answer e1.6 'the new one'")
+    let (answer, start) = (d.project.entries.len(), Start { command: ["x"], host: "mac", code: "" })
+    let _ = d.as("c1", "check")
+    assert d.project.begun_after(answer) is .None
+    for (run, chat, at) in [("r3", 2u64, "e1"), ("r4", 1, "project"), ("r5", 1, "e1"), ("r6", 1, "e1")] {
+        d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: Id.parse(at) ?? Id.project(), by: .Agent { chat: Id.new(.Chat, chat) }, what: .Started { id: Id.parse(run) ?? Id.project(), run: start.clone() } })?
+    }
+    assert d.project.begun_after(answer) == .Some(Id.new(.Run, 5)) && d.type("show e1.7").contains(" by claude c1, who started r5")
+}
+
+test "a call stays open whatever others write, and each chat that is called has its own" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "x", parent: .None })?
+    let _ = d.as("", "note e1 '@c2 and @c3 please check your half'")
+    let _ = d.as("c1", "answer e1.6 'good idea, it is in src'")
+    assert d.as("c2", "check").contains("YOUR TURN\ne1.6") && d.as("", "show waiting") == "nothing waits for the owner"
+    let _ = d.as("c2", "answer e1.6 'mine is fine'")
+    let shown = d.as("c1", "show e1")
+    assert !shown.contains("waits for codex c2") && shown.contains("turn        e1.6 waits for pi c3") && d.as("c3", "check").contains("YOUR TURN\ne1.6")
+    let _ = d.type("answer e1.6 'mine too'")
+    assert !d.type("show e1").contains(" waits for ") && d.as("", "show waiting").starts_with("e1.6")
+}
+
+test "a call on a run ends with a word on that run, and takes no turn from the author" {
+    let d = read_day()?
+    let _ = d.mark("r1:1", "It says \"0.71\", as @c1 and c2 found", "mistake", "0.71")
+    assert d.as("c1", "check").contains("YOUR TURN\ne1.6")
+    let _ = d.type("note r1 '@c2 and the size?'")
+    let _ = d.as("c2", "check")
+    assert d.waited("c2", "e1", 99) == "it is your turn in e1" && d.type("show e1").contains("waits for you")
+    let _ = d.type("note r1 'the size is right too'")
+    assert !d.type("show e1").contains("waits for you") && d.waited("c2", "e1", 99) != "it is your turn in e1"
+}
+
+test "a call isn't seen as long as nobody knows whether a helper typed" {
+    let d = read_day()?
+    let _ = d.as("c2", "note e1 '@c1 please take over the split'")
+    let call = d.project.post_at(Place.parse("e1.6")) ?? 0
+    for _ in 0..2 {
+        let heard = d.heard.get_cloned("c1") ?? call - 1
+        let said = d.project.run(Call { by: .Agent { chat: Id.new(.Chat, 1), unsure: true }, heard, ..d.call() }, .Check)?
+        assert said.say.contains("take over the split") && d.project.first_seen(call) is .None
+        d.heard.insert("c1", said.heard)
+    }
+    assert d.as("c1", "tag e1 x").contains("take over the split") && d.project.first_seen(call) is .Some(_) && !d.type("check").contains("take over")
+}

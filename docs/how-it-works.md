@@ -100,6 +100,11 @@ which experiment was last worked on in each copy.
 - **Whose turn.** A comment and what answers it are one conversation. A mistake or a request of a reader, and what the
   owner writes at a post, a run or a line, is for the agent that last worked there. A question and a decision are for the
   owner. A note to a thread itself asks for nothing. `core/talk_tests.blood` has the exact rules.
+  - `@c7` in a note, a mark or an answer calls that chat, and nothing else does. In backticks it is an example. What somebody understood,
+    decided or found out calls nobody. A call stays open until c7 answers there, or does anything in that experiment or its runs after it
+    was shown the call, whatever others write meanwhile. Of two chats each has its own. A call by the owner takes the turn from the
+    others. One by an agent takes it from nobody, is news and holds nobody up. An owner's yes or no ends the calls before it.
+  - A question can have two to four choices, none of them only a number. The answer is the text of the choice, however the owner chose it.
   - An agent settles a comment of another agent with `--fixed` or `--no` and a sentence. With `--fixed` hound says what it
     saw: whether the run ended well and what changed since the run before. It never says that something is repaired.
   - Nothing that an agent answers counts as the owner's yes or no, also not a quote that hound can't find. After an agent's no, a comment
@@ -111,6 +116,8 @@ which experiment was last worked on in each copy.
 - **What somebody saw.** When an answer shows an agent the owner's words for the first time, hound writes that down as an
   entry. It means shown, not understood. The words are shown whole up to 1,000 characters. Longer ones are cut, with the command that
   shows the rest, and count as shown only after that. Words that no agent was shown yet are the turn of the next one that works there.
+  A post that calls a chat reaches it wherever it works, and counts as seen once that chat was shown it. While hound isn't sure whether a helper typed, it stays unseen and is shown again. After that hound names the first run or
+  experiment that the chat began in the thread. That says what came next, not why.
 
 ## A command
 
@@ -128,7 +135,7 @@ Commands travel as files, because files also work from inside a sandbox, where s
 5. `app` writes the entries and sends the answer. What a run printed can have gigabytes, so for
    `hound show r213 --full` the answer only names the file, and the command reads it itself.
 
-Under an answer an agent finds `YOUR TURN`, two comments at most with the command that answers each, and then `NEWS`.
+Under an answer an agent finds `YOUR TURN`, two comments at most with the command that answers each, and then `NEWS`, first the calls by other agents.
 `hound done` lists what is open in its experiment and refuses nothing.
 
 The most important line of an answer comes first. What is left out is counted. `--json` gives the same as data for `show` and `find`,

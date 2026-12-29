@@ -246,7 +246,7 @@ pub fn By.chat(by: By) -> Option<Id> {
 fn What.words(what: What) -> Option<str> {
     match what {
         .Opened { title: text, .. } | .Titled { title: text } | .Asked { text } | .Own { text } | .Understood { text } | .Decided { text } => .Some(text.clone()),
-        .Note { text, .. } | .Result { text, .. } | .Asks { text } | .Tagged { word: text } | .Mark { text, .. } => .Some(text.clone()),
+        .Note { text, .. } | .Result { text, .. } | .Asks { text, .. } | .Tagged { word: text } | .Mark { text, .. } => .Some(text.clone()),
         _ => .None,
     }
 }

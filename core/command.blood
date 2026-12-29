@@ -19,7 +19,7 @@ pub enum Command {
         /// Why it has to run although a limit or a rule is against it
         because: Option<str>
     }
-    /// Writes into a thread, or a comment on a post, a run or a line: hound note train.py:41 "..." --on e48
+    /// Writes into a thread, or a comment on a post, a run or a line: hound note train.py:41 "..." --on e48. "@c7" in it calls that chat
     Note {
         @cli.Command(positional: true)
         place: str
@@ -102,12 +102,14 @@ pub enum Command {
         @cli.Command(positional: true)
         run: str
     }
-    /// A question to the owner. Go on with something else until the answer is there
+    /// A question to the owner. Say what a yes does, what it costs, what you would do, and what you do meanwhile
     Ask {
         @cli.Command(positional: true)
         name: str
         @cli.Command(positional: true)
         question: Option<str>
+        /// An answer that the owner can click, two to four of them: --or "Yes, run it" --or "No, leave it"
+        or: Vec<str>
         /// Asks for a check instead, and prints the line that you give to a fresh agent. It takes no text of yours
         check: bool
     }
@@ -115,7 +117,7 @@ pub enum Command {
     Answer {
         @cli.Command(positional: true)
         place: str
-        /// A sentence. The owner also says just yes or no. For a mark: yes if it matters, no if not
+        /// A sentence, or the number of a choice. The owner also says just yes or no. For a mark: yes if it matters, no if not
         @cli.Command(positional: true)
         answer: str
         /// What repaired it, a run or a new result. hound says what it saw of that
@@ -460,16 +462,19 @@ pub fn Project.with_news(mut p: Project, call: Call, c: Command, move say: str) 
     // What stands in the answer already isn't said twice.
     let turns = p.turns(call.by).filter { n => !say.contains("${p.name(n)}  ") }
     let news = p.news(call).filter { one => !say.contains("${p.name(one.0)}  ") && !say.contains(" on ${p.name(one.0)}: ") && !turns.contains(p.chain_of(one.0)[0]) }
+    // Who is called hears it now, however much else is new.
+    let calls = if call.by.chat() is .Some(me) { news.filter { one => p.called(one.0).contains(me) } } else { [] }
+    news.retain { one => !calls.any({ c => c.0 == one.0 }) }
     let first = if c is .Check { turns.len() } else { std.num.min(2, turns.len()) }
     let shown = std.text.join(["${p.point(call, n)}${p.next_step(n)}" for n in turns.slice(0, first)], "\n")
     if turns.len() > first { shown.push("\n${turns.len() - first} more: hound check") }
     let most = match c { .Check => news.len(), .Overview => 10, _ => 2 }
     let (heard, last) = (p.entries.len(), p.entries.len())
-    let lines: Vec<str> = []
+    let lines = [line.clone() for (_, line) in calls]
     for (n, line) in news {
-        if lines.len() == most { lines.push("${news.len() - most} more: hound check"); break }
+        if lines.len() == most + calls.len() { lines.push("${news.len() - most} more: hound check"); break }
         lines.push(line.clone())
-        if lines.len() == most && news.len() > most { heard = n }
+        if lines.len() == most + calls.len() && news.len() > most { heard = n }
     }
     let all = if turns.is_empty() { "" } else { "YOUR TURN\n$shown" }
     if !lines.is_empty() { all.push("${if all.is_empty() { "" } else { "\n\n" }}NEWS\n${std.text.join(lines, "\n")}") }
@@ -486,7 +491,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Done { name, text, file, runs, with } => p.done(call, name, text ?? "", file, runs, with)?,
         .Show { name, full, .. } => p.show(call, name, full)?,
         .Check => "nothing new",
-        .Ask { name, question, check } => p.ask(call, name, question, check)?,
+        .Ask { name, question, or, check } => p.ask(call, name, question, or, check)?,
         .Answer { place, answer, fixed, no: declines, .. } => p.answer(call, place, answer, fixed, declines)?,
         .Wrong { name, why } => p.wrong(call, name, why)?,
         .Link { name, to, r#as: tie } => p.link(call, name, to, tie)?,

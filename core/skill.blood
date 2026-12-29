@@ -7,7 +7,7 @@ hound keeps what was asked, what ran and what came out. The owner reads that, no
 1. Look first: `hound`, then `hound show e48` for what is close. e48 is an experiment, r213 a run, q9 a question.
 
 2. Open an experiment before you run something to learn something:
-   hound new "Does the leak stop without the side channel?" -w "what if we drop it" -u "The model may cheat through a small extra path, the side channel. Then its explanations are worth nothing. So we train and test without it and measure what still leaks, in bits: 0 is nothing." -u "same split and seeds as e41"
+   hound new "Does the leak stop without the side channel?" -w "what if we drop it" -u "The model may cheat through a small extra path, the side channel. So we train and test without it and measure what still leaks, in bits: 0 is nothing." -u "same split and seeds as e41"
    The title is a question that stands alone.
    -u  first two or three sentences: what we want to find out, why, what you do, what the numbers mean. Then a line each for what you change or keep.
    -w  a few exact words of the owner's message. Was it your own idea? --own "why" instead.
@@ -18,7 +18,7 @@ hound keeps what was asked, what ran and what came out. The owner reads that, no
 
 3. Put the name in front of every program, short tests too:
    hound run e48 -- python train.py --lr 3
-   Output and exit code stay the same. For a long one add --bg, then hound wait r213
+   For a long one add --bg, then hound wait r213
    "changed" says what differs from the last run. Not meant? Stop. Meant? Write it down:
    hound note e48 -d "lr 3, because 1 was too slow"
 
@@ -34,7 +34,8 @@ Long work? `hound wait` in the background ends when the owner or a checker write
 You found a mistake: hound wrong r213 "64 birds are in it twice"
 
 To have e48 checked, give a fresh agent the line from: hound ask e48 --check
-A question to the owner: hound ask e48 "The new split lacks 2 of 28 concepts. Drop them?" Then go on with something else.
+A question to the owner: hound ask e48 "The new split lacks 2 of 28 concepts. Drop them? I would." --or "Drop" --or "Keep"
+To call one agent, name it with @: hound note e48 "@c7 take over the split"
 """
 
 pub fn skill(about: Option<str>) -> str { match about ?? "" { "rules" => rules_skill(), "views" => VIEWS, _ => SKILL } }

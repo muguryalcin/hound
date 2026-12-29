@@ -165,6 +165,8 @@ test "an answer is sent as the words that somebody would type" {
     assert html.contains("<form class=\"act\" data-do=\"[&quot;note&quot;,&quot;e1&quot;,&quot;--&quot;]\">")
     s.tell(.Owner, "e1", .Answered { on: core.Place.parse("e1.1"), yes: .None, text: "the new one" })?
     assert !thread(s.p, look(), id("e1")).contains("nobody has seen it yet")
+    s.tell(agent(), "e1", .Asks { text: "run it?", choices: ["Yes, run it", "No"] })?
+    assert thread(s.p, look(), id("e1")).contains("data-do=\"[&quot;answer&quot;,&quot;e1.4&quot;,&quot;--&quot;,&quot;Yes, run it&quot;]\">Yes, run it</button>")
 }
 
 test "a talk says whose turn it is, what became of a comment and who has seen the owner's words" {

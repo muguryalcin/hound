@@ -93,11 +93,14 @@ fn Project.write_with(mut p: Project, call: Call, id: Id, with: With) fails { Re
     for word in with.tag { p.write(call, call.by, id, .Tagged { word: word.clone() })? }
 }
 
-fn Project.link_names(mut p: Project, call: Call, id: Id, text: str) fails { Refusal } {
-    // What stands in backticks is an example or a command.
+/// A text without what stands in backticks: that is an example or a command.
+fn unquoted(text: str) -> str {
     let parts = text.split("`")
-    let bare = std.text.join([parts[i].clone() for i in 0..parts.len() if i % 2 == 0 || i + 1 == parts.len()], " ")
-    for name in names(bare) {
+    std.text.join([parts[i].clone() for i in 0..parts.len() if i % 2 == 0 || i + 1 == parts.len()], " ")
+}
+
+fn Project.link_names(mut p: Project, call: Call, id: Id, text: str) fails { Refusal } {
+    for name in names(unquoted(text)) {
         // The answer to a question stands on the experiments inside it. An experiment owns its runs anyway.
         let owned = id.kind() != .Question && p.within(id).contains(name)
         if "$name" == "r2" || !p.has(name) || p.path(id).contains(name) || owned { continue }
@@ -157,6 +160,7 @@ pub fn Project.note(mut p: Project, call: Call, place: str, text: str, thread: O
     let out = Lines.new("written as ${p.name(before + 1)}")
     if title is .Some(_) { p.say_title(id, mut out) }
     p.say_grounds(id, before, mut out)
+    for n in before + 1..=p.entries.len() { for c in p.called(n) { out.add("reaches", "${p.who(.Agent { chat: c.clone() }, call.by)}, with its next hound command") } }
     out.text
 }
 
@@ -219,16 +223,33 @@ fn Project.ended_well(p: Project, run: Id) -> bool {
     false
 }
 
-pub fn Project.ask(mut p: Project, call: Call, name: str, question: Option<str>, check: bool) -> str fails { Refusal } {
+pub fn Project.ask(mut p: Project, call: Call, name: str, question: Option<str>, or: Vec<str>, check: bool) -> str fails { Refusal } {
     let id = p.named(name)?
     if check {
-        if question is .Some(_) || id.kind() != .Experiment { fail no("a check is for an experiment and takes no text, because what you say about your work changes what a reader finds: hound ask e48 --check") }
+        if question is .Some(_) || !or.is_empty() || id.kind() != .Experiment { fail no("a check is for an experiment and takes no text, because what you say about your work changes what a reader finds: hound ask e48 --check") }
         if p.check(id) is .None { p.write(call, call.by, id, .Check)? }
         return check_line(id)
     }
     let .Some(text) = question else { fail no("what is the question? hound ask $id \"...\", or for a fresh reader: hound ask $id --check") }
-    let n = p.write(call, call.by, id, .Asks { text: text.trim() })?
-    "asked as ${p.name(n)}. The owner sees it first. Go on with something else, the answer comes with your next hound command"
+    let choices = [c.trim().clone() for c in or]
+    let is_odd = choices.any { c => c.is_empty() || c.contains("\n") || choices.count({ other => other == c }) > 1 }
+    if !or.is_empty() && (is_odd || or.len() < 2 || or.len() > 4) { fail no("give two to four different answers of one line: --or \"Yes, run it\" --or \"No, leave it\"") }
+    if choices.any({ c => (try std.num.parse_f64(c)) is .Ok(_) }) { fail no("a choice can't be only a number, because the owner also types the number of a choice. Say what it counts: --or \"10 hours\"") }
+    let n = p.write(call, call.by, id, .Asks { text: text.trim(), choices })?
+    let missing: Vec<str> = if or.is_empty() { ["answers to click, --or \"Yes, run it\" --or \"No, leave it\""] } else { [] }
+    if std.text.split_whitespace(text).len() < 12 { missing.push("what a yes does, what it costs, what you would do and what you do meanwhile") }
+    let hint = if missing.is_empty() { "" } else { "\nThe owner has only these words to decide from. What is missing: ${std.text.join(missing, ". And ")}. To ask better: hound undo ${p.name(n)}, then ask again" }
+    "asked as ${p.name(n)}. The owner sees it first. Go on with something else, the answer comes with your next hound command$hint"
+}
+
+/// The answers that the owner can choose from.
+pub fn Project.choices(p: Project, n: u64) -> Vec<str> { if p.entry(n).what is .Asks { choices, .. } { choices.clone() } else { [] } }
+
+/// What an answer means: the text of a choice for its number, else what was typed.
+priv fn Project.chosen(p: Project, on: Place, answer: str) -> str {
+    let choices = if p.post_at(on) is .Some(n) { p.choices(n) } else { [] }
+    let i = std.num.parse_u64(answer.trim()) ?? 0
+    if i == 0 { answer.clone() } else { choices.get_cloned(i - 1) ?? answer.clone() }
 }
 
 /// What somebody says to a comment, and what the owner says to a question, a proposal, a result or an idea.
@@ -246,12 +267,13 @@ pub fn Project.answer(mut p: Project, call: Call, place: str, answer: str, fixed
         if waits.len() > 1 { fail no("which one?\n${std.text.join([p.tells(n) for n in waits], "\n")}") }
         on = if waits.is_empty() { p.exact(on) } else { p.name(waits[0]) }
     }
-    let yes: Option<bool> = if declines { .Some(false) } else if is_verdict(answer) { .Some(answer.trim().lower() == "yes") } else { .None }
+    let said = p.chosen(on, answer)
+    let yes: Option<bool> = if declines { .Some(false) } else if is_verdict(said) { .Some(said.trim().lower() == "yes") } else { .None }
     if yes is .None && p.post_at(on) is .Some(n) {
         // Limits, rules and fences hold once the owner says yes.
         if p.entry(n).what is .Limit | .Rule | .Fence { fail no("$on is a proposal: answer it with yes or no") }
     }
-    let n = p.write(call, by, id, .Answered { on: on.clone(), yes, text: if is_verdict(answer) { "" } else { answer.trim() }, fixed: repair, saw: call.saw.clone() })?
+    let n = p.write(call, by, id, .Answered { on: on.clone(), yes, text: if is_verdict(said) { "" } else { said.trim() }, fixed: repair, saw: call.saw.clone() })?
     if by is .Quoted && p.post_at(on) is .Some(post) && p.waiting().contains(post) {
         return "${p.tells(n)}\nIt doesn't hold yet: hound can't find these words of the owner. They can type it: hound answer $on \"$answer\""
     }
