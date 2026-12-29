@@ -85,9 +85,16 @@ pub fn rule_files(rule: str, before: bool) -> Vec<(str, str)> {
     ]
 }
 
-/// The fence of a rule's program: it reads itself and the libraries of macOS, and that is all.
-pub fn sealed(program: str) -> str {
-    "(version 1)\n(deny default)\n(allow sysctl-read)\n(allow process-exec* (literal \"$program\"))\n(allow file-read* (literal \"/\") (literal \"$program\") (subpath \"/usr/lib\") (subpath \"/System\"))\n"
+/// A rule's program in its fence: it reads itself and the libraries of the system, and that is all.
+pub fn sealed(program: str, linux: bool) -> Vec<str> {
+    if linux {
+        let words: Vec<str> = [BWRAP, "--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", program.clone(), program.clone()]
+        for path in ["/usr/lib", "/usr/lib64", "/lib", "/lib64", "/etc/ld.so.cache", "/nix/store"] { words.append_move(["--ro-bind-try", path.clone(), path.clone()]) }
+        words.append_move(["--", program.clone()])
+        return words
+    }
+    let rules = "(version 1)\n(deny default)\n(allow sysctl-read)\n(allow process-exec* (literal \"$program\"))\n(allow file-read* (literal \"/\") (literal \"$program\") (subpath \"/usr/lib\") (subpath \"/System\"))\n"
+    ["/usr/bin/sandbox-exec", "-p", rules, program.clone()]
 }
 
 /// One run as a rule sees it.

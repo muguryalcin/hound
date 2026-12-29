@@ -93,8 +93,8 @@ priv fn send(command: core.Command, args: Vec<str>, caller: Option<Caller>) -> A
         put_mail(folder, "$id.json", std.json.encode(request))?
     } catch {
         std.sys.IoError { path, kind } => {
-            // Only a sandbox forbids this.
-            if !(kind is .Denied | .NotPermitted) { fail std.sys.IoError { path, kind } }
+            // Only a sandbox forbids this. One on Linux has a disk there that nobody can write on.
+            if !(kind is .Denied | .NotPermitted) && kind != (.Other { code: std.os.EROFS }) { fail std.sys.IoError { path, kind } }
             fenced = true
             folder = "${fenced_top(home, dir)?}/.hound/mail"
             if command is .Run && (read_options(home, (find_project(dir)?).name)?).from_sandbox { request.vars = variables() }

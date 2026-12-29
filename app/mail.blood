@@ -120,6 +120,12 @@ pub fn Letter.sent(l: Letter) -> core.Time { core.Time { ms: (std.num.parse_i64(
 /// Whether somebody still waits for the answer.
 pub fn Letter.is_waiting(l: Letter) -> bool needs { std.sys.Fs } { is_held(l.fd) ?? false }
 
+/// The process that sent it. Its name has the number that the sender knows.
+fn Letter.sender(l: Letter) -> u32 needs { std.sys.Fs, std.os.Libc } {
+    let inode = try { std.sys.stat_meta(l.fd.fstat()?).inode } catch { std.os.Errno { .. } => 0 }
+    lock_holder(std.sys.Fs.read_text("/proc/locks") ?? "", inode) ?? (std.num.parse_u64(l.id.split("-").get_cloned(1) ?? "") ?? 0).to_u32()
+}
+
 pub fn Letter.close(move l: Letter) needs { std.sys.Fs } {
     let Letter { fd, folder, id, .. } = move l
     std.sys.Fs.remove("$folder/$id.taken") ?? ()

@@ -7,7 +7,7 @@ Agents open a thread for every experiment and start their programs through hound
 the agent understood and decided, the exact code, everything that was printed, and what came of it.
 If something turns out wrong, hound shows everything that stands on it.
 
-It runs on your Mac, starts no agents and sends nothing anywhere.
+It runs on your Mac or Linux machine, starts no agents and sends nothing anywhere.
 
 **Not usable yet.** The first parts are being built.
 

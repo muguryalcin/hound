@@ -53,8 +53,11 @@ fn Trial.make(t: Trial) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Proces
         std.sys.write_text("$work/src/$path", text)?
     }
     let ground = core.Ground { tops: [work.clone()], temp: [], home: work.clone(), hound: t.home.clone() }
-    let fence = core.rules(core.Id.project(), [(.Network, false), (.Writes, false)], ground, false)
-    let command = std.sys.argv_command(["/usr/bin/sandbox-exec", "-p", fence, compiler.clone(), "--db", "$work/db", "build", "host.main", "-o", "$work/program"])
+    let off: Vec<(core.Barrier, bool)> = [(.Network, false), (.Writes, false)]
+    let words: Vec<str> = ["/usr/bin/sandbox-exec", "-p", core.rules(core.Id.project(), off, ground, false)]
+    if std.os.linux() { words = [core.BWRAP]; words.append_move(mounts(off, ground, false, "$work/src")?); words.append_move(["--unshare-pid", "--proc", "/proc", "--die-with-parent", "--"]) }
+    words.append_move([compiler.clone(), "--db", "$work/db", "build", "host.main", "-o", "$work/program"])
+    let command = std.sys.argv_command(words)
     command.cwd = "$work/src"
     command.env = .Some(["HOME=$work", "TMPDIR=$work", "BLOOD_OFFLINE=1", "PATH=${t.path}"])
     std.sys.timeout(mut command, 120_000_000_000)
@@ -78,7 +81,7 @@ fn verdicts(program: str, cases: Vec<core.Case>, limit: u64) -> Vec<core.Verdict
     while said.len() < lines.len() {
         let now = std.sys.Clock.now()
         if now >= end { said.push(.CantTell("the rule took too long")); continue }
-        let command = std.sys.argv_command(["/usr/bin/sandbox-exec", "-p", core.sealed(program), program.clone()])
+        let command = std.sys.argv_command(core.sealed(program, std.os.linux()))
         command.env = .Some([])
         std.sys.timeout(mut command, end - now)
         let left = lines.slice(said.len(), lines.len())
@@ -153,7 +156,7 @@ fn Server.end_said(mut s: Server, name: str, run: core.Id, at: core.Time, ruling
 fn Server.rule(mut s: Server, mut p: Loaded, call: Call, by: core.Call, c: core.Command) -> Option<str> needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
     let .Rule { name, rule, .. } = c else { return .None }
     let force = c.force()?
-    needs_mac()?
+    can_fence()?
     p.open_code() ?? ()
     let t = trial(s.home, rule_text(call.top, rule)?, force != .Tell)
     let (key, print) = ("rule ${print_of(t.source)} ${t.before} ${p.name}", print_of(t.source))

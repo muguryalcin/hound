@@ -77,6 +77,15 @@ fn agent_around(pid: u32) -> u32 needs { std.sys.Fs, Processes } {
     0
 }
 
+/// Who holds the lock on a file, from `/proc/locks`. In a sandbox on Linux a process knows itself by another number than we do.
+pub fn lock_holder(locks: str, inode: u64) -> Option<u32> {
+    for line in locks.lines() {
+        let words = [w.clone() for w in line.split(" ") if !w.is_empty()]
+        if words.len() == 8 && words[1] == "FLOCK" && words[5].ends_with(":$inode") { return .Some((std.num.parse_u64(words[4]) ?? 0).to_u32()) }
+    }
+    .None
+}
+
 priv struct Program { name: str, parent: u32 }
 
 priv extern service Processes {

@@ -33,3 +33,8 @@ test "a program's name can hold anything" {
     assert p.parent == 811
     assert parse_stat("") is .None
 }
+
+test "the lock on a request tells who sent it from a sandbox" {
+    let locks = "1: POSIX  ADVISORY  WRITE 7 08:01:55 0 EOF\n2: FLOCK  ADVISORY  WRITE 812 08:01:155 0 EOF\n3: FLOCK  ADVISORY  WRITE 4100 08:01:55 0 EOF\n"
+    assert lock_holder(locks, 55) == .Some(4100) && lock_holder(locks, 5) == .None && lock_holder("", 55) == .None
+}

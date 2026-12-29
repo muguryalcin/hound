@@ -1,4 +1,4 @@
-/// What a fence keeps a run away from, and the rules for the sandbox of the Mac that do it.
+/// What a fence keeps a run away from, and the rules for the sandbox of the Mac that do it. `bwrap.blood` does it on Linux.
 namespace core
 
 @derive(Eq, Hash, std.Json)
@@ -51,9 +51,10 @@ pub struct Ground {
 }
 
 /// Whatever holds keys or chats, from the home folder.
-priv const SECRETS: [str; 18] = [
+priv const SECRETS: [str; 22] = [
     ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".netrc", ".git-credentials", ".npmrc", ".pypirc", ".config/gh", ".config/gcloud",
     ".cache/huggingface/token", ".claude", ".claude.json", ".codex", "Library/Keychains", "Library/Application Support/Google/Chrome",
+    ".config/google-chrome", ".config/chromium", ".mozilla", ".local/share/keyrings",
 ]
 
 /// Everything is closed at first, because this run leaves the sandbox of its agent, and a program can get
@@ -116,9 +117,14 @@ pub fn rules(to: Id, fences: Vec<(Barrier, bool)>, ground: Ground, sandboxed: bo
         }
     }
     if sandboxed {
+        // A copy that hound made lies among its own things.
+        let copies = ground.tops.filter { top => lies_in(top, ground.hound) }
+        if copies.is_empty() { text.push("(deny file-read* file-write*${paths([ground.hound.clone()])})\n") } else {
+            let but = paths(copies)
+            text.push("(deny file-read* file-write* (require-all${paths([ground.hound.clone()])} (require-not (require-any$but))))\n(allow file-read-metadata${but.replace("(subpath ", "(path-ancestors ")})\n")
+        }
         // What runs outside later on: Codex keeps these closed as well.
         for top in ground.tops { text.push("(deny file-write*${paths(["$top/.git", "$top/.codex", "$top/.agents"])})\n") }
-        text.push("(deny file-read* file-write*${paths([ground.hound.clone()])})\n")
     }
     text
 }
@@ -130,16 +136,21 @@ priv fn paths(all: Vec<str>) -> str {
 /// Why a program in a fence failed, as far as its last words tell. macOS only knows it after a slow search.
 /// `rules` are those of the run.
 pub fn stopped(rules: str, printed: str) -> Option<str> {
-    if printed.contains("sandbox_apply: Operation not permitted") {
+    if printed.contains("sandbox_apply: Operation not permitted") || printed.contains("bwrap: ") {
         return .Some("the program brings a sandbox of its own, and that can't start inside a fence. Run it where no fence holds, and not from inside a sandbox")
     }
-    let names = ["nodename nor servname", "could not resolve host", "enotfound"]
+    let names = ["nodename nor servname", "could not resolve host", "enotfound", "network is unreachable", "enetunreach", "name resolution", "name or service not known", "eai_again"]
+    // Where a folder is closed on Linux. Without one the same words have other reasons.
+    let closed = rules.contains("\"--perms\"") || rules.contains("\"--unshare-pid\"")
+    // A single file has that of hound over it, as the sockets in /run that look up names.
+    let words = std.json.decode<Vec<str>>(rules.lines().get_cloned(1) ?? "") ?? []
+    for i in 2..words.len() { if words[i - 1].ends_with("/closed") && !words[i].starts_with("/run/") { closed = true } }
     let last = ""
     let is_name = false
     for line in printed.lines() {
         let small = line.lower()
         let named = names.any { s => small.contains(s) }
-        if named || small.contains("operation not permitted") {
+        if named || small.contains("operation not permitted") || small.contains("read-only file system") || closed && small.contains("permission denied") {
             last = line.clone()
             is_name = named
         }
@@ -148,7 +159,7 @@ pub fn stopped(rules: str, printed: str) -> Option<str> {
     let to = (rules.lines().get_cloned(0) ?? "").replace("; ", "")
     let next = if is_name {
         "The owner can open the network: hound fence $to network --open"
-    } else if rules.contains("(deny default)") {
+    } else if rules.contains("(deny default)") || rules.contains("\"--unshare-pid\"") {
         "Write in the project, or run it outside of the sandbox"
     } else {
         "hound show $to lists what is closed. The owner can open it: hound fence $to WHAT --open"

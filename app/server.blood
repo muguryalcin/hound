@@ -271,7 +271,7 @@ priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) n
         .Begun(answer) => {
             send_reply(l.folder, l.id, answer) catch { e => std.sys.Stdio.eprintln(io_text(e.path, e.kind)) }
             l.run = answer.run.clone()
-            l.agent = agent_around((std.num.parse_u64(l.id.split("-").get_cloned(1) ?? "") ?? 0).to_u32())
+            l.agent = agent_around(l.sender())
             waiting.push_linear(l)
         }
     }

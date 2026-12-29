@@ -49,6 +49,7 @@ the program and says that nothing was recorded.
   server.json                  port and key of the page. They stay the same
   mail/                        commands on their way to the server
   rules/                       every rule that was tried, by its content, and its program
+  closed                       an empty file that nobody may read. On Linux a fence puts it over a closed file
   projects/concepts/
     options.json               its folder, what is switched on, since when and by whom
     record.jsonl               the record, one entry per line
@@ -193,10 +194,10 @@ never gets a terminal.
 killed, the server does what the holder does for others. After a restart of the server nobody does. If holder and
 server both die, the command waits until somebody uses hound again.
 
-**Fences.** `sandbox-exec` of macOS starts the program with the rules in `fence`, and everything that it starts
-has them too. Without a fence there is no sandbox and no lost time.
+**Fences.** `sandbox-exec` of macOS or `bwrap` (bubblewrap) on Linux starts the program with what stands in `fence`, and everything
+that it starts is in it too. Without a fence there is no sandbox and no lost time.
 
-- The owner's: `hound fence e48 network`, `writes` or a folder. This Mac itself stays reachable without a network.
+- The owner's: `hound fence e48 network`, `writes` or a folder. The machine itself stays reachable without a network.
   `--open` lifts one for a thread.
 - Every run from inside a sandbox has one, because hound must not be a way out. It writes only in the project
   and the temporary folders, not in `.git`, `.codex` and `.agents`, has no network, reads none of the usual places
@@ -204,8 +205,9 @@ has them too. Without a fence there is no sandbox and no lost time.
   network and folders for it, but not writing.
 
 A closed folder can't be read, written or renamed, and neither can the folders around it be renamed. A fence is against
-slips. A program can still copy a folder's files before the fence is there, or change what others run later. It doesn't limit memory or processor time. It works only on a Mac: on Linux `hound fence`
-says so.
+slips. A program can still copy a folder's files before the fence is there, or change what others run later. It doesn't limit memory or processor time. On Linux
+hound tries the mounts of a run once before it starts. There a fence costs 14 ms (20 runs of `true` on GitHub's machine). If `bwrap` isn't there or the system forbids it, as Ubuntu
+does from 24.04 on, nothing starts, and hound says what the administrator has to type.
 
 When a run in a fence fails, hound looks for the usual words in the last 16 KB that it printed, and says in
 one line that the fence may be the reason, and what to type. macOS keeps a list of what it blocked, but a search in it takes
@@ -221,7 +223,7 @@ and proposes it with the outcome. The entry names the content of the file, so a 
 - It is asked in the loop at a start and at a move, and beside the loop at the end. If the server ends in that second, the end isn't checked.
 - It is compiled in a package without files, network and clock, and compiler and program sit in fences. A second or 100 million
   steps for a run end it. Until then its own process can take gigabytes. hound reads 4 KB for a run and keeps 200 bytes of a reason.
-- Rules need a Mac, because of the fence, and a Blood compiler, `~/.blood/bin/blood` or one in the PATH of the server.
+- Rules need a fence, so on Linux `bwrap`, and a Blood compiler, `~/.blood/bin/blood` or one in the PATH of the server.
 
 **Files.** Before a run the server sets the access time of the project's files to before their last change.
 After it, a newer access time means read, a changed file means written, until the end of the run. The real last
@@ -300,6 +302,26 @@ A run without a name in the copy of e48 belongs to e48. In another checkout it b
 decision (`-u`, `-d`) that was typed there. A plain note doesn't count, because reviewers write them too. Every program that hound starts has its
 run and the first word of its command in `HOUND_RUN`, as in "r31 ./check".
 All of this works the same on Linux.
+
+## Mac and Linux
+
+hound does the same on both. The check of every pull request runs on Ubuntu 24.04. What is different:
+
+| What | Mac | Linux |
+|---|---|---|
+| What a fence needs | nothing | `bwrap` 0.5, coreutils 8.31 and leave to make user namespaces |
+| No network | the machine's own servers can be reached | the run has a `localhost` of its own: its programs reach each other, but no server that runs outside |
+| A closed folder | also if it comes later, and nobody renames a folder around it | has to be there at the start, else nothing starts and hound names it. A folder around it can be renamed, and then the next run doesn't start. If a program outside of the fence puts another file or folder in its place, that one is open |
+| A run that would begin in a closed folder | begins there and can't read it | doesn't start |
+| Moving files | as always | from the project into the temporary folder is a copy, `rename` alone says "cross-device" |
+| Reads in data folders | seen | not seen if writing is closed, and `show` says so |
+| A program that a signal ends in a fence | the signal | its number and 128 as the code |
+| A run from inside a sandbox | reaches no service | reaches sockets in the temporary folders. It could make a missing `.git`, `.codex` or `.agents` |
+| A sandbox inside a fence | fails | the system decides. Ubuntu with the profile that hound names says no |
+| Access times | what hound reads leaves no trace | reads while the code is saved count for nobody |
+| `./slot` | four heavy commands at once | no limit, because there is no `lockf` |
+
+Not tried on Linux: a graphics chip in a fence, other systems than Ubuntu, a container, and `ovnfs`.
 
 ## A copy
 

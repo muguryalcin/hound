@@ -1,0 +1,23 @@
+namespace app
+
+layer Starts = { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv }
+
+test "a copy among hound's things is open to its own run from a sandbox, and the rest stays closed" {
+    provide { Starts } {
+        let temp = std.r#test.TempDir.with_prefix("hound-fence")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let box = std.sys.Fs.resolve(temp.path())?
+        let copy = "$box/hound/copies/x"
+        for dir in [copy.clone(), "$box/birds"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("$box/hound/secret", "made-up")?
+        std.sys.write_text("$copy/own", "mine")?
+        let ground = core.Ground { tops: ["$box/birds", copy.clone()], temp: [], home: "$box", hound: "$box/hound" }
+        let program: Vec<str> = ["sh", "-c", "exec >&2; pwd; cat own; echo x >new && cat new; cat '$box/hound/secret'"]
+        let words: Vec<str> = ["/usr/bin/sandbox-exec", "-p", core.rules(core.Id.project(), [], ground, true)]
+        if std.os.linux() { words = core.mounted(mounts([], ground, true, copy)?, [], program) } else { words.append_move(program) }
+        let command = std.sys.argv_command(words)
+        command.cwd = copy.clone()
+        let out = std.sys.run_batch([command], 1)?[0].clone()
+        assert out.stderr.starts_with("$copy\nminex\n") && out.stderr.contains("hound/secret: ")
+    }
+}

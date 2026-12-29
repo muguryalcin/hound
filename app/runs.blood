@@ -55,6 +55,7 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     // It has to see whether reading moves the access times. On Linux the save has moved them too.
     let before = files.arm(tops, now, if hold.Sys.quiet(0) == 0 { now } else { began }, mut s.running, mut s.disks)
     let _ = hold.Sys.quiet(1)
+    if rules.contains("\"--ro-bind\",\"/\"") && !p.options.data.is_empty() { before.partly.push("a fence of Linux hides reads of the data folders") }
     before.dir = dir.clone()
     before.big = saved.big
     s.running.push(before)

@@ -15,8 +15,6 @@ priv fn says(home: str, body: str, commands: Vec<str>, before: str = "") -> Vec<
 }
 
 test "a rule answers from the data, and files, network, clock and C are refused by the compiler" {
-    // The fence around it only works on a Mac.
-    if !(std.os.target() is .MacOs) { return }
     provide { Compiles } {
         let temp = std.r#test.TempDir.with_prefix("hound-rules")?
         defer std.r#test.TempDir.close_quiet(move temp)
@@ -47,10 +45,9 @@ test "a rule answers from the data, and files, network, clock and C are refused 
 }
 
 test "the fence of a rule keeps every other file closed" {
-    if !(std.os.target() is .MacOs) { return }
     provide { Compiles } {
-        let out = std.sys.run_batch([std.sys.argv_command(["/usr/bin/sandbox-exec", "-p", core.sealed("/bin/cat"), "/bin/cat", "/etc/passwd"])], 1)?
-        assert out[0].stderr == "cat: /etc/passwd: Operation not permitted\n"
+        let out = std.sys.run_batch({ let words = core.sealed("/bin/cat", std.os.linux()); words.push("/etc/passwd"); [std.sys.argv_command(words)] }, 1)?
+        assert out[0].stderr.replace("/bin/cat", "cat") == "cat: /etc/passwd: ${if std.os.linux() { "No such file or directory" } else { "Operation not permitted" }}\n"
     }
 }
 
