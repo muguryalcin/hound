@@ -118,7 +118,7 @@ test "the owner's words are looked up, also in the chat that started a helper" {
         assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "the old split"])?.contains("typed no message with")
         assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "go on"])?.contains("fits 2 messages of the owner, the latest first: c1:3, c1:2")
         assert record(box) == before
-        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("asked       \\\"go on")
+        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("asked       go on   (owner in c1:2)")
         // This log doesn't tell who typed, so nobody can say that it is wrong.
         std.sys.write_text("$box/user/.codex/sessions/rollout-$CODEX.jsonl", codex_log(box))?
         s.read_all()

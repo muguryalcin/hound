@@ -69,9 +69,7 @@ pub fn Project.open(mut p: Project, call: Call, c: New) -> str fails { Refusal }
     for f in from { p.build_on(call, id, f)? }
     let out = Lines.new("$id opened ${p.where_is(id)}")
     p.say_title(id, mut out)
-    for w in call.words {
-        out.add("asked", if w.by is .Quoted { said, step: .Some(_), .. } { "\"${short(said, 200)}\", ${p.who(w.by, call.by)}" } else { "\"${short(w.text, 200)}\"" })
-    }
+    for n in p.posts(id) { if p.entry(n).what is .Asked { out.add("asked", "${p.brief(n)}   (${p.signed(n, call.by)})") } }
     p.say_grounds(id, 0, mut out)
     p.say_beside(id, mut out)
     p.say_holding(call, id, mut out)
@@ -97,10 +95,14 @@ fn Project.write_with(mut p: Project, call: Call, id: Id, with: With) fails { Re
     for word in with.tag { p.write(call, call.by, id, .Tagged { word: word.clone() })? }
 }
 
-/// A text without what stands in backticks: that is an example or a command.
+/// A text without what stands in backticks or quotes: that is an example, a command or what somebody else said.
 fn unquoted(text: str) -> str {
-    let parts = text.split("`")
-    std.text.join([parts[i].clone() for i in 0..parts.len() if i % 2 == 0 || i + 1 == parts.len()], " ")
+    let left = text.clone()
+    for mark in ["`", "\""] {
+        let parts = left.split(mark)
+        left = std.text.join([parts[i].clone() for i in 0..parts.len() if i % 2 == 0 || i + 1 == parts.len()], " ")
+    }
+    left
 }
 
 /// Whether a word is typed behind a command, as in "type hound read e26". That is an example too.

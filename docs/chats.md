@@ -4,7 +4,7 @@
 
 Only if the owner switched it on for the project, the server looks once a second at the logs of the agent
 programs and turns new lines into numbered steps: typed, told, said, ran, edited, looked, helper, other. A
-number never changes. `hound show c5` counts the lines that no reader understands. Only what the owner really
+number never changes. `hound show c5` leaves out calls without any input, `--full` has them, and counts the lines that no reader understands. Only what the owner really
 typed counts as their words.
 
 - **Which chats.** Those whose folder is in the project, a copy or a worktree, or in one that the owner added

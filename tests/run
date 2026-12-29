@@ -91,7 +91,7 @@ echo '{"type":"session_meta","payload":{"id":"'$session'","cwd":"'"$box/chatty"'
 sleep 0.3
 echo '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"m1","content":[{"type":"text","text":"Please use the new split"}]}}}' >>"$log"
 wait $asks
-is "the owner's words" 'asked       "Please use the new split"' "$(cat "$box/words")"
+is "the owner's words" 'asked       Please use the new split   (owner in c1:1)' "$(cat "$box/words")"
 is "a step of a chat" "c1:1 typed, owner
 Please use the new split" "$(cd "$box/chatty" && "$hound" show c1:1)"
 
@@ -604,6 +604,7 @@ is "no home" "[hi]" "[$(HOUND_HOME=/dev/null/x "$hound" run -- echo hi 2>/dev/nu
 is "off in a sandbox at first" "[hound: not started: runs from inside a sandbox are off" "[$(sandbox "$box/birds" "$hound" run -- echo hi 2>&1)]"
 is "help" "Every day:" "$(cd "$box" && "$hound" help)"
 is "help of one" "Usage: hound new" "$(cd "$box" && "$hound" help new)"
+is "the version too" "record format 2" "$(cd "$box" && "$hound" --version 2>&1)"
 is "help needs no project" "Usage: hound new" "$(cd "$box" && "$hound" new --help)"
 
 # Two programs at once, and nothing is lost or mixed up.

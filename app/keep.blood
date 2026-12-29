@@ -92,6 +92,12 @@ priv fn tool(dir: str, words: Vec<str>) -> str needs { std.sys.Process } fails {
     said.stdout
 }
 
+/// Removes what a server left that was killed while it wrote, such as `.c5.json.blood-tmp-1234-1`. The code and the copies
+/// of a project aren't searched: they are big, and what stands in a copy isn't ours.
+fn sweep(home: str) needs { std.sys.Process } {
+    let _ = tool(home, ["find", ".", "(", "-name", "code.git", "-o", "-name", "copies", ")", "-prune", "-o", "-type", "f", "-name", ".*.blood-tmp-*", "-mmin", "+60", "-exec", "rm", "-f", "{}", "+"]) ?? ""
+}
+
 /// Says what deleting something means, and does it after a yes. The files go first and the record last: if
 /// something fails on the way, everything is still named, and the same command goes on.
 fn Loaded.delete(mut p: Loaded, by: core.Call, name: str, yes: bool, seen: Option<str>) -> str needs { Machine } fails { Refusal, core.Refusal, core.Misfit, std.sys.IoError } {

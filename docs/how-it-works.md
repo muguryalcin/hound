@@ -104,7 +104,7 @@ which experiment was last worked on in each copy.
   a limit, rule, fence or a note to the whole project, and it holds once the owner says yes. A note there that calls a chat proposes nothing. A comment there on a line of a file is no such note.
   A note of the owner to the whole project is news for every agent, and nobody has to answer it. Its view holds at once. A rule that an agent wrote needs that yes also when it came with the owner's words.
 - **What it builds on.** `--from`, `hound link`, and names in what somebody understood, decided or found out make a link. A comment,
-  a mark or an answer never does, nor does a name in backticks or right behind a command: "type hound read e26". "The hound run r1" does.
+  a mark or an answer never does, nor does a name in backticks, in quotes or right behind a command: "type hound read e26". "The hound run r1" does.
 - **Who disagrees.** `hound link e2 e1 --as disagrees` stands at both and at the questions above them, until it is taken back or one is deleted.
 - **Who works on it.** Whoever has a run going there or did something in the last hour, since the last pause of an hour. Nobody, once it is done.
 - **Whose words.** The owner's own, or passed on by an agent from a message that hound found. Where hound
@@ -115,7 +115,7 @@ which experiment was last worked on in each copy.
 - **Whose turn.** A comment and what answers it are one conversation. A mistake or a request of a reader, and what the
   owner writes at a post, a run or a line, is for the agent that last worked there. A question and a decision are for the
   owner. A note to a thread itself asks for nothing. `core/talk_tests.blood` has the exact rules.
-  - `@c7` in a note, a mark or an answer calls that chat, and nothing else does. It reaches only a chat that wrote an entry here before, by typing a command or starting a run. For any other name hound says so. In backticks it is an example. What somebody understood,
+  - `@c7` in a note, a mark or an answer calls that chat, and nothing else does. It reaches only a chat that wrote an entry here before, by typing a command or starting a run. For any other name hound says so. In backticks or quotes it is an example. What somebody understood,
     decided or found out calls nobody. A call stays open until c7 answers there, or does anything in that experiment or its runs after it
     was shown the call, whatever others write meanwhile. Of two chats each has its own. A call by the owner takes the turn from the
     others. One by an agent takes it from nobody, is news and holds nobody up. An owner's yes or no ends the calls before it.

@@ -35,8 +35,10 @@ pub fn Step.line(s: Step, chat: core.Id, now: core.Time, zone: i64) -> str {
     "${core.wide("$chat:${s.n}", 10)}${core.wide(core.said(s.kind), 8)}${core.short(s.text, 160)}   ($end$time)"
 }
 
-/// Steps in lines. Of a long list only how it began and how it ended, unless somebody wants all of it.
-pub fn listed(steps: Vec<Step>, chat: core.Id, now: core.Time, zone: i64, full: bool, rest: str) -> Vec<str> {
+/// Steps in lines. Unless somebody wants all of it, calls without any input are left out, such as those that only wait,
+/// and of a long list all but how it began and how it ended.
+pub fn listed(all: Vec<Step>, chat: core.Id, now: core.Time, zone: i64, full: bool, rest: str) -> Vec<str> {
+    let steps = all.filter { s => full || s.kind != .Other || !s.text.ends_with(" {}") }
     let lines: Vec<str> = []
     for i in 0..steps.len() {
         if full || steps.len() <= 60 || i < 20 || i >= steps.len() - 40 { lines.push(steps[i].line(chat, now, zone)) }

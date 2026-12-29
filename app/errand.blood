@@ -51,6 +51,6 @@ fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Clock, std.s
     }
 }
 
-priv fn Errand.said(e: Errand) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, hold.Sys } fails { Refusal, code.GitError, std.sys.IoError } {
-    match e { .Search { search, program, .. } => search.run_apart(program)?, .Tidy { dir, before, code, .. } => tidy(dir, before, code)?, .Try { trial, name, code, .. } => trial.run(name, code)?, .Compare { compare, .. } => compare.run()?, .Look { look, .. } => look.run(), _ => "" }
+priv fn Errand.said(e: Errand) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, std.os.Libc, hold.Sys } fails { Refusal, code.GitError, std.sys.IoError } {
+    match e { .Search { search, program, .. } => search.run_apart(program)?, .Tidy { dir, before, code, .. } => tidy(dir, before, code)?, .Try { trial, name, code, .. } => trial.run(name, code)?, .Compare { compare, .. } => compare.run()?, .Look { look, .. } => look.run()?, _ => "" }
 }

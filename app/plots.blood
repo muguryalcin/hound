@@ -72,6 +72,7 @@ fn Server.keep_drawing(mut s: Server, p: Loaded, of: str) needs { Machine } {
     for run in p.drawn(of) {
         let file = "${p.run_dir(run)}/numbers.json"
         if p.project.state(run) != .Running { continue }
+        if s.failed.get_cloned(p.run_dir(run)) is .Some((times, last)) && times >= TRIES && now() - last < PAUSE { continue }
         if (try std.sys.Fs.stat(file)) is .Ok(is) {
             let (began, ended) = ((read_json<core.Numbers>(file) ?? core.Numbers {}).at.ms, is.modified.ns / 1_000_000)
             if now() - ended < std.num.max(AGAIN, 10 * (ended - began)) { continue }

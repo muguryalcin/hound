@@ -136,7 +136,7 @@ lists the runs of a commit.
 going, and the printed lines that are nothing but names and numbers. That happens beside the loop of the
 server, line by line. `numbers.json` has a series for every column: count, first, last, lowest and highest
 value. `points.json` is only for plots: at most 258 points of the 100 most telling columns, among them every
-spike. A run that still goes is read again whenever somebody asks. What wasn't read is said: a file that
+spike. A run that still goes is read again whenever somebody asks. If they can't be written down, a page that stays open tries it three times, then once a minute. What wasn't read is said: a file that
 changed since, over 2 GB, with a line over 64 MB, broken, or with more than 200 columns.
 
 **Whose number.** What a run printed is its own. A file that changed while several runs were going in its folder can be of any of them that

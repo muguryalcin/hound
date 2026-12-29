@@ -174,3 +174,60 @@ test "a file is shown, never run, and only from inside the project" {
         for at in ["/aa/file?at=nothing", "/aa/c1", "/aa/e9", "/../aa/", "/cc/"] { assert s.get(at) is .Some(r) && r.status == "404 Not Found" }
     }
 }
+
+test "an answer that a click doesn't wait for is thrown away" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        assert s.click_on(["find", "owls"]).status == "200 OK"
+        let .Search { key, .. } = s.errands[0].clone() else { assert false }
+        s.back(.Found { key, said: .Ok("no owls") })?
+        assert s.found.is_empty()
+    }
+}
+
+test "the last port of all is no reason to end" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("hound-door")?
+        defer t.close()?
+        std.sys.write_text(t.join("server.json")?, "{\"port\":65535,\"key\":\"k\"}")?
+        // Somebody else can have it.
+        let said = try { let (line, door) = open_door(t.path())?; std.sys.Net.close_quiet(move line); "${door.port}" } catch { Refusal { why } => why, e => fail e }
+        assert said.contains("65535")
+    }
+}
+
+test "a page that stays open seldom asks for numbers that nobody can write down" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        let p = s.take("aa")?
+        p.tell(core.Time { ms: 1000 }, .Hound, core.Id.project(), .Started { id: core.Id.new(.Run, 1), run: core.Start { command: ["fit"], host: "mac", code: "" } })?
+        let key = p.run_dir(core.Id.new(.Run, 1))
+        for _i in 0..5 {
+            s.keep_drawing(p, "r1")
+            s.back(.Found { key: key.clone(), said: .Err(Refusal { why: "the disk is full" }) })?
+        }
+        assert s.errands.len() == 3
+        // A minute later it tries once more, and now it works.
+        s.failed.insert(key.clone(), (3, now() - 60_000))
+        s.keep_drawing(p, "r1")
+        assert s.errands.len() == 4
+        s.back(.Found { key: key.clone(), said: .Ok("") })?
+        s.keep_drawing(p, "r1")
+        assert s.errands.len() == 5
+    }
+}
+
+test "what a killed server left half written goes, and nothing else" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("hound-sweep")?
+        defer t.close()?
+        std.sys.Fs.make_dir_all(t.join("copies")?)?
+        let names = [".old.blood-tmp-1-1", ".new.blood-tmp-1-1", "old.json", "copies/.old.blood-tmp-1-1"]
+        for name in names {
+            std.sys.write_text(t.join(name)?, "x")?
+            if name.contains("old") { let _ = tool(t.path(), ["touch", "-t", "202601010000", name.clone()])? }
+        }
+        sweep(t.path())
+        assert [std.sys.Fs.exists(t.join(name)?)? for name in names] == [false, true, true, true]
+    }
+}

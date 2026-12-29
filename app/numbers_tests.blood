@@ -12,11 +12,11 @@ test "numbers come from files as the run left them, also from a long one" {
         let left = [files.stamp_of(t.path(), name) ?? files.Stamp { path: name.clone(), size: 0, changed: 0 } for name in ["long.csv", "new.json", "old.json", "gone.csv", "note.txt", "empty.csv", "m.pkl"]]
         std.sys.write_text(t.join("old.json")?, "{\"acc\": 0.123}")?
         let run = Left { run: core.Id.new(.Run, 1), dir: t.path().clone(), top: t.path().clone(), over: true, files: left }
-        assert Look { left: [run.clone()], wanted: [] }.run().is_empty()
+        assert Look { left: [run.clone()], wanted: [] }.run()?.is_empty()
         let n = read_json<core.Numbers>(t.join("numbers.json")?)?
         assert [s.count for s in n.series] == [400_000, 1, 1] && n.series[2].file == ""
         assert n.missed.len() == 2 && n.missed[0] == "old.json, it changed since r1" && n.missed[1].starts_with("gone.csv, ")
-        let found = std.json.decode<Hits>(Look { left: [run], wanted: core.wanted("0.77, 0.33 and 0.123") }.run())?
+        let found = std.json.decode<Hits>(Look { left: [run], wanted: core.wanted("0.77, 0.33 and 0.123") }.run()?)?
         assert found.found == [true, true, false] && found.missed.contains("m.pkl, it is no text")
         assert (read_json<Vec<core.Curve>>(t.join("points.json")?)?)[0].points.len() <= 258
     }

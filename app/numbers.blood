@@ -9,6 +9,10 @@ priv const BIG: u64 = 2_000_000_000
 priv const FILES: u64 = 100
 /// How long a command waits for the numbers, in milliseconds.
 priv const READING: i64 = 5_000
+/// After so many failures in a row to write down numbers, a page that stays open only has them read again after a
+/// pause, in milliseconds.
+const TRIES: u64 = 3
+const PAUSE: i64 = 60_000
 
 /// What a run left: its folder in hound, the top of its project, and the files as it left them. Those of a run
 /// that is `going` are found out beside the loop too, there can be very many.
@@ -24,18 +28,16 @@ pub struct Look { left: Vec<Left>, wanted: Vec<core.Wanted> }
 pub struct Hits { pub found: Vec<bool> = [], pub maybe: Vec<str> = [], pub missed: Vec<str> = [] }
 
 /// Says what it found, as json, or nothing if it only read.
-pub fn Look.run(e: Look) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc } {
+pub fn Look.run(e: Look) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } fails { std.sys.IoError } {
     let now = Look { left: [l.looked() for l in e.left], wanted: e.wanted.clone() }
     if !now.wanted.is_empty() { return std.json.encode(now.search()) }
     for l in now.left {
         let (numbers, curves) = l.read()
-        try {
-            // Only a page needs the points, and they are many. It looks at the time of the file to see news.
-            let (file, points, known) = ("${l.dir}/points.json", std.json.encode(core.telling(curves)), read_json<core.Numbers>("${l.dir}/numbers.json") ?? core.Numbers {})
-            if known.series != numbers.series || (std.sys.Fs.read_text(file) ?? "") != points { std.sys.Fs.write_atomic(file, points)? }
-            // Last, because a chart takes the points as soon as the numbers are there.
-            std.sys.Fs.write_atomic("${l.dir}/numbers.json", std.json.encode(numbers))?
-        } catch { std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind)) }
+        // Only a page needs the points, and they are many. It looks at the time of the file to see news.
+        let (file, points, known) = ("${l.dir}/points.json", std.json.encode(core.telling(curves)), read_json<core.Numbers>("${l.dir}/numbers.json") ?? core.Numbers {})
+        if known.series != numbers.series || (std.sys.Fs.read_text(file) ?? "") != points { std.sys.Fs.write_atomic(file, points)? }
+        // Last, because a chart takes the points as soon as the numbers are there.
+        std.sys.Fs.write_atomic("${l.dir}/numbers.json", std.json.encode(numbers))?
     }
     ""
 }
@@ -107,6 +109,14 @@ fn Server.read_numbers(mut s: Server, p: Loaded, run: core.Id) needs { Machine }
     // Those of others don't count for the limit. What a run that still goes has left isn't known here yet.
     p.share(mut left, [run.clone()])
     s.begin(key, .Look { key: key.clone(), look: Look { left: [left], wanted: [] } })
+}
+
+/// Counts how often that failed, on a full disk for example. A page that stays open would try it at every tick.
+fn Server.wrote(mut s: Server, dir: str, said: std.Result<str, Refusal>) needs { std.sys.Stdio, std.sys.Clock } {
+    let .Err(e) = said else { let _ = s.failed.remove(dir); return }
+    let times = (s.failed.get_cloned(dir) ?? (0, 0)).0 + 1
+    s.failed.insert(dir.clone(), (times, now()))
+    if times == TRIES { std.sys.Stdio.eprintln("${e.why}. That was try $TRIES, so open pages now try it only once a minute") }
 }
 
 /// Says at each number out of a file whose it is, and leaves out those of other runs.

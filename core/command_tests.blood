@@ -95,7 +95,7 @@ test "a new experiment says what was asked, what it builds on and what holds" {
         """.trim()
     assert d.type("new 'only the hard ones' --under q1 -u why -u 'same as e1, but only for 28 concepts' -w 'only the hard ones'") == """
         e2 opened under q1 is it the side channel?
-        asked       "only the hard ones, please"
+        asked       only the hard ones, please   (owner in c1:12)
         builds on   e1   without the side channel: Mostly. The leak drops to 0.12 bits
         limit       1 of 5 experiments used in q1
         note        always use the new split

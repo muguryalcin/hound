@@ -17,7 +17,7 @@ pub struct Watcher { desk: u64, socket: i32, name: str, since: str, of: str, unt
 fn open_door(home: str) -> (std.os.Fd, http.Door) needs { std.sys.Fs, std.sys.Net, std.sys.Random } fails { Refusal, std.sys.IoError, std.os.Errno } {
     let file = "$home/server.json"
     let door = if std.sys.Fs.exists(file)? { read_json<http.Door>(file)? } else { http.Door { port: FIRST_PORT, key: std.enc.hex_str(std.sys.Random.bytes(16)?) } }
-    for port in door.port..door.port + 50 {
+    for port in door.port..=std.num.min(door.port, 65_485) + 50 {
         let line = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, std.sys.ListenOptions {}) catch { std.sys.IoError { .. } => continue }
         errdefer std.sys.Net.close_quiet(move line)
         door.port = port
@@ -263,7 +263,10 @@ priv fn Server.click(mut s: Server, name: str, body: str) -> http.Reply needs { 
     let heard = p.heard(.Owner)
     let top = p.options.top.clone()
     s.projects.insert(name.clone(), p)
-    let reply = s.obey(name, Call { at: core.Time { ms: now() }, typed: core.Time { ms: now() }, caller: .None, dir: top.clone(), top, fenced: false }, read_command(words)?)?
+    let at = core.Time { ms: now() }
+    let reply = s.obey(name, Call { at, typed: at, caller: .None, dir: top.clone(), top, fenced: false }, read_command(words)?)?
+    // Nobody asks again for an answer that takes longer.
+    s.forget(at)
     let .Now(answer) = reply else { return if words[0] == "delete" { http.said("400 Bad Request", "hound is packing. Try again in a moment") } else { http.said("200 OK", "") } }
     p = s.take(name)?
     p.hears(.Owner, heard)

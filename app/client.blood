@@ -10,7 +10,7 @@ priv const PATIENCE: u64 = 60
 pub fn ask(typed: Vec<str>) -> u8 needs { Machine } fails { Refusal, std.sys.IoError, std.os.Errno } {
     let args = core.helped(typed)
     // Here, so that help and typing mistakes need neither a server nor a project.
-    let command = cli.parse<core.Command>(args) catch {
+    let command = cli.parse_versioned<core.Command>("hound", "hound from ${core.Time { ms: modified(std.sys.Process.self_path() ?? "") / 1_000_000 }}, record format $FORMAT", args) catch {
         u => {
             let code = u.code
             let text = cli.show(move u)
