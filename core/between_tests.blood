@@ -176,3 +176,13 @@ test "names in backticks and quotes are examples" {
     d.did("note e2 -u 'hound run e1 -- ls, but the hound run r1 gave 0.7'")?
     assert d.project.grounds(Id.new(.Experiment, 2)) == [Id.new(.Experiment, 1), Id.new(.Run, 1)]
 }
+
+test "a helper without a known name is told of the parts, also if hound knows by now who opened one" {
+    let (d, e1) = (helper_day()?, Id.new(.Experiment, 1))
+    d.project.read_part(d.call(), e1, 1, Packet { parts: ["x", "y", "z"] })?
+    // A file that was opened last is no part of the check.
+    let _ = d.project.write(d.call(), d.call().by, e1, .Read { part: 0, of: 0, named: [Kept { path: "long.py", print: "abc" }] })?
+    let call = Call { by: By.Agent { chat: Id.new(.Chat, 1), unsure: true }, ..d.call() }
+    assert d.project.mark(call, e1, "e1", "it looks fine", "checked")?.ends_with(". Whoever began hound read e1 has to open all 3 parts")
+    assert d.project.end_reading(call, e1)?.contains("if that chat opened all 3 parts")
+}

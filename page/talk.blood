@@ -179,6 +179,7 @@ fn Html.post(mut h: Html, p: core.Project, look: Look, id: core.Id, v: Voice, n:
             h.el("div", "who", []) { h =>
                 h.name(p, e.by, id)
                 if e.by is .Passed { chat, step, .. } { h.say(" "); h.link("dim", "to $chat", address(.Step { chat: chat.clone(), n: step }) ?? "") }
+                if e.by is .Posted { at, .. } { h.say(" "); h.link("dim", "in $at", address(at) ?? "") }
                 if !["wrote", "comments", "answered"].any({ x => x == verb }) { h.say(" "); h.put("span", if bad { "bad" } else { "dim" }, verb) }
                 h.el("time", "", []) { h => if e.from is .Some(step) { h.put("a", "", look.said(e.at), [("href", address(step) ?? ""), ("title", "typed in $step")]) } else { h.say(look.said(e.at)) } }
                 h.more(p, n)

@@ -5,9 +5,9 @@ namespace core
 @derive(Copy, Eq, Show)
 pub enum Step { Begin, GoOn, Check, Repair, Recheck, Over }
 
-/// `at` is the entry that brought it there, `broke` the beginning of a check that broke off, or 0, and `since` where the last check began, or 0. `comments` are all of them with
+/// `at` is the entry that brought it there, `broke` the beginning of a check that broke off, or 0, and `since` where the last check began, or 0. `named` are the changed files that nobody opened until then. `comments` are all of them with
 /// their answers, and whether each is still to repair, and `fell` those that a program should show as repaired which failed, unless somebody checked it since.
-pub struct Stand { pub step: Step, pub say: str, pub busy: bool = false, pub at: u64 = 0, pub broke: u64 = 0, pub since: u64 = 0, pub comments: Vec<(Vec<u64>, bool)> = [], pub fell: Vec<u64> = [] }
+pub struct Stand { pub step: Step, pub say: str, pub busy: bool = false, pub at: u64 = 0, pub broke: u64 = 0, pub since: u64 = 0, pub named: Vec<Kept> = [], pub comments: Vec<(Vec<u64>, bool)> = [], pub fell: Vec<u64> = [] }
 
 pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     let (posts, result) = (p.posts(id), p.result(id) ?? 0)
@@ -15,6 +15,8 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     let ends = posts.filter { n => p.checked_since(n) is .Some(from) && !(p.counted(id, from) is .Some(read) && p.is_gone(read)) }
     let (times, end) = (ends.len(), ends.fold(0) { _, n => n })
     let s = Stand { step: .GoOn, say: "", since: if end > 0 { p.checked_since(end) ?? 0 } else { 0 } }
+    // Who marks it without a reading opened none of the files that were left.
+    for n in ends { if p.checked_since(n) is .Some(from) && p.entry(from).what is .Read { s.named = p.unopened(from) } }
     let threads = p.within(id)
     threads.push(id.clone())
     let (open, answered, asked, fixed) = (0u64, 0u64, 0u64, 0u64)
@@ -55,9 +57,9 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
         else if end == 0 { s.step = next; s.say = "done, not checked" }
         else if result > s.since { s.step = next; s.say = "done again, not checked" }
         else {
-            let (by, fine) = ("by ${p.who(p.entry(end).by, call.by)}", if owners.is_empty() { ", nothing open" } else { "" })
+            let (by, fine) = ("by ${p.who(p.entry(end).by, call.by)}", if !s.named.is_empty() { ", ${not_opened(s.named.len())}" } else if owners.is_empty() { ", nothing open" } else { "" })
             s.step = .Over
-            s.say = if times == 1 { "checked $by$fine" } else { "checked ${if times == 2 { "twice" } else { "$times times" }}$fine, last $by" }
+            s.say = if times == 1 { "${if p.entry(end).what is .Mark { "found right" } else { "checked" }} $by$fine" } else { "checked ${if times == 2 { "twice" } else { "$times times" }}$fine, last $by" }
         }
         // Who only looks at a checked one begins no check.
         if s.step != .Over && readers.try_pop() is .Some(n) {

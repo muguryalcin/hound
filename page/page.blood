@@ -243,11 +243,13 @@ priv fn asked(p: core.Project, look: Look, k: Known, id: core.Id) -> (str, str) 
     if wrong > 0 { return ("bad", "${core.some(wrong, "comment")} to repair") }
     let behind = own(p, id).filter { t => p.result(t) is .Some(_) }
     for t in p.grounds(id) { if t.kind() == .Experiment && !behind.contains(t) { behind.push(t.clone()) } }
-    let signs = [held(p, k, t, p.stand(t, look.call())) for t in behind]
+    let stands = [p.stand(t, look.call()) for t in behind]
+    let signs = [held(p, k, behind[i], stands[i]) for i in 0..behind.len()]
     if signs.is_empty() { return ("said", "answered") }
     let (good, bad) = (signs.count { s => s == "good" }, [behind[i].clone() for i in 0..behind.len() if signs[i] == "bad"])
     if !bad.is_empty() { return ("said", "rests on ${core.either(["$t" for t in bad], 3)}, which ${if bad.len() == 1 { "has a mistake" } else { "have mistakes" }} to repair") }
-    if good == signs.len() { return ("good", "checked, nothing open") }
+    let closed = stands.fold(0u64) { sum, s => sum + s.named.len() }
+    if good == signs.len() { return ("good", if closed > 0 { "checked, ${core.not_opened(closed)}" } else { "checked, nothing open" }) }
     (if signs.all({ s => s == "good" || s == "mend" }) { "mend" } else { "said" }, "$good of ${signs.len()} checked")
 }
 

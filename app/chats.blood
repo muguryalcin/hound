@@ -615,10 +615,12 @@ priv fn Part.read_antigravity(mut p: Part) -> Vec<chat.Step> needs { std.sys.Fs,
 
 // Asking them
 
-/// Looks up what an agent says the owner said: in its own chat, then in the one that started it, and so on. Nothing
+/// Looks up what an agent says the owner said: in its own chat, then in the one that started it, and so on, then in hound's own posts. Nothing
 /// means that the log may be a moment behind, so the command has to come again. Second is what they never typed.
 fn Server.find_words(s: Server, p: Loaded, call: Call, key: str, me: core.Id, c: core.Command) -> Option<(Vec<core.Words>, Vec<str>)> needs { std.sys.Fs } fails { Refusal } {
     let (words, unfound): (Vec<core.Words>, Vec<str>) = ([], [])
+    // These only tell. The others need a word of the owner in a chat to do anything.
+    let tells = c is .New | .Note | .Done
     for said in c.quotes() {
         let (line, looked, behind) = (if p.options.chats { s.chats.line(key) } else { [] }, false, false)
         let (late, unread, is_part) = (false, false, false)
@@ -644,6 +646,15 @@ fn Server.find_words(s: Server, p: Loaded, call: Call, key: str, me: core.Id, c:
             if found is .Some(_) { break }
         }
         if found is .Some(w) { words.push(w); continue }
+        if tells {
+            let posts = [chat.Step { n, key: "", kind: .Typed, who: .Owner, text: text.clone(), output: .None, code: .None, at: .None, source: 0 } for (n, text) in p.project.owners_texts()]
+            is_part = is_part || chat.is_part(posts, said)
+            match chat.quote(posts, said) {
+                .Found { n, text, pasted: false } => { words.push(core.Words { by: .Posted { at: p.project.name(n), chat: me.clone(), said: said.clone() }, text: text.clone() }); continue }
+                .Several { ns, pasted: false } => fail Refusal { why: "\"$said\" fits ${ns.len()} posts of the owner, the latest is ${p.project.name(ns[0])}. Quote more words in a row, or leave -w out" },
+                .Found | .Several | .NotThere => {}
+            }
+        }
         if (late || behind) && call.at.ms - call.typed.ms < MOMENT { return .None }
         if pasted is .Some((id, hit)) {
             if behind || unread { fail Refusal { why: "the owner pasted \"$said\" in $id. Whether they also typed it can't be told yet, because hound hasn't read all of their messages. Type this again in a moment, or leave -w out" } }
@@ -651,8 +662,7 @@ fn Server.find_words(s: Server, p: Loaded, call: Call, key: str, me: core.Id, c:
         }
         if looked && !behind && !unread {
             if is_part { fail Refusal { why: "\"$said\" is only a part of what the owner typed, and one or two words have to be the whole message. Quote more words in a row" } }
-            // These only tell. The others need a word of the owner to do anything.
-            if c is .New | .Note | .Done { unfound.push(said.clone()); continue }
+            if tells { unfound.push(said.clone()); continue }
             fail Refusal { why: "the owner typed no message with \"$said\" in ${me}. Quote a few words in a row exactly as they stand there. If they didn't say it, leave -w out" }
         }
         words.push(core.Words { by: .Quoted { chat: me.clone(), said: said.clone() }, text: said.clone() })

@@ -189,7 +189,7 @@ pub fn either(all: Vec<str>, most: u64 = 6) -> str {
 pub fn Project.known_as(p: Project, by: By, id: Id = Id.project()) -> str {
     let role = p.role(by, id)
     if role != .Builder && by.chat() is .Some(chat) { return "$role $chat".replace("Role.", "") }
-    let name = match by { .Owner | .Passed => "you", .Quoted { chat, .. } => p.who(.Agent { chat: chat.clone() }, .Hound), _ => p.who(by, .Hound) }
+    let name = match by { .Owner | .Passed | .Posted => "you", .Quoted { chat, .. } => p.who(.Agent { chat: chat.clone() }, .Hound), _ => p.who(by, .Hound) }
     capital(name)
 }
 

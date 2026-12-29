@@ -24,6 +24,8 @@ pub enum By {
     /// An agent passed on what the owner said, and hound found the message. `said` is empty when the
     /// text of the post is their words.
     Passed { chat: Id, step: u64, @std.Json(omit_empty) said: str = "" }
+    /// An agent passed on what the owner wrote into hound itself, in the post `at`.
+    Posted { at: Place, chat: Id, @std.Json(omit_empty) said: str = "" }
     /// An agent says that the owner said it, in a chat that hound can't read. With a `step` hound found it there, but in
     /// something that the owner pasted.
     Quoted { chat: Id, said: str, @std.Json(omit_empty) step: Option<u64> = .None }
@@ -33,7 +35,7 @@ pub enum By {
 }
 
 /// Whether the owner stands behind it. A quote doesn't count, or an agent could loosen a limit for itself.
-pub fn By.is_owner(by: By) -> bool { by is .Owner | .Passed { .. } }
+pub fn By.is_owner(by: By) -> bool { by is .Owner | .Passed { .. } | .Posted { .. } }
 
 /// Whether it can have been any of a family, until a log says who.
 pub fn By.is_unsure(by: By) -> bool { by is .Agent { unsure: true, .. } }
@@ -95,8 +97,9 @@ pub enum What {
     /// This chat got to see what the owner wrote there. Of the project itself: from here on hound writes that down.
     Heard { of: Place }
     /// Somebody opened a part of what `hound read` shows, here an experiment or a run. Part 1 names the runs
-    /// whose output was cut, and counts the changed files that were.
-    Read { part: u64, of: u64, @std.Json(omit_empty) cut: Vec<Id> = [], cut_files: u64 = 0 }
+    /// whose output was cut, and counts the changed files that were. `named` are changed files that
+    /// were not shown at all, or in part 0 the one of them that was opened: `of` is then a part of it, or 0 with the last one. `code` and `commit` are what the reader got to see, as in a run.
+    Read { part: u64, of: u64, @std.Json(omit_empty) cut: Vec<Id> = [], cut_files: u64 = 0, @std.Json(omit_empty) named: Vec<Kept> = [], @std.Json(omit_empty) code: str = "", @std.Json(omit_empty) commit: str = "" }
     /// The reader is done.
     ReadEnd
 

@@ -17,10 +17,10 @@ pub struct Seen {
 /// file that is gone.
 pub struct Patch { pub path: str, pub print: str, pub text: Option<str> }
 
-/// A text in parts that an agent program doesn't cut, and what isn't shown in full. It is kept
+/// A text in parts that an agent program doesn't cut, and what isn't shown in full. `cut_files` counts the files that are shown in part, `named` are those that aren't shown at all. It is kept
 /// until the reading ends, so that no part moves while somebody reads.
 @derive(std.Json)
-pub struct Packet { pub parts: Vec<str>, pub cut: Vec<Id> = [], pub cut_files: u64 = 0, pub is_check: bool = false }
+pub struct Packet { pub parts: Vec<str>, pub cut: Vec<Id> = [], pub cut_files: u64 = 0, pub named: Vec<Kept> = [], pub is_check: bool = false, pub code: str = "", pub commit: str = "" }
 
 /// Agent programs cut an output at 30,000 characters. The rest is for the lines that hound puts around it.
 priv const PART: u64 = 24_000
@@ -105,18 +105,18 @@ priv fn ends(posts: Vec<u64>) -> Vec<u64> {
 }
 
 /// What hound found outside of the record for whoever goes on with an experiment. `change` is how the code differs from the run `after`, or
-/// from the commit `since`, where the branch began. Without one, the change is what differs between the runs. `later` is what changed after
-/// the last run behind the result, `missing` are chats that hound didn't keep, and `texts` files that comments point at, by their prints.
+/// from the commit `since`, where the branch began or the last check stood. `branch` is the command that shows all of the branch, and `named`
+/// are files that nobody opened until the last check. `code` and `commit` are the folder now. Without a change, it is what differs between the runs. `later` is what changed after the last run behind the result, `missing` are chats that hound didn't keep, and `texts` files that comments point at, by their prints.
 pub struct Work {
-    pub folder: str = "", pub checks: Vec<str> = [], pub since: str = "", pub after: Option<Id> = .None, pub change: Option<Vec<Patch>> = .None
-    pub runs: Vec<Seen> = [], pub later: Vec<Change> = [], pub missing: Vec<Id> = [], pub texts: Map<str, str> = Map.new()
+    pub folder: str = "", pub checks: Vec<str> = [], pub branch: str = "", pub since: str = "", pub code: str = "", pub commit: str = "", pub after: Option<Id> = .None, pub change: Option<Vec<Patch>> = .None
+    pub runs: Vec<Seen> = [], pub later: Vec<Change> = [], pub missing: Vec<Id> = [], pub texts: Map<str, str> = Map.new(), pub named: Vec<Kept> = []
 }
 
 /// Whether somebody has to see the work itself. Who made it knows it, and can't check it. A helper whose name isn't known yet can be anybody.
 pub fn Project.needs_work(p: Project, by: By, id: Id, s: Stand) -> bool { s.step is .Begin | .GoOn || by.is_unsure() || !p.has_worked(by, id) }
 
 /// All that the next step needs. The agent's own report comes last, because readers believe it.
-pub fn Project.packet(p: Project, call: Call, id: Id, w: Work) -> Packet {
+pub fn Project.packet(p: Project, call: Call, id: Id, all: Work) -> Packet {
     let (s, is_new) = (p.stand(id, call), p.needs_work(call.by, id, p.stand(id, call)))
     let is_check = s.step is .Check | .Recheck | .Over
     if is_check && !is_new {
@@ -129,29 +129,44 @@ pub fn Project.packet(p: Project, call: Call, id: Id, w: Work) -> Packet {
     if !doubt.is_empty() { blocks.push("\ncheck again: $doubt") }
     let kept = if s.step is .Check | .Over { p.kept_from(call.by, id) } else { std.Set.new() }
     if kept.len() > 0 { blocks.push("\nMarks of others are kept back until you are done") }
-    let comments = s.comments.filter { c => if is_check { !kept.contains(c.0[0]) && (c.1 || c.0.len() > 1 && c.0[c.0.len() - 1] > s.since) } else { c.1 } }
+    let comments = s.comments.filter { c => if is_check { !kept.contains(c.0[0]) && (c.1 || (c.0.len() > 1 || s.since > 0) && c.0[c.0.len() - 1] > s.since) } else { c.1 } }
+    let is_known = s.step == .Recheck && (all.after is .Some(_) || p.checked_code(s.since) is .Some(_))
+    if s.step == .Recheck {
+        let old = s.comments.len() - comments.len()
+        if old > 0 { blocks.push("\nLeft out: ${some(old, "older comment")} with nothing to repair: hound show $id --full") }
+        if is_known && !all.branch.is_empty() { blocks.push("\nLeft out: what was there at the last check. The whole branch: ${all.branch}") }
+    }
     if !comments.is_empty() { blocks.push(if is_check { "\nCOMMENTS AND THEIR ANSWERS" } else { "\nOPEN COMMENTS" }) }
+    let about = p.commented(comments)
+    let w = all.clone()
+    if w.change is .Some(files) { w.change = .Some(fitted(files, about)) }
     for (chain, _) in comments { blocks.push(p.conversation(call, chain, w)) }
     if is_new {
         blocks.append_move(p.why_so(call, id, kept, w.change is .Some(_), if s.step == .Recheck { s.since } else { 0 }))
         if s.step == .Begin { blocks.push(p.known(call, id)) }
         let cut: Vec<Id> = []
-        let cut_files: u64 = 0
+        let (cut_files, named) = (0u64, w.named.clone())
         if w.change is .Some(files) {
             blocks.push(p.ways(id, w))
             // Who repairs needs the files that the comments are about.
-            let about = if s.step == .Repair { p.commented(comments) } else { [] }
-            let shown = files.filter { f => about.is_empty() || about.contains(f.path) }
-            let from = if w.after is .Some(run) { "$run, the last run before that check" } else { "${w.since}, where the branch began" }
-            blocks.push("\nTHE CHANGE since $from, ${some(files.len(), "file")}. ${if shown.len() < files.len() { "Only those with a comment are here. All: git diff ${w.since}" } else { "Tests and documents come last" }}")
+            let shown = files.filter { f => s.step != .Repair || about.is_empty() || about.contains(f.path) }
+            let why = if s.step == .Recheck { ", because hound doesn't know which code the last check saw" } else { "" }
+            let from = if w.after is .Some(run) { "$run, the last run before that check" } else if is_known { "${w.since}, as it was at the last check" } else { "${w.since}, where the branch began$why" }
+            blocks.push("\nTHE CHANGE since $from, ${some(files.len(), "file")}. ${if shown.len() < files.len() { "Only those with a comment are here. All: ${w.branch}" } else { "Tests and documents come last" }}")
             for f in shown {
                 if f.text is .Some(patch) { blocks.push("${f.path}\n${std.text.join(numbered_patch(patch), "\n")}") }
-                else { cut_files += 1; blocks.push("${f.path} is too long to show${if f.print.is_empty() { "" } else { ": hound read ${f.path}@${f.print[0..7]}" }}") }
+                else if f.print.is_empty() { blocks.push("${f.path} is gone or no file any more, and what was in it is left out") }
+                else { put(mut named, f.path, f.print) }
             }
         } else if s.step != .Begin {
-            let (outputs, files) = p.by_runs(call, id, w, mut blocks)
+            let (outputs, files) = p.by_runs(call, id, w, mut blocks, mut named)
             cut = outputs
             cut_files = files
+        }
+        if !named.is_empty() {
+            let before = if w.named.is_empty() { "" } else { " Nobody opened ${w.named.len()} of them until the last check." }
+            let places = [if k.print.is_empty() { "${k.path} (hound kept no content)" } else { std.os.shell_quote("${k.path}@${k.print[0..std.num.min(7, k.print.len())]}") } for k in named]
+            blocks.push("\nNOT SHOWN: ${some(named.len(), "changed file")}, because all is too long.$before Open each with hound read: ${either(places, 200)}${if w.branch.is_empty() { "" } else { "\nWhat changed in one: ${w.branch} -- FILE" }}")
         }
         let results = p.posts(id).filter { n => p.entry(n).what is .Result && (s.step != .Recheck || n > s.since) }
         // Of changed code the last report is about all of it.
@@ -162,10 +177,27 @@ pub fn Project.packet(p: Project, call: Call, id: Id, w: Work) -> Packet {
             blocks.push("${p.in_full(call, n)}$stands")
         }
         blocks.push(then(p, id, s.step, comments, w))
-        return Packet { is_check, ..Packet.new(blocks, cut, cut_files) }
+        return Packet { is_check, named, code: w.code.clone(), commit: w.commit.clone(), ..Packet.new(blocks, cut, cut_files) }
     }
     blocks.push(then(p, id, s.step, comments, w))
     Packet.new(blocks)
+}
+
+/// The change as far as it fits: files with a comment first, then as they come. A file that doesn't fit keeps only its name.
+priv fn fitted(files: Vec<Patch>, about: Vec<str>) -> Vec<Patch> {
+    let (all, size) = (files.filter { f => about.contains(f.path) }, 0u64)
+    all.append_move(files.filter { f => !about.contains(f.path) })
+    for f in mut all {
+        let length = (f.text ?? "").len()
+        if size + length > SHARE { f.text = .None } else { size += length }
+    }
+    all
+}
+
+/// One name for each file, with its last content.
+priv fn put(mut all: Vec<Kept>, path: str, print: str) {
+    all.retain { k => k.path != path }
+    all.push(Kept { path: path.clone(), print: print.clone() })
 }
 
 /// The files that comments are on.
@@ -255,8 +287,8 @@ fn then(p: Project, id: Id, step: Step, comments: Vec<(Vec<u64>, bool)>, w: Work
     }
 }
 
-/// The change as far as it is one between runs, with what they printed. Says which outputs and how many files are cut.
-priv fn Project.by_runs(p: Project, call: Call, id: Id, w: Work, mut blocks: Vec<str>) -> (Vec<Id>, u64) {
+/// The change as far as it is one between runs, with what they printed. Says which outputs and how many files are cut, and names those that aren't shown.
+priv fn Project.by_runs(p: Project, call: Call, id: Id, w: Work, mut blocks: Vec<str>, mut named: Vec<Kept>) -> (Vec<Id>, u64) {
     let runs = w.runs
     let cut: Vec<Id> = []
     let outputs: Vec<str> = []
@@ -282,14 +314,11 @@ priv fn Project.by_runs(p: Project, call: Call, id: Id, w: Work, mut blocks: Vec
         blocks.push(if s.since is .Some(old) { "\n${s.run} against $old" } else { "\n${s.run} is the first run of its program. Files that were read while it was going, or that its command names:" })
         for f in s.patches {
             let all = "hound read ${f.path}@${f.print[0..std.num.min(7, f.print.len())]}"
-            let .Some(patch) = f.text else { cut_files += 1; blocks.push("${f.path} isn't shown: $all"); continue }
+            let .Some(patch) = f.text else { put(mut named, f.path, f.print); continue }
             let (text, is_cut) = clip(numbered_patch(patch), std.num.max(most / s.patches.len(), 800), all)
             if is_cut { cut_files += 1 }
             blocks.push("${f.path}\n$text")
         }
-        let more = s.changes.len() - s.patches.len()
-        cut_files += more
-        if more > 0 { blocks.push("${some(more, "more file")}, too many to name") }
     }
     if blocks.len() == none { blocks.push("none that hound knows of") }
 
@@ -425,15 +454,16 @@ pub fn Project.starters(p: Project, chat: Id) -> Vec<Id> {
 @derive(Copy)
 struct Reading { first: u64, begun: u64, end: u64 }
 
-/// All readings of one reader, the oldest first. Beginning again without an end is still the same one, or
+/// All readings of one reader until an entry, the oldest first. Beginning again without an end is still the same one, or
 /// it would be a way to get more marks in front of the owner.
-fn Project.readings(p: Project, id: Id, by: By) -> Vec<Reading> {
+fn Project.readings(p: Project, id: Id, by: By, to: u64 = std.u64.MAX) -> Vec<Reading> {
     let (all, has_first): (Vec<Reading>, bool) = ([], false)
     for n in p.posts(id) {
-        if p.entry(n).by != by { continue }
+        if n > to || p.entry(n).by != by { continue }
         let going = !all.is_empty() && all[all.len() - 1].end == 0
         match p.entry(n).what {
-            .Read { part, .. } => {
+            // An opened file alone, without a part of the experiment, begins none.
+            .Read { part, .. } if part > 0 || going => {
                 if !going { all.push(Reading { first: n, begun: n, end: 0 }) } else if part == 1 && has_first { let last = all.len() - 1; all[last].begun = n }
                 has_first = part == 1 || going && has_first
             }
@@ -445,17 +475,57 @@ fn Project.readings(p: Project, id: Id, by: By) -> Vec<Reading> {
 }
 
 /// The parts that a reader didn't open since they began, and how many there are.
-priv fn Project.unread(p: Project, id: Id, by: By, r: Reading) -> (Vec<u64>, u64) {
+fn Project.unread(p: Project, id: Id, by: By, r: Reading) -> (Vec<u64>, u64) {
     let .Read { of, .. } = p.entry(r.begun).what else { assert false }
     let opened = p.posts(id).filter { n => n >= r.begun && (r.end == 0 || n < r.end) && p.entry(n).by == by }
     ([part for part in 1..=of if !opened.any({ n => p.entry(n).what is .Read { part: this, .. } && this == part })], of)
 }
 
-/// Where a reading began, the last time that it did, if this is the end of one that counts as a check.
+/// Where a check began, if this entry ends one: the end of a reading, or a mark `checked` on the experiment or on its result then. That is the last
+/// beginning of the reading, also for a mark while one goes, because its writer saw the code of then, if they had opened every part. A mark without a
+/// reading begins at itself, and one inside of a reading that has an end is a part of it.
 fn Project.checked_since(p: Project, n: u64) -> Option<u64> {
     let e = p.entry(n)
-    if !(e.what is .ReadEnd) || !p.may_check(e.by, e.thread, n) { return .None }
+    if !p.may_check(e.by, e.thread, n) { return .None }
+    if e.what is .Mark { sign: .Checked, on, .. } {
+        let is_all = on == .Whole { id: e.thread.clone() } || p.post_at(on) is .Some(m) && p.counted(e.thread, n) == .Some(m)
+        let is_part = p.readings(e.thread, e.by).any { r => r.first < n && n < r.end }
+        if !is_all || is_part { return .None }
+        let .Some(r) = p.readings(e.thread, e.by, n).find { r => r.end == 0 } else { return .Some(n) }
+        return if p.unread(e.thread, e.by, Reading { end: n, ..r }).0.is_empty() { .Some(r.begun) } else { .None }
+    }
+    if !(e.what is .ReadEnd) { return .None }
     p.readings(e.thread, e.by).find({ r => r.end == n && p.unread(e.thread, e.by, r).0.is_empty() }).map { move r => r.begun }
+}
+
+/// The changed files that a check which began here didn't show, without those that somebody opened.
+pub fn Project.unopened(p: Project, from: u64) -> Vec<Kept> {
+    let .Read { named, .. } = p.entry(from).what else { return [] }
+    let opened: Vec<str> = []
+    for n in p.posts(p.entry(from).thread) { if p.entry(n).what is .Read { part: 0, of: 0, named: one, .. } { opened.push(one[0].print.clone()) } }
+    named.filter { k => !opened.contains(k.print) }
+}
+
+/// How the end of a check says it.
+pub fn not_opened(files: u64) -> str { "${some(files, "changed file")} not opened" }
+
+/// Writes down that a reader opened a part of a file that their check only names. The file counts as opened with the last one of its parts.
+pub fn Project.open_file(mut p: Project, call: Call, print: str, part: u64, parts: u64) fails { Refusal } {
+    for id in [t.id.clone() for t in p.threads if t.id.kind() == .Experiment] {
+        let .Some(r) = p.readings(id, call.by).find { r => r.end == 0 } else { continue }
+        let .Some(k) = p.unopened(r.begun).find { k => k.print.starts_with(print) } else { continue }
+        let seen: Vec<u64> = [part]
+        for n in p.posts(id) { if n > r.begun && p.entry(n).by == call.by && p.entry(n).what is .Read { part: 0, of, named, .. } && named[0].print == k.print { seen.push(of) } }
+        let left = [i for i in 1..=parts if !seen.contains(i)]
+        let _ = p.write(call, call.by, id, .Read { part: 0, of: if left.is_empty() { 0 } else { part }, named: [k.clone()] })?
+    }
+}
+
+/// The code that a reader got to see from this entry on. An older hound didn't write it down.
+pub fn Project.checked_code(p: Project, n: u64) -> Option<Start> {
+    if n == 0 { return .None }
+    let .Read { code, commit, .. } = p.entry(n).what else { return .None }
+    if code.is_empty() { .None } else { .Some(Start { command: [], host: "", code: code.clone(), commit: commit.clone() }) }
 }
 
 /// Whether this part belongs to a reading that is going. Part 1 begins it again, unless it is still unread.
@@ -464,7 +534,7 @@ pub fn Project.continues(p: Project, id: Id, by: By, part: u64) -> bool { p.read
 /// Writes down that somebody opened a part. The one that a reading begins with says what was cut.
 pub fn Project.read_part(mut p: Project, call: Call, id: Id, part: u64, k: Packet) fails { Refusal } {
     let begins = part == 1 || !p.is_reading(id, call.by)
-    let _ = p.write(call, call.by, id, .Read { part, of: k.parts.len(), cut: if begins { k.cut.clone() } else { [] }, cut_files: if begins { k.cut_files } else { 0 } })?
+    let _ = p.write(call, call.by, id, .Read { part, of: k.parts.len(), cut: if begins { k.cut.clone() } else { [] }, cut_files: if begins { k.cut_files } else { 0 }, named: if begins { k.named.clone() } else { [] }, code: if begins { k.code.clone() } else { "" }, commit: if begins { k.commit.clone() } else { "" } })?
 }
 
 /// Never of an unsure one, or `hound show` would keep marks from a whole family.
@@ -472,8 +542,7 @@ fn Project.is_reading(p: Project, id: Id, by: By) -> bool { !by.is_unsure() && p
 
 pub fn Project.end_reading(mut p: Project, call: Call, id: Id) -> str fails { Refusal } {
     let .Some(r) = p.readings(id, call.by).find { r => r.end == 0 && !call.by.is_unsure() } else {
-        let begun = p.posts(id).filter { n => p.entry(n).what is .Read && p.may_be(p.entry(n).by, call.by) }
-        let .Read { of, .. } = p.entry(begun.try_pop() ?? fail no("you aren't reading $id. Begin with: hound read $id")).what else { assert false }
+        let of = p.parts_begun(id, call.by) ?? fail no("you aren't reading $id. Begin with: hound read $id")
         let _ = p.write(call, call.by, id, .ReadEnd)?
         return "this counts as a check once hound knows who read, if that chat opened ${if of == 1 { "the only part" } else { "all $of parts" }} and did no work on $id"
     }
@@ -481,6 +550,12 @@ pub fn Project.end_reading(mut p: Project, call: Call, id: Id) -> str fails { Re
     if left.get_cloned(0) is .Some(part) { fail no("part $part of $of is still unread: hound read $id --part $part") }
     let n = p.write(call, call.by, id, .ReadEnd)?
     "read by ${p.text(n)}${if p.posts(id).any({ m => p.entry(m).by == call.by && p.asks(m) }) { "\nAnswers to your marks come with your next hound command. To wait for them: hound wait $id" } else { "" }}"
+}
+
+/// How many parts the last check has that this writer may have begun, if one of the two names is unsure.
+fn Project.parts_begun(p: Project, id: Id, by: By) -> Option<u64> {
+    let all = [of for n in p.posts(id) if p.entry(n).what is .Read { part, of, .. } && part > 0 && p.may_be(p.entry(n).by, by)]
+    all.try_pop()
 }
 
 /// Entries that only count for the text of another one: every part but the first, and the first once the
@@ -505,7 +580,8 @@ fn Project.reading(p: Project, n: u64) -> str {
     let opened = runs.filter { t => p.is_read_whole(t, e.by) || p.posts(t).any({ m => m < r.begun && p.entry(m).what is .Ended }) }.len()
     let short_ones = cut.filter { run => p.has(run) && !p.is_read_whole(run, e.by) }.len()
     let marks = p.posts(e.thread).filter { m => p.entry(m).by == e.by && (p.asks(m) || p.entry(m).what is .Note { on: .Some(_), .. }) && p.is_same_reading(m, r.first + 1) }.len()
-    "$who: $own$opened of ${some(runs.len(), "run")} opened, ${if short_ones > 0 { "${some(short_ones, "output")} cut, " } else { "" }}${if cut_files > 0 { "${some(cut_files, "changed file")} cut, " } else { "" }}${if marks == 0 { "no marks" } else { some(marks, "mark") }}"
+    let closed = p.unopened(r.begun).len()
+    "$who: $own$opened of ${some(runs.len(), "run")} opened, ${if short_ones > 0 { "${some(short_ones, "output")} cut, " } else { "" }}${if closed > 0 { "${not_opened(closed)}, " } else { "" }}${if cut_files > 0 { "${some(cut_files, "changed file")} cut, " } else { "" }}${if marks == 0 { "no marks" } else { some(marks, "mark") }}"
 }
 
 /// Whether somebody opened every part of an output.

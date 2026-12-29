@@ -544,6 +544,9 @@ pub fn Project.run(mut p: Project, call: Call, c: Command) -> Answer fails { Ref
     p.with_news(call, c, say)
 }
 
+/// So long an agent isn't told again what it has to answer.
+priv const TEN_MINUTES: i64 = 600_000
+
 /// Puts what this chat has to answer and what is new for it next to an answer.
 pub fn Project.with_news(mut p: Project, call: Call, c: Command, move say: str) -> Answer {
     // What stands in the answer already isn't said twice.
@@ -554,7 +557,8 @@ pub fn Project.with_news(mut p: Project, call: Call, c: Command, move say: str) 
     let calls = if call.by.chat() is .Some(me) { news.filter { one => p.called(one.0).contains(me) } } else { [] }
     news.retain { one => !calls.any({ c => c.0 == one.0 }) }
     let first = if c is .Check { turns.len() } else { std.num.min(2, turns.len()) }
-    let shown = std.text.join(["${p.point(call, n)}${p.next_step(n)}" for n in turns.slice(0, first)], "\n")
+    let points = ["${p.point(call, n)}${p.next_step(n)}" for n in turns.slice(0, first)]
+    let shown = std.text.join(points, "\n")
     if turns.len() > first { shown.push("\n${turns.len() - first} more: hound check") }
     let most = match c { .Check => news.len(), .Overview => 10, _ => 2 }
     let (heard, last) = (p.entries.len(), p.entries.len())
@@ -571,6 +575,11 @@ pub fn Project.with_news(mut p: Project, call: Call, c: Command, move say: str) 
         lines.push("${some(count, "post")} elsewhere, in ${either(["$id" for id in far])}: hound show ${far[0]}")
     }
     let all = if turns.is_empty() { "" } else { "YOUR TURN\n$shown" }
+    // A helper that hound can't tell from the others may not have been the one who was shown it.
+    if call.by is .Agent { chat, unsure: false } && !turns.is_empty() {
+        let is_told = p.told.get_cloned(chat) is .Some((lines, at)) && call.now.ms - at.ms < TEN_MINUTES && points.all({ line => lines.contains(line) })
+        if is_told && !(c is .Check | .Overview) { all = "YOUR TURN: ${some(turns.len(), "comment")}, see hound check" } else { p.told.insert(chat.clone(), (points, call.now)) }
+    }
     if !lines.is_empty() { all.push("${if all.is_empty() { "" } else { "\n\n" }}NEWS\n${std.text.join(lines, "\n")}") }
     if !all.is_empty() { say = match c { .Check => all, .Overview => "$all\n\n$say", _ => "$say\n\n$all" } }
     p.note_seen(call, say)

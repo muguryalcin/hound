@@ -30,7 +30,7 @@ pub fn By.is_same(by: By, other: By) -> bool { by.chat() == other.chat() && by.i
 
 pub fn Project.sum(p: Project, room: Room, r: Round) -> Sum {
     let (s, texts, say, decided, last) = (Sum {}, Vec.new<u64>(), Vec.new<str>(), Vec.new<u64>(), p.result(p.entry(r.posts[0].n).thread) ?? 0)
-    let (clean, asked, stands, older) = (true, Vec.new<u64>(), false, 0u64)
+    let (clean, asked, stands, older, closed) = (true, Vec.new<u64>(), false, 0u64, 0u64)
     let found: Vec<u64> = []
     for x in r.posts {
         if x.weight == .Repaired { let (did, closed, _) = p.repaired(room, x); s.closed += closed; say.push(did.clone()); continue }
@@ -43,7 +43,7 @@ pub fn Project.sum(p: Project, room: Room, r: Round) -> Sum {
                 // The names in an answer are links, and stand in it.
                 .Linked if s.answers => {}
                 // Its comments can stand in talks that began before.
-                .ReadEnd if p.checked_since(n) is .Some(_) => { s.checks = true; if p.has_comments(n) { clean = false } }
+                .ReadEnd if p.checked_since(n) is .Some(_) => { s.checks = true; closed = p.unopened(p.checked_since(n) ?? n).len(); if p.has_comments(n) { clean = false } }
                 // That is about one place. Only the end of a reading is a check of all of it.
                 .Mark { sign: .Checked, on, .. } => say.push(if p.is_no_check(n) { "looked at ${on.brief()}" } else { "found ${on.brief()} right" }),
                 .Asks => asked.push(n),
@@ -57,7 +57,7 @@ pub fn Project.sum(p: Project, room: Room, r: Round) -> Sum {
     s.comments = found.len()
     // What was said comes last, because it ends like a sentence.
     let quotes: Vec<str> = []
-    if !found.is_empty() { quotes.push("left ${if found.len() == 1 { "a comment" } else { some(found.len(), "comment") }}: ${p.begins(found[0])}") } else if s.checks { say.push(if clean { "checked it, nothing to repair" } else { "checked it" }) }
+    if !found.is_empty() { quotes.push("left ${if found.len() == 1 { "a comment" } else { some(found.len(), "comment") }}: ${p.begins(found[0])}") } else if s.checks { say.push(if closed > 0 { "checked it, ${not_opened(closed)}" } else if clean { "checked it, nothing to repair" } else { "checked it" }) }
     if !asked.is_empty() {
         let waits = asked.any { n => !p.is_answered(n) }
         let q = if waits { asked.filter { n => !p.is_answered(n) } } else { asked }

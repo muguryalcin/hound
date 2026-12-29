@@ -3,9 +3,8 @@ namespace app
 
 /// More of one output isn't shown. Its file is still there.
 priv const MOST_OUTPUT: u64 = 64_000_000
-/// How many changed files of one run are shown, and how many are named.
+/// How many changed files of one run are shown. The others are named.
 priv const MOST_PATCHES: u64 = 12
-priv const MOST_NAMES: u64 = 200
 /// A file with more changed lines is only named.
 priv const MOST_LINES: u64 = 1_500
 /// git knows this one without having it: a folder with nothing in it.
@@ -15,7 +14,10 @@ fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, e
     p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
     let print = if core.Place.in_run(name) is .Some((.File { path, .. }, run)) { p.found_by(call, path, p.a_run("$run")?)?.1 } else if core.Place.parse(name) is .File { print, .. } { print.clone() } else { "" }
     if !print.is_empty() {
-        return core.Packet.from_lines(core.printed_lines(p.content(print) ?? fail Refusal { why: "hound didn't keep $name" })).page(name, part)?
+        let k = core.Packet.from_lines(core.printed_lines(p.content(print) ?? fail Refusal { why: "hound didn't keep $name" }))
+        let say = k.page(name, part)?
+        p.project.open_file(by, print, part, k.parts.len())?
+        return say
     }
     let id = p.project.named(name)?
     if id.kind() == .Run {
@@ -63,7 +65,7 @@ fn Loaded.kept_packet(p: Loaded, by: core.Call, id: core.Id, part: u64) -> Optio
 priv fn Loaded.packet(mut p: Loaded, call: Call, asked_by: core.Call, id: core.Id, checks: Vec<str>) -> core.Packet needs { Machine } fails { code.GitError, std.sys.IoError } {
     let (s, top) = (p.project.stand(id, asked_by), p.folder_of(id))
     let roots = [chain[0] for (chain, is_open) in s.comments if is_open || chain[chain.len() - 1] > s.since]
-    let w = core.Work { folder: top.clone(), checks: checks.clone(), texts: p.texts_at(roots) }
+    let w = core.Work { folder: top.clone(), checks: checks.clone(), texts: p.texts_at(roots), named: if s.step == .Recheck { s.named.clone() } else { [] } }
     let by = core.Call { moved: p.moved(top, roots, w.texts), ..asked_by.clone() }
     if !p.project.needs_work(by.by, id, s) { return p.project.packet(by, id, w) }
     if p.code is .Some(c) {
@@ -78,21 +80,34 @@ priv fn Loaded.packet(mut p: Loaded, call: Call, asked_by: core.Call, id: core.I
     p.project.packet(by, id, w)
 }
 
-/// How the code in a copy differs from the main branch, or from the last run before an entry, without what a merge brought.
+/// How the code in a copy differs from the main branch, or from what the check saw that began with an entry, or else from the last run before it, without what a merge brought.
 priv fn Loaded.code_since(p: Loaded, c: code.Code, top: str, id: core.Id, before: u64, mut w: core.Work) needs { Machine } fails { code.GitError, std.sys.IoError } {
     let starts = [r.clone() for r in p.project.runs_of(id) if p.project.started(r).copy == top && !p.project.started(r).code.is_empty()]
     let more = if starts.is_empty() { [] } else { p.scripts(p.project.started(starts[starts.len() - 1]), top) }
-    let now = core.Start { command: [], host: "", code: c.save(top, more)?.tree }
+    let now = core.Start { command: [], host: "", code: c.save(top, more)?.tree, commit: c.commit(top).0 }
+    w.code = now.code.clone()
+    w.commit = now.commit.clone()
+    let main = c.since_main(top)
+    if main is .Some((theirs, tree, commit)) {
+        w.since = commit.clone()
+        w.branch = theirs.between(tree, now.code)
+    }
     let (git, base, all): (code.Code, str, Vec<core.Change>) = (c.clone(), "", [])
     starts.retain { r => p.project.thread(r).opened < before }
-    if starts.try_pop() is .Some(run) {
-        let old = p.project.started(run)
-        now.commit = c.commit(top).0
+    let old = p.project.checked_code(before)
+    if old is .None && starts.try_pop() is .Some(run) {
+        old = .Some(p.project.started(run))
         w.after = .Some(run.clone())
+    }
+    // All of the branch is new to whoever gets it.
+    if old is .None { w.named = [] }
+    // What nobody opened can be another content now, or gone.
+    w.named = c.prints(now.code, [k.path.clone() for k in w.named])?
+    if old is .Some(old) {
+        if !old.commit.is_empty() { w.since = old.commit[0..7].clone() }
         base = old.code.clone()
         all = c.own_changes(top, old.commit, now, c.changes(base, now.code, false)?)
-    } else if c.since_main(top) is .Some((theirs, tree, commit)) {
-        w.since = commit.clone()
+    } else if main is .Some((theirs, tree, _)) {
         git = theirs.clone()
         base = tree.clone()
         all = git.changes(base, now.code, false)?
@@ -100,9 +115,9 @@ priv fn Loaded.code_since(p: Loaded, c: code.Code, top: str, id: core.Id, before
     // Then it is what differs between the runs.
     if all.is_empty() { return }
     all.sort_by { a, b => std.Ord.cmp((is_beside(a.path), a.path.clone()), (is_beside(b.path), b.path.clone())) }
-    let (short, long) = ([f.path.clone() for f in all if f.added + f.removed <= MOST_LINES], [f.path.clone() for f in all if f.added + f.removed > MOST_LINES])
+    let short = [f.path.clone() for f in all if f.added + f.removed <= MOST_LINES]
     let texts = git.patches(base, now.code, ["-U3"], short)?
-    let prints = if long.is_empty() { [] } else { c.prints(now.code, long)? }
+    let prints = c.prints(now.code, [f.path.clone() for f in all])?
     w.change = .Some([core.Patch { path: f.path.clone(), print: if prints.find({ k => k.path == f.path }) is .Some(k) { k.print.clone() } else { "" }, text: texts.get_cloned("a/${f.path} b/${f.path}") } for f in all])
 }
 
@@ -119,13 +134,8 @@ priv fn Loaded.look_at(p: Loaded, call: Call, run: core.Id) -> core.Seen needs {
     let did = p.did(run)
     seen.partly = did.partly.clone()
     let read = [f.path.clone() for f in did.read]
-    // git takes only so many names at once.
-    let (from, saved): (u64, std.Set<str>) = (0, std.Set.new())
-    while from < read.len() && !start.code.is_empty() {
-        let to = std.num.min(from + 1_000, read.len())
-        for k in c.prints(start.code, read.slice(from, to).filter { f => !f.starts_with("/") })? { let _ = saved.insert(k.path.clone()) }
-        from = to
-    }
+    let saved: std.Set<str> = std.Set.new()
+    if !start.code.is_empty() { for k in c.prints(start.code, read.filter { f => !f.starts_with("/") })? { let _ = saved.insert(k.path.clone()) } }
     seen.unsaved = read.filter { f => !saved.contains(f) }
     if start.code.is_empty() || old.is_empty() { return seen }
     let since_commit = if since is .Some(r) { p.project.started(r).commit } else { "" }
@@ -138,7 +148,7 @@ priv fn Loaded.look_at(p: Loaded, call: Call, run: core.Id) -> core.Seen needs {
         let (x, y) = (rank(a, start), rank(b, start))
         if x == y { std.Ord.cmp(b.added + b.removed, a.added + a.removed) } else { std.Ord.cmp(x, y) }
     }
-    let first = [f.path.clone() for f in seen.changes.slice(0, std.num.min(seen.changes.len(), MOST_NAMES))]
+    let first = [f.path.clone() for f in seen.changes]
     let prints = p.prints(code.Saved { tree: start.code.clone(), big: [] }, first)
     prints.append_move(p.prints(code.Saved { tree: old.clone(), big: [] }, first))
     for i in 0..first.len() {

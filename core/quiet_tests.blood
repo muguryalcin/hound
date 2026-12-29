@@ -79,7 +79,7 @@ test "a reader of changed code gets one page with what is claimed and open, howe
     let change: Vec<Patch> = [Patch { path: "a.py", print: "", text: .Some("@@ -0,0 +1 @@\n+x = 1") }, Patch { path: "big.py", print: "3fa9c1e0aa", text: .None }]
     let packet = d.project.packet(d.call(), Id.new(.Experiment, 1), Work { folder: "/copy", since: "main", change: .Some(change) })
     let text = packet.parts[0]
-    assert packet.parts.len() == 1 && text.len() < 10_000 && text.contains("check again: r1") && text.contains("nobody answered this") && text.contains("a.py\n@@ -0,0 +1 @@\n     1|+x = 1") && packet.cut_files == 1 && text.contains("big.py is too long to show: hound read big.py@3fa9c1e") && text.contains("WHAT THE AGENT REPORTS")
+    assert packet.parts.len() == 1 && text.len() < 10_000 && text.contains("check again: r1") && text.contains("nobody answered this") && text.contains("a.py\n@@ -0,0 +1 @@\n     1|+x = 1") && text.contains("NOT SHOWN: 1 changed file, because all is too long. Open each with hound read: 'big.py@3fa9c1e'") && text.contains("WHAT THE AGENT REPORTS")
 }
 
 test "a thread shows the last result, its runs in one line, and nothing that was taken back" {
@@ -118,4 +118,17 @@ test "tags, limits and an empty list say what somebody asks next" {
     d.did("tag e1 final")?
     assert d.type("show e1").contains("tags        sweep (claude c1), final (owner)")
     assert d.type("limit e1 4 --hours --ask") == "e1: 0 of 4 hours used. A run after that only starts with a reason: --because"
+}
+
+test "more than five settled comments are one line, and the open ones stay" {
+    let d = read_day()?
+    for i in 0..6 {
+        worked(d.as("c2", "note e1.4 'settled $i'"))?
+        let name = d.project.name(d.project.entries.len())
+        worked(d.as("c1", "answer $name 'right $i' --fixed r1"))?
+        assert d.type("show e1").contains("settled 0") == (i < 5)
+    }
+    worked(d.as("c2", "note e1.4 'nobody answered'"))?
+    let show = d.type("show e1")
+    assert show.contains("6 comments, the last e1.") && show.contains("nobody answered") && !show.contains("settled ") && d.type("show e1 --full").contains("settled 3")
 }

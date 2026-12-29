@@ -148,6 +148,7 @@ pub fn Project.who(p: Project, by: By, asks: By) -> str {
     match by {
         .Owner => "owner",
         .Passed { chat, step, .. } => "owner in $chat:$step",
+        .Posted { at, .. } => "owner in $at",
         .Quoted { chat, step: .Some(step), .. } => "pasted by the owner in $chat:$step",
         .Quoted { chat, .. } => "owner, says $chat",
         .Agent { chat, unsure } => {
@@ -190,7 +191,7 @@ pub fn Project.text(p: Project, n: u64) -> str {
         .Answered { yes: .None, text, .. } => text.clone(),
         .Answered { text, .. } if p.entry(n).by is .Agent => "declined: $text",
         .Answered { yes: .Some(yes), text, .. } => {
-            let said = if !text.is_empty() { text.clone() } else if p.entry(n).by is .Passed { said, .. } { said.clone() } else { "" }
+            let said = if !text.is_empty() { text.clone() } else if p.entry(n).by is .Passed { said, .. } | .Posted { said, .. } { said.clone() } else { "" }
             "${if yes { "yes" } else { "no" }}${if said.is_empty() { "" } else { ": $said" }}"
         }
         .File { file } => file.path.clone(),
@@ -202,7 +203,7 @@ pub fn Project.text(p: Project, n: u64) -> str {
         }
         .Limit { of, most, force } => "${amount(of, most)}, ${said(force)}",
         .Rule { name, force, tried, .. } => {
-            let words = if p.entry(n).by is .Passed { said, .. } | .Quoted { said, .. } { " \"${short(said, 200)}\"" } else { "" }
+            let words = if p.entry(n).by is .Passed { said, .. } | .Posted { said, .. } | .Quoted { said, .. } { " \"${short(said, 200)}\"" } else { "" }
             "$name, ${said(force)}.$words $tried".trim()
         }
         .Judged { rule, broken, why } => "${p.rule_name(p.post_at(rule) ?? 1)}${if broken { "" } else { " can't tell" }}: $why",
@@ -451,6 +452,8 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     let (answered, open): (Map<u64, u64>, std.Set<u64>) = (Map.new(), std.Set.new())
     if !full { for (chain, turn) in p.comments(id) { if !(p.entry(chain[0]).what is .Asks) { for n in chain { if turn != .Nobody || chain.len() == 1 { let _ = open.insert(n) } else { answered.insert(n, if n == chain[0] { chain[chain.len() - 1] } else { 0 }) } } } } }
     let posts = p.posts(id).filter { n => !(p.entry(n).what is .Opened | .Started | .Ended | .Met | .Typed | .Tagged) && (full || !(p.entry(n).what is .Titled | .TakenBack) && !p.is_kept(n)) && !p.is_step(n) && !kept.contains(n) && answered.get_cloned(n) != .Some(0) }
+    let settled = posts.filter { n => answered.contains(n) }
+    if settled.len() > 5 { posts.retain { n => !answered.contains(n) } }
     // What came out stands above how it came about.
     if !full && p.result(id) is .Some(n) { posts.retain { m => m != n }; posts.insert(0, n) ?? () }
     // How it began and how it ended says most.
@@ -472,6 +475,7 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
         out.add(e.what.label(), if open.contains(n) { "${p.name(n)}  $line" } else { line })
         if !e.by.is_owner() && !old { for x in pieces(p.text(n)) { if !text.contains(x.line()) { out.add("  shows", x.line()) } } }
     }
+    if settled.len() > 5 { out.add("answered", "${settled.len()} comments, the last ${p.name(settled[settled.len() - 1])}: hound show $id --full") }
     for (n, chat) in p.calls_in(id) { if !kept.contains(n) { out.add("turn", "${p.name(n)} waits for ${p.who(.Agent { chat: chat.clone() }, call.by)}") } }
     p.say_used(id, mut out)
     let all = p.thread(id).inside.filter { t => p.state(t) != .Deleted }

@@ -402,3 +402,13 @@ test "a checked experiment stays checked for its question while a program goes o
     s.go(1, "e1", "r1")?
     assert s.sign("e1").contains("Checked by") && s.sign("q1") == "q1: good / Checked, nothing open"
 }
+
+test "a check that only named files says so for the experiment, its question and in the talk" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.tell(a(4), "e1", .Read { part: 1, of: 1, named: [core.Kept { path: "a.py", print: "3fa9c1e0aa" }] })?
+    s.tell(a(4), "e1", .ReadEnd)?
+    s.res(1, "q1", "The third.")?
+    assert s.sign("e1").ends_with(", 1 changed file not opened") && s.sign("q1") == "q1: good / Checked, 1 changed file not opened"
+    assert went(s).contains("checked it, 1 changed file not opened") && !went(s).contains("othing open") && !went(s).contains("nothing to repair")
+}

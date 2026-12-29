@@ -14,7 +14,7 @@ typed counts as their words.
   steps are written before the place in the log, so a crash in between repeats a part with the same numbers.
   Databases are asked beside the loop too, with the program `sqlite3`, read only.
 - **Words.** `-w` is looked up in the chat that typed the command, then in the one that started it, for up to a
-  second. Words in a block that the owner pasted count only as pasted, and only if the whole second brought no typed ones. If hound
+  second, and for `hound new`, `note` and `done` then in what the owner wrote into hound itself ("owner in e4.7"). Words in a block that the owner pasted count only as pasted, and only if the whole second brought no typed ones. If hound
   is still behind then, the command is refused and says so. A message named by its number is pasted if any part of it is. If the words stand in several messages, the command is refused and says what to do.
   One or two words have to be the whole message. If they are only a part of one, the command is refused and asks for more.
   If they stand nowhere, `hound new`, `note` and `done` keep them as words of the agent, "not found in the chat", and nothing counts them as the owner's. A command that needs the owner, such as `limit`, is refused. It
@@ -74,12 +74,15 @@ change what a reader finds: "Go on with e48: type hound read e48 and do what it 
 | not begun, or no result | what was asked and is known, what ran last, the change so far |
 | done | a check: what was asked and decided, how to try it, the whole change, the report last |
 | comments to repair | a repair: the comments with the code around them, then the same. Whoever worked there only the comments |
-| repaired | a second check: each comment with its answer and run, and only what changed since the last run before the first check |
+| repaired | a second check: each comment with its answer and run, and only what changed since the code that the last check saw. Where hound didn't note that, since the last run before it, else the whole branch, and it says why |
 
 In a copy the change comes from git: against where the branch began, also what isn't committed, without what a merge brought. A file with more than
-1,500 changed lines is only named. Elsewhere it is what differs between the runs, with what they printed. If your own chat worked on it, a check is
+1,500 changed lines is only named. Of more than 60,000 characters only the first files are shown, those with a comment before the others. The rest is named, with `hound read FILE@PRINT` for each and a git command for what
+changed. Both work also for files that were never committed. The record keeps those names until a checker opens every part of the file with `hound read`: so long it says
+"16 changed files not opened" instead of "nothing open", and the next check names them again. What somebody opens with another program hound doesn't see. Elsewhere it is what differs between the runs, with what they printed. If your own chat worked on it, a check is
 one line to pass on. Every opened part of a check is an entry, so the thread can say how much was opened. It never says that something is fine.
 A reading is a check, and a mark `checked` takes a doubt away, only by one rule: hound knows which chat it was, and that chat did no work there before.
+It counts for the code that the reading began with, also a mark whose writer hasn't ended theirs but opened every part. A mark without a reading counts from itself.
 A reading also needs every part opened. "c1 or a helper" is no check yet, and `--end` says so. Once a log names the chat, the same entries count, or the thread says why not.
 hound can't count how many marks each of several unsure helpers left, so the limit of five doesn't hold for them. A chat and its helpers share the parts that hound keeps of an experiment.
 Until `--end` whoever checks isn't told the open marks of others, only that there are some. What was declined or repaired it sees, with the reason.

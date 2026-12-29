@@ -19,6 +19,24 @@ priv fn Desk.waited(d: Desk, chat: str, name: str, heard: u64) -> str {
     d.project.waited(Call { by: if Id.parse(chat.replace("?", "")) is .Some(c) { By.Agent { chat: c, unsure: chat.ends_with("?") } } else { .Owner }, now: d.now(), zone: 0, words: [], files: [], heard }, Id.parse(name), std.i64.MAX) ?? "waits"
 }
 
+test "a comment is shown in full again when something is new, after ten minutes and when the agent asks" {
+    let d = read_day()?
+    worked(d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71"))?
+    assert d.as("c1", "tag e1 x").contains("YOUR TURN\ne1.6  ") && d.type("tag e1 y").ends_with("\n\nYOUR TURN: 1 comment, see hound check")
+    assert d.type("check").starts_with("YOUR TURN\ne1.6  ") && d.type("").contains("YOUR TURN\ne1.6  ")
+    d.chat = "c2"
+    worked(d.mark("r1:2", "It says \"0.71\" too", "request", "\n0.71"))?
+    assert d.as("c1", "tag e1 z").contains("  request on r1:2") && d.type("tag e1 w").contains("YOUR TURN: 2 comments, see")
+    // Each entry takes a minute.
+    for i in 0..8 { worked(d.type("tag e1 x$i"))? }
+    assert d.type("tag e1 v").contains("YOUR TURN\ne1.")
+    // Another helper may be the one who types, and nobody knows what that one was shown.
+    worked(d.as("", "note r1:1 'which split?' --on e1"))?
+    assert d.as("c1", "tag e1 u").contains("which split?") && d.type("tag e1 t").contains("YOUR TURN: 3 comments")
+    let by = By.Agent { chat: Id.new(.Chat, 1), unsure: true }
+    assert d.project.with_news(Call { by, ..d.call() }, .Skill { about: .None }, "").say.contains("which split?")
+}
+
 test "a mistake goes to the agent that works there, and its answer settles it for both" {
     let d = read_day()?
     d.did("check")?
@@ -26,7 +44,7 @@ test "a mistake goes to the agent that works there, and its answer settles it fo
     assert d.turns() == "r1:1 Agent" && d.as("", "show waiting") == "nothing waits for the owner"
     assert d.as("c1", "check") == "YOUR TURN\ne1.6  mistake on r1:1: It says \"0.71\"   (codex c2)   hound answer e1.6 \"...\" --fixed RUN, or why not: --no"
     // It stays until somebody answers.
-    assert d.type("tag e1 x").contains("YOUR TURN\ne1.6  ")
+    assert d.type("tag e1 x").contains("YOUR TURN: 1 comment")
     d.runs("e1", "r3", "python train.py --drop none", 0)?
     assert d.type("answer e1.6 'read the right column' --fixed r9").starts_with("NO there is no r9 here")
     assert d.type("answer e1.6 x --fixed r3 --no").starts_with("NO it is either")

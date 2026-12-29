@@ -542,3 +542,9 @@ test "a search says where it found something only if the words aren't in sight" 
     let html = found(s.p, look(), "leak", s.p.find(core.Query.new("leak", []), [], [], "", []))
     assert html.contains("Found in 2 threads.") && html.contains("stop when the <mark>leak</mark> is gone") && html.contains("href=\"e2#e2.1\"") && html.split("without the <mark>leak</mark>").len() == 2
 }
+
+test "a bold address with a sign behind it stays bold" {
+    for text in ["**https://owls.org/a**: more **bold**", "**[paper](https://owls.org/a_b)**: more **bold**", "see **https://owls.org/a**. Then **b**"] {
+        assert !core.unmarked(text).contains("**") && !prose(plain()?, text).contains("**")
+    }
+}

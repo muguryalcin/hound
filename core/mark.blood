@@ -19,7 +19,11 @@ fn Project.mark(mut p: Project, call: Call, id: Id, place: str, text: str, kind:
     let (to, stands) = p.aimed(call, id, place, quoted(text))?
     if sign == .Checked {
         let n = p.write(call, call.by, id, .Mark { sign, on: to.clone(), text: text.clone() })?
-        let own = if call.by.is_unsure() { ". It counts once hound knows who typed this, if that chat did no work there" } else if p.is_no_check(n) { ". It is your own work, so a doubt stays until the owner or another chat says that it holds" } else { "" }
+        let left: Vec<u64> = []
+        for r in p.readings(id, call.by) { left = if r.end == 0 { p.unread(id, call.by, r).0 } else { [] } }
+        // Several helpers share the name of an unsure one, so nobody can say which parts this one opened.
+        let of = p.parts_begun(id, call.by) ?? 1
+        let own = if call.by.is_unsure() { ". It counts once hound knows who typed this, if that chat did no work there${if of < 2 { "" } else { ". Whoever began hound read $id has to open all $of parts" }}" } else if p.is_no_check(n) { ". It is your own work, so a doubt stays until the owner or another chat says that it holds" } else if left.get_cloned(0) is .Some(part) { ". Your check of $id counts once you opened the rest and ended it: hound read $id --part $part, at last hound read $id --end" } else { "" }
         return "${p.name(n)}  checked ${to.brief()}$own"
     }
     if p.has_worked(call.by, id) { fail no("your own chat worked on $id, or hound can't tell whether it did, so somebody else has to check it, also a helper of yours: hound read $id. What you looked at yourself: --as checked") }

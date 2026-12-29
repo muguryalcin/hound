@@ -74,3 +74,10 @@ test "what a deleted thing needed of the saved code isn't needed any more" {
     p.add(Entry { n: 3, at, thread: Id.project(), by: .Owner, what: .Deleted { on: Place.parse("r2") } })?
     assert p.prints().items() == [tree]
 }
+
+test "the code that a reader saw is kept for the next check" {
+    let d = read_day()?
+    let (e1, tree) = (Id.new(.Experiment, 1), std.text.repeat("c", 40))
+    d.project.read_part(d.call(), e1, 1, Packet { parts: ["x"], code: tree.clone(), commit: "abc" })?
+    assert d.project.prints().contains(tree) && d.project.checked_code(d.project.entries.len()) is .Some(seen) && seen.commit == "abc"
+}

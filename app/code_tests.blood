@@ -368,6 +368,9 @@ test "what a merge brought is told apart from own changes, and a branch differs 
             let tree = d.c.save(d.top)?.tree
             assert [x.path.clone() for x in git.changes(base, tree)?] == ["b", "c", "fresh"] && commit.len() == 7
             assert (git.patches(base, tree, ["-U3"], ["c"])?.get_cloned("a/c b/c") ?? "").contains("\n-1\n+2")
+            // The command that an agent gets shows a file that was never committed too, from any folder.
+            let shown = sh("/", git.between(base, tree))?
+            assert shown.contains("\n-1\n+2") && shown.contains("+++ b/fresh\n@@ -0,0 +1 @@\n+new")
         }?
     }
 }

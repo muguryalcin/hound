@@ -169,6 +169,12 @@ pub fn Code.read(c: Code, tree: str, path: str, most: u64 = std.u64.MAX) -> Vec<
 /// The command that prints all of a kept file.
 pub fn Code.whole(c: Code, print: str) -> str { "git --git-dir '${c.dir}' cat-file blob $print" }
 
+/// The command that prints what differs between two saved states, also in files that were never committed. The older one can be in the owner's git.
+pub fn Code.between(c: Code, old: str, new: str) -> str {
+    let there = ["${std.os.shell_quote(e)} " for e in c.env if e.starts_with("GIT_ALTERNATE")]
+    "${if there.is_empty() { "" } else { "env ${there[0]}" }}git --git-dir ${std.os.shell_quote(c.dir)} diff $old $new"
+}
+
 /// How long a kept content is.
 pub fn Code.size(c: Code, print: str) -> u64 needs { std.sys.Process } fails { GitError, std.sys.IoError } {
     std.num.parse_u64(c.text(c.dir, ["cat-file", "-s", print.clone()], c.ours(c.dir, ""), "")?.trim()) ?? 0
@@ -204,11 +210,16 @@ pub fn Code.now(c: Code, path: str) -> str needs { std.sys.Process } {
 }
 /// The contents of these files in a saved state. Those that aren't in it are left out.
 pub fn Code.prints(c: Code, tree: str, paths: Vec<str>) -> Vec<core.Kept> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
-    // Without a name git would list everything.
-    if paths.is_empty() { return [] }
-    let args: Vec<str> = ["ls-tree", "-z", tree.clone(), "--"]
-    args.append_cloned(paths)
-    prints_in(c.text(c.dir, args, c.ours(c.dir, ""), "")?)
+    let (found, from): (Vec<core.Kept>, u64) = ([], 0)
+    // git takes only so many names at once, and without one it would list everything.
+    while from < paths.len() {
+        let to = std.num.min(from + 1_000, paths.len())
+        let args: Vec<str> = ["ls-tree", "-z", tree.clone(), "--"]
+        args.append_cloned(paths.slice(from, to))
+        found.append_move(prints_in(c.text(c.dir, args, c.ours(c.dir, ""), "")?))
+        from = to
+    }
+    found
 }
 
 priv fn prints_in(text: str) -> Vec<core.Kept> {

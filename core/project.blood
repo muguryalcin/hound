@@ -15,6 +15,8 @@ pub struct Project {
     priv gone: Map<u64, u64>
     /// What runs on other machines do instead of running, as "waits in the queue of lab, job 4711". Not in the record.
     pub instead: Map<Id, str> = Map.new()
+    /// The lines under YOUR TURN that each chat was shown last, and when. Not in the record.
+    priv told: Map<Id, (Vec<str>, Time)> = Map.new()
 }
 
 pub struct Thread {
@@ -191,6 +193,16 @@ pub fn Project.entry(p: Project, n: u64) -> view Entry from { p } { p.entries[n 
 
 pub fn Project.is_gone(p: Project, n: u64) -> bool { p.gone.contains(n) }
 
+/// What the owner wrote into hound itself, by the numbers of the entries. A yes without words is none.
+pub fn Project.owners_texts(p: Project) -> Vec<(u64, str)> {
+    let texts: Vec<(u64, str)> = []
+    for e in p.entries {
+        if e.by != .Owner || p.is_gone(e.n) { continue }
+        if e.what is .Answered { text, .. } | .Note { text, .. } | .Asks { text, .. } | .Mark { text, .. } | .Asked { text } | .Own { text } | .Understood { text } | .Decided { text } | .Result { text, .. } { texts.push((e.n, text.clone())) }
+    }
+    texts
+}
+
 /// Whether the owner deleted it, or what it is in. What was only taken back keeps its text.
 pub fn Project.is_deleted(p: Project, n: u64) -> bool { if p.gone.get_cloned(n) is .Some(by) { p.entry(by).what is .Deleted } else { false } }
 
@@ -259,7 +271,7 @@ pub fn Project.state(p: Project, id: Id) -> State {
 /// The chat behind an entry.
 pub fn By.chat(by: By) -> Option<Id> {
     match by {
-        .Passed { chat, .. } | .Quoted { chat, .. } | .Agent { chat, .. } => .Some(chat.clone()),
+        .Passed { chat, .. } | .Posted { chat, .. } | .Quoted { chat, .. } | .Agent { chat, .. } => .Some(chat.clone()),
         .Owner | .Hound => .None,
     }
 }

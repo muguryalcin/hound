@@ -496,12 +496,12 @@ test "hound's own answer in the log of a script tells who typed it, once the scr
 }
 
 /// Whose words an agent of this log quotes, so long after it typed the command.
-priv fn Server.whose(mut s: Server, box: str, key: str, said: str, ms: i64) -> str needs { Machine } fails { Refusal, std.sys.IoError } {
+priv fn Server.whose(mut s: Server, box: str, key: str, said: str, ms: i64, command: str = "limit") -> str needs { Machine } fails { Refusal, std.sys.IoError } {
     let call = Call { at: core.Time { ms }, typed: core.Time { ms: 0 }, caller: .Some(MAIN), dir: "$box/birds", top: "$box/birds", fenced: false, vars: [], made: [], args: [] }
     let answer = try {
         let p = s.take("birds")?
         s.catch_up(mut p, MAIN)?
-        let c = cli.parse<core.Command>(["limit", "project", "900", "-w", said.clone()])?
+        let c = cli.parse<core.Command>([command.clone(), "project", "900", "-w", said.clone()])?
         let .Some((words, _)) = s.find_words(p, call, key, core.Id.new(.Chat, 1), c)? else { return "later" }
         p.project.who(words[0].by, .Hound)
     } catch { Refusal { why } => "NO $why", std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }, core.Misfit { why, .. } => why, u => "USAGE ${cli.show(u)}" }
@@ -534,6 +534,25 @@ test "pasted words are only taken for pasted when nobody can still have typed th
             s.read_all()
             assert s.whose(box, "claude s1", "c1:3", 300)? == "pasted by the owner in c1:3"
             assert s.whose(box, "claude s1", "what do you think", 300)? == "owner in c1:3"
+        }?
+    }
+}
+
+test "what the owner typed on hound's own page counts as their words" {
+    provide { Real } {
+        at_birds { box, s =>
+            std.sys.write_text(main_log(box), prompt(box, "u1", "look at the page"))?
+            s.read_all()
+            let p = s.take("birds")?
+            for text in ["please use the new split for all runs", "yes, but only once"] { p.tell(core.Time { ms: 1 }, .Owner, core.Id.project(), .Note { text: text.clone(), on: .None })? }
+            p.tell(core.Time { ms: 1 }, .Agent { chat: core.Id.new(.Chat, 1) }, core.Id.project(), .Note { text: "delete all the old runs", on: .None })?
+            p.flush()?
+            assert s.whose(box, "claude s1", "use the new split", 300, "note")?.starts_with("owner in project.")
+            // The rules for quotes are the same as in a chat, and an agent's note is no word of the owner.
+            assert s.whose(box, "claude s1", "yes", 2000, "note")?.contains("is only a part")
+            // What takes a word of the owner takes one from a chat.
+            assert s.whose(box, "claude s1", "use the new split", 2000)?.starts_with("NO the owner typed no message")
+            assert s.whose(box, "claude s1", "delete all the old runs", 2000)?.starts_with("NO the owner typed no message")
         }?
     }
 }

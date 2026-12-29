@@ -179,7 +179,11 @@ priv fn signs(text: str) -> Vec<Markup> {
                 to = end + n
             }
             ':' if text[to..].starts_with("//") => {
-                while to < text.len() && text.byte(to) > ' ' { to += 1 }
+                while to < text.len() && text.byte(to) > ' ' {
+                    // The end of something bold, and not a pattern: a**/b.
+                    if text.byte(to) == '*' && text[to..].starts_with("**") && !is_letter(text, to + 2) && !text[to + 2..].starts_with("/") { break }
+                    to += 1
+                }
                 while text.byte(to - 1) == '*' { to -= 1 }
             }
             // Whoever typed \* meant a star.

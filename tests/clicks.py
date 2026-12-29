@@ -229,9 +229,10 @@ def the_map_answers_the_mouse(p, agent):
         p.mouse("mouseMoved", p.middle(sign))
         says = f"!{card}.hidden && {sign}.getAttribute('aria-label') === [...{card}.children].map(c => c.textContent).join('\\n')"
         if not p.until(says): return f"the mouse on a sign shows no card at {width}"
-        last = p.run("document.body.dataset.last")
-        said = agent("hound new --idea 'Do owls count as birds too?'")
-        if not p.until(f"document.body.dataset.last !== '{last}'"): return f"the map doesn't show what is new: {said}"
+        signs = "document.querySelectorAll('#map .sign').length"
+        before, said = p.run(signs), agent("hound new --idea 'Do owls count as birds too?'")
+        # The others move when the new one comes, so only then the mouse can stand on one.
+        if not p.until(f"{signs} > {before}"): return f"the map doesn't show what is new: {said}"
         p.mouse("mouseMoved", p.middle(sign))
         if not p.until(says): return "the card is gone after the page changed by itself"
         p.mouse("mouseMoved", (1, 1))

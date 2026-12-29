@@ -215,12 +215,12 @@ test "what isn't shown is named and counted" {
     let s = seen("r1", "")
     s.unsaved = ["secret.yaml"]
     s.partly = "3 files used after the run"
-    s.patches = [Patch { path: "a.py", print: "3fa9c1e0aa", text: .Some("@@ -0,0 +1 @@\n${std.text.repeat("+x = 1\n", 9_000)}") }, Patch { path: "b.py", print: "77a9c1e0aa", text: .None }]
+    s.patches = [Patch { path: "a.py", print: "3fa9c1e0aa", text: .Some("@@ -0,0 +1 @@\n${std.text.repeat("+x = 1\n", 9_000)}") }, Patch { path: "b.py", print: "77a9c1e0aa", text: .None }, Patch { path: "big.bin", print: "", text: .None }]
     s.changes = [Change { path: f.path.clone(), how: .New, added: 1, removed: 0 } for f in s.patches]
     let k = d.packet([s])
     let text = std.text.join(k.parts, "")
-    for part in ["not shown   secret.yaml. Read while r1", "not seen    r1: 3 files", "left out: hound read a.py@3fa9c1e", "b.py isn't shown: hound read b.py@77a9c1e"] { assert text.contains(part) }
-    assert k.cut_files == 2
+    for part in ["not shown   secret.yaml. Read while r1", "not seen    r1: 3 files", "left out: hound read a.py@3fa9c1e", "NOT SHOWN: 2 changed files, because all is too long. Open each with hound read: 'b.py@77a9c1e' and big.bin (hound kept no content)"] { assert text.contains(part) }
+    assert k.cut_files == 1 && k.named.len() == 2
     d.project.read_part(d.call(), Id.new(.Experiment, 1), 1, Packet { parts: ["x"], cut_files: 2 })?
     assert d.ends() == "read by codex c2: 2 of 2 runs opened, 2 changed files cut, no marks"
 }

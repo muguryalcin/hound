@@ -96,6 +96,7 @@ pub fn Project.prints(p: Project) -> std.Set<str> {
         if p.is_deleted(e.n) { continue }
         match e.what {
             .Started { run, .. } if !run.code.is_empty() => { let _ = prints.insert(run.code.clone()) }
+            .Read { code, .. } if !code.is_empty() => { let _ = prints.insert(code.clone()) }
             .Result { file: .Some(kept), .. } | .File { file: kept } => { let _ = prints.insert(kept.print.clone()) }
             _ => {}
         }
@@ -111,6 +112,7 @@ priv const DELETED: str = "deleted"
 priv fn By.bare(by: By) -> By {
     match by {
         .Passed { chat, step, .. } => .Passed { chat: chat.clone(), step },
+        .Posted { at, chat, .. } => .Posted { at: at.clone(), chat: chat.clone() },
         .Quoted { chat, step, .. } => .Quoted { chat: chat.clone(), said: "", step },
         _ => by.clone(),
     }
