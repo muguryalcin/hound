@@ -13,10 +13,11 @@ const TEXT: u64 = 1_000_000
 /// A page that waits until something is different from `since`. `of` is the thread it shows.
 pub struct Watcher { desk: u64, socket: i32, name: str, since: str, of: str, until: i64 }
 
-/// Opens the port of last time, so that addresses stay the same, or the next one that is free.
+/// Opens the port of last time, so that addresses stay the same, or the next one that is free. A home for a try begins further
+/// up, else it takes the port of the owner's page while their server sleeps.
 fn open_door(home: str) -> (std.os.Fd, http.Door) needs { std.sys.Fs, std.sys.Net, std.sys.Random } fails { Refusal, std.sys.IoError, std.os.Errno } {
     let file = "$home/server.json"
-    let door = if std.sys.Fs.exists(file)? { read_json<http.Door>(file)? } else { http.Door { port: FIRST_PORT, key: std.enc.hex_str(std.sys.Random.bytes(16)?) } }
+    let door = if std.sys.Fs.exists(file)? { read_json<http.Door>(file)? } else { http.Door { port: if home.ends_with("/.hound") { FIRST_PORT } else { FIRST_PORT + 51 }, key: std.enc.hex_str(std.sys.Random.bytes(16)?) } }
     for port in door.port..=std.num.min(door.port, 65_485) + 50 {
         let line = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, std.sys.ListenOptions {}) catch { std.sys.IoError { .. } => continue }
         errdefer std.sys.Net.close_quiet(move line)

@@ -53,6 +53,7 @@ trap 'exit 130' INT TERM HUP
 # Not beside the build: on GitHub that takes all cores, and a test that compiles a rule ran out of its 30 s.
 step build sh -c 'mkdir -p build && blood build app.main -o build/hound' || exit 1
 along tests blood test
+along looks ./see --wrong
 if [ "${1:-}" != --fast ] && [ -x tests/run ]; then along whole tests/run; fi
 step lint lint || failed=1
 step words words || failed=1

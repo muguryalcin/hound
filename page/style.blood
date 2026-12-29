@@ -135,7 +135,9 @@ h1 + .why { margin-top: 5px; }
 .did b, .thread .room .exp .q { font-weight: 500; }
 .did .row { flex-wrap: nowrap; align-items: baseline; }
 .runs { margin: 6px 0 12px; }
-.runs td:nth-child(2) { width: 100%; }
+.runs td { white-space: nowrap; }
+.runs td:last-child { padding: 6px 0 6px 14px; }
+.runs td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; width: 100%; min-width: 12ch; }
 .line { display: flex; align-items: center; gap: 12px; color: var(--need); font-size: 13px; font-weight: 600; padding-bottom: 18px; }
 .line::after { content: ''; flex: 1; height: 1px; background: var(--needline); }
 .did > .reply { grid-column: 2; }
@@ -219,7 +221,9 @@ span.owner { font-style: italic; }
 blockquote { border-left: 2px solid var(--rule); padding-left: 12px; color: var(--soft); }
 pre { padding: 8px 12px; background: var(--fill); border-radius: 6px; overflow-x: auto; overflow-wrap: normal; }
 hr { border: 0; border-top: 1px solid var(--rule); }
-table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+/* A cell never breaks a word: its column would shrink to one letter. What is too wide scrolls. */
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
+.prose table { display: block; overflow-x: auto; }
 td, th { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--rule); vertical-align: top; text-align: left; font-weight: 400; }
 tr:last-child td { border-bottom: 0; }
 /* Three dots at everything that can be hidden, taken back or deleted. */
@@ -322,5 +326,8 @@ g.c0:hover, g.c0:focus-within { --s: var(--ink); }
   .who > .more { position: static; opacity: 1; }
   :is(.one, .did) > .more { right: -16px; opacity: 1; }
   main > .fold { padding: 9px 16px; }
+  .runs tr { display: grid; grid-template-columns: 1fr repeat(3, auto); border-bottom: 1px solid var(--rule); }
+  .runs td { border: 0; }
+  .runs td:nth-child(2) { grid-area: 2 / 1 / 3 / -1; padding-top: 0; }
 }
 "##

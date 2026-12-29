@@ -2,6 +2,7 @@
 """Shows what a change does to every state in tests/states.
   ./see               this checkout against the merge base with origin/dev
   ./see NAME...       only these states of this checkout
+  ./see --wrong       every state of this checkout, and says only what is wrong
   ./see --from REV    against another commit
   ./see --pr N        writes what it finds into the text of pull request N
 """
@@ -23,6 +24,15 @@ TABS = 2 # one takes a quarter longer, a third one saves only 0.2 s
 LOOK = """(async () => {
   const files = await Promise.all(['/page.css', '/page.js'].map(async f => (await fetch(f)).text())), page = document.documentElement
   return { status: performance.getEntriesByType('navigation')[0].responseStatus, words: document.body.innerText, from: [page.outerHTML, ...files], tall: Math.min(Math.max(page.scrollHeight, ...[...document.querySelectorAll('.scroll, .room, .panel')].map(s => s.scrollHeight - s.clientHeight + innerHeight)), 8000) }
+})()"""
+# With every fold open: words that are broken inside, because their column is too narrow, and pages wider than the window.
+FAULTS = """(() => {
+  for (const d of document.querySelectorAll('details')) d.open = true
+  const found = new Set(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), part = document.createRange()
+  const lines = (n, from, to) => { part.setStart(n, from); part.setEnd(n, to); return new Set([...part.getClientRects()].map(r => Math.round(r.top))).size }
+  for (let n; n = walk.nextNode();) if (lines(n, 0, n.length) > 1) for (const w of n.data.matchAll(/(?<!\\S)[a-z0-9]{2,18}(?!\\S)/gi)) if (lines(n, w.index, w.index + w[0].length) > 1) found.add('squeezed in ' + n.parentNode.tagName.toLowerCase() + ' ' + n.parentNode.className + ': ' + w[0])
+  if (document.documentElement.scrollWidth > innerWidth) found.add('wider than the window')
+  return [...found].slice(0, 5)
 })()"""
 # Before and after side by side, from the first row that differs to the last one. Chrome can read its own pictures.
 JOIN = """(async (...both) => {
@@ -115,7 +125,7 @@ class Chrome:
                 self.known[made] = self.ask("Page.captureScreenshot", tab, captureBeyondViewport=True, optimizeForSpeed=True, clip={"x": 0, "y": 0, "width": width, "height": seen["tall"], "scale": 1})["data"]
             # Else the pages of before stay in memory until the end.
             self.ask("HeapProfiler.collectGarbage", tab)
-            return words, base64.b64decode(self.known[made])
+            return words, base64.b64decode(self.known[made]), self.run(tab, FAULTS)
         finally: self.tabs.put(tab)
 
     def join(self, a, b):
@@ -147,7 +157,9 @@ def server(state, program, box):
             os.mkfifo(run / "in")
             pipes.append(os.open(run / "in", os.O_RDWR))
     env = {"PATH": f"{program.parent}:{GIT}:{os.environ['PATH']}", "HOME": str(box), "HOUND_HOME": str(home), "HOUND_CLOCK": entries[-1]["at"] if entries else "2026-12-10T07:00:00Z",
-           "TZ": "UTC", "LANG": "en_US.UTF-8", "GIT_CONFIG_GLOBAL": "/dev/null"}
+           "TZ": "UTC", "LANG": "en_US.UTF-8", "GIT_CONFIG_GLOBAL": "/dev/null", "CODEX_SESSION_ID": "see"}
+    # An agent types the commands, whoever runs this: hound knows it by the name of the shell.
+    (box / "codex").symlink_to(shutil.which("bash"))
     with open(home / "server.log", "w") as log: running = subprocess.Popen([program, "serve"], cwd=home, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
     try:
         for tries in itertools.count():
@@ -155,7 +167,7 @@ def server(state, program, box):
             except OSError:
                 if running.poll() is not None or tries == 2000: raise OSError("no server: " + (home / "server.log").read_text())
                 time.sleep(.002)
-        yield door, lambda line: subprocess.run(["/bin/sh", "-c", line], cwd=project, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+        yield door, lambda line: subprocess.run([box / "codex", "-c", line], cwd=project, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
     finally:
         running.kill()
         running.wait()
@@ -165,11 +177,11 @@ def look(state, program, box, chrome):
     try:
         with server(state, program, box) as (door, sh):
             done = None if state.is_page else sh(state.what)
-            words, picture = (done.stdout.decode(errors="replace") + f"exit {done.returncode}\n" * (done.returncode != 0), b"") if done else chrome.look(state, door)
+            words, picture, faults = (done.stdout.decode(errors="replace") + f"exit {done.returncode}\n" * (done.returncode != 0), b"", []) if done else chrome.look(state, door)
         # What nobody can repeat: the folder, the minute, and how long a short run took.
         words = words.replace(str(box), "~")
         for ago in range(3): words = re.sub(r"(?<!\w\w )" + time.strftime("%H:%M", time.gmtime(time.time() - 60 * ago)), "NOW", words)
-        return Seen(re.sub(r"\b0\.\ds\b", "0.0s", words), [f"doesn't say: {w}" for w in state.words if w not in words], picture)
+        return Seen(re.sub(r"\b0\.\ds\b", "0.0s", words), [f"doesn't say: {w}" for w in state.words if w not in words] + faults, picture)
     except (OSError, queue.Empty, subprocess.TimeoutExpired) as e: return Seen("", [f"{type(e).__name__} {e}"], b"")
 
 def cut(row, other):
@@ -216,9 +228,10 @@ def see_all(sides, box, chrome):
         asked = [{s.name: (pages if s.is_page else commands).submit(look, s, program, box / str(side) / s.name, chrome) for s in states} for side, (program, states) in enumerate(sides)]
     return [{name: f.result() for name, f in side.items()} for side in asked]
 
-def show(states, box, chrome):
+def show(states, box, chrome, only_wrong):
     [seen] = see_all([(TOP / "build/hound", states)], box, chrome)
     for s in states:
+        if only_wrong and not seen[s.name].wrong: continue
         if s.is_page: (OUT / f"{s.name}.png").write_bytes(seen[s.name].picture)
         print(f"{s.name}: tmp/see/{s.name}.png" if s.is_page else f"{s.name}: {s.what}\n{seen[s.name].words}", *(f"  FAILED {w}" for w in seen[s.name].wrong), sep="\n")
     return any(x.wrong for x in seen.values())
@@ -272,9 +285,10 @@ def tell(pr, text):
 def main():
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("names", nargs="*", metavar="NAME")
+    ask.add_argument("--wrong", action="store_true")
     for option, name in ("--from", "rev"), ("--pr", "pr"): ask.add_argument(option, dest=name)
     ask = ask.parse_args()
-    if ask.names and (ask.rev or ask.pr): sys.exit("see: with names it only shows them. Leave out the names, or --from and --pr")
+    if (ask.names or ask.wrong) and (ask.rev or ask.pr): sys.exit("see: with names or --wrong it only shows them. Leave these out, or --from and --pr")
     states = {s.name: s for s in map(State, re.findall(r"^[^#\n].*", (TOP / "tests/states").read_text(), re.M))}
     if unknown := ask.names - states.keys(): sys.exit(f"see: no state {', '.join(unknown)}. There are: {' '.join(states)}")
     if not CHROME and any(states[name].is_page for name in ask.names): sys.exit("see: a state with an address needs Google Chrome or Chromium, and there is none here")
@@ -283,7 +297,7 @@ def main():
     CACHE.mkdir(parents=True, exist_ok=True)
     # Before the lock: a build waits for a place of ./slot, and who has one can wait for the lock.
     make(TOP)
-    old = None if ask.names else built(run("git", "rev-parse", ask.rev or run("git", "merge-base", "HEAD", "origin/dev")))
+    old = None if ask.names or ask.wrong else built(run("git", "rev-parse", ask.rev or run("git", "merge-base", "HEAD", "origin/dev")))
     with open(CACHE / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX) # one at a time on this computer
         # After a kill -9 servers go on until their folder is gone.
@@ -293,7 +307,7 @@ def main():
         began, chrome = time.monotonic(), Chrome(BOX) if any(s.is_page for s in states) else None
         try:
             if chrome: chrome.open()
-            wrong = compare(states, old, BOX, chrome, ask.pr) if old else show(states, BOX, chrome)
+            wrong = compare(states, old, BOX, chrome, ask.pr) if old else show(states, BOX, chrome, ask.wrong)
         finally:
             if chrome: chrome.end()
             shutil.rmtree(BOX, ignore_errors=True)

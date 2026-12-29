@@ -184,6 +184,16 @@ test "an answer that a click doesn't wait for is thrown away" {
     }
 }
 
+test "a home for a try leaves the port of the owner's page alone" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("hound-door")?
+        defer t.close()?
+        let (line, door) = open_door(t.path())?
+        std.sys.Net.close_quiet(move line)
+        assert door.port > FIRST_PORT + 50
+    }
+}
+
 test "the last port of all is no reason to end" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("hound-door")?

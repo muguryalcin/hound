@@ -16,13 +16,16 @@ done
 box=$(mktemp -d "${TMPDIR:-/tmp}/hound-test.XXXXXX") && box=$(cd "$box" && pwd -P) || exit 2
 tests=$PWD/tests all=
 # along NAME COMMAND: a part that goes beside the others. It is a group of its own (-m), so all of it can be ended.
-along() { name=$1; shift; set -m; "$@" >"$box/$name.said" 2>&1 </dev/null & set +m; all="$all $name:$!"; }
-trap '{ cd /; kill $churn; for one in $all; do kill -9 -- "-${one#*:}"; done; "$tests/sweep" "$box"; } 2>/dev/null' EXIT
+along() { name=$1; shift; set -m; part=$name "$@" >"$box/$name.said" 2>&1 </dev/null & set +m; all="$all $name:$!"; }
+clean() { cd /; kill $churn; kill -9 -- "-$watch"; for one in $all; do kill -9 -- "-${one#*:}"; done; "$tests/sweep" "$box"; } 2>/dev/null
+trap clean EXIT
 trap 'exit 130' INT TERM HUP
 trap : PIPE # who reads this can be gone first, and then bash would end before it tidied up
 TMPDIR=$box along away python3 -I tests/away.py
 TMPDIR=$box along hold python3 -I tests/hold.py
 TMPDIR=$box along pack python3 -I tests/pack.py 15
+# What hangs has to say where. All of it takes one minute on a Mac and two on GitHub.
+set -m; { sleep 360; kill -STOP $$; echo "FAIL it hangs. The last that ended in each part:"; awk '{ last[$1] = $0 } END { for (p in last) print last[p] }' "$box/at"; ps -Ao pid,ppid,etime,args | grep "[h]ound-test" | cut -c1-240; clean; } </dev/null & watch=$!; set +m
 # The logs of agents and the keys that a run can find are ours too. And nobody types but who a test names, as on GitHub.
 unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CODEX_SESSION_ID OPENCODE_SESSION_ID PI_SESSION_ID
 export HOUND_HOME="$box/home" HOME="$box/user"
@@ -42,7 +45,7 @@ fi
 sandbox() { sh "$box/sandbox" "$@"; }
 failed=0
 # is NAME WANTED FOUND: FOUND has to contain WANTED
-is() { case $3 in *"$2"*) ;; *) failed=1; printf 'FAIL %s\n  wanted: %s\n  found:  %s\n' "$1" "$2" "$3" ;; esac; }
+is() { echo "${part:-main}: $1" >>"$box/at" || exit 2; case $3 in *"$2"*) ;; *) failed=1; printf 'FAIL %s\n  wanted: %s\n  found:  %s\n' "$1" "$2" "$3" ;; esac; }
 # soon COMMAND: waits until it says yes, ten seconds at most.
 soon() { tries=0; until "$@" || [ $tries -gt 500 ]; do sleep 0.02; tries=$((tries + 1)); done; }
 gone() { ! kill -0 "$1" 2>/dev/null; }
