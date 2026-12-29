@@ -41,7 +41,7 @@ pub enum Command {
         text: Option<str>
         /// A file that is the result, or belongs to it
         file: Option<str>
-        /// The runs behind it. Without this: all that ended well since the last result
+        /// The runs behind it. Without this: those that the text names, else all that ended well since the last result
         @cli.Command(delimiter: ",")
         runs: Vec<str>
         with: With
@@ -396,6 +396,8 @@ pub struct Call {
     pub moved: Vec<(str, str)> = []
     /// The project's own folder with a "/", if somebody types in a copy. What git ignores goes away with a copy.
     pub home: str = ""
+    /// What "claude c1 or a helper" wrote from the copy that this is typed in. Most likely it was the same one.
+    pub own: Vec<u64> = []
     /// The last entry that this chat has heard of. A new chat has heard of everything.
     pub heard: u64
 }
@@ -476,11 +478,17 @@ pub fn Project.with_news(mut p: Project, call: Call, c: Command, move say: str) 
     if turns.len() > first { shown.push("\n${turns.len() - first} more: hound check") }
     let most = match c { .Check => news.len(), .Overview => 10, _ => 2 }
     let (heard, last) = (p.entries.len(), p.entries.len())
-    let lines = [line.clone() for (_, line) in calls]
-    for (n, line) in news {
-        if lines.len() == most + calls.len() { lines.push("${news.len() - most} more: hound check"); break }
+    let (lines, far): (Vec<str>, Vec<Id>) = ([line.clone() for (_, line, _) in calls], [])
+    for (n, line, is_mine) in news {
+        if !is_mine { far.push(p.experiment_of(p.entry(n).thread)); continue }
+        if lines.len() == most + calls.len() { lines.push("${news.count({ one => one.2 }) - most} more: hound check"); heard = n - 1; break }
         lines.push(line.clone())
-        if lines.len() == most + calls.len() && news.len() > most { heard = n }
+    }
+    if !far.is_empty() {
+        let count = far.len()
+        far.sort_by { a, b => std.Ord.cmp(a.number(), b.number()) }
+        far.dedup()
+        lines.push("${some(count, "post")} elsewhere, in ${few(["$id" for id in far])}: hound show ${far[0]}")
     }
     let all = if turns.is_empty() { "" } else { "YOUR TURN\n$shown" }
     if !lines.is_empty() { all.push("${if all.is_empty() { "" } else { "\n\n" }}NEWS\n${std.text.join(lines, "\n")}") }

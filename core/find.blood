@@ -26,7 +26,7 @@ pub struct Found {
     pub more_threads: u64
     pub texts: Vec<LongText>
     pub more_texts: u64
-    /// Steps of chats. They are only counted until somebody asks for them.
+    /// The best step of each chat. They are only counted until somebody asks for them.
     pub chats: Vec<LongText>
     pub more_chats: u64
     /// What was found or known, and isn't shown.
@@ -179,15 +179,18 @@ pub fn rank(cards: [Card], query: Query) -> Vec<Hit> {
     hits
 }
 
-/// The best five, the newest first among equals, how many more there are, and how many have too few of the words. A chat that goes on from another
+/// The best, the newest first among equals, how many more there are, and how many have too few of the words. A chat that goes on from another
 /// one begins with a copy of it, so the same line at the same moment counts once.
-priv fn best_of(texts: Vec<LongText>, query: Query) -> (Vec<LongText>, u64, u64) {
+priv fn best_of(texts: Vec<LongText>, query: Query, most: u64) -> (Vec<LongText>, u64, u64) {
     let need = std.num.min((query.asked + 1) / 2, 3).to_f64()
     let seen: std.Set<str> = std.Set.new()
     let good = texts.filter { t => t.score >= need && t.score > 0.0 && (!(t.place is .Step { .. }) || seen.insert("${t.at.ms} ${t.line}")) }
     good.sort_by { a, b => std.Ord.cmp((b.score, b.at), (a.score, a.at)) }
-    let most = std.num.min(good.len(), 5)
-    (good.slice(0, most), good.len() - most, texts.filter { t => t.score < need }.len())
+    // Of a chat one line is enough to open it.
+    let chats: std.Set<Id> = std.Set.new()
+    good.retain { t => if t.place is .Step { chat, .. } { chats.insert(chat.clone()) } else { true } }
+    let count = std.num.min(good.len(), most)
+    (good.slice(0, count), good.len() - count, texts.filter { t => t.score < need }.len())
 }
 
 /// Everything together. `looked` names the texts that were searched, `missed` says in sentences what couldn't
@@ -198,8 +201,8 @@ pub fn Project.find(p: Project, query: Query, texts: Vec<LongText>, chats: Vec<L
     let counts = [WordCount { word: query.list[w].clone(), threads: [h.score for h in hits if !h.lacks.contains(w)].len(),
         texts: [t.score for t in texts if t.counts[w] > 0].len() } for w in 0..query.list.len()]
     let fits = hits.filter { h => 2 * h.lacks.filter { w => w < query.asked }.len() <= query.asked }.len()
-    let (best_texts, more_texts, few) = best_of(texts, query)
-    let (best_chats, more_chats, few_steps) = best_of(chats, query)
+    let (best_texts, more_texts, few) = best_of(texts, query, 5)
+    let (best_chats, more_chats, few_steps) = best_of(chats, query, 10)
     let best = hits.slice(0, std.num.min(hits.len(), 10))
     let rows = p.rows([h.id.clone() for h in best])
     let experiments = cards.filter { c => c.id.kind() == .Experiment }.len()
@@ -230,7 +233,7 @@ pub fn Found.show(f: Found, call: Call) -> str {
     if f.more_texts > 0 { lines.push("  ${f.more_texts} more") }
     if !f.chats.is_empty() { lines.push("in chats") }
     for t in f.chats { lines.push("  ${wide("${t.place}", 10)}${t.line}   (${t.at.said(call.now, call.zone)})") }
-    if f.more_chats > 0 { lines.push(if f.chats.is_empty() { "${some(f.more_chats, "place")} in chats: add --chats" } else { "  ${f.more_chats} more" }) }
+    if f.more_chats > 0 { lines.push(if f.chats.is_empty() { "${some(f.more_chats, "chat")} with these words: add --chats" } else { "  ${some(f.more_chats, "more chat")}" }) }
     for c in f.counts {
         if f.fits == 0 || c.threads + c.texts == 0 { lines.push("${c.word}: in ${some(c.threads, "thread")} and ${some(c.texts, "long text")}") }
     }

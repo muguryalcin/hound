@@ -15,8 +15,8 @@ priv fn edited(path: str, how: How = .Edited) -> Change { Change { path: path.cl
 priv fn tried(run: u64, passed: bool, since: Vec<Change> = [], during: Vec<str> = [], code: str = "a", unseen: Vec<str> = []) -> Tried { Tried { run: Id.new(.Run, run), passed, code: code.clone(), drift: Drift { files: since.clone(), during: during.clone(), unseen: unseen.clone() } } }
 
 test "the same code is the same code, also where nobody sees what was read" {
-    let blind = Tried { drift: Drift { blind: true }, ..tried(2, true) }
-    assert say_check("./check", [tried(3, true, [edited("a.py")]), blind]) == "./check passed on exactly this code, r2, but hound couldn't see whether it read files that git ignores"
+    let blind = Tried { drift: Drift { blind: true, ignored: true }, ..tried(2, true) }
+    assert say_check("./check", [tried(3, true, [edited("a.py")]), blind]) == "./check passed on exactly this code, r2 (files that git ignores aside)"
     let merged = Tried { drift: Drift { files: [edited("a_test.py"), edited("b_test.py")], merged: ["a_test.py"] }, ..tried(1, true) }
     assert say_check("./check", [tried(2, true), merged]).ends_with(" is not as in r1: b_test.py")
 }

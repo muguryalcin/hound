@@ -1,0 +1,110 @@
+namespace core
+
+// What hound says unasked is short, and all of it holds.
+
+test "a comment never makes a link, what somebody understood, decided or found out does" {
+    let d = day()?
+    let _ = d.type("new later -u why -w later")
+    let e2 = Id.new(.Experiment, 2)
+    let _ = (d.type("note e2 'the same as in e1'"), d.type("note e2.2 'see e1'"), d.type("mark e2 'e1 has it too' --as question"))
+    let asked = d.project.entries.len()
+    let _ = d.type("answer ${d.project.name(asked)} 'as in e1'")
+    assert d.project.grounds(e2).is_empty()
+    let _ = d.type("note e2 -d 'as in e1'")
+    assert d.project.grounds(e2) == [Id.new(.Experiment, 1)]
+}
+
+test "a list says that work went on after a result" {
+    let d = day()?
+    assert d.project.rows([Id.new(.Experiment, 1)])[0].text().contains("no result yet")
+    let _ = d.type("done e1 'r1 says 0.12 bits'")
+    d.runs("e1", "r3", "python train.py", 0)?
+    let row = d.project.rows([Id.new(.Experiment, 1)])[0].text()
+    assert row.contains("worked on since") && !row.contains("no result yet")
+}
+
+test "news is what is for a chat, and the rest is one line" {
+    let d = day()?
+    let _ = d.type("new 'first' -u why -u x -w x")
+    let _ = d.type("new 'second' -u why -u y -w y")
+    let _ = (d.as("c2", "note e1 'one'"), d.as("c2", "note e2 'two'"), d.as("c2", "note e3 'three'"))
+    let news = d.as("c1", "check")
+    assert news.contains("note: three") && !news.contains("note: one") && !news.contains("note: two")
+    assert news.ends_with("\n2 posts elsewhere, in e1, e2: hound show e1") && d.type("check") == "nothing new"
+    let _ = d.as("c2", "note e1 '@c1 should look'")
+    assert d.as("c1", "check").contains("@c1 should look")
+}
+
+test "what a helper wrote itself is not its news, also if hound wasn't sure who it was" {
+    let d = helper_day()?
+    let _ = (d.as("c3", "tag e1 x"), d.as("c2", "tag e1 y"))
+    let either = By.Agent { chat: Id.new(.Chat, 1), unsure: true }
+    let mine = d.project.write(d.call(), either, Id.new(.Experiment, 1), .Note { text: "the split is wrong", on: .None })?
+    // Codex in the same copy is no helper of c1.
+    for (chat, count) in [("c3", 0u64), ("c2", 1)] {
+        d.chat = chat.clone()
+        assert d.project.news(Call { heard: mine - 1, own: [mine], ..d.call() }).len() == count
+    }
+}
+
+test "of a settled comment one line is left, and an open one is there with every word" {
+    let d = read_day()?
+    let long = std.text.repeat("word ", 60).trim()
+    let _ = d.type("note e1.4 'settled $long'")
+    let settled = "${d.project.name(d.project.entries.len())}"
+    let _ = d.as("c1", "answer $settled 'right $long' --fixed r1")
+    d.chat = "c2"
+    let _ = d.type("note e1.4 'open $long END'")
+    let open = d.project.name(d.project.entries.len())
+    for i in 0..45 { let _ = d.as("c1", "note e1 'number $i'") }
+    let show = d.type("show e1")
+    let lines = show.lines()
+    assert lines.count({ l => l.contains("settled word") }) == 1 && lines.any({ l => l.contains(settled) && l.contains(" | ") && l.contains("right word") && l.len() < 200 })
+    assert show.contains("$open  ") && show.contains("word END") && show.contains(" more: hound show e1 --full")
+}
+
+test "what is cut names the command that shows it" {
+    let d = day()?
+    let _ = d.type("note e1 -d 'first line\nsecond line\n${std.text.repeat("word ", 200)}'")
+    let n = d.project.name(d.project.entries.len())
+    let show = d.type("show e1")
+    assert show.contains(" ... hound show $n") && d.type("show $n").contains("second line")
+}
+
+test "a reader of changed code gets one page with what is claimed and open, however much was written" {
+    let d = read_day()?
+    let _ = d.type("note e1.4 'nobody answered this'")
+    d.chat = "c1"
+    for i in 0..60 { let _ = d.type("note e1 -d 'decision $i ${std.text.repeat("because ", 60)}'") }
+    let _ = d.as("c2", "wrong r1 'wrong split'")
+    d.chat = ""
+    let packet = d.project.code_packet(d.call(), Id.new(.Experiment, 1), "All of it: git diff\n  a.py +3 -1", 1)
+    let text = packet.parts[0]
+    assert packet.parts.len() == 1 && text.len() < 10_000 && text.contains("check again: r1") && text.contains("nobody answered this") && text.contains("a.py +3 -1") && text.contains("WHAT THE AGENT REPORTS")
+}
+
+test "a thread shows the last result, every run, and nothing that was taken back" {
+    let d = day()?
+    for run in ["r3", "r4"] { d.runs("e1", run, "python eval.py", 0)? }
+    let _ = (d.type("done e1 'the first ${std.text.repeat("long ", 80)} end, r3'"), d.type("done e1 'the second, r4'"), d.type("note e1 'a slip'"))
+    let _ = d.type("undo ${d.project.name(d.project.entries.len())}")
+    let show = d.type("show e1")
+    assert show.contains("older, e1.") && !show.contains(" end, r3") && show.contains("the second, r4") && !show.contains("a slip") && !show.contains("taken back")
+    assert show.contains("\n  r3 ") && show.contains("\n  r4 ")
+}
+
+test "many open comments stay short, and each names its command" {
+    let d = read_day()?
+    for i in 0..50 { let _ = d.type("note e1.4 '${std.text.repeat("word ", 150)} $i'") }
+    let show = d.type("show e1")
+    assert show.len() < 13_000 && show.contains("hound show e1.6)") && show.contains("hound show e1.55)")
+}
+
+test "a run that still goes is none that ended badly" {
+    let d = day()?
+    let _ = d.start("e1", "python slow.py")
+    let _ = d.type("done e1 'half way'")
+    let out = Lines.new("")
+    d.project.say_checked(d.call(), d.project.result(Id.new(.Experiment, 1)) ?? 0, Checked {}, mut out)
+    assert out.text == ""
+}

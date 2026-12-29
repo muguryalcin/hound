@@ -56,7 +56,7 @@ test "chats are counted, shown when asked for, and without the asking one and an
         let first = step(1, .Ran, "make\nowls in fog")
         saved("/h/projects/aa/chats/c2", "$first${step(2, .Ran, "hound find owls fog")}${step(1, .Ran, "make all\nowls in fog")}owls {\n")?
         let counted = finds("owls fog", false, false, false)?
-        assert counted.contains("1 place in chats: add --chats") && !counted.contains("c2:1") && counted.contains("could not understand 1 line of saved chats")
+        assert counted.contains("1 chat with these words: add --chats") && !counted.contains("c2:1") && counted.contains("could not understand 1 line of saved chats")
         let shown = finds("owls fog", true, false, false)?
         assert shown.contains("in chats\n  c2:1      owls in fog") && !shown.contains("c1:") && !shown.contains("c2:2")
         assert finds("said", true, false, false)?.contains("said: in 0 threads and 0 long texts")

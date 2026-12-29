@@ -82,13 +82,12 @@ priv fn Project.hurdles(p: Project, call: Call, to: Id) -> Vec<(str, Force)> {
     found
 }
 
-/// The run that a new one is compared with: the last one of the same program in its thread, else in what the
-/// thread builds on, the closest first, else anywhere.
+/// The run that a new one is compared with: the last one in the same experiment that did the same thing.
 pub fn Project.compared(p: Project, run: Id) -> Option<Id> {
-    let like = p.runs().filter { r => r.number() < run.number() && script(p.started(r).command) == script(p.started(run).command) }
-    like.reverse()
-    let close = p.closest(run, like)
-    if close.is_empty() { like.get_cloned(0) } else { close.get_cloned(0) }
+    let (home, what) = (p.thread(run).parent.clone(), script(p.started(run).command))
+    if home == Id.project() { return .None }
+    let like = p.runs().filter { r => r.number() < run.number() && p.thread(r).parent == home && script(p.started(r).command) == what }
+    like.try_pop()
 }
 
 /// Those runs that are in the same thread as this one, else in what that builds on, the closest first.
@@ -111,34 +110,26 @@ pub fn Project.makers(p: Project, reader: Id, going: Vec<Id>) -> (Vec<Id>, bool)
     (going.clone(), going.len() < 2 || around != Id.project() && going.all { r => p.thread(r).parent == around })
 }
 
-/// What is different from an earlier run, and whether anybody in the thread has said a word about it. That is
-/// a search for words, so hound asks and never calls it a mistake.
+/// One line on what is different from an earlier run: every setting, and of the files up to three that nobody in the thread has said
+/// a word about. That is a search for words, so hound never calls it a mistake.
 pub fn Project.say_changes(p: Project, run: Id, since: Id, e: Edits, mut out: Lines) {
-    let to = p.thread(run).parent
-    let rows = p.told(to, run, since, e)
-    if !e.made.is_empty() { out.add("changed", "${some_files(e.made)}, while runs were going") }
-    let program = script(p.started(run).command)
-    let merged = if e.merged > 0 { "${some(e.merged, "file")} came with a merge" } else { "" }
-    if rows.is_empty() {
-        if !merged.is_empty() { out.add("changed", "since $since only what a merge brought: ${some(e.merged, "file")}") }
-        if !e.aside.is_empty() { out.add("changed", "since $since only ${some_files(e.aside)}, and hound saw no run of $program read that") }
-        return
-    }
-    out.add("changed", "since $since for ${p.thread(since).parent}")
-    for i in 0..rows.len() {
-        if i == 8 { out.text.push("\n  ${rows.len() - 8} more: hound diff $since $run"); break }
-        let (name, change, known) = rows[i]
-        out.text.push("\n  ${wide("$name", 26)}${wide(change, 26)}${if known { "" } else { "not mentioned in $to" }}".trim_end())
-    }
-    if !merged.is_empty() { out.text.push("\n  $merged") }
-    if !e.aside.is_empty() { out.text.push("\n  hound saw no run of $program read ${some_files(e.aside)}") }
+    let rows = p.told(p.thread(run).parent, run, since, e)
+    let parts = ["$name $change" for (name, change, _) in rows.slice(0, rows.len() - e.files.fold(0u64, { sum, c => sum + c.rows().len() }))]
+    let new = ["$name $change" for (name, change, known) in rows.slice(parts.len(), rows.len()) if !known]
+    let (most, only) = (std.num.min(new.len(), 3), if parts.is_empty() { "only " } else { "" })
+    let silent = if new.is_empty() { "" } else { ", not mentioned: ${std.text.join(new.slice(0, most), ", ")}${if new.len() > most { " and ${new.len() - most} more" } else { "" }}" }
+    if !e.files.is_empty() { parts.push("${some(e.files.len(), "file")}$silent") }
+    else if !e.aside.is_empty() { parts.push("$only${some_files(e.aside)}, and hound saw no run of ${script(p.started(run).command)} read that") }
+    else if e.merged > 0 { parts.push("$only${some(e.merged, "file")} of a merge") }
+    else if !e.made.is_empty() { parts.push("${only}outputs, ${some_files(e.made)}") }
+    if !parts.is_empty() { out.add("changed", "since $since: ${std.text.join(parts, ", ")}. All: hound diff $since $run") }
 }
 
-/// Every difference between two runs, and whether it was mentioned in a thread or in `also`. A setting that is
+/// Every difference between two runs, and whether it was mentioned in a thread. A setting that is
 /// typed anew in the same thread is no slip: a sweep does nothing else.
-pub fn Project.told(p: Project, to: Id, run: Id, since: Id, e: Edits, also: str = "") -> Vec<(str, str, bool)> {
+pub fn Project.told(p: Project, to: Id, run: Id, since: Id, e: Edits) -> Vec<(str, str, bool)> {
     // What people wrote. The commands of the runs say every setting.
-    let said = words("${p.title(to)} ${std.text.join([p.entry(n).what.words() ?? "" for n in p.posts(to)], " ")} $also")
+    let said = words("${p.title(to)} ${std.text.join([p.entry(n).what.words() ?? "" for n in p.posts(to)], " ")}")
     let rows: Vec<(str, str, bool)> = []
     for (name, before, after) in settings(named(p.started(since).command), named(p.started(run).command)) {
         if before == after { continue }
@@ -218,12 +209,16 @@ pub fn is_by_hand(path: str) -> bool {
 pub fn is_settings(path: str) -> bool { [".json", ".yaml", ".yml", ".toml", ".ini", ".cfg"].any({ end => path.lower().ends_with(end) }) }
 
 /// The program without its settings: `train.py` in "uv run python train.py --lr 3", `train` in "python -m
-/// train", `make data` in "make data".
+/// train", `make data` in "make data". Of a program that stands in the command itself it is all of that.
 pub fn script(command: Vec<str>) -> str {
     let words = std.text.split_whitespace(std.text.join(command, " "))
     for i in 0..words.len() {
         if is_script(words[i]) { return words[i].clone() }
         if i > 1 && words[i - 1] == "-m" && words[i - 2].contains("python") { return words[i].clone() }
+    }
+    for i in 1..command.len() {
+        let flag = command[i - 1]
+        if flag.starts_with("-") && !flag.starts_with("--") && flag.ends_with("c") && command[i].contains(" ") { return std.text.join(words, " ") }
     }
     let plain = words.len() > 1 && std.text.find_byte_from(words[1], 0, { b => !std.text.is_ascii_alpha(b) }) is .None
     if plain { "${words[0]} ${words[1]}" } else { words.get_cloned(0) ?? "" }

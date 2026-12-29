@@ -8,6 +8,8 @@ pub struct Project {
     pub threads: Vec<Thread>
     /// The entries with which chats were met: `c5` is the fifth.
     pub chats: Vec<u64>
+    /// The first entry of every chat that wrote one.
+    pub first: Map<Id, u64>
     priv index: Map<Id, u64>
     /// Entries that were taken back or deleted, each with the entry that did it.
     priv gone: Map<u64, u64>
@@ -34,7 +36,7 @@ pub enum State { Idea, Open, Done, Running, Ended, Deleted }
 pub struct Misfit { pub n: u64, pub why: str }
 
 pub fn Project.new() -> Project {
-    let p = Project { entries: [], threads: [], chats: [], index: Map.new(), gone: Map.new() }
+    let p = Project { entries: [], threads: [], chats: [], first: Map.new(), index: Map.new(), gone: Map.new() }
     p.begin(0, Id.project(), Id.project())
     p
 }
@@ -72,6 +74,7 @@ pub fn Project.add(mut p: Project, move e: Entry) fails { Misfit } {
         _ => {}
     }
     p.threads[at].posts.push(e.n)
+    if e.by.chat() is .Some(chat) && !p.first.contains(chat) { p.first.insert(chat.clone(), e.n) }
     p.entries.push(move e)
 }
 

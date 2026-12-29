@@ -3,7 +3,7 @@ namespace core
 /// Whose turn it is at each place of e1, as "e1.6 Agent".
 priv fn Desk.turns(d: Desk) -> str { std.text.join(["${t.on} ${t.turn}" for t in d.project.talks(Id.new(.Experiment, 1))], ", ").replace("Turn.", "") }
 
-priv fn Desk.as(mut d: Desk, chat: str, line: str) -> str { d.chat = chat.clone(); d.type(line) }
+fn Desk.as(mut d: Desk, chat: str, line: str) -> str { d.chat = chat.clone(); d.type(line) }
 
 priv fn Desk.waited(d: Desk, chat: str, name: str, heard: u64) -> str {
     d.project.waited(Call { by: if Id.parse(chat) is .Some(c) { By.Agent { chat: c } } else { .Owner }, now: d.now(), zone: 0, words: [], files: [], heard }, Id.parse(name), std.i64.MAX) ?? "waits"
@@ -203,6 +203,7 @@ test "whoever closes an experiment hears what is open there" {
 
 test "who is called by name hears it once, wherever they work, and it is their turn until they do something there" {
     let d = read_day()?
+    let _ = d.as("c2", "tag project birds")
     let _ = d.type("new 'Does the colour matter?' -u why --own x")
     // More news than a command shows.
     for i in 0..4 { let _ = d.as("", "note project 'word $i for all of you'") }
@@ -223,6 +224,7 @@ test "who is called by name hears it once, wherever they work, and it is their t
 
 test "a name in backticks, a step of a chat, a strange name and the own one call nobody" {
     let d = read_day()?
+    let _ = d.as("c2", "tag project birds")
     for text in ["c2: hello", "c2 found this", "see `@c2` there", "as in @c2:120", "me@c2 wrote", "@c9 hello", "@c1 goes on", "@c22 or @c2x"] {
         assert !d.as("c1", "note e1 '$text'").contains("reaches")
     }
@@ -232,6 +234,7 @@ test "a name in backticks, a step of a chat, a strange name and the own one call
 
 test "whom the owner calls has the turn, and nobody else" {
     let d = read_day()?
+    let _ = d.as("c2", "tag project birds")
     let _ = d.type("ask e1 'which split?'")
     let _ = d.as("", "answer e1.6 'the new one. @c2 please do it'")
     let answer = d.project.entries.len()
@@ -284,6 +287,7 @@ test "after an answer hound names what that agent began there next" {
 test "a call stays open whatever others write, and each chat that is called has its own" {
     let d = read_day()?
     d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "x", parent: .None })?
+    for chat in ["c2", "c3"] { let _ = d.as(chat, "tag project $chat") }
     let _ = d.as("", "note e1 '@c2 and @c3 please check your half'")
     let _ = d.as("c1", "answer e1.6 'good idea, it is in src'")
     assert d.as("c2", "check").contains("YOUR TURN\ne1.6") && d.as("", "show waiting") == "nothing waits for the owner"
@@ -296,6 +300,7 @@ test "a call stays open whatever others write, and each chat that is called has 
 
 test "a call on a run ends with a word on that run, and takes no turn from the author" {
     let d = read_day()?
+    let _ = d.as("c2", "tag project birds")
     let _ = d.mark("r1:1", "It says \"0.71\", as @c1 and c2 found", "mistake", "0.71")
     assert d.as("c1", "check").contains("YOUR TURN\ne1.6")
     let _ = d.type("note r1 '@c2 and the size?'")
@@ -316,4 +321,12 @@ test "a call isn't seen as long as nobody knows whether a helper typed" {
         d.heard.insert("c1", said.heard)
     }
     assert d.as("c1", "tag e1 x").contains("take over the split") && d.project.first_seen(call) is .Some(_) && !d.type("check").contains("take over")
+}
+
+test "a chat that never typed a command here can't be called, and hound says so" {
+    let d = read_day()?
+    assert d.as("c1", "note e1 '@c2 and @c99 please look'").ends_with("\nno call     c2, c99 never used hound here and won't hear it")
+    let _ = d.as("c2", "tag project birds")
+    // Who came later wasn't meant.
+    assert !d.type("show e1").contains(" waits for ") && d.as("c1", "note e1 '@c2 again'").contains("reaches     codex c2")
 }

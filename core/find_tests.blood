@@ -150,6 +150,13 @@ test "the same line in a chat and its copy counts once" {
     assert f.chats.len() == 1 && f.more_chats == 0
 }
 
+test "of a chat only the best place is shown, of ten chats at most, and the rest is counted" {
+    let query = Query.new("night photos", [])
+    let steps = [look(Place.parse("c${n / 2 + 1}:$n"), Time { ms: n.to_i64() }, if n % 2 == 0 { "night photos" } else { "photos" }, query) for n in 2..26]
+    let f = owls()?.find(query, [], steps, "", [])
+    assert f.chats.len() == 10 && f.more_chats == 2 && f.chats.all { t => t.line == "night photos" }
+}
+
 test "a command that asks hound is known, a folder of that name isn't one" {
     for c in ["hound find leak", "cd x && ./build/hound show r2:4", "$`hound check`"] { assert asks_hound(c) }
     for c in ["cd hound && ls", "greyhound race", "hound "] { assert !asks_hound(c) }

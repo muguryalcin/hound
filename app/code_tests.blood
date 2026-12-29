@@ -338,11 +338,11 @@ test "what a merge brought is told apart from own changes, and a branch says wha
             assert changed == ["a", "b"] && d.c.merged(d.top, old, at(new, is), changed) == ["a"]
             assert d.c.merged(d.top, old, at(old, is), changed).is_empty() && d.c.merged(d.top, "gone", at(new, is), changed).is_empty()
             sh(d.top, "echo new > fresh")?
-            let text = d.c.branch(d.top)
-            assert text.starts_with("All of it: git -C '${d.top}' diff --merge-base main\n") && text.contains(" change c\n") && text.contains("\n c | 2 +-\n")
-            assert !text.contains("\n a | ") && text.contains("2 files changed") && text.contains("\n## mine\n M b\n?? fresh")
+            let (text, files) = d.c.branch(d.top)
+            assert files == 2 && text.starts_with("All of it: git -C '${d.top}' diff --merge-base main\n") && text.contains(" change c\n") && text.contains("\n  c +1 -1\n")
+            assert !text.contains("\n  a +") && text.contains("\n## mine\n M b\n?? fresh")
             sh(d.top, "git reset -q --hard; git switch -q main; rm fresh")?
-            assert d.c.branch(d.top) == ""
+            assert d.c.branch(d.top).0 == ""
         }?
     }
 }

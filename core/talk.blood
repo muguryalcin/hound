@@ -44,8 +44,34 @@ pub fn Project.talks(p: Project, id: Id) -> Vec<Talk> {
     all
 }
 
+/// The experiment in which a chat last did more than comment, or the project.
+fn Project.works_on(p: Project, chat: Id) -> Id {
+    let last = Id.project()
+    for e in p.entries { if e.by.chat() == .Some(chat.clone()) && e.thread.kind() == .Experiment && !(e.what is .Read | .ReadEnd | .Mark | .Note | .Answered | .Heard) { last = e.thread.clone() } }
+    last
+}
+
+/// Whether a post answers something that a chat wrote.
+fn Project.replies_to(p: Project, n: u64, chat: Id) -> bool {
+    let before = p.chain_of(n).filter { m => m < n }
+    for on in p.entry(n).what.places() { if p.post_at(on) is .Some(m) { before.push(m) } }
+    before.any { m => p.entry(m).by.chat() == .Some(chat.clone()) }
+}
+
+/// The comments on places and posts of a thread with their answers, and whether each is still open. One that nobody answered is.
+fn Project.comments(p: Project, id: Id) -> Vec<(Vec<u64>, bool)> {
+    let (all, began): (Vec<(Vec<u64>, bool)>, u64) = ([], p.began())
+    for chain in p.chains(id) {
+        let root = p.entry(chain[0]).what
+        if !(root is .Mark | .Note { on: .Some(_), .. }) { continue }
+        let over = root is .Mark { sign: .Checked | .Wrong | .Look, .. } || chain.any({ n => p.entry(n).what is .Answered { fixed: .Some(_), .. } | .Answered { yes: .Some(_), .. } })
+        all.push((chain.clone(), !over || p.standing(chain, began).0 != .Nobody))
+    }
+    all
+}
+
 /// A run belongs to its experiment, if it has one.
-priv fn Project.experiment_of(p: Project, id: Id) -> Id { if id.kind() == .Run && p.thread(id).parent != Id.project() { p.thread(id).parent.clone() } else { id.clone() } }
+fn Project.experiment_of(p: Project, id: Id) -> Id { if id.kind() == .Run && p.thread(id).parent != Id.project() { p.thread(id).parent.clone() } else { id.clone() } }
 
 /// The conversations that began in this thread: a comment and everything that answers it.
 fn Project.chains(p: Project, id: Id) -> Vec<Vec<u64>> {
@@ -80,8 +106,8 @@ priv fn Project.is_past(p: Project, n: u64, began: u64) -> bool {
     n < began && [e.thread.clone(), p.experiment_of(e.thread)].any({ t => p.posts(t).any { m => m > n && m < began && p.entry(m).by is .Agent && p.entry(m).by != e.by } })
 }
 
-/// The chats that a text calls: `@c7`. `@c7:120` is a place, and `me@c7` an address.
-priv fn Project.calls(p: Project, text: str) -> Vec<Id> {
+/// The chats that a text names as in a call: `@c7`. `@c7:120` is a place, and `me@c7` an address.
+priv fn calls(text: str) -> Vec<Id> {
     // Every command asks this of every post.
     if !text.contains("@c") { return [] }
     let (all, parts): (Vec<Id>, Vec<str>) = ([], unquoted(text).split("@"))
@@ -89,18 +115,23 @@ priv fn Project.calls(p: Project, text: str) -> Vec<Id> {
         let (before, word, end) = (parts[i - 1].clone(), parts[i].clone(), 0u64)
         while end < word.len() && std.text.is_ascii_alnum(word.byte(end)) { end += 1 }
         if !before.is_empty() && is_letter(before, before.len() - 1) || word.len() > end + 1 && word.byte(end) == ':' && std.text.is_ascii_digit(word.byte(end + 1)) { continue }
-        if Id.parse(word[0..end].clone()) is .Some(id) && id.kind() == .Chat && id.number() <= p.chats.len() && !all.contains(id) { all.push(id) }
+        if Id.parse(word[0..end].clone()) is .Some(id) && id.kind() == .Chat && !all.contains(id) { all.push(id) }
     }
     all
 }
 
-/// The chats that a post calls. What somebody understood, decided or found out only speaks of others.
-pub fn Project.called(p: Project, n: u64) -> Vec<Id> {
+/// The chats that a post calls, and those that it names but can't reach, because they never typed a command here before. What somebody understood, decided or found out only speaks of others.
+fn Project.named_in(p: Project, n: u64) -> (Vec<Id>, Vec<Id>) {
     let e = p.entry(n)
-    if p.is_gone(n) || !(e.what is .Note | .Mark | .Answered) { return [] }
-    // Who came later wasn't meant.
-    p.calls(p.text(n)).filter { c => e.by.chat() != .Some(c.clone()) && p.chats[c.number() - 1] < n }
+    let (called, strange): (Vec<Id>, Vec<Id>) = ([], [])
+    if p.is_gone(n) || !(e.what is .Note | .Mark | .Answered) { return ([], []) }
+    for c in calls(p.text(n)) {
+        if e.by.chat() == .Some(c.clone()) { continue }
+        if (p.first.get_cloned(c) ?? n) < n { called.push(c.clone()) } else { strange.push(c.clone()) }
+    }
+    (called, strange)
 }
+pub fn Project.called(p: Project, n: u64) -> Vec<Id> { p.named_in(n).0 }
 
 /// The calls of a conversation that are still open, each with its post. One ends when that chat answers there, when it does something
 /// in the experiment or its runs after it was shown the call, or when the owner says yes or no.
@@ -136,7 +167,7 @@ pub fn Project.calls_in(p: Project, id: Id) -> Vec<(u64, Id)> {
 pub fn Project.hearers(p: Project, id: Id, text: str) -> Vec<Id> {
     let last: Map<Id, u64> = Map.new()
     for e in p.entries { if e.by.chat() is .Some(chat) && !(e.what is .Heard) { last.insert(chat, e.n) } }
-    let (all, near) = (p.calls(text), [(n, chat.clone()) for (chat, n) in last.entries() if p.is_near(id, p.places_of(chat))])
+    let (all, near) = (calls(text).filter { c => p.first.contains(c) }, [(n, chat.clone()) for (chat, n) in last.entries() if p.is_near(id, p.places_of(chat))])
     near.sort_by { a, b => std.Ord.cmp(b.0, a.0) }
     for (_, chat) in near { if !all.contains(chat) { all.push(chat.clone()) } }
     all
@@ -329,9 +360,11 @@ pub fn Project.seen_by(p: Project, n: u64, now: Time, zone: i64) -> Option<str> 
 }
 
 /// The owner's words, whole up to 1,000 characters. What is longer names the command that shows the rest.
-fn Project.in_whole(p: Project, n: u64) -> str {
-    let text = indented(if p.entry(n).by.is_owner() { p.text(n) } else { in_words(p.text(n)) })
-    if [c for c in text.chars()].len() <= 1000 { text } else { "${text[0..text.floor_char_boundary(1000)]} ... (cut. All of it: hound show ${p.name(n)})" }
+fn Project.in_whole(p: Project, n: u64) -> str { indented(p.up_to(n, 1000)) }
+
+fn Project.up_to(p: Project, n: u64, most: u64) -> str {
+    let text = (if p.entry(n).by.is_owner() { p.text(n) } else { in_words(p.text(n)) }).trim()
+    if [c for c in text.chars()].len() <= most { text } else { "${text[0..text.floor_char_boundary(most)]} ... (cut. All of it: hound show ${p.name(n)})" }
 }
 
 priv fn indented(text: str) -> str { text.trim().replace("\n", "\n${wide("", 12)}") }

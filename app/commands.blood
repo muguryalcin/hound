@@ -272,7 +272,7 @@ priv fn Server.facts(mut s: Server, mut p: Loaded, call: Call, c: core.Command) 
     if !(c is .Check) { comments.truncate(3) } // Other commands show only two.
     for name in c.looks() { if core.Id.parse(name) is .Some(id) && p.project.has(id) { for t in p.project.talks(id) { comments.append_cloned(t.posts) } } }
     let home = if call.top == p.options.top { "" } else { "${p.options.top}/" }
-    .Some(core.Call { home, moved: p.moved(call.top, comments), by, now: call.at, zone: zone_at(call.at), words, files: looked, used, heard: p.heard(by) })
+    .Some(core.Call { home, moved: p.moved(call.top, comments), by, now: call.at, zone: zone_at(call.at), words, files: looked, used, own: p.typed_in(call.top), heard: p.heard(by) })
 }
 
 /// Minutes east of Greenwich.

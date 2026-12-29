@@ -24,7 +24,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | mark | an entry that points at a place: mistake, decision, request, look, checked, wrong |
 | turn | who has to say the next word in a conversation: the owner, an agent or nobody |
 | check | somebody asked for a reader. It is over when one has ended a reading that began after that |
-| result | what somebody says came out, with the runs it stands on. An experiment can have several, the last one counts |
+| result | what somebody says came out, with the runs it stands on: those that its text or `--runs` names, else all that ended well since the last result. An experiment can have several, the last one counts |
 | doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted |
 | rule | one sentence of the owner about runs, as a small Blood program in `.hound/rules` |
 | fence | keeps the runs of a thread away from the network, from writing outside the project, or from a folder |
@@ -94,6 +94,8 @@ which experiment was last worked on in each copy.
 - **What holds.** Notes, limits, rules, fences and views of the owner hold for everything inside a thread.
   Every limit on the way out counts. Of rules, fences and views with one name the closest counts. An agent can propose
   a limit, rule or fence, and it holds once the owner says yes. Its view holds at once. A rule that an agent wrote needs that yes also when it came with the owner's words.
+- **What it builds on.** `--from`, `hound link`, and names in what somebody understood, decided or found out make a link. A comment,
+  a mark or an answer never does.
 - **Whose words.** The owner's own, or passed on by an agent from a message that hound found. Where hound
   can't look, it is a quote, and a quote is only a proposal.
 - **Doubt.** It starts at a wrong run, result or content of a file, goes to every result that stands on it,
@@ -102,7 +104,7 @@ which experiment was last worked on in each copy.
 - **Whose turn.** A comment and what answers it are one conversation. A mistake or a request of a reader, and what the
   owner writes at a post, a run or a line, is for the agent that last worked there. A question and a decision are for the
   owner. A note to a thread itself asks for nothing. `core/talk_tests.blood` has the exact rules.
-  - `@c7` in a note, a mark or an answer calls that chat, and nothing else does. In backticks it is an example. What somebody understood,
+  - `@c7` in a note, a mark or an answer calls that chat, and nothing else does. It reaches only a chat that wrote an entry here before, by typing a command or starting a run. For any other name hound says so. In backticks it is an example. What somebody understood,
     decided or found out calls nobody. A call stays open until c7 answers there, or does anything in that experiment or its runs after it
     was shown the call, whatever others write meanwhile. Of two chats each has its own. A call by the owner takes the turn from the
     others. One by an agent takes it from nobody, is news and holds nobody up. An owner's yes or no ends the calls before it.
@@ -138,6 +140,9 @@ Commands travel as files, because files also work from inside a sandbox, where s
    `hound show r213 --full` the answer only names the file, and the command reads it itself.
 
 Under an answer an agent finds `YOUR TURN`, two comments at most with the command that answers each, and then `NEWS`, first the calls by other agents.
+News are calls, answers to the chat, words of the owner, a doubt about its results, and what others wrote in the experiment it works on.
+That is the last one where it did more than comment. All else is one line with a count and a command. A chat's own words are no news to it. If hound
+wasn't sure who wrote an entry in a copy, it is no news to that chat's helpers in that copy, unless it calls them.
 `hound done` lists what is open in its experiment and refuses nothing.
 
 The most important line of an answer comes first. What is left out is counted. `--json` gives the same as data for `show` and `find`,
@@ -151,8 +156,8 @@ Such a command can't leave a mark, and no helper of c1 can check what it wrote.
 
 ## A run
 
-1. The server saves the code, checks limits and rules, gives out the name, and says what is different from the
-   last run of the same program. Of files that changed while runs were going it only gives the names.
+1. The server saves the code, checks limits and rules, gives out the name, and says in one line what is different from the
+   last run in the same experiment that did the same: every setting, how many files, and three of them at most that nobody mentioned there.
 2. The command starts the holder itself, so the program gets the caller's own variables, folder, input and
    permissions. The holder leaves the caller completely (new session, second fork), then starts the program.
    What is a terminal at the caller becomes a terminal, everything else becomes a pipe.
@@ -260,7 +265,7 @@ exponent, each with its own rounding: in the numbers of its runs, the results th
 their commands, then in everything that the runs printed and the files that changed. Differences and factors
 are left out: "by 0.15", "± 0.01", "2.3x". The mean of the last values of runs that differ in one setting
 only, such as the seed, is fine too if the text has a word of their name. If one is nowhere, a line says so,
-with what the runs reached. Then it asks about changes, runs that failed and experiments that the chat looked
+with what the runs reached. Then it asks about runs that failed and experiments that the chat looked
 at, if nobody mentioned them. That a number is the result of another experiment is only said if it has three digits or more. A short number can match by chance, so this proves nothing. It never refuses a
 result, and waits 20 seconds at most.
 
@@ -287,8 +292,7 @@ check   ./check failed on exactly this code, r33. It passed in r31, since then: 
   list of files, or a check that read an ignored file in another folder.
 - If a test, the check itself or `project.json` is not as in the first good run of the experiment or the last good one with other
   code, the line names them, but not if a merge from the main branch brought them. A test is a file with "test" or "spec" as a word in its path.
-- On a disk without access times the same code is "passed on exactly this code", and the line says that hound couldn't see
-  whether the check read files that git ignores.
+- If the check read files that git ignores, or hound couldn't see that, the line ends with "(files that git ignores aside)".
 - Beside the loop hound notes the size, the number on the disk and the time of the last change of the files that git doesn't
   ignore, and of their folders. Nobody can set that time back. As long as all are the same it doesn't ask git for the code.
 - It doesn't see: a change in the ignore file of your home folder, a new ignored file at the top of the project, a file that
@@ -365,7 +369,7 @@ with the same `n` counts.
 project's text files, `.hound/files`, `.hound/rules` and the saved chats, in pieces, six side by side.
 That happens in a process of its own, `hound serve search`, because the server would keep the memory that a search takes. It
 goes on with other commands meanwhile. Only threads are ranked. Long texts stand below them and never change their order.
-Chats are counted until `--chats`. What tools printed in them is only searched with `--outputs`, and the answer says so. Of other projects only the record is counted until `--all`. The chat that asks
+Chats are counted until `--chats`, which shows the best place in each of ten at most. What tools printed in them is only searched with `--outputs`, and the answer says so. Of other projects only the record is counted until `--all`. The chat that asks
 is left out, and in chats every command of hound with its answer.
 
 ## The page
@@ -503,7 +507,8 @@ that Claude Code keeps in files of their own are only named, and it deletes them
 
 hound starts no readers. `hound ask e48 --check` prints a line for a fresh agent, always the same one, because what the
 author says about the work would change what a reader finds. The reader types `hound read e48`. What it shows is put together once,
-at part 1, so that no part moves while somebody reads. Every opened part is an entry, so the thread can say how
+at part 1, so that no part moves while somebody reads. If the work was done in a copy and git has a change there, that is one page: what was asked, understood, decided and claimed, the open comments,
+the files and the command of git that shows the change. Everybody can read. If hound can't tell a helper from its main agent, that is no check, and it can comment but not mark. Every other opened part is an entry, so the thread can say how
 much was opened and what was cut. It never says that something is fine.
 Until `--end` the reader isn't told the open marks of others, only that there are some. What was declined or repaired it sees, with the reason.
 

@@ -13,6 +13,8 @@ pub struct Drift {
     pub unseen: Vec<str> = []
     /// Nobody could see which files it read. What git knows is the same anyway.
     pub blind: bool = false
+    /// Whether it read files that git ignores, or nobody could see that. Of those only size and time are known.
+    pub ignored: bool = false
     /// Tests that are as in the main branch, because that was merged since.
     pub merged: Vec<str> = []
 }
@@ -76,7 +78,7 @@ pub fn say_check(check: str, runs: Vec<Tried>, on: str = "") -> str {
     let (did, is) = ("$check ${if last.passed { "passed" } else { "failed" }}", last.drift.clone())
     let changed = [c.path.clone() for c in is.files]
     changed.append_cloned(is.others)
-    let text = if last.is_exact() { "$did on exactly this code, ${last.run}${if is.blind { ", but hound couldn't see whether it read files that git ignores" } else { "" }}" }
+    let text = if last.is_exact() { "$did on exactly this code, ${last.run}${if is.ignored { " (files that git ignores aside)" } else { "" }}" }
         else if last.code.is_empty() { "$did in ${last.run}, but hound doesn't have its code" }
         else if !is.during.is_empty() { "$did in ${last.run}, but ${some(is.during.len(), "file")} changed while it ran: ${few(is.during)}" }
         else if !changed.is_empty() { "$did in ${last.run}, then ${some(changed.len(), "file")} changed: ${few(changed)}" }
@@ -98,7 +100,7 @@ pub fn say_check(check: str, runs: Vec<Tried>, on: str = "") -> str {
     text
 }
 
-priv fn few(names: Vec<str>) -> str {
+fn few(names: Vec<str>) -> str {
     let most = if names.len() < 7 { names.len() } else { 5 }
     "${std.text.join(names.slice(0, most), ", ")}${if names.len() > most { " and ${names.len() - most} more" } else { "" }}"
 }

@@ -229,16 +229,20 @@ pub fn Code.own_changes(c: Code, top: str, old: str, now: core.Start, all: Vec<c
     all.filter { f => !merged.contains(f.path) }
 }
 
-/// What a folder has that the main branch hasn't, as git says it: commits, files and what isn't committed. Empty if there is nothing.
-pub fn Code.branch(c: Code, top: str) -> str needs { std.sys.Process } {
-    let said: Option<str> = try {
+/// What a folder has that the main branch hasn't, as git says it: commits, files with their numbers and what isn't committed. Also how
+/// many files that are. Empty if there is nothing.
+pub fn Code.branch(c: Code, top: str) -> (str, u64) needs { std.sys.Process } {
+    let said: Option<(str, u64)> = try {
         let main = c.main_branch(top)
-        let more = c.theirs(top, ["log", "--oneline", "--no-decorate", "-20", "$main..HEAD"])?
-        more.push(c.theirs(top, ["diff", "--no-ext-diff", "--stat=120", "--stat-count=30", "--merge-base", main.clone(), "--", "."])?)
-        let now = c.theirs(top, ["status", "--short", "--branch", "--", "."])?
-        if more.is_empty() && now.lines().len() < 2 { "" } else { "All of it: git -C '$top' diff --merge-base $main\n$more${now.trim_end()}" }
+        let more = c.theirs(top, ["log", "--oneline", "--no-decorate", "-10", "$main..HEAD"])?
+        let rows = [line.split("\t") for line in c.theirs(top, ["diff", "--no-ext-diff", "--numstat", "--merge-base", main.clone(), "--", "."])?.lines()]
+        for r in rows.slice(0, std.num.min(rows.len(), 30)) { more.push("  ${r[2]} +${r[0]} -${r[1]}\n") }
+        if rows.len() > 30 { more.push("  ${rows.len() - 30} more files\n") }
+        let now = c.theirs(top, ["status", "--short", "--branch", "--", "."])?.lines()
+        if now.len() > 12 { let left = now.len() - 10; now.truncate(10); now.push("${left} more that aren't committed") }
+        if more.is_empty() && now.len() < 2 { ("", 0) } else { ("All of it: git -C '$top' diff --merge-base $main\n$more${std.text.join(now, "\n")}", rows.len()) }
     }
-    said ?? ""
+    said ?? ("", 0)
 }
 
 /// The files of a saved state.

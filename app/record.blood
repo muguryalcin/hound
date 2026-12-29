@@ -162,6 +162,14 @@ pub fn Loaded.works(mut l: Loaded, top: str, name: str) needs { std.sys.Fs } {
     let .Some(id) = core.Id.parse(name) else { return }
     if top != l.options.top && id.kind() == .Experiment && l.project.has(id) { l.hear(top.clone(), id.number()) }
 }
+
+/// Notes what somebody wrote from a copy while hound couldn't tell who it was: "/checkouts/birds-split 97".
+fn Loaded.typed(mut l: Loaded, top: str, after: u64) needs { std.sys.Fs } {
+    if top == l.options.top { return }
+    for e in l.project.entries.slice(after, l.project.entries.len()) { if e.by is .Agent { unsure: true, .. } && !(e.what is .Heard) { l.hear("$top ${e.n}", e.n) } }
+}
+fn Loaded.typed_in(l: Loaded, top: str) -> Vec<u64> { [n for (key, n) in l.heard.entries() if key == "$top $n"] }
+
 pub fn Loaded.worked_in(l: Loaded, top: str) -> Option<core.Id> { l.heard.get_cloned(top).map { move n => core.Id.new(.Experiment, n) } }
 
 /// The threads that a chat asked about, and how many entries there were.

@@ -181,9 +181,6 @@ pub struct Checked {
     pub ends: str = ""
     /// What couldn't be searched.
     pub missed: Vec<str> = []
-    /// The two runs that were compared, and what nobody mentioned of their differences.
-    pub runs: Option<(Id, Id)> = .None
-    pub changes: Vec<(str, str)> = []
     /// What the chat looked at, and before which entry.
     pub looked: Vec<(Id, u64)> = []
 }
@@ -202,16 +199,13 @@ pub fn Project.step(p: Project, id: Id, runs: Vec<Id>) -> Option<(Id, Id)> {
 
 /// Asks about what a result leaves open. If all is fine it says nothing.
 pub fn Project.say_checked(p: Project, call: Call, result: u64, c: Checked, mut out: Lines) {
-    let .Result { runs, text, .. } = p.entry(result).what else { return }
+    let .Result { runs, .. } = p.entry(result).what else { return }
     let id = p.entry(result).thread
     p.say_missing(id, runs, c, mut out)
-    let rows = [("$name  $change") for (name, change) in c.changes]
-    if c.runs is .Some((old, _)) && !rows.is_empty() { rows.insert(0, "changed since $old of ${p.thread(old).parent}:") ?? () }
-    for row in p.rows(p.untold(result)) { rows.push(row.text()) }
-    for i in 0..std.num.min(rows.len(), 9) { out.text.push("\n${wide(if i == 0 { "not mentioned" } else { "" }, 15)}${rows[i]}") }
-    if rows.len() > 9 { out.text.push("\n${wide("", 15)}${rows.len() - 9} more${if c.runs is .Some((old, new)) { ": hound diff $old $new" } else { "" }}") }
-    if !rows.is_empty() { out.text.push("\nDoes one of these change the result? hound note $id -d \"...\"") }
-    for on in p.unlinked(call, id, c.looked) { out.add("looked at", "$on too. Does $id build on it? hound link $id $on") }
+    let bad = p.untold(result)
+    if !bad.is_empty() { out.add("no word on", "${few(["$r" for r in bad])}, which didn't end well. Does that change the result? hound note $id -d \"...\"") }
+    let looked = p.unlinked(call, id, c.looked)
+    if !looked.is_empty() { out.add("looked at", "${listed(looked)} too. If $id builds on it: hound link $id ${looked[0]}") }
 }
 
 priv fn Project.say_missing(p: Project, id: Id, runs: Vec<Id>, c: Checked, mut out: Lines) {
@@ -254,7 +248,7 @@ priv fn Project.untold(p: Project, result: u64) -> Vec<Id> {
     for n in p.posts(id) { told.append_move(names(p.entry(n).what.words() ?? "")) }
     let all = p.within(id).filter { r => r.kind() == .Run }
     all.filter { r =>
-        p.thread(r).opened > last && !runs.contains(r) && !told.contains(r) && !p.ended_well(r)
+        p.thread(r).opened > last && !runs.contains(r) && !told.contains(r) && p.state(r) != .Running && !p.ended_well(r)
             && !p.posts(r).any({ n => p.entry(n).what is .Note { text, .. } && text != "stopped" && p.entry(n).by != .Hound })
             && !all.any({ x => x.number() > r.number() && p.ended_well(x) && p.started(x).command == p.started(r).command })
     }

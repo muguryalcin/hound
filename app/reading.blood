@@ -43,11 +43,15 @@ fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, e
 }
 
 priv fn Loaded.packet(mut p: Loaded, call: Call, by: core.Call, id: core.Id, checks: Vec<str>) -> core.Packet needs { Machine } fails { code.GitError, std.sys.IoError } {
+    let top = p.folder_of(id)
+    let (state, files): (str, u64) = if p.code is .Some(git) { git.branch(top) } else { ("", 0) }
+    let has_changes = !state.is_empty()
+    for line in checks { state = "$state\ncheck: $line".trim().clone() }
+    // Who changes code works in a copy, and there git shows the change better than hound can.
+    if has_changes && top != p.options.top { return p.project.code_packet(by, id, state, files) }
     p.know_writers()
     let runs = [p.look_at(call, run)? for run in p.project.runs_of(id)]
     let missing = p.project.workers(id).filter { chat => !(std.sys.Fs.exists("${p.dir}/chats/$chat.json") ?? false) }
-    let state = if p.code is .Some(git) { git.branch(p.folder_of(id)) } else { "" }
-    for line in checks { state = "$state\ncheck: $line".trim().clone() }
     p.project.packet(by, id, runs, p.changed_later(id)?, missing, state)
 }
 

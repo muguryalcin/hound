@@ -47,8 +47,10 @@ fn drift(git: code.Code, saw: Option<files.Files>, move changes: Vec<core.Change
         if k.path.ends_with("/") { out.unseen.push("${k.path} is a repository of its own") }
     }
     // What git ignores or lies elsewhere has no saved content, only a size and a time.
+    out.ignored = out.blind
     for f in did.read {
         if known.contains(f.path) || made.contains(f.path) { continue }
+        if !f.path.starts_with("/") { out.ignored = true }
         if !here && !f.path.starts_with("/") { out.unseen.push("${f.path} is not a part of the code"); continue }
         if files.stamp_of(top, f.path) != .Some(f.clone()) { out.others.push(f.path.clone()) }
         let dir = std.path.parent(f.path) ?? ""
@@ -72,7 +74,8 @@ fn checks_of(top: str) -> Vec<str> needs { std.sys.Fs } { (read_json<ProjectFile
 fn Server.checks(mut s: Server, mut p: Loaded, call: Call, id: core.Id, commit: str = "", page: str = "") -> Option<Vec<str>> needs { Machine } {
     let top = if id == core.Id.project() || p.home_of(call.top) == id { call.top.clone() } else { p.folder_of(id) }
     let checks = checks_of(top)
-    if checks.is_empty() { return .Some([]) }
+    // A question has no code of its own.
+    if checks.is_empty() || id.kind() == .Question { return .Some([]) }
     let copy = if top == p.options.top { "" } else { top.clone() }
     let all = [(check.clone(), p.project.tried(check, id, copy)) for check in checks]
     // Who only read or measured something has nothing to check. A change is made in a copy, or its check ran.

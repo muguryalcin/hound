@@ -28,8 +28,6 @@ test "without a proof who typed it hound names both and lets nobody check" {
     let n = d.project.write(either, either.by, e1, .Note { text: "it is slow", on: .None })?
     assert d.project.who(d.project.entry(n).by, d.call().by) == "claude c1 or a helper"
     assert d.project.who(d.project.entry(n).by, .Agent { chat: Id.new(.Chat, 1) }) == "claude c1 or a helper"
-    let said = try { d.project.read_part(either, e1, 1, Packet { parts: ["x"] })?; "" } catch { Refusal { say } => say }
-    assert said.starts_with("hound can't tell whether c1 or one of its helpers typed this")
 }
 
 test "on a line of a file a mark has room for the smallest fix" {
@@ -62,12 +60,12 @@ test "a number with two digits belongs to no other experiment" {
     assert out.text.contains("0.41 is the result of e1") && !out.text.contains("0.2")
 }
 
-test "files that only a merge brought are counted and not asked about" {
+test "files that only a merge brought are not asked about" {
     let d = day()?
     let loss = Change { path: "loss.py", how: .Edited, added: 1, removed: 0 }
     let out = Lines.new("")
     d.project.say_changes(Id.new(.Run, 2), Id.new(.Run, 1), Edits { files: [loss], merged: 4 }, mut out)
-    assert out.text.contains("loss.py") && out.text.contains("4 files came with a merge")
+    assert out.text.contains("1 file, not mentioned: loss.py +1 -0. All")
 }
 
 test "what a helper may have done itself it can't check" {
@@ -91,7 +89,13 @@ test "checked needs a sure sender and says whose helper it was, also of a helper
     d.keep(.Met { id: Id.new(.Chat, 4), program: "claude", session: "agent-8", parent: .Some(Id.new(.Chat, 3)) })?
     let either = Call { by: .Agent { chat: Id.new(.Chat, 1), unsure: true }, ..d.call() }
     let said = d.project.mark(either, "e1", "I ran it twice", .Some("e1"), "checked", []) catch { Refusal { say } => say }
-    assert said.starts_with("hound can't tell whether c1 or one of its helpers typed this")
+    assert said.starts_with("hound can't tell whether c1 or one of its helpers typed this") && said.contains("hound note train.py:41")
+    // Reading is for everybody. It only leaves nothing that would have to be ended.
+    let (e1, before) = (Id.new(.Experiment, 1), d.project.entries.len())
+    d.project.read_part(either, e1, 1, Packet { parts: ["x", "y"] })?
+    d.project.read_part(either, e1, 2, Packet { parts: ["x", "y"] })?
+    assert d.project.entries.len() == before && d.project.packet(either, e1, [], [], []).parts[0].contains("Leave comments instead of marks")
+    assert (try d.project.end_reading(either, e1)).is_err()
     for chat in ["c3", "c4"] {
         d.chat = chat.clone()
         let _ = d.mark("e1", "I ran it twice, says $chat", "checked", "")
@@ -112,8 +116,8 @@ test "a later experiment that has runs can be the evidence" {
 test "names in backticks are examples" {
     let d = day()?
     let _ = d.type("new later -u why -w later")
-    let _ = d.type("note e2 'it says `done e1` and ```r1```'")
+    let _ = d.type("note e2 -d 'it says `done e1` and ```r1```'")
     assert d.project.grounds(Id.new(.Experiment, 2)).is_empty()
-    let _ = d.type("note e2 'a lone ` and then e1'")
+    let _ = d.type("note e2 -d 'a lone ` and then e1'")
     assert d.project.grounds(Id.new(.Experiment, 2)) == [Id.new(.Experiment, 1)]
 }

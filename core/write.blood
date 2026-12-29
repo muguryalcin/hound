@@ -154,13 +154,16 @@ pub fn Project.note(mut p: Project, call: Call, place: str, text: str, thread: O
     p.write_with(call, id, with)?
     if !text.trim().is_empty() {
         p.write(call, call.by, id, .Note { text: text.trim(), on: if on is .Whole { .. } { .None } else { .Some(on) } })?
-        p.link_names(call, id, text)?
     }
     if p.entries.len() == before { fail no("there is nothing to write: hound note $place \"...\"") }
     let out = Lines.new("written as ${p.name(before + 1)}")
     if title is .Some(_) { p.say_title(id, mut out) }
     p.say_grounds(id, before, mut out)
-    for n in before + 1..=p.entries.len() { for c in p.called(n) { out.add("reaches", "${p.who(.Agent { chat: c.clone() }, call.by)}, with its next hound command") } }
+    for n in before + 1..=p.entries.len() {
+        let (called, strange) = p.named_in(n)
+        for c in called { out.add("reaches", "${p.who(.Agent { chat: c.clone() }, call.by)}, with its next hound command") }
+        if !strange.is_empty() { out.add("no call", "${listed(strange)} never used hound here and won't hear it") }
+    }
     out.text
 }
 
@@ -171,24 +174,25 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, file: Opti
     if id.kind() == .Run { fail no("a result belongs to an experiment: hound done ${p.thread(id).parent} \"...\"") }
     let named = [p.named(r)? for r in runs]
     let before = p.entries.len()
-    let inside = p.within(id).filter { r => r.kind() == .Run }
-    let good = p.fresh(id, before + 1)
-    let behind = if runs.is_empty() {
-        let said = names(text).filter { r => inside.contains(r) }
-        if said.is_empty() { good.clone() } else { said }
-    } else { named }
+    let (inside, last) = (p.within(id).filter { r => r.kind() == .Run }, p.result(id) ?? 0)
+    let behind = if runs.is_empty() { names(text).filter { r => inside.contains(r) } } else { named }
+    let stands = if behind.is_empty() { p.fresh(id, before + 1) } else { [] }
+    let what = "all ${stands.len()} that ended well${if last == 0 { "" } else { " since the last result" }}${if stands.len() > 4 { "" } else { ": ${listed(stands)}" }}"
+    if !stands.is_empty() { behind = stands.clone() }
+    // Who only corrects the text means the same runs.
+    else if behind.is_empty() && last > 0 && !inside.any({ r => p.thread(r).opened > last }) { if p.entry(last).what is .Result { runs: old, .. } { behind = old.clone() } }
     p.write_with(call, id, with)?
     let kept: Option<Kept> = if file is .Some(_) { .Some(Kept { path: call.files[0].path.clone(), print: call.files[0].print.clone() }) } else { .None }
     let result = p.write(call, call.by, id, .Result { text: text.trim(), runs: behind.clone(), file: kept })?
     p.link_names(call, id, text)?
-    let out = Lines.new("$id done")
+    let (out, left) = (Lines.new("$id done"), p.unused(result))
     if id.kind() == .Question {
         let stands = !behind.is_empty() || p.posts(id).any { n => n > result && p.entry(n).what is .Linked { .. } }
         if !stands { out.add("stands on", "nothing yet. Name the experiments that say so: hound done $id \"... (e41, e48)\"") }
     } else {
-        out.add("runs", if behind.is_empty() { "none. If it stands on a run, say so: hound done $id \"...\" --runs r213" } else { listed(behind) })
+        out.add("runs", if behind.is_empty() { "none ended well${if last == 0 { "" } else { " since the last result" }}" } else if stands.is_empty() { listed(behind) } else { what })
     }
-    for row in p.rows(p.unused(result)) { out.add("not used", row.text()) }
+    if !left.is_empty() { out.add("not named", "${few(["$r" for r in left])} ended well") }
     p.say_grounds(id, before, mut out)
     for (n, _, _) in p.all_open() { if p.path(p.entry(n).thread).contains(id) { out.add("open", "${p.point(call, n)}${p.next_step(n)}") } }
     if p.check(id) is .Some(_) { out.add("open", "nobody has checked it yet: ${check_line(id)}") }

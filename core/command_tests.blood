@@ -90,7 +90,7 @@ test "a new experiment says what was asked, what it builds on and what holds" {
     assert d.type("done e1 'Mostly. The leak drops to 0.12 bits' --runs r1") == """
         e1 done
         runs        r1
-        not used    r2   python leak.py --random                                              ok, 6m
+        not named   r2 ended well
         question    q1, "is it the side channel?", has no answer so far. If you know more now: hound done q1 "..."
         """.trim()
     assert d.type("new 'only the hard ones' --under q1 -u why -u 'same as e1, but only for 28 concepts' -w 'only the hard ones'") == """
@@ -104,14 +104,17 @@ test "a new experiment says what was asked, what it builds on and what holds" {
         """.trim()
 }
 
-test "a result stands on the good runs since the last one, or on those it names" {
+test "a result stands on the runs that it names, else on all that ended well since the last one" {
     let d = day()?
     d.runs("e1", "r3", "python train.py --lr 9", 1)?
-    assert d.type("done e1 '0.12 bits'").starts_with("e1 done\nruns        r1, r2\nquestion")
+    assert d.type("done e1 '0.12 bits'").starts_with("e1 done\nruns        all 2 that ended well: r1, r2\nquestion")
+    // Who only corrects the text means the same runs.
+    assert d.type("done e1 '0.13 bits'").starts_with("e1 done\nruns        r1, r2\nquestion") && d.project.behind(Id.new(.Experiment, 1))?.len() == 2
+    assert d.type("wrong r1 'wrong split'").contains("check again e1")
     assert d.type("done e1 'r2 gives 0.12 bits'").starts_with("e1 done\nruns        r2")
     d.runs("e1", "r4", "python train.py --seed 2", 0)?
     d.runs("e1", "r5", "python train.py --seed 3", 0)?
-    assert d.type("done e1 'r5 gives 0.13'").starts_with("e1 done\nruns        r5\nnot used    r4   python train.py --seed 2")
+    assert d.type("done e1 'r5 gives 0.13'").starts_with("e1 done\nruns        r5\nnot named   r4 ended well")
     assert d.type("done r5 '0.13'").starts_with("NO a result belongs to an experiment: hound done e1")
 }
 
@@ -211,7 +214,7 @@ test "the overview starts with news and leaves out nothing without counting it" 
     d.chat = "c1"
     assert d.type("") == """
         NEWS
-        e1.6  note: the split is old   (codex c2)
+        1 post elsewhere, in e1: hound show e1
 
         1 question, 2 experiments, 2 runs, 0 running, 1 hidden
 
@@ -280,7 +283,7 @@ test "a question and an experiment that stood on each other get out of doubt" {
     let _ = d.type("done q1 'The sun (e1)'")
     let _ = d.type("new 'Does it hold in any weather?' -u why -u 'q1 says the sun' --own x")
     d.runs("e2", "r3", "python rain.py", 0)?
-    let _ = d.type("done e2 'In any weather'")
+    let _ = d.type("done e2 'In any weather, says r3'")
     let _ = d.type("done q1 'Any weather (e2)'")
     let _ = d.type("wrong r3 'it did not rain'")
     assert d.project.doubts().contains("q1") && d.project.doubts().contains("e2")

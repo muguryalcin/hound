@@ -203,16 +203,16 @@ is "with both runs" "  changed       r11 " "$("$hound" show in.txt | grep -B9 r1
 
 # r16 reads what r15 left, r17 what somebody typed. A file grows too big for the saved code before r18.
 "$hound" run -- sh -c 'echo lr=1 >params.txt' 2>/dev/null
-"$hound" run -- cat params.txt >/dev/null 2>&1
+"$hound" run e1 -- cat params.txt >/dev/null 2>&1
 echo lr=2 >params.txt
 echo later >notes.md
 yes | head -c 800000 >grow.txt
-"$hound" run -- cat params.txt >/dev/null 2>&1
+"$hound" run e1 -- cat params.txt >/dev/null 2>&1
 yes | head -c 5000000 >grow.txt
 chmod +x split.csv
-"$hound" run -- cat params.txt >/dev/null 2>&1
+"$hound" run e1 -- cat params.txt >/dev/null 2>&1
 is "changed by hand" "params.txt:1          lr 1 -> 2" "$("$hound" diff r16 r17)"
-is "what no run reads is only named" "hound saw no run of cat read src/notes.md" "$("$hound" show r17)"
+is "what no run reads isn't asked about" "[]" "[$("$hound" show r17 | grep notes.md)]"
 is "big in one of them" "big files   src/grow.txt" "$("$hound" diff r17 r18)"
 is "and alone" "too big to be kept" "$("$hound" diff r17 r18 grow.txt)"
 is "only the mode" "new mode 100755" "$("$hound" diff r17 r18 split.csv)"
@@ -330,6 +330,8 @@ is "the check itself changed" "passed on exactly this code, r3. A test or the ch
 is "only the exact command" "exactly this code, r3" "$("$hound" show e1)"
 printf '#!/bin/sh\necho odd >code.txt; echo good >code.txt\n' >test.sh; passed e1
 is "changed while it ran" "passed in r5, but 1 file changed while it ran: code.txt" "$("$hound" show e1)"
+"$hound" new "does it hold" --question --own "to see it" -u "$why" >/dev/null 2>&1
+is "a question has no code of its own" "[]" "[$("$hound" done q1 "so far (e1)" | grep '^check ')]"
 is "for a pull request" "- keep it short (" "$("$hound" show e1 --pr)"
 is "with the result as it is" "better. Not tested: anything else" "$("$hound" show e1 --pr)"
 as add -A && as commit -qm two
@@ -338,7 +340,7 @@ is "a run knows its name" "[r6 sh]" "[$("$hound" run -- sh -c 'echo $HOUND_RUN' 
 is "a run in a copy belongs to its experiment" "r6 " "$("$hound" show e1)"
 git commit --allow-empty -qm x 2>/dev/null || as commit --allow-empty -qm x; echo mine >mine.txt; as add . ; as commit -qm "add mine"
 is "a reader gets the commits" "add mine" "$("$hound" read e1)"
-is "and the files" "mine.txt | 1 +" "$("$hound" read e1)"
+is "and the files" "mine.txt +1 -0" "$("$hound" read e1)"
 # What an agent puts into .hound/files is a part of the run, though git ignores it.
 cd "$box/wren" || exit 2
 mkdir -p .hound/files/e1; echo 'echo one' >.hound/files/e1/try.sh
