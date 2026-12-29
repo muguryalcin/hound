@@ -1,0 +1,23 @@
+/// What a run had around it: its Python with the installed packages.
+namespace core
+
+/// `packages` is the name of their list, empty if hound can't know them.
+@derive(Eq, std.Json)
+pub struct Around {
+    /// As it was called, and the real file behind it.
+    pub exe: str = "", pub program: str = ""
+    /// PYTHONPATH with the folder from which it counts, and the owner's folder, where `pip install --user` puts packages.
+    pub paths: str = "", pub dir: str = "", pub home: str = ""
+    pub packages: str = ""
+}
+
+/// `python 3.12.1 and 45 packages`. Python is in the list too.
+pub fn installed(list: Map<str, str>) -> str { "python ${value(list, "python")} and ${some(list.len() - 1, "package")}" }
+
+/// What is another version now. One that came or went says less, so it comes last.
+pub fn other_packages(was: Map<str, str>, is: Map<str, str>) -> Vec<Line> {
+    if was.is_empty() || is.is_empty() { return [] }
+    let all = [Line { n: 0, name: name.clone(), before: before.clone(), after: after.clone() } for (name, before, after) in settings(was, is) if before != after]
+    all.sort_by { a, b => std.Ord.cmp(a.before == "nothing" || a.after == "nothing", b.before == "nothing" || b.after == "nothing") }
+    all
+}

@@ -15,7 +15,7 @@ pub struct Run {
     pub end: Option<End> // only with --tell: None before the end
 }
 @derive(std.Json)
-pub struct Change { pub name: str, pub from: str, pub to: str } // a setting or a file
+pub struct Change { pub name: str, pub from: str, pub to: str } // a setting, file, package
 @derive(std.Json)
 pub struct Commit { pub id: str, pub clean: bool } // clean: all committed. Ignored files don't count
 @derive(std.Json)
@@ -152,12 +152,13 @@ pub struct Ruling { pub rule: u64, pub run: Id, pub broken: bool, pub why: str }
 
 /// A run as it is now. `changes` are the files that differ from the run that it is compared with, `read` and `made`
 /// those that it touched. None if hound can't know all of them.
-pub fn Project.case(p: Project, run: Id, changes: Option<Vec<Change>>, read: Option<Vec<str>>, made: Option<Vec<str>>) -> Case {
+pub fn Project.case(p: Project, run: Id, changes: Option<Edits>, read: Option<Vec<str>>, made: Option<Vec<str>>) -> Case {
     let (start, around, differs) = (p.started(run), p.path(run), Option<Vec<Differs>>.None)
-    if changes is .Some(all) {
+    if changes is .Some(e) {
         let was = if p.compared(run) is .Some(r) { bare(p.started(r).command) } else { bare(start.command) }
         let rows = [Differs { name: name.clone(), from: from.clone(), to: to.clone() } for (name, from, to) in settings(was, bare(start.command)) if from != to]
-        for c in all { rows.append_move(c.differs()) }
+        for l in e.packages { rows.push(Differs { name: l.name.clone(), from: l.before.clone(), to: l.after.clone() }) }
+        for c in e.files { rows.append_move(c.differs()) }
         differs = .Some(rows)
     }
     let about: Option<About> = if around.find({ t => t.kind() == .Experiment }) is .Some(e) { .Some(p.told_of(e)) } else { .None }

@@ -17,8 +17,8 @@ pub struct Line { pub n: u64, pub name: str, pub before: str, pub after: str }
 /// What is different between two runs besides their commands.
 pub struct Edits {
     pub files: Vec<Change> = []
-    /// Files that changed while runs were going, so they are probably outputs.
-    pub made: Vec<str> = []
+    /// Files that changed while a run was going, by its name. Somebody can have edited them meanwhile. Outputs, under "", were new then.
+    pub made: Map<str, Vec<str>> = Map.new()
     /// What the two runs left, and what they read.
     pub left: Vec<str> = []
     pub read: Vec<str> = []
@@ -26,6 +26,8 @@ pub struct Edits {
     pub aside: Vec<str> = []
     /// How many files are only different because the main branch was merged.
     pub merged: u64 = 0
+    /// Python is one of them.
+    pub packages: Vec<Line> = []
 }
 
 /// The runs of the same command in the same folder, those that are running first, then the latest. Whether
@@ -39,8 +41,8 @@ pub fn Project.alike(p: Project, start: Start, most: u64) -> Vec<Id> {
 }
 
 /// Takes a run into the record, or says why it may not start. The caller then really starts the program.
-/// `same` is an earlier run that did the same.
-pub fn Project.start(mut p: Project, call: Call, to: Id, start: Start, same: Option<Id>) -> (Id, Lines) fails { Refusal } {
+/// `same` is an earlier run that found everything as it is now, and `packages` says what hound knows of those.
+pub fn Project.start(mut p: Project, call: Call, to: Id, start: Start, same: Option<Id>, packages: str = "") -> (Id, Lines) fails { Refusal } {
     if to.kind() == .Run { fail no("a run belongs to an experiment: hound run ${p.thread(to).parent} -- ...") }
     if to.kind() == .Experiment && p.state(to) == .Idea && !call.by.is_owner() {
         fail no("$to is only an idea. Say first how you read it: hound new $to -u \"...\"")
@@ -51,10 +53,10 @@ pub fn Project.start(mut p: Project, call: Call, to: Id, start: Start, same: Opt
     out.text = "$id started for $to${out.text}"
     if same is .Some(twin) {
         if p.state(twin) == .Running {
-            out.add("running now", "$twin does the same for ${p.thread(twin).parent}. To wait for it instead: hound stop $id, hound wait $twin")
+            out.add("running now", "$twin runs the same command for ${p.thread(twin).parent}. To wait for it instead: hound stop $id, hound wait $twin")
         } else {
             let end = p.posts(twin).find { n => p.entry(n).what is .Ended { .. } }
-            out.add("ran already", "$twin did the same for ${p.thread(twin).parent}, ${p.entry(p.thread(twin).opened).at.said(call.now, call.zone)}: ${p.text(end ?? 1)}. The files that it read and wrote are as they were")
+            out.add("ran already", "$twin ran the same command for ${p.thread(twin).parent}, ${p.entry(p.thread(twin).opened).at.said(call.now, call.zone)}: ${p.text(end ?? 1)}. The code and the files that it read and wrote are as they were$packages")
         }
     }
     let past = p.runs().filter { r => script(p.started(r).command) == script(start.command) && p.ended_well(r) }
@@ -122,7 +124,8 @@ pub fn Project.say_changes(p: Project, run: Id, since: Id, e: Edits, mut out: Li
     if !e.files.is_empty() { parts.push("${some(e.files.len(), "file")}$silent") }
     else if !e.aside.is_empty() { parts.push("$only${some_files(e.aside)}, and hound saw no run of ${script(p.started(run).command)} read that") }
     else if e.merged > 0 { parts.push("$only${some(e.merged, "file")} of a merge") }
-    else if !e.made.is_empty() { parts.push("${only}outputs, ${some_files(e.made)}") }
+    else if e.made.get_view("") is .Some(new) { parts.push("${only}outputs, ${some_files(new)}") }
+    for (by, files) in e.made.entries() { if !by.is_empty() { parts.push("changed while $by ran: ${some_files(files)}") } }
     if !parts.is_empty() { out.add("changed", "since $since: ${std.text.join(parts, ", ")}. All: hound diff $since $run") }
 }
 
@@ -135,7 +138,13 @@ pub fn Project.told(p: Project, to: Id, run: Id, since: Id, e: Edits) -> Vec<(st
     for (name, before, after) in settings(named(p.started(since).command), named(p.started(run).command)) {
         if before == after { continue }
         if e.only_takes(p.started(since).dir, before) || e.only_takes(p.started(run).dir, after) { continue }
-        rows.push((name.clone(), "${short(before, 24)} -> ${short(after, 24)}", p.thread(since).parent == to || is_said("$name $after", said)))
+        // The name that hound gives an argument is a word like any other.
+        let about = if name == "program" || name.starts_with("argument ") { after.clone() } else { "$name $after" }
+        rows.push((name.clone(), "${short(before, 24)} -> ${short(after, 24)}", p.thread(since).parent == to || is_said(about, said)))
+    }
+    if e.packages.get_cloned(0) is .Some(l) {
+        let more = if e.packages.len() > 1 { ", ${some(e.packages.len() - 1, "more package")}" } else { "" }
+        rows.push((l.name.clone(), "${l.before} -> ${l.after}$more", e.packages.all { x => is_said("${x.name} ${x.after}", said) }))
     }
     for c in e.files {
         let file = std.path.file_name(c.path) ?? c.path
@@ -237,15 +246,16 @@ fn value(all: Map<str, str>, name: str) -> str {
     if value.is_empty() { "on" } else { value }
 }
 
-/// `--lr 3`, `--lr=3` and `lr=3` by name, everything else by its place.
+/// `--lr 3`, `--lr=3` and `lr=3` by name, everything else by its place after the program: `argument 1`.
 fn named(command: Vec<str>) -> Map<str, str> {
     let found: Map<str, str> = Map.new()
-    let (place, last) = (0u64, "")
-    for word in command {
+    let (place, last, words) = (0u64, "", std.text.split_whitespace(script(command)))
+    let program = if words.is_empty() { 0 } else { command.find_index({ w => w == words[words.len() - 1] }) ?? 0 }
+    for i in 0..command.len() {
+        let word = command[i]
         let equal: u64 = word.find("=") ?? 0
         let flag = word.starts_with("-") && !is_number(word)
-        let name = if equal > 0 { word[0..equal].clone() } else if flag { word.clone() } else if !last.is_empty() { last.clone() } else { "word $place" }
-        if name.starts_with("word ") { place += 1 }
+        let name = if equal > 0 { word[0..equal].clone() } else if flag { word.clone() } else if !last.is_empty() && i != program { last.clone() } else if i <= program { "program" } else { place += 1; "argument $place" }
         let value = if equal > 0 { word[equal + 1..word.len()].clone() } else if flag { "" } else { word.clone() }
         // A flag can come several times, and each of its values counts.
         let all = "${found.get_cloned(name) ?? ""} $value".trim()

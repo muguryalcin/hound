@@ -23,6 +23,7 @@ pub fn Compare.run(e: Compare) -> str needs { std.sys.Fs, std.sys.Process, std.s
             let did: Option<files.Files> = try { read_json<files.Files>("${e.dir}/runs/${t.run}/files.json")? }
             let here = e.commit.is_empty() && t.copy == e.copy
             t.drift = try { drift(e.git, did, e.git.changes(t.code, now.tree, false)?, t.end, e.top, here, now, e.data) } catch { code.GitError { .. } | std.sys.IoError { .. } => { t.code = ""; core.Drift {} } }
+            t.drift.packages = ["${l.name} ${l.before} -> ${l.after}" for l in core.other_packages(packages_of(e.dir, t.run), look_again(around_of(e.dir, t.run)).1)]
             let tests = [c.path.clone() for c in t.drift.files.clone() if t.passed && core.is_test(check, c.path)]
             if tests.is_empty() { continue }
             let head = if e.commit.is_empty() { e.git.commit(e.top).0 } else { e.commit.clone() }

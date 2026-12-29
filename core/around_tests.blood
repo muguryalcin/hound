@@ -1,0 +1,19 @@
+namespace core
+
+priv fn list(text: str) -> Map<str, str> {
+    let all: Map<str, str> = Map.new()
+    for word in text.split(" ") { all.insert(word.split("=")[0].clone(), word.split("=")[1].clone()) }
+    all
+}
+
+test "another version of a package or of Python is a change like that of a setting" {
+    let (was, is) = (list("python=3.12.1 numpy=1 torch=2.9 zip=1"), list("python=3.13.0 attrs=1 numpy=1 torch=2.10"))
+    let packages = other_packages(was, is)
+    assert ["${l.name} ${l.before} -> ${l.after}" for l in packages] == ["python 3.12.1 -> 3.13.0", "torch 2.9 -> 2.10", "zip 1 -> nothing", "attrs nothing -> 1"]
+    // What nobody knows is no difference.
+    assert other_packages(was, Map.new()).is_empty() && installed(was) == "python 3.12.1 and 3 packages"
+    let out = Lines.new("")
+    let d = day()?
+    d.project.say_changes(Id.new(.Run, 2), Id.new(.Run, 1), Edits { packages }, mut out)
+    assert out.text.contains("python 3.12.1 -> 3.13.0, 3 more packages")
+}

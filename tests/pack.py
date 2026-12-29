@@ -158,7 +158,7 @@ try:
     with open(f"{logs}/a.jsonl", "a") as log:
         log.write(line("a", 100_000) + line("a", 100_002))
     until = time.monotonic() + 20
-    while not os.path.exists(name + ".jsonl") and time.monotonic() < until:
+    while not (os.path.exists(name + ".jsonl") and os.path.getsize(name + ".jsonl") > 5) and time.monotonic() < until:
         time.sleep(0.1)
     os.truncate(name + ".jsonl", os.path.getsize(name + ".jsonl") - 5)
     cut = open(name + ".jsonl", "rb").read()

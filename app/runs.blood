@@ -42,10 +42,13 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     start.commit = commit.0
     start.uncommitted = commit.1
     p.know_writers()
-    let twin = p.project.alike(start, 5).find { r => s.is_same(p, r, call.top, saved) }
+    // What another machine has nobody knows here.
+    let (around, packages) = if there is .Some(_) { (core.Around {}, Map.new<str, str>()) } else { look_around(command, call.dir, call.vars) }
+    let twin = p.project.alike(start, 5).find { r => s.is_same(p, r, call.top, saved, around) }
     // The first save of a big project takes seconds, and a run doesn't begin before it.
     let ready = core.Call { now: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, ..by.clone() }
-    let (run, say) = p.project.start(ready, to, start, twin)?
+    let (run, say) = p.project.start(ready, to, start, twin, if packages.is_empty() || twin is .Some(r) && around_of(p.dir, r).packages.is_empty() { ". hound can't know the packages" } else { ", also ${core.installed(packages)}" })?
+    p.keep_around(run, around, packages)?
     let held = s.held(p, to)
     if !held.is_empty() { p.project.judged(ready, run, ask_rules(held, [run.clone()], [std.json.encode(p.case(run, call.top))]), because, mut say)? }
     // Writing stays closed for a run from inside a sandbox, whatever was opened.
@@ -147,6 +150,7 @@ fn Loaded.edits(p: Loaded, run: core.Id, since: core.Id, top: str) -> Option<cor
     let .Some(c) = p.code else { return .None }
     if old.is_empty() || start.code.is_empty() { return .None }
     let (was, e) = (p.did(since), core.Edits {})
+    e.packages = core.other_packages(packages_of(p.dir, since), packages_of(p.dir, run))
     e.left = paths(was.made())
     e.left.append_move(paths(p.did(run).made()))
     e.read = paths(was.read)
@@ -157,7 +161,7 @@ fn Loaded.edits(p: Loaded, run: core.Id, since: core.Id, top: str) -> Option<cor
     let (own, merged) = p.own_changes(c, run, since) ?? return .None
     e.merged = merged
     for f in own {
-        if p.is_output(f.path, top) && !read.contains(f.path) { e.made.push(f.path.clone()) }
+        if !read.contains(f.path) && p.came(f.path, top) is .Some(by) { e.made.push_entry(by, f.path.clone()) }
         else if !seen || !core.is_by_hand(f.path) || known.contains(f.path) || start.names(f.path) { e.files.push(f.clone()) }
         else { e.aside.push(f.path.clone()) }
     }
@@ -165,7 +169,10 @@ fn Loaded.edits(p: Loaded, run: core.Id, since: core.Id, top: str) -> Option<cor
 }
 
 /// Whether everything is as a run found and left it. If hound couldn't see all of that, it claims nothing.
-priv fn Server.is_same(s: Server, p: Loaded, run: core.Id, top: str, now: code.Saved) -> bool needs { Machine } {
+priv fn Server.is_same(s: Server, p: Loaded, run: core.Id, top: str, now: code.Saved, around: core.Around) -> bool needs { Machine } {
+    // An older hound kept nothing of that, and then the answer says that nobody knows.
+    let had = around_of(p.dir, run)
+    if had != around && !had.exe.is_empty() { return false }
     let (dir, start) = (p.run_dir(run), p.project.started(run))
     let saw: Option<files.Files> = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { .Some(files.look(s.running[i])) } else { try { read_json<files.Files>("$dir/files.json")? } }
     let (.Some(did), .Some(c)) = (saw, p.code.clone()) else { return false }
@@ -211,6 +218,8 @@ fn Server.book(mut s: Server, mut p: Loaded) needs { Machine } fails { Refusal, 
             if core.Id.parse(std.path.file_name(b.dir) ?? "") is .Some(other) { going.push((other, b.since)) }
         }
         p.end_run(run, end, did, going) catch { core.Misfit { why } => fail Refusal { why } }
+        // uv installs before the program begins, but after hound looked.
+        if p.project.started(run).command[0] == "uv" { let (around, list) = look_again(around_of(p.dir, run)); p.keep_around(run, around, list)? }
         if !job.left.is_empty() { p.tell(end.at, .Hound, run.clone(), .Note { text: "stayed on ${p.project.started(run).host}: ${core.counted(job.left)}", on: .None }) catch { core.Misfit { why } => fail Refusal { why } } }
         if !job.trouble.is_empty() { p.tell(end.at, .Hound, run.clone(), .Note { text: job.trouble, on: .None }) catch { core.Misfit { why } => fail Refusal { why } } }
         s.ask_at_end(mut p, run, end.at)
@@ -304,11 +313,16 @@ fn Loaded.know_writers(mut p: Loaded) needs { std.sys.Fs } {
     p.knows_writers = true
 }
 
-/// Whether a file is still as a run left it. Then nobody has to say a word about it. Later nobody can compare
-/// that any more, so without a `top` it is enough that it once changed while a run was going.
-fn Loaded.is_output(p: Loaded, path: str, top: str) -> bool needs { std.os.Libc } {
-    if top.is_empty() { return p.writers.keys_view().to_vec().any({ k => k.starts_with("$path ") }) }
-    files.stamp_of(top, path) is .Some(f) && p.writers.contains(f.key())
+/// The run that was going when a file got the content that it has, or "" if it was new since that run began. None if nobody
+/// was. Without a `top`, or if the file is gone, nobody can compare that any more, and any change while a run was going counts.
+fn Loaded.came(p: Loaded, path: str, top: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let by: Vec<core.Id> = []
+    if !top.is_empty() && files.stamp_of(top, path) is .Some(f) {
+        by = p.writers.get_cloned(f.key()) ?? []
+        if by.is_empty() && !core.is_by_hand(path) { by = p.project.runs().filter { r => p.project.state(r) == .Running && p.project.entry(p.project.thread(r).opened).at.ms <= f.changed / 1_000_000 } }
+    } else { for (key, runs) in p.writers.entries() { if key.starts_with("$path ") { by.append_cloned(runs) } } }
+    if by.is_empty() { return .None }
+    .Some(if by.all({ r => p.did(r).new.any({ f => f.path == path }) }) { "" } else { "${by[by.len() - 1]}" })
 }
 
 /// The content that a file had when a run started, or nothing if hound didn't keep track of it.

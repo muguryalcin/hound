@@ -12,6 +12,9 @@ pub struct Apart {
     pub outputs: Vec<str> = []
     /// Read while one of the two was going, but nobody knows what was in them.
     pub unknown: Vec<str> = []
+    /// Another Python and other packages, or what is the same of that.
+    pub packages: Vec<Line> = []
+    pub same_packages: str = ""
     /// Why something else can be missing.
     pub blind: Vec<str> = []
 }
@@ -94,12 +97,14 @@ pub fn Project.say_apart(p: Project, a: Id, b: Id, f: Apart) -> str fails { Refu
     let rows: Vec<(str, str, str)> = []
     for (name, before, after) in settings(p.settings_of(left), p.settings_of(right)) {
         if before != after { rows.push(("settings", name.clone(), "${short(before, 40)} -> ${short(after, 40)}")) }
-        else if !name.starts_with("word ") { same.push(if after == "on" { name.clone() } else { "$name ${short(after, 24)}" }) }
+        else if name != "program" && !name.starts_with("argument ") { same.push(if after == "on" { name.clone() } else { "$name ${short(after, 24)}" }) }
     }
     for (label, before, after) in [("folder", old.folder(), new.folder()), ("machine", old.host.clone(), new.host.clone())] {
         if before == after { same.push(label.clone()) } else { rows.push((label.clone(), "", "$before -> $after")) }
     }
     for c in f.changes { for (place, change, _) in c.rows() { rows.push(("code", place.clone(), change.clone())) } }
+    for l in f.packages { rows.push(("packages", l.name.clone(), "${short(l.before, 60)} -> ${short(l.after, 60)}")) }
+    if !f.same_packages.is_empty() { same.push(f.same_packages.clone()) }
     for path in f.big { rows.push(("big files", path.clone(), "another content")) }
     if f.equal > 0 { same.push(if f.changes.is_empty() && f.outputs.is_empty() { "all ${some(f.equal, "file")} of the code" } else { "${f.equal} other files" }) }
     if !same.is_empty() { out.add("same", std.text.join(same, ", ")) }

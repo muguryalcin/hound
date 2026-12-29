@@ -1,0 +1,25 @@
+namespace app
+
+priv fn look(line: str, box: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let list = look_around(line.split(" "), "$box/birds", ["PATH=$box/base/bin:/usr/bin:/bin"]).1
+    if list.is_empty() { "" } else { "${core.installed(list)}, torch ${list.get_cloned("torch") ?? ""}" }
+}
+
+test "packages are only named for a Python that hound knows" {
+    provide { std.sys.SystemFs, std.sys.Env.Test } {
+        let temp = std.r#test.TempDir.with_prefix("hound-around")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let box = std.sys.Fs.resolve(temp.path())?
+        std.sys.Env.Test.set("HOME", "$box/user")
+        for (env, torch) in [("base", "2.9"), ("birds/.venv", "2.10")] {
+            for dir in ["bin", "lib/python3.12/site-packages/torch-$torch.dist-info"] { std.sys.Fs.make_dir_all("$box/$env/$dir")? }
+            std.sys.write_text("$box/$env/bin/python", "a program")?
+        }
+        for name in ["conda", "poetry", "pytest"] { std.sys.write_text("$box/base/bin/$name", "#!$box/base/bin/python\n")? }
+        assert look("python train.py", box) == "python 3.12 and 1 package, torch 2.9"
+        assert look("uv run python train.py", box) == "python 3.12 and 1 package, torch 2.10"
+        for line in ["conda run -n torch python train.py", "poetry run python train.py", "pytest", "env PATH=/other python a.py", "make", "uv run --with torch a.py", "node a.js"] {
+            assert look(line, box) == ""
+        }
+    }
+}

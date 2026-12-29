@@ -77,7 +77,7 @@ priv fn Loaded.look_at(p: Loaded, call: Call, run: core.Id) -> core.Seen needs {
     let since_commit = if since is .Some(r) { p.project.started(r).commit } else { "" }
     for f in c.own_changes(call.top, since_commit, start, c.changes(old, start.code)?) {
         if since is .None && !read.contains(f.path) && !start.names(f.path) { continue }
-        if p.is_output(f.path, call.top) { seen.made.push(f.path.clone()) } else { seen.changes.push(f.clone()) }
+        if p.came(f.path, call.top) is .Some(by) { seen.made.push_entry(by, f.path.clone()) } else { seen.changes.push(f.clone()) }
     }
     // The program itself first, then what was edited, the biggest change first.
     seen.changes.sort_by { a, b =>
@@ -107,7 +107,7 @@ priv fn Loaded.changed_later(p: Loaded, id: core.Id) -> Vec<core.Change> needs {
     let top = if start.copy.is_empty() { p.options.top.clone() } else { start.copy.clone() }
     // A copy goes away when its work is done.
     if start.code.is_empty() || !std.sys.Fs.exists(top)? { return [] }
-    c.changes(start.code, (c.save(top, p.scripts(start, top))?).tree)?.filter { f => !p.is_output(f.path, top) }
+    c.changes(start.code, (c.save(top, p.scripts(start, top))?).tree)?.filter { f => p.came(f.path, top) is .None }
 }
 
 /// What a run printed.

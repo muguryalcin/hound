@@ -1,0 +1,44 @@
+namespace core
+
+/// Whose this file of a run is that changed when `last` began.
+priv fn Desk.whose(d: Desk, run: u64, path: str, last: u64 = 5) -> str {
+    let (of, at) = (Id.new(.Run, run), d.project.entry(d.project.thread(Id.new(.Run, last)).opened).at.ms)
+    let (who, by_name) = d.project.owners(of, d.project.beside(of), path, at)
+    "${either_of(who)}${if by_name { " by name" } else { "" }}"
+}
+
+test "a file goes to one run only if its path names a setting with the value that just this run had" {
+    let d = day()?
+    for seed in ["1", "2", "3"] { let _ = d.start("e1", "python3 train.py --seed $seed --lr 0.${seed}", "a") }
+    for r in ["r3", "r4", "r5"] { d.end(r)? }
+    assert either_of(d.project.beside(Id.new(.Run, 4))) == "r3 or r5"
+    let paths = "seed-1.csv out/seed_1/log.csv out/seed=1.csv seed1.csv out/seed/1/log.csv lr0.1-seed-1.csv"
+    for path in paths.split(" ") { assert d.whose(4, path) == "r3 by name" }
+    // Folds, rounds, parts and other values. In the last one two settings speak for two runs.
+    for path in "fold-1.csv out/1/log.csv metrics-r3.csv part-0.csv seed-4.csv seed-10.csv seed-1.5.csv seed-1b.csv myseed-1.csv all.csv seed-1-lr0.2.csv".split(" ") {
+        assert d.whose(4, path) == "r3 or r4 or r5"
+    }
+}
+
+test "a value that two runs had tells nothing, and a run that was over wrote nothing" {
+    let d = day()?
+    for (lr, seed) in [("0.1", 1u64), ("0.3", 1), ("0.3", 2)] { let _ = d.start("e1", "python3 a.py --lr $lr --seed $seed", "a") }
+    assert d.whose(3, "seed-1.csv") == "r3 or r4 or r5" && d.whose(3, "seed-2.csv") == "r5 by name"
+    d.end("r3")?
+    let _ = d.start("e1", "python3 b.py", "a")
+    assert !d.project.beside(Id.new(.Run, 3)).contains(Id.new(.Run, 6)) && d.whose(4, "x.csv", 6) == "r4 or r5 or r6"
+}
+
+test "a number that can be of another run says so, comes last, and doesn't hide what the run printed" {
+    let (own, both): (Series, Vec<Id>) = (Series { file: "", name: "loss", count: 1 }, [Id.new(.Run, 7), Id.new(.Run, 8)])
+    let shared = Series { file: "a.csv", name: "loss", count: 90, among: both.clone() }
+    let n = Numbers { series: [shared.clone(), own.clone()] }
+    assert n.ranked() == [own.clone()]
+    let other = Series { name: "accuracy", ..shared.clone() }
+    assert Numbers { series: [other.clone(), Series { name: "zeta", ..own.clone() }] }.ranked()[0].name == "zeta"
+    assert other.text().ends_with(" (r7 or r8)") && other.ending().ends_with(" (r7 or r8)")
+    // Of seeds that can have each other's numbers nobody knows the best.
+    let ends = [Series { last: Point { at: 1, value: v }, ..shared.clone() } for v in [0.31f64, 0.42]]
+    assert one_seed([both[0].clone()], [(both[i].clone(), Numbers { series: [ends[i].clone()] }) for i in 0..2], wanted("loss 0.31"), "loss 0.31") is .None
+    assert Series { among: [Id.new(.Run, 7)], ..other.clone() }.text().ends_with(" (going by the name a.csv)")
+}

@@ -191,6 +191,12 @@ test "a check clears what it names, not the old result under a new one" {
     p.tell(agent(), "e31", mark(.Checked, "e31.5"))?
     assert doubted(p) == "e31.3 e40"
     p.tell(agent(), "e40", mark(.Checked, "e40"))?
+    assert doubted(p) == "e31.3 e40" && p.rows([id("e40")])[0].doubt.ends_with(", looked at again by its author")
+    p.tell(.Hound, "project", .Met { id: id("c2"), program: "claude", session: "d2", parent: .None })?
+    p.tell(.Agent { chat: id("c2") }, "e40", mark(.Checked, "e40"))?
+    assert doubted(p) == "e31.3"
+    // What the checker does there later doesn't bring it back.
+    p.tell(.Agent { chat: id("c2") }, "e40", run("r4"))?
     assert doubted(p) == "e31.3"
 }
 

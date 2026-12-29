@@ -68,6 +68,8 @@ priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, 
     needs { Machine } fails { core.Refusal, code.GitError, std.sys.IoError } {
     let out = core.Lines.new(p.project.show(by, "$run", full)?)
     p.project.say_start(by, run, mut out)
+    let around = packages_of(p.dir, run)
+    if !around.is_empty() { out.add("with", core.installed(around)) }
     p.open_code()?
     p.know_writers()
     if p.project.compared(run) is .Some(since) {
@@ -323,6 +325,9 @@ priv fn Loaded.apart(mut p: Loaded, a: core.Id, b: core.Id) -> core.Apart needs 
         f.equal = known.len() - f.changes.count({ x => x.how != .Gone })
         for x in f.changes { if x.how == .Gone { known.push(x.path.clone()) } }
     } else { f.blind.push("the code, because it wasn't saved for both") }
+    let (had, has) = (packages_of(p.dir, a), packages_of(p.dir, b))
+    f.packages = core.other_packages(had, has)
+    if had.is_empty() || has.is_empty() { f.blind.push("the packages, hound can't know them for both") } else if f.packages.is_empty() { f.same_packages = core.installed(has) }
     let (was, is) = (p.did(a), p.did(b))
     // A file can be big in one of them only, and is in the tree of the other.
     let big = [k.path.clone() for k in was.big]
@@ -343,7 +348,7 @@ priv fn Loaded.apart(mut p: Loaded, a: core.Id, b: core.Id) -> core.Apart needs 
     read.dedup()
     f.unknown = read.filter { path => !known.contains(path) }
     let made: Set<str> = Set.new()
-    for r in p.project.runs() { for x in p.did(r).made() { if !core.is_by_hand(x.path) { let _ = made.insert(x.path.clone()) } } }
+    for r in p.project.runs() { for x in p.did(r).new { if !core.is_by_hand(x.path) { let _ = made.insert(x.path.clone()) } } }
     // What one of the two read, and no run had left like that, was changed in between by somebody.
     f.outputs = [x.path.clone() for x in f.changes if made.contains(x.path) && !others.contains(x.path)]
     f.outputs.append_move(f.big.filter { path => made.contains(path) && !others.contains(path) })

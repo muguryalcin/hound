@@ -15,7 +15,7 @@ fn Loaded.drawn(p: Loaded, of: str) -> Vec<core.Id> {
 fn Loaded.measured(mut p: Loaded, runs: Vec<core.Id>) -> Vec<core.Sample> needs { std.sys.Fs } {
     let (all, numbers): (Vec<core.Sample>, Vec<core.Numbers>) = (p.project.samples(runs), [])
     for s in mut all {
-        let known = read_json<core.Numbers>("${p.run_dir(s.run)}/numbers.json") ?? core.Numbers {}
+        let known = p.sort_out(s.run, read_json<core.Numbers>("${p.run_dir(s.run)}/numbers.json") ?? core.Numbers {})
         // A run can have ended since.
         if known.at.ms < (p.project.over(s.run) ?? core.Time { ms: 1 }).ms {
             s.unread = true

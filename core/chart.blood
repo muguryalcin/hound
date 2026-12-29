@@ -170,13 +170,20 @@ pub fn Chart.over_runs(c: Chart, all: Vec<Sample>, of: u64) -> Drawn fails { Ref
     let names = all_numbers(all)
     if !names.contains(c.y) { fail no(if all.any({ s => s.unread }) { "the numbers of ${c.rows} are not read yet. Try again" } else { "no run of ${c.rows} left a number ${c.y}. They left: ${some_of(names)}" }) }
     let left: Vec<str> = if of > all.len() { ["the first ${of - all.len()} runs"] } else { [] }
+    let both = ["${s.run}" for s in all if s.numbers.get_view(c.y) is .Some(n) && !n.whose().is_empty()]
     let p = plot(all, c.y)
-    let d = if p.lines && p.over == c.x { c.over_steps(p, all, left)? } else {
+    let is_course = p.lines && p.over == c.x
+    if !is_course && !both.is_empty() {
+        let why = "${c.y} of ${few(both)}, which can be of another run: one file changed while several were going"
+        if both.len() == all.count({ s => s.numbers.contains(c.y) }) { fail no("nothing is left to draw without $why. Print it, or name a setting with its value in the path, as in seed-3.csv") }
+        left.push(why)
+    }
+    let d = if is_course { c.over_steps(p, all, left)? } else {
         let rows = Rows { left }
         for s in all {
             let cells: Vec<(str, str)> = [("run", "${s.run}")]
             for (name, value) in s.settings.entries() { if dashless(name) != c.y { cells.push((dashless(name), value.clone())) } }
-            for (name, n) in s.numbers.entries() { if !cells.any({ x => x.0 == name }) { cells.push((name.clone(), if n.lost is .Some(_) { "NaN" } else { exactly(n.last.value) })) } }
+            for (name, n) in s.numbers.entries() { if n.whose().is_empty() && !cells.any({ x => x.0 == name }) { cells.push((name.clone(), if n.lost is .Some(_) { "NaN" } else { exactly(n.last.value) })) } }
             rows.put(cells)
         }
         let d = c.over_rows(rows, "${c.rows}, with one row for each run${if p.lines { " (over its course: \"x: ${p.over}\")" } else { "" }}", all)?
@@ -188,7 +195,7 @@ pub fn Chart.over_runs(c: Chart, all: Vec<Sample>, of: u64) -> Drawn fails { Ref
 }
 
 /// A setting without the dashes in front.
-priv fn dashless(name: str) -> str { std.text.trim_matches(name, "-").clone() }
+fn dashless(name: str) -> str { std.text.trim_matches(name, "-").clone() }
 
 priv fn Chart.over_steps(c: Chart, move p: Plot, all: Vec<Sample>, move left: Vec<str>) -> Drawn fails { Refusal } {
     let changed = differing(all)

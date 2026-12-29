@@ -25,7 +25,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | turn | who has to say the next word in a conversation: the owner, an agent or nobody |
 | check | somebody asked for a reader. It is over when one has ended a reading that began after that |
 | result | what somebody says came out, with the runs it stands on: those that its text or `--runs` names, else all that ended well since the last result. An experiment can have several, the last one counts |
-| doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted |
+| doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted. It ends when the owner or another chat than its author says that it holds |
 | rule | one sentence of the owner about runs or answers, as a small Blood program in `.hound/rules` |
 | fence | keeps the runs of a thread away from the network, from writing outside the project, or from a folder |
 | machine | another computer that ssh reaches, `~/.hound/machines/lab.json`. Its job is what runs there |
@@ -61,8 +61,10 @@ the program and says that nothing was recorded.
     same.json                  how many rows two files have in common, each pair once
     code.git                   the exact code of every run and every kept file, stored once each. Beside it, in index-*, how the
                                files of a folder looked last. These may be lost
-    runs/r213/                 out (packed: out.zst, out.json), out.idx, end.json, files.json, numbers.json, points.json, fence, and in, a
-                               pipe for messages to the holder. On another machine also away.json, what to do there, and job.json, what the job does
+    runs/r213/                 out (packed: out.zst, out.json), out.idx, end.json, files.json, around.json, numbers.json, points.json, fence,
+                               and in, a pipe for messages to the holder. On another machine also away.json, what to do there,
+                               and job.json, what the job does
+    packages/                  lists of installed packages, each content once
     reads/c7-e48.json          the parts that a reader is reading, until the end of the reading
     chats/c5.*                 the steps of a chat in .jsonl, what its tools printed in .out, the packed part of both in .zst.
                                c5.json says how much of each counts, and how far the log is read
@@ -106,7 +108,7 @@ which experiment was last worked on in each copy.
 - **Whose words.** The owner's own, or passed on by an agent from a message that hound found. Where hound
   can't look, it is a quote, and a quote is only a proposal. What the owner pasted is a quote too, with its message: "pasted by the owner in c1:3".
 - **Doubt.** It starts at a wrong run, result or content of a file, goes to every result that stands on it,
-  and stops where somebody checked since. Links go to a result, not to an experiment, so an old result can
+  and stops where the owner or another chat than its author checked since. An author's own check is only told. Links go to a result, not to an experiment, so an old result can
   be wrong while the new one is fine.
 - **Whose turn.** A comment and what answers it are one conversation. A mistake or a request of a reader, and what the
   owner writes at a post, a run or a line, is for the agent that last worked there. A question and a decision are for the
@@ -194,8 +196,16 @@ Known limits:
 - `hound run x &` and then `fg`: what is typed after that never reaches the program.
 - `hound stop` doesn't reach a child that began a session of its own, and doesn't say so.
 
-**The same again.** An earlier run of the same command in the same folder did the same if every file that it read
-or wrote is as it was, no other file came or went since, and none changed while it ran. hound only says so and starts the run. If it couldn't see all of them, it says nothing.
+**The same again.** If an earlier run had the same command in the same folder, every file that it read or wrote is as it was, no
+other file came or went since, none changed while it ran and its packages are the same, hound says just that and starts the run. If it
+couldn't see all the files, it says nothing. If it can't know the packages, it says that.
+
+**What it runs with.** At the start hound reads which Python the command starts, its version, and the names of the
+`*.dist-info` and `*.egg-info` folders beside it, in PYTHONPATH and in the owner's own folder. Nothing is started for that. A
+difference is one like that of a setting: in `diff`, "changed", rules and the check. hound knows them only if the command itself is a Python,
+or for `uv run`, which takes the `.venv` of the project. Whatever else starts one can choose any: `conda run`, `poetry run`, `env`, `make`, a script,
+`pytest`, the `python` of pyenv, `uv run` with options. Then hound says nothing about packages. It doesn't see
+what another machine has, a package without such a folder, one from conda that isn't for Python, and one that was changed by hand.
 
 **From inside a sandbox,** such as that of Codex, a command can't write into `~/.hound`, so `hound run` starts
 nothing there and says why. The owner can switch it on for a project: `hound options --from-sandbox on`. It is not
@@ -292,6 +302,12 @@ value. `points.json` is only for plots: at most 258 points of the 100 most telli
 spike. A run that still goes is read again whenever somebody asks. What wasn't read is said: a file that
 changed since, over 2 GB, with a line over 64 MB, broken, or with more than 200 columns.
 
+**Whose number.** What a run printed is its own. A file that changed while several runs were going in its folder can be of any of them that
+was going at its last change, and then "(r7 or r8)" stands at its numbers. It is said to be of one, "going by the name", if its path names a setting with
+the value that just this run had: `seed-3`, `seed_3`, `seed=3`, `seed3` or `seed/3` for `--seed 3`. Any other number in a name can be a fold or a round.
+A chart over a setting leaves out what can be of two. As long as a run goes, the files of others count for its limit of 100 files.
+`core/owners_tests.blood` has the rules.
+
 **Pictures.** When a run is over, hound keeps the newest six pictures that were made while it was going, together at most 10 MB, because
 the next run writes over them. The page of the run shows three, links to the others and says how many there were. Runs from before hound did that have none.
 
@@ -299,7 +315,8 @@ the next run writes over them. The page of the run shows three, links to the oth
 exponent, each with its own rounding: in the numbers of its runs, the results that the experiment builds on,
 their commands, then in everything that the runs printed and the files that changed. Differences and factors
 are left out: "by 0.15", "± 0.01", "2.3x". The mean of the last values of runs that differ in one setting
-only, such as the seed, is fine too if the text has a word of their name. If one is nowhere, a line says so,
+only, such as the seed, is fine too if the text has a word of their name. A number out of a file that can be of a run
+which the result doesn't name isn't enough, and hound says whose it can be. If one is nowhere, a line says so,
 with what the runs reached. Then it asks about runs that failed and experiments that the chat looked
 at, if nobody mentioned them. That a number is the result of another experiment is only said if it has three digits or more. A short number can match by chance, so this proves nothing. A number right behind a word such as
 "chapter" or "version", or "(4.7)" alone in brackets, isn't looked for. This check never refuses a result, and waits 20 seconds at most. A result that comes right after another one, with no new run, stands on the same runs.
@@ -341,6 +358,7 @@ check   ./check failed on exactly this code, r33. It passed in r31, since then: 
 - Where hound can't tell, it says "passed in r31, but hound didn't see all of it" and why: links that lead out of the project,
   a repository inside it, files that were used after the run before hound could look, a lost
   list of files, or a check that read an ignored file in another folder.
+- If hound knows the packages of the check and one is another now, the line says which.
 - If a test, the check itself or `project.json` is not as in the first good run of the experiment or the last good one with other
   code, the line names them, but not if a merge from the main branch brought them. A test is a file with "test" or "spec" as a word in its path.
 - If the check read files that git ignores, or hound couldn't see that, the line ends with "(files that git ignores aside)".
@@ -597,6 +615,7 @@ the same moves along, else it says "changed since" with the old line. It looks a
 | `check` | what the checks of the project say about a folder, a commit or a pull request |
 | `setup` | `init`, `options`, `off`, and the list of all projects |
 | `runs` | the start and the end of a run, and what it builds on |
+| `around` | which Python and packages a run has |
 | `rules` | makes programs of the owner's rules and asks them |
 | `fence` | the rules around a run, and the start for a command in a sandbox |
 | `code` | saved code and what changed between two states of it |

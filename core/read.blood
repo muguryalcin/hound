@@ -82,7 +82,10 @@ fn Project.row(p: Project, id: Id, doubts: Map<str, u64>, waiting: Vec<u64>) -> 
     Row {
         state: p.state(id),
         line: if result is .Some(n) { "${short(title, 60)}${if title.ends_with("?") { "" } else { ":" }} ${short(p.text(n), 90)}" } else { short(title, 90) }, end,
-        doubt: if doubts.get_cloned("$id") is .Some(n) { p.tells(n) } else { "" },
+        doubt: if doubts.get_cloned("$id") is .Some(n) {
+            let again = p.posts(id).any { m => m > n && p.is_own_check(m) }
+            "${p.tells(n)}${if again { ", looked at again by its author" } else { "" }}"
+        } else { "" },
         open: waiting.filter { n => p.entry(n).thread == id }.len(),
         id: id.clone(), title, verdict, last, instead: p.instead.get_cloned(id) ?? "", answered: result is .Some(_),
     }

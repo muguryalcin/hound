@@ -103,6 +103,13 @@ pub fn Project.ground(p: Project, place: Place) -> Option<str> {
 /// results, and it stops where somebody has checked since.
 pub fn Project.doubts(p: Project) -> Map<str, u64> { p.doubts_and_wrong().0 }
 
+/// Whether somebody marked what they had worked on before as checked. That is good to know, but nobody takes a doubt off their own result.
+fn Project.is_own_check(p: Project, n: u64) -> bool {
+    let .Mark { sign: .Checked, on, .. } = p.entry(n).what else { return false }
+    let at = match on { .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => id.clone(), _ => p.entry(n).thread.clone() }
+    !p.entry(n).by.is_owner() && p.has(at) && p.has_worked(p.entry(n).by, at, n)
+}
+
 /// The doubts, what they start at, and every step from one to the next.
 fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>, Vec<(str, str)>) {
     let users: Map<str, Vec<str>> = Map.new()
@@ -129,7 +136,7 @@ fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>, Vec<(st
                     claims.push("${p.name(n)}")
                     for run in runs { users.push_entry("$run", "${p.name(n)}") }
                 }
-                .Mark { sign: .Checked, on, .. } => if p.ground(on) is .Some(ground) { checked.insert(ground, n) },
+                .Mark { sign: .Checked, on, .. } => if !p.is_own_check(n) && p.ground(on) is .Some(ground) { checked.insert(ground, n) },
                 .Mark { sign: .Wrong, on, .. } => if p.ground(on) is .Some(ground) { wrong.push((n, ground)) },
                 _ => {}
             }

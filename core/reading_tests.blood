@@ -115,7 +115,7 @@ test "few marks: five, one look, and never on the own work" {
     assert d.type("show waiting") == "nothing waits for the owner"
     d.chat = "c1"
     assert d.mark("r1:1", one, "mistake", "0.71").starts_with("NO your own chat worked on e1")
-    assert d.mark("e1", "I ran it twice", "checked", "") == "e1.11  checked e1.5"
+    assert d.mark("e1", "I ran it twice", "checked", "").starts_with("e1.11  checked e1.5. It is your own work, so a doubt stays")
     d.chat = ""
     assert d.mark("r1:1", "this looks odd", "mistake", "0.71") == "e1.12  mistake on r1:1"
 }

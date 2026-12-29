@@ -25,6 +25,8 @@ pub struct Series {
     @std.Json(omit_empty) pub lost: Option<u64> = .None
     /// How often it was NaN and came back.
     pub holes: u64 = 0
+    /// The runs that can have written it, if they are several. This one alone if only the name of the file tells that.
+    @std.Json(omit_empty) pub among: Vec<Id> = []
 }
 
 /// The points of a series for a plot. Rows without a value are left out.
@@ -311,13 +313,18 @@ pub fn weight(name: str) -> u64 {
 
 fn has(all: Vec<str>, list: [str]) -> bool { all.any { w => list.any({ x => w == x || x.len() > 2 && w.starts_with(x) }) } }
 
-/// The most telling first. What a run writes it often prints too, or once more as the end of a curve, and once is
-/// enough.
+fn Series.is_shared(s: Series) -> bool { s.among.len() > 1 }
+
+/// ` (r7 or r8)` if nobody can tell who wrote it.
+pub fn Series.whose(s: Series) -> str { if s.is_shared() { " (${either_of(s.among)})" } else { "" } }
+
+/// The most telling first, and before all what is surely its own. What a run writes it often prints too, or once more as the
+/// end of a curve, and once is enough.
 fn Numbers.ranked(n: Numbers) -> Vec<Series> {
     let all = n.series.filter { s => !n.series.any({ x =>
-        x.name == s.name && !x.file.is_empty() && (s.file.is_empty() || x.count > s.count && brief(x.last.value) == brief(s.last.value))
+        x.name == s.name && (if x.is_shared() != s.is_shared() { s.is_shared() } else { !x.file.is_empty() && (s.file.is_empty() || x.count > s.count && brief(x.last.value) == brief(s.last.value)) })
     }) }
-    all.sort_by { a, b => std.Ord.cmp(weight(b.name), weight(a.name)) }
+    all.sort_by { a, b => std.Ord.cmp((a.is_shared(), weight(b.name)), (b.is_shared(), weight(a.name))) }
     all
 }
 
@@ -334,8 +341,10 @@ pub fn brief(x: f64) -> str {
     s
 }
 
-/// `0.31 (first 2.3, lowest 0.29)`
-pub fn Series.text(s: Series) -> str {
+/// `0.31 (first 2.3, lowest 0.29) (r7 or r8)`
+pub fn Series.text(s: Series) -> str { "${s.course()}${if s.among.len() == 1 { " (going by the name ${s.file})" } else { s.whose() }}" }
+
+priv fn Series.course(s: Series) -> str {
     if s.lost is .Some(at) { return "NaN since row $at${if s.count > 0 { " (before ${brief(s.last.value)})" } else { "" }}" }
     let (a, z) = (s.first.value, s.last.value)
     let more: Vec<str> = if s.count > 1 && a != z { ["first ${brief(a)}"] } else { [] }

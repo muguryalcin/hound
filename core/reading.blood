@@ -8,7 +8,7 @@ namespace core
 /// hound couldn't see.
 pub struct Seen {
     pub run: Id, pub since: Option<Id>, pub printed: Option<str>
-    pub changes: Vec<Change> = [], pub made: Vec<str> = [], pub unsaved: Vec<str> = [], pub partly: str = ""
+    pub changes: Vec<Change> = [], pub made: Map<str, Vec<str>> = Map.new(), pub unsaved: Vec<str> = [], pub partly: str = ""
     /// What matters most comes first.
     pub patches: Vec<Patch> = []
 }
@@ -259,7 +259,7 @@ priv fn Project.facts(p: Project, call: Call, id: Id, runs: Vec<Seen>, later: Ve
     for s in runs {
         if p.started(s.run).code.is_empty() { out.add("not saved", "the code of ${s.run}") }
         if !s.unsaved.is_empty() { out.add("not shown", "${many(s.unsaved)}. Read while ${s.run} was going, and hound kept no content") }
-        if s.since is .None && !s.made.is_empty() { out.add("not shown", "${many(s.made)}. Read while ${s.run} was going, and changed while others were") }
+        if s.since is .None { for files in s.made.values_view() { out.add("not shown", "${many(files)}. Read while ${s.run} was going, and changed while others were") } }
         if !s.partly.is_empty() { out.add("not seen", "${s.run}: ${s.partly}") }
         let since = Lines.new("")
         if s.since is .Some(old) { p.say_changes(s.run, old, Edits { files: s.changes.clone(), made: s.made.clone() }, mut since) }
@@ -324,10 +324,10 @@ fn Project.worked(p: Project, id: Id) -> Vec<(u64, Id)> {
 
 /// Whether a chat worked on a thread, or perhaps did: "claude c1 or a helper" can be any helper of c1. What it ran since it
 /// began to read is only a look.
-fn Project.has_worked(p: Project, by: By, id: Id) -> bool {
+fn Project.has_worked(p: Project, by: By, id: Id, before: u64 = std.u64.MAX) -> bool {
     let .Some(chat) = by.chat() else { return false }
     let (above, began) = (p.starters(chat), p.posts(id).find({ n => p.entry(n).by == by && p.entry(n).what is .Read { .. } }) ?? std.u64.MAX)
-    p.worked(id).any { w => w.1 == chat || p.entry(w.0).by is .Agent { unsure: true, .. } && above.contains(w.1) && !(p.entry(w.0).what is .Started && w.0 > began) }
+    p.worked(id).any { w => w.0 < before && (w.1 == chat || p.entry(w.0).by is .Agent { unsure: true, .. } && above.contains(w.1) && !(p.entry(w.0).what is .Started && w.0 > began)) }
 }
 
 /// The chats above a helper, the closest first.

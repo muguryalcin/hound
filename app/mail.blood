@@ -11,7 +11,7 @@ pub struct Request {
     pub caller: Option<Caller>
     /// What the words of a post were if they came from the standard input.
     @std.Json(omit_empty) pub text: str = ""
-    /// NAME=value, only from a sandbox: there the server starts the program.
+    /// NAME=value. From a sandbox all of them, because there the server starts the program. Else those that tell which Python it is.
     @std.Json(omit_empty) pub vars: Vec<str> = []
 }
 

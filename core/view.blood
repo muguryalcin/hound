@@ -19,7 +19,7 @@ pub struct ViewRow {
 
 pub fn Project.view_rows(p: Project, all: Vec<Sample>, curves: Vec<str>) -> Vec<ViewRow> {
     let rows = [ViewRow { run: "${s.run}", experiment: "${s.of}", title: p.title(s.of), state: s.state.clone(), stands: s.doubt.is_empty(), hidden: s.hidden, settings: s.settings.clone() } for s in all]
-    for i in 0..all.len() { for (name, n) in all[i].numbers.entries() { rows[i].values.insert(name.clone(), if n.lost is .None && n.count > 0 { .Some(n.last.value) } else { .None }) } }
+    for i in 0..all.len() { for (name, n) in all[i].numbers.entries() { rows[i].values.insert(name.clone(), if n.lost is .None && n.count > 0 && n.whose().is_empty() { .Some(n.last.value) } else { .None }) } }
     for name in curves {
         let drawn = plot(all, name)
         // One value for each run is no curve.

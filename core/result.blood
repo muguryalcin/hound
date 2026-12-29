@@ -185,6 +185,8 @@ pub fn Checked.seek(mut c: Checked, all: Vec<Numbers>, commands: Vec<Vec<str>>, 
 pub struct Checked {
     pub wanted: Vec<Wanted> = []
     pub found: Vec<bool> = []
+    /// Of a number that only stands in a file of several runs: "r7 or r8, both were going when out/a.csv changed".
+    pub maybe: Vec<str> = []
     /// What the runs reached: "accuracy ended at 0.825, 0.82".
     pub ends: str = ""
     /// What couldn't be searched.
@@ -222,6 +224,7 @@ pub fn Project.say_checked(p: Project, call: Call, result: u64, c: Checked, mut 
 priv fn Project.say_missing(p: Project, id: Id, runs: Vec<Id>, c: Checked, mut out: Lines) {
     let (found, said): (Vec<bool>, Vec<str>) = (c.known(), [])
     if runs.is_empty() || found.all({ x => x }) { return }
+    for i in 0..c.maybe.len() { if !found[i] && !c.maybe[i].is_empty() { said.push("${c.wanted[i].text} can be of ${c.maybe[i]}"); found[i] = true } }
     let others = p.within(Id.project()).filter { on => on != id && on.kind() == .Experiment }
     others.sort_by { a, b => std.Ord.cmp(b.number(), a.number()) }
     for on in others {

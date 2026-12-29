@@ -12,13 +12,15 @@ priv const READING: i64 = 5_000
 
 /// What a run left: its folder in hound, the top of its project, and the files as it left them. Those of a run
 /// that is `going` are found out beside the loop too, there can be very many.
-pub struct Left { run: core.Id, dir: str, top: str, over: bool, files: Vec<files.Stamp>, going: Option<files.Before> = .None }
+pub struct Left { run: core.Id, dir: str, top: str, over: bool, files: Vec<files.Stamp>, going: Option<files.Before> = .None
+    /// The files that another run can have written too: "r7 or r8".
+    shared: Map<str, str> = Map.new() }
 
 /// Work beside the loop: read the numbers of one run, or look for `wanted` in everything that several runs left.
 pub struct Look { left: Vec<Left>, wanted: Vec<core.Wanted> }
 
 /// Which numbers were found, and what wasn't searched.
-pub struct Hits { pub found: Vec<bool> = [], pub missed: Vec<str> = [] }
+pub struct Hits { pub found: Vec<bool> = [], pub maybe: Vec<str> = [], pub missed: Vec<str> = [] }
 
 pub fn Look.run(e: Look) -> Option<Hits> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc } {
     let now = Look { left: [l.looked() for l in e.left], wanted: e.wanted.clone() }
@@ -37,7 +39,7 @@ pub fn Look.run(e: Look) -> Option<Hits> needs { std.sys.Fs, std.sys.Clock, std.
 }
 
 priv fn Left.looked(l: Left) -> Left needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
-    Left { run: l.run.clone(), dir: l.dir.clone(), top: l.top.clone(), over: l.over, files: if l.going is .Some(b) { files.look(b).made() } else { l.files.clone() } }
+    Left { files: if l.going is .Some(b) { files.look(b).made() } else { l.files.clone() }, going: .None, ..l.clone() }
 }
 
 priv fn Left.read(l: Left) -> (core.Numbers, Vec<core.Curve>) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
@@ -54,7 +56,7 @@ priv fn Left.read(l: Left) -> (core.Numbers, Vec<core.Curve>) needs { std.sys.Fs
 }
 
 priv fn Look.search(e: Look) -> Hits needs { std.sys.Fs, std.os.Libc } {
-    let (found, missed): (Vec<bool>, Vec<str>) = (Vec.filled(e.wanted.len(), false), [])
+    let (found, missed, maybe): (Vec<bool>, Vec<str>, Vec<str>) = (Vec.filled(e.wanted.len(), false), [], Vec.filled(e.wanted.len(), ""))
     for l in e.left {
         if !l.printed({ line => core.seek(line, e.wanted, mut found); true }) { missed.push("what ${l.run} printed") }
         for f in l.files {
@@ -65,10 +67,11 @@ priv fn Look.search(e: Look) -> Hits needs { std.sys.Fs, std.os.Libc } {
                 if text { core.seek(line, e.wanted, mut there) }
                 text
             })
-            if same && text { found = there } else if same { missed.push("${f.path}, it is no text") }
+            if same && text && l.shared.get_cloned(f.path) is .Some(whose) { for i in 0..there.len() { if there[i] && !found[i] { maybe[i] = whose.clone() } } }
+            else if same && text { found = there } else if same { missed.push("${f.path}, it is no text") }
         }
     }
-    Hits { found, missed }
+    Hits { found, maybe, missed }
 }
 
 /// Reads a file that is still as the run left it. Else it says why not, and what it took doesn't count.
@@ -99,6 +102,8 @@ fn Server.read_numbers(mut s: Server, p: Loaded, run: core.Id) needs { Machine }
     let key = p.run_dir(run)
     if s.hits.contains(key) { return }
     let left = s.left(p, run)
+    // Those of others don't count for the limit. What a run that still goes has left isn't known here yet.
+    p.share(mut left, [run.clone()])
     s.send(key, Look { left: [left], wanted: [] })
 }
 
@@ -107,11 +112,42 @@ priv fn Server.send(mut s: Server, key: str, move look: Look) {
     s.errands.push(.Look { key: key.clone(), look, hits: .None })
 }
 
+/// Says at each number out of a file whose it is, and leaves out those of other runs.
+fn Loaded.sort_out(p: Loaded, run: core.Id, move n: core.Numbers) -> core.Numbers needs { std.sys.Fs } {
+    let beside = p.project.beside(run)
+    if beside.is_empty() || n.series.all({ s => s.file.is_empty() }) { return n }
+    let (known, all): (Map<str, (Vec<core.Id>, bool)>, Vec<core.Series>) = (Map.new(), [])
+    let left = p.did(run).made()
+    for s in n.series {
+        if !s.file.is_empty() && !known.contains(s.file) {
+            let at = if left.find({ f => f.path == s.file }) is .Some(f) { f.changed / 1_000_000 } else { 0 }
+            known.insert(s.file.clone(), p.project.owners(run, beside, s.file, at))
+        }
+        let (who, by_name) = known.get_cloned(s.file) ?? ([run.clone()], false)
+        if who.contains(run) { all.push(core.Series { among: if who.len() > 1 || by_name { who } else { [] }, ..s.clone() }) }
+    }
+    n.series = all
+    n
+}
+
+/// Takes out of what a run left the files of others, and notes which can be of one that isn't among `runs`.
+priv fn Loaded.share(p: Loaded, mut l: Left, runs: Vec<core.Id>) {
+    let (beside, all) = (p.project.beside(l.run), l.files.clone())
+    if beside.is_empty() { return }
+    l.files = []
+    for f in all {
+        let who = p.project.owners(l.run, beside, f.path, f.changed / 1_000_000).0
+        if !who.contains(l.run) { continue }
+        if !who.all({ r => runs.contains(r) }) { l.shared.insert(f.path.clone(), "${core.either_of(who)}: they were going when ${f.path} changed") }
+        l.files.push(f.clone())
+    }
+}
+
 /// The numbers of a run, as new as the question if it is still going. None: ask again when they are read.
 fn Server.numbers(mut s: Server, p: Loaded, call: Call, run: core.Id) -> Option<core.Numbers> needs { Machine } {
     let since = p.project.over(run) ?? call.typed
     let known: Option<core.Numbers> = try read_json<core.Numbers>("${p.run_dir(run)}/numbers.json")
-    if known is .Some(n) { if n.at.ms >= since.ms { return .Some(n) } }
+    if known is .Some(n) { if n.at.ms >= since.ms { return .Some(p.sort_out(run, n)) } }
     s.read_numbers(p, run)
     if call.at.ms - std.num.max(since.ms, call.typed.ms) < READING { .None } else { .Some(core.Numbers { missed: ["the numbers of $run yet, that takes longer. Ask again"] }) }
 }
@@ -127,6 +163,7 @@ fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, 
         let all: Vec<core.Numbers> = []
         for run in runs {
             let .Some(n) = s.numbers(p, call, run) else { return .None }
+            n.series.retain { s => s.among.all { r => runs.contains(r) } }
             all.push(n)
         }
         c.seek(all, [p.project.started(run).command.clone() for run in runs], text)
@@ -140,11 +177,12 @@ fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, 
         if state is .Some(.Some(more)) {
             let _ = s.hits.remove(key)
             for i in 0..c.found.len() { c.found[i] = c.found[i] || more.found[i] }
+            c.maybe = more.maybe.clone()
             c.missed = more.missed.clone()
         } else {
             if state is .None {
                 let left = [s.left(p, run) for run in runs]
-                for l in mut left { l.files.append_move(p.did(l.run).read.filter { f => core.is_settings(f.path) }) }
+                for l in mut left { p.share(mut l, runs); l.files.append_move(p.did(l.run).read.filter { f => core.is_settings(f.path) }) }
                 s.send(key, Look { left, wanted: c.wanted.clone() })
             }
             if call.at.ms - call.typed.ms < 4 * READING { return .None }

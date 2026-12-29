@@ -15,6 +15,8 @@ pub struct Drift {
     pub blind: bool = false
     /// Whether it read files that git ignores, or nobody could see that. Of those only size and time are known.
     pub ignored: bool = false
+    /// What it ran with is another version now: "torch 2.9 -> 2.10".
+    pub packages: Vec<str> = []
     /// Tests that are as in the main branch, because that was merged since.
     pub merged: Vec<str> = []
 }
@@ -68,7 +70,7 @@ pub fn add_big(was: Vec<Kept>, is: Vec<Kept>, mut to: Vec<Change>) {
 }
 
 /// Whether nothing that it began with is known to be different now.
-priv fn Tried.is_still(t: Tried) -> bool { !t.code.is_empty() && t.drift.files.is_empty() && t.drift.others.is_empty() }
+priv fn Tried.is_still(t: Tried) -> bool { !t.code.is_empty() && t.drift.files.is_empty() && t.drift.others.is_empty() && t.drift.packages.is_empty() }
 priv fn Tried.is_exact(t: Tried) -> bool { t.is_still() && t.drift.during.is_empty() && t.drift.unseen.is_empty() }
 
 /// The check in one line. `runs` has the latest first, and `on` is said if there are none.
@@ -81,12 +83,14 @@ pub fn say_check(check: str, runs: Vec<Tried>, on: str = "") -> str {
     let text = if last.is_exact() { "$did on exactly this code, ${last.run}${if is.ignored { " (files that git ignores aside)" } else { "" }}" }
         else if last.code.is_empty() { "$did in ${last.run}, but hound doesn't have its code" }
         else if !is.during.is_empty() { "$did in ${last.run}, but ${some(is.during.len(), "file")} changed while it ran: ${few(is.during)}" }
-        else if !changed.is_empty() { "$did in ${last.run}, then ${some(changed.len(), "file")} changed: ${few(changed)}" }
+        else if !changed.is_empty() { "$did in ${last.run}, then ${some(changed.len(), "file")} changed: ${few(changed)}${if is.packages.is_empty() { "" } else { ", and ${few(is.packages)}" }}" }
+        else if !is.packages.is_empty() { "$did in ${last.run}, then with the same code other packages came: ${few(is.packages)}" }
         else { "$did in ${last.run}, but hound didn't see all of it: ${few(is.unseen)}" }
     if !last.passed && runs.find({ t => t.passed && !t.code.is_empty() }) is .Some(good) {
         let rows: Vec<str> = []
         for c in good.drift.files { for (place, change, _) in c.rows() { rows.push("$place $change") } }
         for path in good.drift.others { rows.push("$path changed") }
+        rows.append_cloned(good.drift.packages)
         text.push(if rows.is_empty() { ". ${good.run} passed, and it began with the same code" } else { ". It passed in ${good.run}, since then: ${few(rows)}" })
     }
     let told: Vec<str> = []

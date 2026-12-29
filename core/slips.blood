@@ -78,7 +78,7 @@ pub fn Project.is_reseeded(p: Project, run: Id, since: Id, e: Edits) -> bool {
 
 /// The last values, the lowest first. None if one has none, or if there is nothing to compare.
 priv fn last_values(all: Vec<Series>) -> Option<Vec<f64>> {
-    if all.len() < 2 || all.any({ s => s.count == 0 || s.lost is .Some(_) }) { return .None }
+    if all.len() < 2 || all.any({ s => s.count == 0 || s.lost is .Some(_) || s.is_shared() }) { return .None }
     let values = [s.last.value for s in all]
     values.sort()
     .Some(values)

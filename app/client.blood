@@ -83,6 +83,8 @@ priv fn send(command: core.Command, args: Vec<str>, caller: Option<Caller>) -> A
     let home = home_dir()?
     let dir = std.sys.Fs.resolve(".")?
     let request = Request { args: args.clone(), dir: dir.clone(), caller: caller.clone() }
+    // Where its Python and the packages are, only that.
+    if command is .Run { request.vars = variables().filter { v => v.starts_with("PATH=") || v.starts_with("PYTHONPATH=") } }
     if command is .Note | .Done && args.contains("-") { request.text = std.text.from_utf8_lossy(std.sys.Stdio.read_all_bytes(TEXT)?) }
     let id = "${std.sys.Clock.wall().ns}-${std.sys.Process.pid()}"
     let folder = "$home/mail"

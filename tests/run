@@ -36,6 +36,8 @@ failed=0
 is() { case $3 in *"$2"*) ;; *) failed=1; printf 'FAIL %s\n  wanted: %s\n  found:  %s\n' "$1" "$2" "$3" ;; esac; }
 notes() { grep -c '"kind":"note"' "$record"; }
 count() { echo "[$(server | wc -l | tr -d ' ')]"; }
+# owner_says THREAD WHAT: an entry of the owner, as a click would make it. First the server writes what ended meanwhile.
+owner_says() { "$hound" >/dev/null 2>&1; printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"%s","by":{"who":"owner"},"what":%s}\n' "$(wc -l <"$record" | tr -d ' ')" "$1" "$2" >>"$record"; }
 
 mkdir -p "$HOUND_HOME/projects/birds" "$box/birds/.hound" "$box/birds/src" "$box/new/.hound" "$box/copy/.hound" "$HOME/.ssh"
 echo made-up >"$HOME/.ssh/key"
@@ -140,7 +142,7 @@ is "how it ended" "failed with 3" "$("$hound" show r1)"
 "$hound" run e1 -- cat made.txt >/dev/null 2>&1
 is "it read what the first one wrote" "r2 " "$("$hound" show e1)"
 is "so it builds on that" '"in":"r2","by":{"who":"hound"},"what":{"kind":"linked","to":"r1","tie":"builds_on","source":"seen","through":"src/made.txt"' "$(grep '"linked"' "$record")"
-is "the same again" "ran already r2 did the same" "$("$hound" run e1 -- cat made.txt 2>&1 >/dev/null)"
+is "the same again" "ran already r2 ran the same command" "$("$hound" run e1 -- cat made.txt 2>&1 >/dev/null)"
 is "find what it printed" "r1:1      bird,1" "$("$hound" find "bird,1")"
 is "find a thread" "e1   the split" "$("$hound" find split --also nothing)"
 echo other >made.txt
@@ -680,7 +682,7 @@ is "no variables stay behind" "[]" "[$(ls "$HOUND_HOME"/projects/birds/runs/*/st
 is "a killed command in a sandbox stops its run" "stopped, " "$(cat "$box/out")"
 
 for off in '"network"' '"writes"' '{"folder":{"path":"src/locked"}}'; do
-    printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"e1","by":{"who":"owner"},"what":{"kind":"fence","off":%s,"open":false}}\n' "$(wc -l <"$record" | tr -d ' ')" "$off" >>"$record"
+    owner_says e1 "{\"kind\":\"fence\",\"off\":$off,\"open\":false}"
 done
 mkdir locked && echo secret >locked/a
 printf '#include <stdio.h>\n#include <stdlib.h>\nint main(void) { puts(getenv("'$library'")); }\n' | cc -x c - -o "$box/show"
@@ -699,7 +701,7 @@ is "leaves nothing anywhere" "[]" "[$(ls "$HOME/ran" locked/ran ran ../ran 2>/de
 # Closed is also what comes later. Linux can't do that, so there nothing starts before it is there.
 "$hound" new "a later folder" --own "to see it" -u "$why" >"$box/out"
 later=$(sed -n 's/ opened.*//p' "$box/out")
-printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"%s","by":{"who":"owner"},"what":{"kind":"fence","off":{"folder":{"path":"src/later"}},"open":false}}\n' "$(wc -l <"$record" | tr -d ' ')" "$later" >>"$record"
+owner_says "$later" '{"kind":"fence","off":{"folder":{"path":"src/later"}},"open":false}'
 out=$("$hound" run "$later" -- sh -c 'mkdir later; echo secret >later/a; cat later/a' 2>&1)
 is "a folder that isn't there" "$([ "$(uname)" = Darwin ] && echo "later: $unread" || echo "not started: there is no $box/birds/src/later")" "$out"
 mkdir later; echo secret >later/a
@@ -736,7 +738,7 @@ is "a folder around the project" "a program has to read its project" "$("$hound"
 ask="curl -sv http://127.0.0.1:1" closed="127.0.0.1: $offline" opened="Connection refused"
 [ "$(uname)" = Darwin ] || ask="ls -l /proc/self/ns/net" closed="net:" opened=$(readlink /proc/self/ns/net)
 is "no network from a sandbox" "$closed" "$(inside "$hound" run -- $ask 2>&1)"
-printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"project","by":{"who":"owner"},"what":{"kind":"fence","off":"network","open":true}}\n' "$(wc -l <"$record" | tr -d ' ')" >>"$record"
+owner_says project '{"kind":"fence","off":"network","open":true}'
 is "until the owner opens it" "$opened" "$(inside "$hound" run -- $ask 2>&1)"
 
 # A request can have any name.
@@ -761,6 +763,30 @@ is "no server from a sandbox" "outside the sandbox once" "$(fenced "$box/birds")
 is "nothing stays behind" "[]" "[$(ls "$box/birds/.hound/mail" | grep json)]"
 is "and none was started" "[0]" "$(count)"
 
+# Two that go at once and wait for each other, so all their files changed while both were going.
+twins=$("$hound" new "two at once" --own "to see it" -u "$why" 2>&1 | sed -n 's/ opened.*//p')
+echo 'both() { touch $2.$3; while [ ! -e 1.$3 ] || [ ! -e 2.$3 ]; do sleep 0.01; done; }
+both $@ on; mkdir seed-$2; for i in $(seq 60); do echo word >seed-$2/$i.csv; done; printf "score\n0.61$2\n" >seed-$2.csv; printf "total\n0.555\n" >fold-$2.csv; both $@ off' >two.sh
+"$hound" run "$twins" -- sh two.sh --seed 1 >/dev/null 2>"$box/a" & "$hound" run "$twins" -- sh two.sh --seed 2 >/dev/null 2>"$box/b"; wait $!
+a=$(sed -n 's/ started for.*//p' "$box/a") b=$(sed -n 's/ started for.*//p' "$box/b")
+"$hound" wait "$a" >"$box/out"; "$hound" wait "$b" >/dev/null
+is "its own number, by the name of the file" "score 0.611 (going by the name src/seed-1.csv)" "$(cat "$box/out")"
+is "one that can be of two" "total 0.555 (r" "$(cat "$box/out")"
+is "the files of others don't count as too many" "[0]" "[$(grep -c "more files" "$box/out")]"
+is "a result with it" "0.555 can be of r" "$("$hound" done "$twins" "The total is 0.555." --runs "$a")"
+
+# A file that somebody edits while a run goes is no output.
+echo a >a1.csv; echo b >b1.csv; echo 'print(open(__import__("sys").argv[1]).read())' >ev.py
+"$hound" run "$twins" -- python3 ev.py a1.csv >/dev/null 2>&1
+"$hound" run "$twins" -- sh -c 'echo edited >b1.csv' >/dev/null 2>"$box/a"
+is "changed meanwhile" "changed while $(sed -n 's/ started for.*//p' "$box/a") ran: src/b1.csv" "$("$hound" run "$twins" -- python3 ev.py b1.csv 2>&1)"
+
+# Another version of a package, in a Python of our own.
+python3 -m venv --without-pip "$box/env" && site=$(echo "$box"/env/lib/python3.*/site-packages) && mkdir "$site/torch-2.9.dist-info"
+"$hound" run "$twins" -- "$box/env/bin/python" -c 'print("loss 1")' >/dev/null 2>&1
+mv "$site/torch-2.9.dist-info" "$site/torch-2.10.dist-info"
+is "another version of a package" "torch 2.9 -> 2.10" "$("$hound" run "$twins" -- "$box/env/bin/python" -c 'print("loss 1")' 2>&1)"
+
 # A picture stays as its run made it, and what is none isn't kept.
 "$hound" run -- sh -c 'printf "\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\010\002\000\000\000" >a.png; echo text >b.png' >/dev/null 2>&1
 "$hound" show project >/dev/null
@@ -776,12 +802,12 @@ is "of many pictures the newest" "m8 m7 m6 m5 m4 " "$(sed -nE 's/.*"kind":"file"
 # A rule of the owner is tried on all runs, waits for a yes, and then holds runs back.
 rule() { mkdir -p "$box/birds/.hound/rules"; printf 'namespace rules\npub fn rule(r: hound.Run) -> hound.Verdict { %s }\n' "$2" >"$box/birds/.hound/rules/$1.blood"; }
 # hound writes down first that the run before is over. Else both lines get the same number.
-agrees() { "$hound" >/dev/null 2>&1; printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"%s","by":{"who":"owner"},"what":{"kind":"answered","on":"%s","yes":true}}\n' "$(wc -l <"$record" | tr -d ' ')" "${1%.*}" "$1" >>"$record"; }
+agrees() { owner_says "${1%.*}" "{\"kind\":\"answered\",\"on\":\"$1\",\"yes\":true}"; }
 CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new rules --own 'to see them' -u '$why'" >"$box/out"
 ruled=$(sed -n 's/ opened.*//p' "$box/out")
 rule seeds 'if r.settings.contains("seed") { .Fine } else { .Broken("no seed") }'
 CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule project seeds --stop" >"$box/out" 2>&1
-is "a rule is tried on all runs" "seeds for project: fine 0, broken " "$(cat "$box/out")"
+is "a rule is tried on all runs" "seeds for project: fine 2, broken " "$(cat "$box/out")"
 is "until the owner agrees it holds nobody back" "started for $ruled" "$("$hound" run "$ruled" -- true 2>&1)"
 agrees "$(sed -nE 's/.*hound answer (.*) yes/\1/p' "$box/out")"
 is "then it does" "not started: seeds: no seed. Only the owner" "$("$hound" run "$ruled" -- true 2>&1)"

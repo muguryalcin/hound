@@ -49,11 +49,11 @@ test "a rule tells, asks or stops, and one that can't tell never holds a run bac
 test "hound says when just this ran before or is running" {
     let d = day()?
     assert d.start("e1", "python train.py --lr 3", "a") == "r3 started for e1\nlast time   6m"
-    assert d.start("e1", "python train.py --lr 3", "a").contains("\nrunning now r3 does the same for e1. To wait for it instead: hound stop r4, hound wait r3")
+    assert d.start("e1", "python train.py --lr 3", "a").contains("\nrunning now r3 runs the same command for e1. To wait for it instead: hound stop r4, hound wait r3")
     d.end("r3")?
     d.end("r4", 1)?
     let again = d.start("e1", "python train.py --lr 3", "a")
-    assert again.contains("\nran already r4 did the same for e1, ") && again.contains(": failed with 1, 7m. The files that it read and wrote are as they were")
+    assert again.contains("\nran already r4 ran the same command for e1, ") && again.contains(": failed with 1, 7m. The code and the files that it read and wrote are as they were")
     assert !d.start("e1", "python train.py --lr 3", "b").contains("ran already")
 }
 
@@ -83,8 +83,11 @@ test "what changed since another run is one line" {
         Change { path: "src/losses.py", how: .Edited, added: 14, removed: 3 },
         Change { path: "new.py", how: .New, added: 9, removed: 0 },
     ]
-    d.project.say_changes(Id.new(.Run, 3), Id.new(.Run, 1), Edits { files, made: ["out/loss.csv", "out/model.pt"], aside: ["notes.md", "README.md"] }, mut out)
-    assert out.text == "\nchanged     since r1: --drop all -> hard, --seed nothing -> 2, 3 files, not mentioned: src/losses.py +14 -3, new.py new. All: hound diff r1 r3"
+    let made: Map<str, Vec<str>> = Map.new()
+    made.push_entry("", "out/model.pt")
+    made.push_entry("r2", "out/loss.csv")
+    d.project.say_changes(Id.new(.Run, 3), Id.new(.Run, 1), Edits { files, made, aside: ["notes.md", "README.md"] }, mut out)
+    assert out.text == "\nchanged     since r1: --drop all -> hard, --seed nothing -> 2, 3 files, not mentioned: src/losses.py +14 -3, new.py new, changed while r2 ran: out/loss.csv. All: hound diff r1 r3"
     let (aside, same) = (Lines.new(""), Lines.new(""))
     d.project.say_changes(Id.new(.Run, 3), Id.new(.Run, 1), Edits { aside: ["README.md"] }, mut aside)
     assert aside.text.contains("--seed nothing -> 2, README.md, and hound saw no run of train.py read that.")
@@ -122,7 +125,7 @@ test "one that runs matters more than a later one that failed" {
     let d = day()?
     let _ = (d.start("e1", "python a.py"), d.start("e1", "python a.py"))
     d.end("r4", 1)?
-    assert d.start("e1", "python a.py").contains("running now r3 does the same")
+    assert d.start("e1", "python a.py").contains("running now r3 runs the same command")
 }
 
 test "what somebody types anew in the same experiment is no slip, a changed file can be one" {
@@ -164,7 +167,7 @@ test "a word counts as said if somebody wrote it, in the title too" {
 test "settings are read in every spelling" {
     let a = "uv run python train.py out --lr 0.1 --seed=3 epochs=5 --fast --set a --set b".split(" ")
     let b = "uv run python train.py out2 --lr -1 --seed 3 epochs=6 --set c --set b".split(" ")
-    assert settings(named(a), named(b)).filter { s => s.1 != s.2 } == [("word 4", "out", "out2"), ("--lr", "0.1", "-1"), ("epochs", "5", "6"), ("--fast", "on", "nothing"), ("--set", "a b", "c b")]
+    assert settings(named(a), named(b)).filter { s => s.1 != s.2 } == [("argument 1", "out", "out2"), ("--lr", "0.1", "-1"), ("epochs", "5", "6"), ("--fast", "on", "nothing"), ("--set", "a b", "c b")]
 }
 
 test "a program is known by its script" {

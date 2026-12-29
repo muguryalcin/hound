@@ -136,6 +136,7 @@ pub fn Plot.silent(p: Plot, all: Vec<Sample>) -> str {
     let read = without.filter { s => !s.unread }
     std.text.join(["; $n $what" for (n, what) in [
         (p.traces.count({ t => !t.kept }), "whose points weren't kept"), (p.traces.count({ t => all[t.at].numbers.get_cloned(p.name) is .Some(s) && s.holes > 0 }), "with NaN in between")
+        (p.traces.count({ t => all[t.at].numbers.get_cloned(p.name) is .Some(s) && s.is_shared() }), "that another run can have written too")
         (without.len() - read.len(), "not read yet"), (read.count({ s => s.failed() }), "failed without it")
         (read.count({ s => s.state == "stopped" }), "stopped without it"), (read.count({ s => s.state == "running" }), "running without it")
     ] if n > 0], "")
@@ -149,7 +150,7 @@ pub fn sources(all: Vec<Sample>) -> Vec<Id> {
 }
 
 /// Its last value.
-pub fn Series.ending(s: Series) -> str { if s.lost is .Some(_) { "NaN" } else { brief(s.last.value) } }
+pub fn Series.ending(s: Series) -> str { "${if s.lost is .Some(_) { "NaN" } else { brief(s.last.value) }}${s.whose()}" }
 
 /// How one number is drawn: a line if a run has several values of it, else a point for each run, over the
 /// setting that changes if there is just one. Another seed is no other setting.
