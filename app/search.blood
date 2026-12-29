@@ -209,7 +209,7 @@ priv fn steps(id: core.Id, at: core.Time, bytes: std.bytes.Bytes, query: core.Qu
         i = std.bytes.find_byte(plain, to, plain.len(), '\\')
     }
     let (out, next) = (Seen {}, 0u64)
-    for m in core.scan(plain.into_str_lossy(), query) {
+    for m in core.scan(plain, query) {
         if m.at < next { continue }
         let from = if std.bytes.rfind_byte(bytes.view_range(0, m.at), '\n') is .Some(n) { n + 1 } else { 0 }
         next = std.bytes.find_byte(bytes, m.at, bytes.len(), '\n') + 1

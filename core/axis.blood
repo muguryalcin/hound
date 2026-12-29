@@ -26,6 +26,8 @@ priv fn Axis.ticks(a: Axis) -> Vec<f64> {
     let power = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
     let step = power * (if raw <= power { 1.0 } else if raw <= 2.0 * power { 2.0 } else if raw <= 5.0 * power { 5.0 } else { 10.0 })
     if a.log { step = std.f64.max(std.f64.ceil(raw), 1.0) }
+    // Between two of the smallest or the largest numbers there is no round one.
+    if !(step > 0.0 && std.f64.is_finite(step)) { return [] }
     let first = std.f64.ceil(a.low / step).to_i64()
     let last = std.f64.floor(a.high / step).to_i64()
     [if a.log { std.f64.pow(10.0, i.to_f64() * step) } else { i.to_f64() * step } for i in first..last + 1]

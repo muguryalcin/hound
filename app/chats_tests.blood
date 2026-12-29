@@ -201,7 +201,8 @@ test "the chats of opencode and Antigravity come out of their databases" {
         s.read_all()
         let both = "${steps_of(box, "c1")}; ${steps_of(box, "c2")}"
         assert both.contains("1 count them, 2 64") && both.contains("1 hi")
-        fill("$open/opencode.db", "update session_message set time_updated = 6; update session_part set data = '{\"type\":\"text\",\"text\":\"65\"}'")?
+        // A time that no clock shows is only another one.
+        fill("$open/opencode.db", "update session_message set time_updated = 9223372036854775807; update session_part set data = '{\"type\":\"text\",\"text\":\"65\"}'")?
         s.read_all()
         assert "${steps_of(box, "c1")}; ${steps_of(box, "c2")}".contains("1 count them, 2 65")
     }

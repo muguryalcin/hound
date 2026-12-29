@@ -73,7 +73,7 @@ pub fn Project.used(p: Project, id: Id, of: Counted, now: Time) -> u64 {
 /// Whether a limit would be broken by so much more.
 fn Project.is_over(p: Project, limit: u64, now: Time, more: u64) -> bool {
     let .Limit { of, most, .. } = p.entry(limit).what else { return false }
-    p.used(p.entry(limit).thread, of, now) + more > (if of == .Hours { most * 3_600_000 } else { most })
+    p.used(p.entry(limit).thread, of, now) + more > (if of == .Hours { std.num.min(most, 1_000_000_000) * 3_600_000 } else { most })
 }
 
 /// The exact thing that somebody means now with `e31`: its last result, if it has one. What stands in the

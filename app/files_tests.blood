@@ -220,3 +220,16 @@ test "a data folder inside the project names a new file once" {
         assert names(look(b).new) == ["data/new"]
     }
 }
+
+test "files with dates of another age end nothing" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["first", "last"])?
+        for (name, ns) in [("first", std.i64.MIN), ("last", std.i64.MAX)] {
+            let at = std.sys.FileTime.At { value: std.time.Timestamp { ns } }
+            std.sys.Fs.set_times_nofollow(t.join(name)?, at, at)?
+        }
+        assert look(start(t.path(), mut [])).wrote.is_empty()
+    }
+}

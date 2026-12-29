@@ -47,3 +47,20 @@ test "an end is written as a code or a signal" {
     let end = End { how: .Signal(9), ms: 12 }
     assert std.json.decode<End>(std.json.encode(end))? == end
 }
+
+test "a message that hound didn't write ends no run" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let r = Run { pid: 0, from: [-1, -1, 9, -1], screen: 2, bell: -1, out: -1, idx: -1 }
+        for m in [[107u8, 255, 49, 50, 51, 52, 53, 54], [99, 1, 0, 0, 0, 0, 0, 0], [99, 1, 255, 0, 0, 0, 0, 0]] { r.obey(m) }
+        assert r.typed.to_str()? == "123456"
+    }
+}
+
+test "no odd output ends a terminal that looks at it" (seed: u64) {
+    let (o, told, answers) = (core.Odd.new(seed), bytes(""), bytes(""))
+    for _ in 0..40 {
+        told.push_bytes(o.bytes("a\x1b[6n\x1b[c\x1b]11;?\x07"))
+        let _ = questions(mut told, mut answers)
+        assert told.len() <= 4096
+    }
+}

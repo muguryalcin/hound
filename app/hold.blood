@@ -228,9 +228,9 @@ fn Run.take(mut r: Run, channel: u64, mut buffer: Vec<u8>) needs { Machine } {
 fn Run.obey(mut r: Run, m: [u8]) needs { Machine } {
     let number = std.bytes.load_u32_le(m, 2)
     match m[0] {
-        'k' if r.from[2] >= 0 => r.typed.push_bytes(m[2..2 + m[1].to_u64()])
+        'k' if r.from[2] >= 0 => r.typed.push_bytes(m[2..2 + std.num.min(m[1].to_u64(), 6)])
         's' => { let _ = std.sys.ProcSys.kill(- r.pid, m[2].to_i32()) }
-        'c' => r.close(m[2].to_u64() - 1)
+        'c' if m[2] == 1 || m[2] == 2 => r.close(m[2].to_u64() - 1)
         'q' if r.step == 0 => {
             r.step = 1
             r.due = .Some(0)

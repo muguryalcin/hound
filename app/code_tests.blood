@@ -324,3 +324,13 @@ test "a run knows its commit and whether something wasn't committed" {
         }?
     }
 }
+
+test "no odd line in a patch ends the server" (seed: u64) {
+    let o = core.Odd.new(seed)
+    for _ in 0..40 {
+        let line = "@@ -1 +1 @@\n ${o.near("lr = ")}\n-${o.near("0.1")}\n+${o.near("0.2")}\n~\n"
+        let _ = parse_line(line)
+        let settings = "@@ -1,2 +1,2 @@\n-${o.near("lr: 0.1")}\n-${o.near("\"n\": [1, 2],")}\n+${o.near("lr: 0.2")}\n+${o.near("\"n\": [1, 3],")}\n"
+        for is_json in [true, false] { assert parse_settings(settings, is_json).all({ l => !l.name.is_empty() }) }
+    }
+}

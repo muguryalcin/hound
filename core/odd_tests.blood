@@ -1,0 +1,80 @@
+namespace core
+
+test "no odd text ends the server: words, names and times" (seed: u64) {
+    let o = Odd.new(seed)
+    for _ in 0..60 {
+        let (a, b) = (o.text(), o.near("the leak in r1:41 is 0.26, see e1.2 and train.py:41 (3e-4) or \"no leak\""))
+        let query = Query.new(a, [b.clone()])
+        let _ = look(Place.parse(a), Time { ms: 0 }, b, query)
+        let _ = Place.parse(o.near("train.py@ab12:41"))
+        let _ = Id.parse(a)
+        for id in names(b) { let _ = "$id ${id.number()}" }
+        let _ = (headline(b), wide(a, 9), is_quote(a, [b.clone()]), line_now(a, b, o.below(4)), curves_in(o.near("<x data-curves=\"loss,acc\">")))
+        if (try Time.parse(o.near("2026-12-28T17:40:28.209Z"))) is .Ok(t) { let _ = "$t ${t.said(Time { ms: 0 }, 180)}" }
+        assert short(b, 40).len() < 45
+        let _ = (Barrier.parse(a).text(true), stopped(b, a), rule_files(b, true), script([a.clone(), b.clone()]), named([b.clone(), a.clone()]), is_settings(a), is_by_hand(b))
+        let found = [false for _ in wanted(b)]
+        seek(o.bytes("the leak is 0.26 or 1e-3"), wanted(b), mut found)
+    }
+}
+
+test "no odd output ends the server" (seed: u64) {
+    let o = Odd.new(seed)
+    for _ in 0..40 {
+        let bytes = o.bytes("epoch 1\r\x1b[31mloss 0.31\x1b[0m\x1b[2A up\nloss=0.29 \x1b[3Cacc 71%\n")
+        let s = Screen.new((Spot {}).after(bytes), o.below(9))
+        s.take(bytes)
+        s.take(o.bytes(o.text()))
+        let _ = (s.text(o.below(5), o.below(5)), s.last(), s.settled(), lines_in(bytes))
+        let lines = printed_lines(std.text.from_utf8_lossy(bytes))
+        assert !lines.any({ l => l.contains("\n") })
+        let _ = (with_numbers(lines, o.below(9)), Packet.from_lines(lines).page("r1", o.below(3)) ?? "")
+    }
+}
+
+test "no odd table ends the server" (seed: u64) {
+    let o = Odd.new(seed)
+    for _ in 0..15 {
+        for (file, head, line) in [("", "", "step 3 loss 0.31 acc=0.7"), ("a.csv", "step,\"loss\",acc", "1,\"0.3\",0.7"), ("a.tsv", "step\tloss", "1\t0.3"), ("a.json", "[", "{\"loss\": 0.3, \"all\": [1, 2, {\"x\": 1e3}]}"), ("a.jsonl", "", "{\"loss\": 0.3, \"all\": [1, 2, {\"x\": 1e3}]}")] {
+            let (a, curves) = read_all(file, o.bytes("$head\n$line\n$line\n$line\n"))
+            let (b, _) = read_all(file, o.bytes("$head\n$line"))
+            let out = Lines.new("")
+            a.say(Id.new(.Run, 1), true, mut out)
+            compare(a, b, mut out)
+            assert !a.series.any({ s => s.text().is_empty() })
+            let all: Vec<Sample> = [Sample { run: Id.new(.Run, 1), of: Id.new(.Experiment, 1), state: "ok", doubt: "", hidden: false, settings: Map.new(), curves: curves.clone() }]
+            give_numbers(mut all, [a.clone()])
+            for name in all_numbers(all) { let _ = plot(all, name).silent(all) }
+            for c in telling(curves) { let _ = thinned(c.points, 20, { p => p.value }) }
+        }
+    }
+}
+
+test "an axis fits every number that a run can print" {
+    let all: Vec<f64> = [0.0, 1.0, -1.0, 5e-324, 1e-300, 1e-7, 1e15, 1e308, -1e308, 1.7976931348623157e308]
+    for a in all { for b in all { for air in [0.0f64, 0.04] {
+        let labels = Axis.new([a, b], 1000.0, air, 0.0, 100.0).labels()
+        assert labels.len() < 12
+    } } }
+}
+
+priv const COMMANDS: [str; 28] = [
+    "note|e1|TEXT", "note|TEXT|TEXT", "note|r1:N|TEXT", "note|train.py:N|TEXT|--on|e1", "note|e1|--title|TEXT", "new|TEXT|-u|TEXT|-w|TEXT", "new|TEXT|--idea", "done|e1|TEXT", "done|e1|TEXT|--runs|TEXT"
+    "show|TEXT", "show|e1.N", "show|TEXT|--full", "find|TEXT", "limit|project|N", "limit|project|N|--hours", "limit|q1|TEXT", "mark|e1.N|TEXT|--as|mistake", "mark|e1|TEXT|--as|checked", "answer|e1.N|TEXT", "wrong|TEXT|TEXT"
+    "link|e1|TEXT", "undo|e1.N|TEXT", "ask|e1|TEXT", "hide|TEXT|TEXT", "move|e1|TEXT", "tag|e1|TEXT", "TEXT|TEXT", "TEXT"
+]
+
+test "no odd argument ends the server" (seed: u64) {
+    let o = Odd.new(seed)
+    let d = day()?
+    for i in 0..30 {
+        if i == 15 { d.chat = "" }
+        let words: Vec<str> = []
+        for word in COMMANDS[o.below(COMMANDS.len())].split("|") {
+            words.push(if word == "TEXT" { o.text() } else { word.replace("N", o.number()) })
+        }
+        let _ = d.args(words)
+        if i % 5 == 0 { let _ = d.start("e1", o.near("python train.py --lr 3e-4 --seed=1")) }
+        if i % 10 == 9 { for more in ["show|project", "show|e1|--full", "project"] { let _ = d.args(more.split("|")) } }
+    }
+}

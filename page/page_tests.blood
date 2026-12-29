@@ -16,14 +16,14 @@ fn Story.new() -> Story fails { core.Misfit } {
     s
 }
 
-priv fn Story.tell(mut s: Story, move by: core.By, thread: str, move what: core.What) fails { core.Misfit } {
+fn Story.tell(mut s: Story, move by: core.By, thread: str, move what: core.What) fails { core.Misfit } {
     let n = s.p.entries.len() + 1
     s.p.add(core.Entry { n, at: core.Time { ms: s.start + n.to_i64() * 1000 }, thread: id(thread), by, what })?
 }
 
 fn Story.open(mut s: Story, thread: str, name: str, title: str) fails { core.Misfit } { s.tell(.Owner, thread, .Opened { id: id(name), title: title.clone() })? }
 
-priv fn Story.runs(mut s: Story, thread: str, name: str, code: u8) fails { core.Misfit } {
+fn Story.runs(mut s: Story, thread: str, name: str, code: u8) fails { core.Misfit } {
     s.tell(agent(), thread, .Started { id: id(name), run: core.Start { command: ["python", "train.py"], host: "mac", code: "" } })?
     s.tell(.Hound, name, .Ended { how: .Code(code), ms: 4000, files: .No })?
 }

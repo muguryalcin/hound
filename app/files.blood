@@ -194,8 +194,9 @@ priv fn now_at(path: str) -> Option<Seen> needs { std.os.Libc } fails { std.os.E
     }
     let meta = std.sys.stat_meta(st)
     if meta.kind != .File { return .None }
-    let a = std.sys.stat_atime(st)
-    .Some(Seen { size: meta.len, changed: meta.modified.ns, inode: meta.inode, accessed: a.sec * SECOND + a.nsec, disk: meta.dev })
+    // A file can have any date, and a second before it has to be one too.
+    let (a, most) = (std.sys.stat_atime(st), 9_000_000_000i64)
+    .Some(Seen { size: meta.len, changed: std.num.max(meta.modified.ns, -most * SECOND), inode: meta.inode, accessed: std.num.clamp(a.sec, -most, most) * SECOND + a.nsec, disk: meta.dev })
 }
 
 priv fn set_back(path: str, to: i64) -> bool needs { std.sys.Fs } {

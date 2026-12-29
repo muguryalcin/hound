@@ -40,6 +40,8 @@ priv fn Query.take(mut w: Query, raw: str) {
     }
     let (text, from) = (letters.to_str() ?? "", 0u64)
     while from < text.len() {
+        // A step further can be inside of an emoji.
+        if !is_letter(text, from) { from += 1; continue }
         let to = from
         while is_letter(text, to) || to > from && is_letter(text, to + 1) && ".-_".contains(text[to..to + 1]) { to += 1 }
         // side-channel is two words, --side-channel and side_channel are names.
@@ -135,8 +137,7 @@ priv fn after_code(t: [u8], at: u64) -> bool {
 
 /// Every place where one of the words stands, in order. A plain loop is enough: ten words in 311 MB of
 /// chat logs take 0.14 s when eight parts are read side by side, and 1 s on one core.
-pub fn scan(text: str, query: Query) -> Vec<Match> {
-    let t: [u8] = text
+pub fn scan(t: [u8], query: Query) -> Vec<Match> {
     let found: Vec<Match> = []
     for at in 0..t.len() {
         if !query.first[t[at].to_u64()] || at > 0 && is_letter(t, at - 1) && !after_code(t, at) { continue }

@@ -147,7 +147,7 @@ pub fn session_of(program: chat.Program, path: str) -> str {
     let name = std.path.file_name(path) ?? ""
     name = name[0..name.find(".jsonl") ?? name.len()].clone()
     let from = match program {
-        .Codex | .Pi => name.len() - std.num.min(name.len(), 36),
+        .Codex | .Pi => name.floor_char_boundary(name.len() - std.num.min(name.len(), 36)),
         _ => 0,
     }
     name[from..].clone()
@@ -253,7 +253,7 @@ priv fn chats_in(program: chat.Program, db: str) -> Vec<Log> needs { std.sys.Fs,
             from session_v2 s
             """)?
         for r in rows {
-            logs.push(Log { program, session: r.session.clone(), path: db.clone(), dir: r.dir.clone(), projects: [], parent: r.parent.clone(), stamp: r.stamp, changed: r.stamp.to_i64() * 1_000_000 })
+            logs.push(Log { program, session: r.session.clone(), path: db.clone(), dir: r.dir.clone(), projects: [], parent: r.parent.clone(), stamp: r.stamp, changed: std.num.min(r.stamp, 9_000_000_000_000).to_i64() * 1_000_000 })
         }
         return logs
     }

@@ -24,12 +24,16 @@ const WHY: str = "We want to know whether the model needs it, so we take it away
 /// What `hound` answers to a line. Whatever `-w` quotes is found in the chat, with a "please" behind it.
 fn Desk.type(mut d: Desk, line: str) -> str {
     let args: Vec<str> = []
-    let said: Vec<Words> = []
     let quote = false
     for part in line.replace("-u why", "-u '$WHY'").split("'") {
         if quote { args.push(part.clone()) } else { for word in part.split(" ") { if !word.is_empty() { args.push(word.clone()) } } }
         quote = !quote
     }
+    d.args(args)
+}
+
+fn Desk.args(mut d: Desk, args: Vec<str>) -> str {
+    let said: Vec<Words> = []
     let by = if Id.parse(d.chat) is .Some(chat) { By.Agent { chat } } else { By.Owner }
     try {
         let c = cli.parse<Command>(args)?
