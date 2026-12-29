@@ -98,7 +98,7 @@ priv fn Html.happened(mut h: Html, p: core.Project, look: Look, k: Known, id: co
     if !runs.is_empty() { return h.runs(p, look, k, id, runs, shown) }
     if x.weight == .Repaired {
         let (say, _, by) = p.repaired(room, x)
-        return h.el("p", "s", [("id", "by-${p.name(x.n)}")]) { h => h.names(p, id, "${say[0..1].upper()}${say[1..]}${if by.is_empty() { "" } else { " in ${core.either(["$r" for r in by], 4)}" }}. ${if p.reader(id, x.all[x.all.len() - 1]) is .Some(_) { "" } else { "Nobody has checked it again." }}") }
+        return h.el("p", "s", [("id", "by-${p.name(x.n)}")]) { h => h.names(p, id, "${core.capital(say)}${if by.is_empty() { "" } else { " in ${core.either(["$r" for r in by], 4)}" }}. ${if p.reader(id, x.all[x.all.len() - 1]) is .Some(_) { "" } else { "Nobody has checked it again." }}") }
     }
     let small: Vec<u64> = []
     for n in x.all {
@@ -108,7 +108,7 @@ priv fn Html.happened(mut h: Html, p: core.Project, look: Look, k: Known, id: co
         if e.what is .Decided { h.el("p", "s", []) { h => h.put("span", "dim", "Decided: "); h.names(p, id, core.first_sentence(core.unpieced(p.text(n)).0)) } }
         else {
             h.el("div", "one", [("id", "${p.name(n)}")]) { h =>
-                h.put("div", "s dim", "${if e.what is .Result { "An earlier answer" } else { let (verb, _) = p.verb(n); "${verb[0..1].upper()}${verb[1..]}" }}, ${look.said(e.at)}")
+                h.put("div", "s dim", "${if e.what is .Result { "An earlier answer" } else { core.capital(p.verb(n).0) }}, ${look.said(e.at)}")
                 h.entry(p, look, id, v, n)
                 h.more(p, n)
             }
@@ -120,7 +120,7 @@ priv fn Html.happened(mut h: Html, p: core.Project, look: Look, k: Known, id: co
         // Others may point at each of them.
         for n in small.slice(1, small.len()) { h.put("a", "", "", [("id", "${p.name(n)}")]) }
         let say = p.did(core.Post { n: small[0], weight: x.weight, id: id.clone(), all: small.clone() })
-        h.names(p, id, "${say[0..1].upper()}${say[1..]}")
+        h.names(p, id, core.capital(say))
         h.undo(p, small.filter { n => p.result(id) != .Some(n) && !(p.entry(n).what is .View) })
     }
     for n in small { h.replies(p, look, id, v, room, n) }

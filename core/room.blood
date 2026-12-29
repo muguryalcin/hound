@@ -175,6 +175,9 @@ pub fn Project.did(p: Project, post: Post) -> str {
     std.text.join(said, ", ")
 }
 
+/// A text as the beginning of a sentence.
+pub fn capital(text: str) -> str { let n = text.floor_char_boundary(1); "${text[0..n].upper()}${text[n..]}" }
+
 /// `a, b and 3 more`
 pub fn either(all: Vec<str>, most: u64 = 6) -> str {
     if all.len() < 2 { return all.get_cloned(0) ?? "" }
@@ -187,7 +190,7 @@ pub fn Project.known_as(p: Project, by: By, id: Id = Id.project()) -> str {
     let role = p.role(by, id)
     if role != .Builder && by.chat() is .Some(chat) { return "$role $chat".replace("Role.", "") }
     let name = match by { .Owner | .Passed => "you", .Quoted { chat, .. } => p.who(.Agent { chat: chat.clone() }, .Hound), _ => p.who(by, .Hound) }
-    "${name[0..1].upper()}${name[1..]}"
+    capital(name)
 }
 
 /// What an agent does in a thread. A builder has the name of its program.
@@ -267,6 +270,7 @@ pub fn Project.repaired(p: Project, room: Room, x: Post) -> (str, u64, Vec<Id>) 
         if by is .Whole { id } && !runs.contains(id) { runs.push(id.clone()) }
     } }
     let said: Vec<str> = []
+    if of == 0 { said.push("answered again") }
     for (did, n) in [("repaired", fixed), ("declined", declined), ("tried to repair", tried)] {
         if n > 0 { said.push("$did ${if n < of { if said.is_empty() { "$n of $of" } else { "$n" } } else if of == 1 { "it" } else if of == 2 { "both" } else { "all $of" }}") }
     }

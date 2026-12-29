@@ -25,7 +25,7 @@ fn Html.ended(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
     if p.state(id) == .Deleted { return }
     let (start, (end, colour), took) = (p.started(id), outcome(p.row(id, k.doubts, k.waiting).end.split(",")[0]), core.lasted(p.took(id, look.now)))
     h.el("section", "ended", [("id", "answer")]) { h =>
-        h.el("p", "first", []) { h => h.sign(trust(p, look, k, id)); h.say(if p.instead.get_view(id) is .Some(does) { "It $does, for $took" } else if end == "running" { "Running for $took" } else if end == "ok" { "Went well in $took" } else { "${end[0..1].upper()}${end[1..]} after $took" }) }
+        h.el("p", "first", []) { h => h.sign(trust(p, look, k, id)); h.say(if p.instead.get_view(id) is .Some(does) { "It $does, for $took" } else if end == "running" { "Running for $took" } else if end == "ok" { "Went well in $took" } else { "${core.capital(end)} after $took" }) }
         let later: Option<core.Id> = if colour == "bad" { p.alike(start, std.u64.MAX).find({ r => r.number() > id.number() && p.row(r, k.doubts, k.waiting).end.starts_with("ok") }) } else { .None }
         if later is .Some(r) { h.el("p", "s", []) { h => h.names(p, id, "The same command went well later, in $r.") } }
         if !start.because.is_empty() { h.put("p", "s dim", "Because: ${start.because}") }
@@ -107,7 +107,7 @@ pub fn file(p: core.Project, look: Look, path: str, line: u64, text: str, when: 
         if !print.is_empty() { h.here = "$id" }
         h.el("div", "col wide", [("id", "file")]) { h =>
             h.put("h1", "cmd", path)
-            h.put("p", "sub", "${when[0..1].upper()}${when[1..]}")
+            h.put("p", "sub", core.capital(when))
             h.numbered("text", text.lines(), 1, line, { n => .File { path: path.clone(), line: n, print: print.clone() } })
         }
     })

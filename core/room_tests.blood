@@ -149,6 +149,12 @@ test "a repair whose run failed or still goes is told as a try" {
     for on in 1..=3 { t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.$on"), yes: .None, fixed: .Some(Place.parse("r2")) })? }
     room = t.p.room(e1)
     assert t.p.repaired(room, room.posts[room.posts.len() - 1]) == ("repaired it", 1, [Id.new(.Run, 2)])
+    // Somebody writes in between, and the same comment is answered once more.
+    t.say(chat_by(2), "e1", .Decided { text: "a word of another" })?
+    t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.1"), yes: .None, fixed: .Some(Place.parse("r2")) })?
+    room = t.p.room(e1)
+    assert t.p.repaired(room, room.posts[room.posts.len() - 1]) == ("answered again", 0, [])
+    for (text, begins) in [("ran", "Ran"), ("", ""), ("über", "über")] { assert capital(text) == begins }
 }
 
 test "somebody is at work where something runs, or was written a moment ago without an answer since" {

@@ -69,6 +69,19 @@ test "a comment whose repair failed isn't green" {
     assert !went(s).contains("i-good\" title=\"repaired in r2, which failed with 1\"")
 }
 
+test "a comment that is repaired twice doesn't end the server" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.bad("e1", "train.py:4")?
+    s.go(1, "e1", "r2")?
+    s.end("r2", .Code(0))?
+    for _ in 0..2 {
+        s.tell(a(1), "e1", .Answered { on: core.Place.parse("e1.3"), yes: .None, fixed: .Some(core.Place.parse("r2")) })?
+        s.tell(a(4), "e1", .Decided { text: "a word in between" })?
+    }
+    assert went(s).contains("Answered again.")
+}
+
 test "what the owner wrote stays open when its repair failed" {
     let s = begun()?
     s.res(1, "e1", "It drops.")?

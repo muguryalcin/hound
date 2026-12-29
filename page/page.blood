@@ -190,7 +190,7 @@ fn trust(p: core.Project, look: Look, k: Known, id: core.Id) -> (str, str) {
     } else if id.kind() == .Experiment { tried(p, look, k, id) } else { asked(p, look, k, id) }
     if k.doubts.contains("$id") { sign = "bad"; say = if say.is_empty() { "check again" } else { "check again, $say" } }
     if k.waits_in(p, id) > 0 { sign = "ask"; say = "waits for you" }
-    (sign, if say.is_empty() { "" } else { "${say[0..1].upper()}${say[1..]}" })
+    (sign, core.capital(say))
 }
 
 priv fn tried(p: core.Project, look: Look, k: Known, id: core.Id) -> (str, str) {
