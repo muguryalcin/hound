@@ -13,6 +13,7 @@ done | concepts | /concepts/e48 | nobody keeps it | loss over epoch
 done-phone | concepts | /concepts/e48 390 | nobody keeps it | loss over epoch
 going | concepts | /concepts/r294 | epoch 12 | loss over epoch
 compare | concepts | /concepts/compare?of=e41&of=e48 | loss over epoch
+graph | concepts | /concepts/graph?open=q11 1800 | disputed | check again | Fold
 long | long | /long/e1 | nowhere
 long-phone | long | /long/ 390 | needs you
 
@@ -23,6 +24,8 @@ show | concepts | hound show e48 | under q9
 show-long | long | hound show e1 | nowhere
 show-run | concepts | hound show r214 | failed with 1
 show-lists | concepts | hound show runs && hound show waiting && hound show ideas | r294
+graph-dark | concepts | /concepts/graph 1800 dark | disputed
+show-graph | concepts | hound show graph | q9
 show-json | concepts | hound show e48 --json | "e48"
 find | concepts | hound find leak | e48
 read | empty | hound new "the split" --own "to see it" -u "We want to know whether the split is clean, because a bird in both parts makes every number too good. This reads the split and counts the birds in it." && echo bird,1 >a.csv && hound run e1 -- cat a.csv && hound done e1 "it reads the split" && hound read e1 | bird,1

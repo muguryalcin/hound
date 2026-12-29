@@ -8,13 +8,13 @@ pub struct Stop { pub id: Id, pub lane: u64, pub from: Option<u64>, pub through:
 
 /// These threads in the order they were opened. The last one that builds on another goes on in its lane, the others
 /// leave it to the right.
-pub fn Project.trail(p: Project, ids: Vec<Id>) -> Vec<Stop> {
+pub fn Project.trail(p: Project, t: Ties, ids: Vec<Id>) -> Vec<Stop> {
     let all = ids.clone()
     all.sort_by { a, b => std.Ord.cmp(p.thread(a).opened, p.thread(b).opened) }
     let (at, on, last): (Map<Id, u64>, Vec<Option<u64>>, Map<u64, u64>) = (Map.new(), [], Map.new())
     for i in 0..all.len() {
-        let closest: Option<u64> = .None
-        for g in p.grounds(all[i]) { if at.get_cloned(g) is .Some(j) && j >= (closest ?? 0) { closest = .Some(j) } }
+        let main = (t.on.get_cloned(all[i]) ?? []).find { g => at.contains(g) }
+        let closest: Option<u64> = if main is .Some(g) { at.get_cloned(g) } else { .None }
         if closest is .Some(j) { last.insert(j, i) }
         on.push(closest)
         at.insert(all[i].clone(), i)

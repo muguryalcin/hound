@@ -62,6 +62,7 @@ test "a click is a command of the owner, and a refused one says why" {
         let no = s.click_on(["note", "e9", "--", "x"])
         assert no.status == "400 Bad Request" && std.text.from_utf8_lossy(no.body).contains("e9")
         assert s.click_on(["run", "--", "ls"]).status == "400 Bad Request"
+        assert s.text("/aa/graph?open=q9,x").contains("No experiments yet") && s.text("/page.css").contains("#canvas") && s.text("/page.js").contains("#canvas")
         assert lines("aa") == 3
     }
 }

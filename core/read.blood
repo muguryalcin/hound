@@ -265,6 +265,8 @@ pub fn Project.grounds(p: Project, id: Id, after: u64 = 0) -> Vec<Id> {
         let on = if source == .Seen && to.kind() == .Run && around != Id.project() { around.clone() } else { to.clone() }
         if n > since && source != .Guessed && on != id && !ids.contains(on) { ids.push(on) }
     }
+    // A result can also name a run of another experiment.
+    if p.result(id) is .Some(n) && n > after && p.entry(n).what is .Result { runs, .. } { for r in runs { if !p.path(r).contains(id) && !ids.contains(r) { ids.push(r.clone()) } } }
     ids
 }
 
@@ -336,6 +338,7 @@ pub fn Project.show(p: Project, call: Call, name: str, full: bool) -> str fails 
         let counts = p.mark_counts()
         return if counts.is_empty() { waits } else { "$waits\n\nmarks so far: $counts" }
     }
+    if name == "graph" { return p.say_graph() }
     let .Some(ids) = p.list(name) else {
         if Place.parse(name) is .Post { id, n } { return p.show_post(call, p.named("$id")?, n)? }
         return p.show_thread(call, p.named(name)?, full)

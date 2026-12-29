@@ -103,8 +103,8 @@ pub fn Project.ground(p: Project, place: Place) -> Option<str> {
 /// results, and it stops where somebody has checked since.
 pub fn Project.doubts(p: Project) -> Map<str, u64> { p.doubts_and_wrong().0 }
 
-/// The doubts, and what they start at.
-fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>) {
+/// The doubts, what they start at, and every step from one to the next.
+fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>, Vec<(str, str)>) {
     let users: Map<str, Vec<str>> = Map.new()
     let checked: Map<str, u64> = Map.new()
     let wrong: Vec<(u64, str)> = []
@@ -137,7 +137,7 @@ fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>) {
         if claims.is_empty() { claims.push("${t.id}") } else { users.push_entry(claims[claims.len() - 1].clone(), "${t.id}") }
         for ground in grounds { for claim in claims { users.push_entry(ground.clone(), claim.clone()) } }
     }
-    let (doubts, starts): (Map<str, u64>, std.Set<str>) = (Map.new(), std.Set.new())
+    let (doubts, starts, steps): (Map<str, u64>, std.Set<str>, Vec<(str, str)>) = (Map.new(), std.Set.new(), [])
     for (n, start) in wrong {
         let seen: std.Set<str> = std.Set.new()
         let next: Vec<str> = [start.clone()]
@@ -145,8 +145,8 @@ fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>) {
             let ground = next.pop() ?? ""
             if (checked.get_cloned(ground) ?? 0) > n || !seen.insert(ground.clone()) { continue }
             if ground != start { doubts.insert(ground.clone(), std.num.max(n, doubts.get_cloned(ground) ?? 0)) } else { let _ = starts.insert(start.clone()) }
-            next.append_cloned(users.get_cloned(ground) ?? [])
+            for user in users.get_cloned(ground) ?? [] { if (checked.get_cloned(user) ?? 0) <= n { steps.push((ground.clone(), user.clone())); next.push(user.clone()) } }
         }
     }
-    (doubts, starts)
+    (doubts, starts, steps)
 }

@@ -1,0 +1,216 @@
+/// How the experiments of a project hang together: what each one builds on, and a picture of that in numbers. A page
+/// only has to draw it.
+namespace core
+
+/// Pixels. The style of the page has the same.
+pub const CARD: (u64, u64) = (192, 108)
+/// Between two cards beside and below each other. All lines run there.
+priv const GAP: (u64, u64) = (34, 14)
+/// The title of a lane stands left of this.
+priv const LEFT: u64 = 206
+priv const TOP: u64 = 16
+/// The height of a lane that only shows dots.
+priv const FOLDED: u64 = 72
+/// As many dots fit beside each other in a column without covering one another.
+priv const DOTS: u64 = 16
+
+/// What every experiment in the lists builds on and what goes on from it. The first ground is the main one.
+pub struct Ties { pub on: Map<Id, Vec<Id>>, pub next: Map<Id, Vec<Id>>, priv lane: Map<Id, Id>, priv col: Map<Id, u64> }
+
+/// Where an experiment is: as a card its upper left corner, as a dot its middle.
+pub struct Seat { pub id: Id, pub col: u64, pub row: u64, pub x: u64, pub y: u64, priv lane: u64 }
+/// The experiments of a question, or those without one. `seats` go row by row. For `more` a folded lane has no place.
+pub struct Lane { pub id: Id, pub top: u64, pub height: u64, pub folded: bool, pub more: u64, pub seats: Vec<Seat> }
+/// The line from an experiment to one that builds on it, corner by corner.
+pub struct Way { pub from: Id, pub to: Id, pub corners: Vec<(u64, u64)> }
+pub struct Graph { pub lanes: Vec<Lane>, pub ways: Vec<Way>, pub width: u64, pub height: u64 }
+
+/// The experiment behind `r31` or `e40.3`, else the thread itself.
+priv fn Project.maker(p: Project, name: str) -> Id {
+    let id = Id.parse(name.split(".")[0]) ?? Id.project()
+    if id.kind() == .Run { p.thread(id).parent.clone() } else { id }
+}
+
+pub fn Project.ties(p: Project) -> Ties {
+    let all = p.listed_in(Id.project(), .Experiment)
+    all.sort_by { a, b => std.Ord.cmp(p.thread(a).opened, p.thread(b).opened) }
+    let (t, late): (Ties, Vec<(Id, Id)>) = (Ties { on: Map.new(), next: Map.new(), lane: Map.new(), col: Map.new() }, [])
+    for id in all {
+        t.on.insert(id.clone(), [])
+        t.lane.insert(id.clone(), p.path(id).find({ q => q.kind() == .Question }) ?? Id.project())
+    }
+    for id in all {
+        for ground in p.grounds(id) {
+            let to = p.maker("$ground")
+            if to == id || !t.on.contains(to) || (t.on.get_cloned(id) ?? []).contains(to) { continue }
+            if p.thread(to).opened < p.thread(id).opened { t.on.push_entry(id.clone(), to) } else { late.push((id.clone(), to)) }
+        }
+    }
+    // Two can name each other. Then the later one builds on the earlier one, or the columns would never end.
+    for (id, to) in late { if !t.reaches(to, id) && !(t.on.get_cloned(id) ?? []).contains(to) { t.on.push_entry(id.clone(), to.clone()) } }
+    for id in all { let _ = t.deepen(id) }
+    for id in all {
+        // The one rule for the main ground: from the same question, then the deepest, then the latest.
+        let on = [((t.question(g) == t.question(id), t.col.get_cloned(g) ?? 0, p.thread(g).opened), g.clone()) for g in t.on.get_cloned(id) ?? []]
+        on.sort_by { a, b => std.Ord.cmp(b.0, a.0) }
+        t.on.insert(id.clone(), [g.clone() for (_, g) in on])
+        for (_, g) in on { t.next.push_entry(g.clone(), id.clone()) }
+    }
+    t
+}
+
+/// The question that an experiment belongs to, else the project.
+pub fn Ties.question(t: Ties, id: Id) -> Id { t.lane.get_cloned(id) ?? Id.project() }
+
+/// Whether one builds on another, also through others.
+priv fn Ties.reaches(t: Ties, from: Id, to: Id) -> bool {
+    let (all, i): (Vec<Id>, u64) = ([from.clone()], 0)
+    while i < all.len() { for g in t.on.get_cloned(all[i]) ?? [] { if !all.contains(g) { all.push(g.clone()) } }; i += 1 }
+    all.contains(to)
+}
+
+/// The column: one more than the deepest that it builds on.
+priv fn Ties.deepen(mut t: Ties, id: Id) -> u64 {
+    if t.col.get_cloned(id) is .Some(known) { return known }
+    let col: u64 = 0
+    for g in t.on.get_cloned(id) ?? [] { col = std.num.max(col, t.deepen(g) + 1) }
+    t.col.insert(id.clone(), col)
+    col
+}
+
+/// The lines on which a mistake is passed on, as `e31-e40`.
+pub fn Project.passed_on(p: Project) -> std.Set<str> {
+    let (all, (doubts, _, steps)): (std.Set<str>, (Map<str, u64>, std.Set<str>, Vec<(str, str)>)) = (std.Set.new(), p.doubts_and_wrong())
+    for (from, to) in steps {
+        let (a, b) = (p.maker(from), p.maker(to))
+        // An older result says nothing about the experiment now.
+        let old = to.contains(".") && p.result(b) is .Some(n) && "${p.name(n)}" != to
+        if a != b && !old && doubts.contains("$b") { let _ = all.insert("$a-$b") }
+    }
+    all
+}
+
+/// Whether somebody else read the last result to the end, or anybody marked it as checked, and no doubt is left.
+pub fn Project.is_checked(p: Project, id: Id) -> bool {
+    let .Some(result) = p.result(id) else { return false }
+    p.doubted(id).is_empty() && (p.was_read(id, result) || p.posts(id).any({ n => n > result && p.entry(n).what is .Mark { sign: .Checked, on, .. } && p.exact(on) == p.name(result) }))
+}
+
+/// The picture. Lanes in `early` come first, and after each those that hang together with it. `open` show cards, the others dots.
+pub fn Project.graph(p: Project, t: Ties, early: std.Set<Id>, open: std.Set<Id>) -> Graph {
+    let left = p.listed_in(Id.project(), .Question)
+    if t.lane.values().contains(Id.project()) { left.push(Id.project()) }
+    left.sort_by { a, b => std.Ord.cmp((early.contains(b), p.thread(b).opened), (early.contains(a), p.thread(a).opened)) }
+    let (near, close): (Map<Id, Vec<Id>>, std.Set<Id>) = (Map.new(), std.Set.new())
+    for (id, on) in t.on.entries() { for g in on { near.push_entry(t.question(id), t.question(g)); near.push_entry(t.question(g), t.question(id)) } }
+    let (g, seats): (Graph, Map<Id, Seat>) = (Graph { lanes: [], ways: [], width: 0, height: 0 }, Map.new())
+    while !left.is_empty() {
+        let at = left.find_index({ q => close.contains(q) }) ?? 0
+        let q = left[at].clone()
+        left = left.filter { other => other != q }
+        for other in near.get_cloned(q) ?? [] { let _ = close.insert(other.clone()) }
+        let lane = Lane { id: q.clone(), top: g.height, height: if open.contains(q) { TOP + CARD.1 + GAP.1 } else { FOLDED }, folded: !open.contains(q), more: 0, seats: [] }
+        let (all, taken): (Vec<Seat>, std.Set<(u64, u64)>) = ([], std.Set.new())
+        for (id, of) in t.lane.entries() { if of == q && t.trunk(id) is .None { let _ = t.settle(id, 0, g.lanes.len(), mut taken, mut all) } }
+        all.sort_by { a, b => std.Ord.cmp((a.row, a.col), (b.row, b.col)) }
+        for seat in all {
+            let s = seat.clone()
+            s.x = LEFT + s.col * (CARD.0 + GAP.0)
+            s.y = lane.top + TOP + s.row * (CARD.1 + GAP.1)
+            if lane.folded {
+                // The latest have a place.
+                let (many, later) = (all.count({ o => o.col == s.col }), all.count({ o => o.col == s.col && o.row > s.row }))
+                if later >= DOTS { lane.more += 1; continue }
+                let most = std.num.min(many, DOTS)
+                s.x += 8 + (most - 1 - later) * std.num.min(18, (CARD.0 - 16) / most)
+                s.y = lane.top + 36
+            } else { lane.height = std.num.max(lane.height, TOP + (s.row + 1) * (CARD.1 + GAP.1)) }
+            g.width = std.num.max(g.width, LEFT + (s.col + 1) * (CARD.0 + GAP.0))
+            seats.insert(s.id.clone(), s.clone())
+            lane.seats.push(s)
+        }
+        g.height += lane.height
+        g.lanes.push(lane)
+    }
+    g.draw(t, seats)
+    g
+}
+
+/// The one before it in its lane.
+priv fn Ties.trunk(t: Ties, id: Id) -> Option<Id> { (t.on.get_cloned(id) ?? []).find { g => t.question(g) == t.question(id) } }
+
+/// Gives an experiment its row, and all that hang on it: depth first, the first that goes on stays in the row.
+priv fn Ties.settle(t: Ties, id: Id, from: u64, lane: u64, mut taken: std.Set<(u64, u64)>, mut seats: Vec<Seat>) -> u64 {
+    let (row, col) = (from, t.col.get_cloned(id) ?? 0)
+    while !taken.insert((row, col)) { row += 1 }
+    seats.push(Seat { id: id.clone(), col, row, x: 0, y: 0, lane })
+    let next = row
+    for kid in t.next.get_cloned(id) ?? [] { if t.trunk(kid) == .Some(id.clone()) { next = t.settle(kid, next, lane, mut taken, mut seats) + 1 } }
+    row
+}
+
+/// Where a line turns: in the gap behind a column, or in the one above a row of a lane.
+@derive(Copy, Eq, Hash)
+priv enum Gap { Behind { col: u64 }, Above { lane: u64, row: u64 } }
+
+/// All lines. In a gap every experiment has a track of its own, so two lines only lie on each other if they come from the same one.
+priv fn Graph.draw(mut g: Graph, t: Ties, seats: Map<Id, Seat>) {
+    let (ways, tracks): (Vec<(Seat, Seat, Vec<Gap>)>, Map<Gap, Vec<Id>>) = ([], Map.new())
+    for (id, on) in t.on.entries() {
+        for from in on {
+            let (.Some(a), .Some(b)) = (seats.get_cloned(from), seats.get_cloned(id)) else { continue }
+            let turns: Vec<Gap> = []
+            let from_dot = g.lanes[a.lane].folded
+            let straight = a.lane == b.lane && if from_dot { !g.lanes[a.lane].seats.any({ s => s.x > a.x && s.x < b.x }) } else { a.row == b.row && a.col + 1 == b.col }
+            if from_dot && !straight { turns.push(.Above { lane: a.lane, row: 0 }) }
+            if !straight && !(from_dot && a.lane == b.lane) {
+                turns.push(.Behind { col: a.col })
+                if g.lanes[b.lane].folded { turns.push(.Above { lane: b.lane, row: 0 }) }
+                else if a.col + 1 < b.col { turns.push(.Above { lane: b.lane, row: b.row }); turns.push(.Behind { col: b.col - 1 }) }
+            }
+            for gap in turns { if !(tracks.get_cloned(gap) ?? []).contains(from) { tracks.push_entry(gap, from.clone()) } }
+            ways.push((a, b, turns))
+        }
+    }
+    for (a, b, turns) in ways {
+        let (from_dot, to_dot) = (g.lanes[a.lane].folded, g.lanes[b.lane].folded)
+        if from_dot && turns.is_empty() { g.ways.push(Way { from: a.id.clone(), to: b.id.clone(), corners: [(a.x + 5, a.y), (b.x - 5, b.y)] }); continue }
+        let (x, y) = if from_dot { (a.x + 2, a.y - 5) } else { (a.x + CARD.0, a.y + CARD.1 / 2) }
+        let corners: Vec<(u64, u64)> = [(x, y)]
+        for gap in turns {
+            let all = tracks.get_cloned(gap) ?? []
+            let track = (all.find_index({ id => id == a.id }) ?? 0) + 1
+            let of = all.len() + 1
+            match gap {
+                .Behind { col } => x = LEFT + col * (CARD.0 + GAP.0) + CARD.0 + track * GAP.0 / of,
+                .Above { lane, row } => y = if g.lanes[lane].folded { g.lanes[lane].top + 6 + track * 22 / of } else { g.lanes[lane].top + TOP + row * (CARD.1 + GAP.1) - GAP.1 + track * GAP.1 / of },
+            }
+            corners.push((x, y))
+        }
+        if to_dot { corners.push((b.x - 2, y)); corners.push((b.x - 2, b.y - 5)) } else {
+            // What turns comes in a little beside the middle, where a line that goes out next to it can't lie on it.
+            let mid = b.y + CARD.1 / 2
+            if !turns.is_empty() { corners.push((x, if y < mid { mid - 10 } else { mid + 10 })) }
+            corners.push((b.x, corners[corners.len() - 1].1))
+        }
+        corners.dedup()
+        g.ways.push(Way { from: a.id.clone(), to: b.id.clone(), corners })
+    }
+}
+
+/// The same for an agent: one line for each question, with what builds on what, also on what has no place in the graph.
+pub fn Project.say_graph(p: Project) -> str {
+    let (t, doubts, lines, open): (Ties, Map<str, u64>, Vec<str>, std.Set<Id>) = (p.ties(), p.doubts(), [], std.Set.new())
+    for q in t.lane.values() { let _ = open.insert(q.clone()) }
+    for lane in p.graph(t, std.Set.new(), open).lanes {
+        let (tied, alone): (Vec<str>, Vec<str>) = ([], [])
+        for s in lane.seats {
+            let (on, say) = (["$g" for g in t.on.get_cloned(s.id) ?? []], "${s.id}${if doubts.contains("${s.id}") { " (check again)" } else { "" }}")
+            for g in p.grounds(s.id) { if !t.on.contains(p.maker("$g")) { on.push("$g${if p.state(g) == .Deleted { " (deleted)" } else if p.is_hidden(g) { " (hidden)" } else { "" }}") } }
+            if !on.is_empty() { tied.push("$say on ${std.text.join(on, ", ")}") } else if !t.next.contains(s.id) { alone.push(say) }
+        }
+        if !alone.is_empty() { tied.push("no line: ${std.text.join(alone, ", ")}") }
+        if !tied.is_empty() { lines.push("${if lane.id == Id.project() { "     without a question" } else { "${wide("${lane.id}", 5)}${short(p.title(lane.id), 90)}" }}\n     ${std.text.join(tied, "; ")}") }
+    }
+    if lines.is_empty() { "no experiments" } else { std.text.join(lines, "\n") }
+}

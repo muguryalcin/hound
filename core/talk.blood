@@ -251,8 +251,12 @@ fn Project.note_seen(mut p: Project, call: Call, say: str) {
 pub fn Project.check(p: Project, id: Id) -> Option<u64> {
     let asked = p.posts(id).filter { n => p.entry(n).what is .Check }
     let last = asked.try_pop() ?? return .None
-    let is_over = p.posts(id).any { n => n > last && p.entry(n).what is .ReadEnd && !p.has_worked(p.entry(n).by, id) && p.readings(id, p.entry(n).by).any({ r => r.end == n && r.first > last }) }
-    if is_over { .None } else { .Some(last) }
+    if p.was_read(id, last) { .None } else { .Some(last) }
+}
+
+/// Whether somebody else began to read it after an entry, and ended.
+fn Project.was_read(p: Project, id: Id, after: u64) -> bool {
+    p.posts(id).any { n => n > after && p.entry(n).what is .ReadEnd && !p.has_worked(p.entry(n).by, id) && p.readings(id, p.entry(n).by).any({ r => r.end == n && r.first > after }) }
 }
 
 /// Whether a reading ended that somebody had asked for.

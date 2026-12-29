@@ -20,6 +20,7 @@ pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None
             if p.is_hidden(id) { h.put("p", "by", "Hidden from all lists") }
             if p.about(id) is .Some(n) { h.wrote(if id.kind() == .Question { "lead q" } else { "lead" }, p, Voice.of(p, id), p.text(n), p.entry(n).by) }
             for n in p.posts(id) { if p.entry(n).what is .Own { text } { h.el("p", "by", []) { h => h.say("${called(p, p.entry(n).by)}'s own idea: "); h.names(p, id, text) } } }
+            h.hangs(p, k, id)
             h.holds(p, look, id)
         }
         if ran is .Some(r) { h.ran(p, look, k, id, r, shown, changed, talks); h.views(p, id, views) } else {
@@ -30,7 +31,7 @@ pub fn thread(p: core.Project, look: Look, id: core.Id, ran: Option<Ran> = .None
             h.how(p, id, changed, { h => h.talks(p, look, k, id, talks, "how") })
             h.runs(p, look, k, id, shown, { h => h.talks(p, look, k, id, talks, "runs") })
         }
-        h.around(p, id)
+        h.around(p, k, id)
         h.posts(p, look, id)
         if p.state(id) != .Deleted { h.part("write", { _ => {} }) { h => h.field(["note", "$id"], "Write to everybody who works on this") } }
     }
@@ -155,9 +156,10 @@ priv fn Html.runs(mut h: Html, p: core.Project, look: Look, k: Known, id: core.I
 }
 
 /// What a thread builds on, what goes on from it, and who else names it.
-priv fn Html.around(mut h: Html, p: core.Project, id: core.Id) {
+priv fn Html.around(mut h: Html, p: core.Project, k: Known, id: core.Id) {
     if p.state(id) == .Deleted { return }
-    let rows = p.around(id)
+    // Without what the head of an experiment names already.
+    let rows = [(label.clone(), ids.filter { t => !k.named(id, label).0.contains(t) }) for (label, ids) in p.around(id) if !ids.all({ t => k.named(id, label).0.contains(t) })]
     if rows.is_empty() { return }
     h.part("around", { _ => {} }) { h =>
         h.put("h2", "s", "Around it")

@@ -333,6 +333,7 @@ requests can make the page wait, but not the commands.
 |---|---|
 | `/`, `/P/` | all projects, where one stands |
 | `/P/e48`, `/P/r213`, `/P/project` | a thread, a run, everything in the project |
+| `/P/graph?open=q5` | how the experiments hang together, with the lane of `q5` open |
 | `/P/find?q=leak` | the threads, runs and posts that have these words. Outputs, files and chats only `hound find` reads |
 | `/P/r213?line=41#out` | a run with what it printed around line 41. Lines count as a terminal shows them, everywhere |
 | `/P/compare?of=e2,e3,r9` | their curves in one plot, and a row for each run |
@@ -354,6 +355,14 @@ checks say about the code, if one ever ran. That is compared beside the loop whe
 on a page that stays open it can be older than the files. The three dots hide or delete a thread and take
 back or delete a post. They open without a script, but every click that changes something needs it, and so do the
 live updates. The page of all projects only shows.
+
+**Graph.** A lane for each question, its experiments beside it, and a line from each to what builds on it. The column is one more
+than that of the deepest one it builds on. What builds on nothing is in the first. In its lane an experiment hangs on one ground: from the same question,
+then the deepest, then the latest. The trail and the sentence at the head of an experiment follow the same rule, `Project.ties`. Of two
+that name each other the later one builds on the earlier one. A lane folds to dots if every answer in it was read, nothing in it is doubted, running or without an
+answer, and nothing waits for the owner. In each column it shows the latest 16 dots and counts the others. Only experiments in the lists are
+drawn: what builds on a run without an experiment, on a question or on something hidden has no line for that. Its page says it under
+"Around it", and `hound show graph` names it too. The head of an experiment names three of each, the others are under "Around it".
 
 **Plots.** The page of a run, an experiment or a question shows the two most telling numbers, with more than 100
 runs only one. The others are links.

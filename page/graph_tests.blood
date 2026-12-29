@@ -1,0 +1,86 @@
+namespace page
+
+/// The lanes in their order, the folded ones with a minus.
+priv fn lanes(html: str) -> str {
+    let all: Vec<str> = []
+    for piece in html.split("<div class=\"lane") { all.push("${if piece.starts_with(" folded") { "-" } else { "" }}${piece[(piece.find("lane-") ?? 0) + 5..piece.find("\"><header>") ?? piece.len()]}") }
+    std.text.join(all.slice(1, all.len()), " ")
+}
+
+test "a quiet question folds to dots, and a click opens it and folds it again" {
+    let s = Story.new()?
+    for q in ["q1", "q2", "q3"] { s.open("project", q, "about $q")? }
+    for (q, e) in [("q1", "e1"), ("q1", "e2"), ("q2", "e3"), ("q3", "e4")] { s.open(q, e, "title of $e")? }
+    s.tell(agent(), "e2", .Linked { to: core.Place.parse("e1"), tie: .BuildsOn, source: .Said })?
+    for e in ["e1", "e2", "e3"] { s.result(e, "result of $e", [])? }
+    let html = graph(s.p, read_until(s.p, 99), [])
+    assert lanes(html) == "-q3 -q2 -q1" && html.split("<circle").len() == 5 && html.contains("id=\"e1-e2\"") && !html.contains("<b>")
+    assert html.contains("href=\"graph?open=q1#lane-q1\"")
+    html = graph(s.p, read_until(s.p, 99), [id("q1"), id("q9")])
+    assert lanes(html) == "-q3 -q2 q1" && html.contains("<b>result of e2</b>") && html.contains("href=\"graph?open=q9\">Fold</a>") && html.contains("href=\"graph?open=q1,q9,q2#")
+    // What the owner hasn't read, and what waits for them, is open and comes first.
+    let look = read_until(s.p, 99)
+    look.seen.insert(id("e3"), 0)
+    assert lanes(graph(s.p, look, [])) == "q2 -q3 -q1" && graph(s.p, look, []).contains("<a class=\"fresh\" href=\"e3\">")
+    s.tell(agent(), "e1", .Asks { text: "drop two?" })?
+    assert lanes(graph(s.p, read_until(s.p, 99), [])) == "q1 -q3 -q2"
+}
+
+test "a card says what is doubtful, and the line to what stands on it is red" {
+    let s = Story.new()?
+    s.open("project", "q1", "<b>q")?
+    for e in ["e1", "e2", "e3"] { s.open("q1", e, "<b>title")?; s.result(e, "**<i>0.3**\n\nmore", [])? }
+    for (from, to) in [("e2", "e1.1"), ("e3", "e2.1")] { s.tell(agent(), from, .Linked { to: core.Place.parse(to), tie: .BuildsOn, source: .Said })? }
+    s.tell(.Owner, "e1", .Mark { sign: .Wrong, on: core.Place.parse("e1.1"), text: "64 are double" })?
+    s.tell(.Owner, "e3", .Mark { sign: .Checked, on: core.Place.parse("e3.1"), text: "looked" })?
+    let html = graph(s.p, look(), [])
+    assert html.contains("<path class=\"bad\" id=\"e1-e2\"") && html.contains("<path id=\"e2-e3\"")
+    assert html.split("<del>&lt;i&gt;0.3</del>").len() == 3 && html.split("<em class=\"red\">check again</em>").len() == 3 && html.split("<em>checked</em>").len() == 2
+    assert !html.contains("<b>title") && !html.contains("<i>0.3")
+}
+
+test "a corner is round, and where there is little room it is smaller" {
+    assert rounded([(0, 0), (20, 0), (20, 30)]) == "M0 0h13q7 0 7 7v23"
+    assert rounded([(0, 9), (20, 9), (20, 5), (40, 5)]) == "M0 9h18q2 0 2 -2v0q0 -2 2 -2h18"
+}
+
+test "the page of an experiment names everything around it, in the head or below" {
+    let s = Story.new()?
+    s.open("project", "q1", "which?")?
+    for i in 1..=9 { s.open("q1", "e$i", "title of e$i")? }
+    for (from, to) in [("e2", "e1"), ("e3", "e1"), ("e4", "e1"), ("e5", "e1"), ("e6", "e1"), ("e7", "e1"), ("e8", "e1"), ("e9", "e1"), ("e1", "e2")] {
+        s.tell(agent(), from, .Linked { to: core.Place.parse(to), tie: .BuildsOn, source: .Said })?
+    }
+    let html = thread(s.p, look(), id("e1"))
+    let main = html[html.find("Goes on in ")?..].clone()
+    let below = main[main.find("Around it")?..].clone()
+    assert main.contains(" and 5 more. ") && below.contains("Builds on</dt>")
+    for i in 2..=9 { assert main.contains("title of e$i") }
+    assert below.contains("title of e2") && !below.contains("title of e3") && below.contains("title of e5")
+}
+
+test "a folded question says how many dots have no place" {
+    let s = Story.new()?
+    s.open("project", "q1", "which?")?
+    for i in 1..=200 { s.open("q1", "e$i", "e$i")?; s.result("e$i", "yes", [])? }
+    let html = graph(s.p, read_until(s.p, 9999), [])
+    assert html.split("<circle").len() == 17 && html.contains(">and 184 more</text>")
+}
+
+test "no odd title ends the server or leaves its place in the graph" (seed: u64) {
+    let o = core.Odd.new(seed)
+    for _ in 0..5 {
+        let s = Story.new()?
+        s.open("project", "q1", "Is it?")?
+        for e in ["e1", "e2"] { s.open("q1", e, "first")? }
+        for (thread, what) in [("q1", "title"), ("e1", "title"), ("e2", "title"), ("q1", "result"), ("e1", "result")] {
+            // An entry that doesn't fit isn't written.
+            s.tell(.Owner, thread, if what == "title" { .Titled { title: o.text() } } else { .Result { text: o.near("**0.26** <b>bits</b>"), runs: [], file: .None } }) ?? ()
+        }
+        for look in [look(), read_until(s.p, 99)] {
+            let html = graph(s.p, look, [id("q1")])
+            assert lanes(html) == "q1" && html.split("<a href=\"e").len() + html.split("<a class=\"").len() > 3 && !html.contains("<img")
+        }
+        let _ = (graph(s.p, read_until(s.p, 99), []), s.p.say_graph())
+    }
+}

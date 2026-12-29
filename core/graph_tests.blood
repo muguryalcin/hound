@@ -1,0 +1,196 @@
+namespace core
+
+priv struct Tale { p: Project }
+
+priv fn Tale.tell(mut s: Tale, thread: str, move what: What, move by: By = .Owner) fails { Misfit } {
+    s.p.add(Entry { n: s.p.entries.len() + 1, at: Time { ms: 0 }, thread: Id.parse(thread) ?? Id.project(), by, what })?
+}
+
+priv fn Tale.link(mut s: Tale, from: str, to: str) fails { Misfit } { s.tell(from, .Linked { to: s.p.exact(Place.parse(to)), tie: .BuildsOn, source: .Said })? }
+
+/// Experiments in their threads, `q1 e1`, and then who builds on whom, `e2 e1`.
+priv fn tale(threads: str, links: str = "") -> Tale fails { Misfit } {
+    let s = Tale { p: Project.new() }
+    for pair in threads.split(", ") {
+        let (at, name) = (pair.split(" ")[0].clone(), pair.split(" ")[1].clone())
+        s.tell(at, .Opened { id: Id.parse(name) ?? Id.project(), title: "about $name" })?
+    }
+    for pair in links.split(", ") { if !pair.is_empty() { s.link(pair.split(" ")[0], pair.split(" ")[1])? } }
+    s
+}
+
+priv fn all_lanes(p: Project) -> std.Set<Id> {
+    let all: std.Set<Id> = std.Set.new()
+    for t in p.threads { let _ = all.insert(t.id.clone()) }
+    all
+}
+
+/// Each lane with its experiments, column and row: `q1: e1 0,0 e2 1,0`.
+priv fn places(g: Graph) -> Vec<str> { ["${l.id}:${std.text.join([" ${s.id} ${s.col},${s.row}" for s in l.seats], "")}" for l in g.lanes] }
+
+priv fn seated(p: Project) -> Vec<str> { places(p.graph(p.ties(), std.Set.new(), all_lanes(p))) }
+
+/// A row of numbers that only looks random, so a failure comes again.
+@derive(Copy)
+priv struct Dice { at: u64 }
+
+priv fn Dice.roll(mut d: Dice, sides: u64) -> u64 {
+    d.at = (d.at * 48271) % 2147483647
+    d.at / 7 % sides
+}
+
+/// Up to four questions, one of them without experiments now and then, and up to 14 experiments.
+priv fn random(mut d: Dice) -> Tale fails { Misfit } {
+    let s = tale("project q1")?
+    let (questions, count) = (d.roll(4) + 1, d.roll(13) + 2)
+    for q in 2..=questions { s.tell("project", .Opened { id: Id.new(.Question, q), title: "q$q" })? }
+    for e in 1..=count {
+        let q = d.roll(questions + 1)
+        s.tell(if q == 0 { "project" } else { "q$q" }, .Opened { id: Id.new(.Experiment, e), title: "e$e" })?
+    }
+    for e in 2..=count {
+        for _ in 0..d.roll(4) { s.link("e$e", "e${d.roll(e - 1) + 1}")? }
+        // Sometimes an older one names a later one.
+        if d.roll(8) == 0 { s.link("e1", "e$e")? }
+    }
+    s
+}
+
+/// Whether a piece of a line has a point inside of a box.
+priv fn cuts(a: (u64, u64), b: (u64, u64), at: (u64, u64), size: (u64, u64)) -> bool {
+    std.num.max(a.0, b.0) > at.0 && std.num.min(a.0, b.0) < at.0 + size.0 && std.num.max(a.1, b.1) > at.1 && std.num.min(a.1, b.1) < at.1 + size.1
+}
+
+priv fn shared(a0: u64, a1: u64, b0: u64, b1: u64) -> bool { std.num.max(std.num.min(a0, a1), std.num.min(b0, b1)) < std.num.min(std.num.max(a0, a1), std.num.max(b0, b1)) }
+
+/// Whether two pieces lie on each other, not only cross.
+priv fn covers(a: ((u64, u64), (u64, u64)), b: ((u64, u64), (u64, u64))) -> bool {
+    if a.0.1 == a.1.1 && b.0.1 == b.1.1 { return a.0.1 == b.0.1 && shared(a.0.0, a.1.0, b.0.0, b.1.0) }
+    a.0.0 == a.1.0 && b.0.0 == b.1.0 && a.0.0 == b.0.0 && shared(a.0.1, a.1.1, b.0.1, b.1.1)
+}
+
+test "on a thousand random graphs every line is there, none runs through a card, and one more moves no other lane" {
+    let d = Dice { at: 4711 }
+    for _ in 0..1000 {
+        let s = random(mut d)?
+        let (t, open): (Ties, std.Set<Id>) = (s.p.ties(), std.Set.new())
+        for q in s.p.threads { if d.roll(3) > 0 { let _ = open.insert(q.id.clone()) } }
+        let g = s.p.graph(t, std.Set.new(), open)
+        let (seats, cards): (std.Set<(u64, u64)>, Vec<(u64, u64)>) = (std.Set.new(), [])
+        for l in g.lanes {
+            for s in l.seats {
+                assert seats.insert((s.x, s.y)) && s.y > l.top && s.y < l.top + l.height && s.x < g.width
+                if !l.folded { cards.push((s.x, s.y)) }
+            }
+        }
+        assert seats.len() == t.on.len()
+        let (edges, pieces): (u64, Vec<(Id, Id, ((u64, u64), (u64, u64)))>) = (0, [])
+        for on in t.on.values() { edges += on.len() }
+        assert g.ways.len() == edges
+        for w in g.ways {
+            for i in 1..w.corners.len() {
+                let (a, b) = (w.corners[i - 1], w.corners[i])
+                assert a.0 == b.0 || a.1 == b.1
+                assert !cards.any({ at => cuts(a, b, at, CARD) })
+                pieces.push((w.from.clone(), w.to.clone(), (a, b)))
+            }
+        }
+        for i in 0..pieces.len() { for j in 0..i { assert pieces[i].0 == pieces[j].0 || pieces[i].1 == pieces[j].1 || !covers(pieces[i].2, pieces[j].2) } }
+        assert places(s.p.graph(s.p.ties(), std.Set.new(), open)) == places(g)
+
+        // One more in q1, on something of q1 or on nothing.
+        let old = seated(s.p)
+        let near = s.p.listed_in(Id.new(.Question, 1), .Experiment)
+        s.tell("q1", .Opened { id: Id.new(.Experiment, 99), title: "one more" })?
+        if !near.is_empty() { s.link("e99", "${near[d.roll(near.len())]}")? }
+        assert seated(s.p).filter({ l => !l.starts_with("q1:") }) == old.filter({ l => !l.starts_with("q1:") })
+    }
+}
+
+test "the first that goes on stays in its row, a branch goes below, and the column counts over all questions" {
+    assert seated(tale("project q1, q1 e1, q1 e2, q1 e3, q1 e4", "e2 e1, e3 e1, e4 e2")?.p) == ["q1: e1 0,0 e2 1,0 e4 2,0 e3 1,1"]
+    assert seated(tale("project q1, project q2, q1 e1, q2 e2, project e3", "e2 e1, e3 e2")?.p) == ["q2: e2 1,0", "q1: e1 0,0", "project: e3 2,0"]
+}
+
+test "lanes that hang together stand together, and what is early comes first with them" {
+    let p = tale("project q1, project q2, project q3, q1 e1, q2 e2, q3 e3", "e3 e1")?.p
+    assert seated(p) == ["q3: e3 1,0", "q1: e1 0,0", "q2: e2 0,0"]
+    let early: std.Set<Id> = std.Set.new()
+    let _ = early.insert(Id.new(.Question, 2))
+    assert ["${l.id}" for l in p.graph(p.ties(), early, std.Set.new()).lanes] == ["q2", "q3", "q1"]
+}
+
+test "the main ground is from the same question, then the deepest, then the latest" {
+    let p = tale("project q1, project q2, q2 e1, q2 e2, q1 e3, q1 e4, q1 e5, q1 e6", "e2 e1, e4 e3, e6 e2, e6 e5, e6 e4, e6 e3")?.p
+    assert listed(p.ties().on.get_cloned(Id.new(.Experiment, 6)) ?? []) == "e4, e5, e3, e2"
+}
+
+test "two that name each other stand in two columns, and hidden ones are left out" {
+    let s = tale("project q1, q1 e1, q1 e2, q1 e3", "e1 e2, e2 e1, e3 e2")?
+    assert seated(s.p) == ["q1: e1 0,0 e2 1,0 e3 2,0"]
+    s.tell("e2", .Hidden { why: "a try" })?
+    assert seated(s.p) == ["q1: e1 0,0 e3 0,1"]
+}
+
+test "a line is red only where the mistake itself goes on" {
+    let s = tale("project q1, q1 e1, q1 e2, q1 e3, q1 e4")?
+    for e in ["e1", "e2"] { s.tell(e, .Result { text: "first", runs: [], file: .None })? }
+    for (from, to) in [("e3", "e1"), ("e3", "e2"), ("e4", "e3")] { s.link(from, to)? }
+    s.tell("e1", .Mark { sign: .Wrong, on: Place.parse("e1.1"), text: "64 are double" })?
+    let red = s.p.passed_on()
+    assert red.len() == 2 && red.contains("e1-e3") && red.contains("e3-e4")
+}
+
+test "an agent reads the graph in one line for each question" {
+    let s = tale("project q1, project q2, q1 e1, q1 e2, q1 e3, q2 e4", "e2 e1, e4 e2")?
+    s.tell("e1", .Mark { sign: .Wrong, on: Place.parse("e1"), text: "64 are double" })?
+    assert s.p.say_graph() == "q2   about q2\n     e4 (check again) on e2\nq1   about q1\n     e2 (check again) on e1; no line: e3"
+    assert Project.new().say_graph() == "no experiments"
+    // What has no place in the graph is named all the same.
+    s.tell("e1", .Hidden { why: "a try" })?
+    assert s.p.say_graph() == "q2   about q2\n     e4 (check again) on e2\nq1   about q1\n     e2 (check again) on e1 (hidden); no line: e3"
+}
+
+test "a folded lane shows the latest dots that fit side by side, and counts the others" {
+    let names = std.text.join(["q1 e$i" for i in 1..=200], ", ")
+    let p = tale("project q1, $names", "e200 e199, e199 e1")?.p
+    let lane = p.graph(p.ties(), std.Set.new(), std.Set.new()).lanes[0].clone()
+    let places: std.Set<u64> = std.Set.new()
+    for s in lane.seats { assert places.insert(s.x) && !places.contains(s.x - 9) && !places.contains(s.x + 9) }
+    assert lane.seats.len() == 18 && lane.more == 182 && listed([s.id.clone() for s in lane.seats]).ends_with("e198")
+    assert p.graph(p.ties(), std.Set.new(), all_lanes(p)).lanes[0].seats.len() == 200 && p.say_graph().contains("e42")
+}
+
+test "a line is not red again after somebody checked, only because of another mistake" {
+    let s = tale("project q1, q1 e1, q1 e2, q1 e3", "e3 e1, e3 e2")?
+    for e in ["e1", "e2", "e3"] { s.tell(e, .Result { text: "first", runs: [], file: .None })? }
+    let on = ["${s.p.exact(Place.parse(e))}" for e in ["e1", "e2", "e3"]]
+    s.tell("e1", .Mark { sign: .Wrong, on: Place.parse(on[0]), text: "64 are double" })?
+    assert s.p.passed_on().contains("e1-e3")
+    s.tell("e3", .Mark { sign: .Checked, on: Place.parse(on[2]), text: "still holds" })?
+    s.tell("e2", .Mark { sign: .Wrong, on: Place.parse(on[1]), text: "no seed" })?
+    assert !s.p.passed_on().contains("e1-e3") && s.p.passed_on().contains("e2-e3")
+}
+
+test "a result that names a run of another experiment builds on it" {
+    let s = tale("project q1, q1 e1, q1 e2")?
+    for (e, r) in [("e1", "r1"), ("e2", "r2")] { s.tell(e, .Started { id: Id.parse(r) ?? Id.project(), run: Start { command: ["x"], host: "mac", code: "" } })? }
+    s.tell("e2", .Result { text: "it holds", runs: [Id.new(.Run, 1), Id.new(.Run, 2)], file: .None })?
+    s.tell("r1", .Mark { sign: .Wrong, on: Place.parse("r1"), text: "bad data" })?
+    assert listed(s.p.grounds(Id.new(.Experiment, 2))) == "r1"
+    assert s.p.passed_on().contains("e1-e2") && s.p.say_graph().contains("e2 (check again) on e1")
+}
+
+test "only a reading that began after the result has checked it" {
+    let s = tale("project q1, q1 e1")?
+    let reader: By = .Agent { chat: Id.new(.Chat, 1) }
+    s.tell("project", .Met { id: Id.new(.Chat, 1), program: "claude", session: "x", parent: .None }, .Hound)?
+    let read = What.Read { part: 1, of: 1 }
+    s.tell("e1", read.clone(), reader.clone())?
+    s.tell("e1", .Result { text: "leaks in 3", runs: [], file: .None })?
+    s.tell("e1", .ReadEnd, reader.clone())?
+    assert !s.p.is_checked(Id.new(.Experiment, 1))
+    s.tell("e1", read, reader.clone())?
+    s.tell("e1", .ReadEnd, reader.clone())?
+    assert s.p.is_checked(Id.new(.Experiment, 1))
+}

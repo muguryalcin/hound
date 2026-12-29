@@ -43,7 +43,7 @@ pub fn Project.inside(p: Project, ids: Vec<Id>) -> Vec<Id> { p.runs().filter { r
 /// The last of these runs, those of one experiment next to each other. None is left out because it failed, is
 /// hidden or wrong.
 pub fn Project.samples(p: Project, runs: Vec<Id>) -> Vec<Sample> {
-    let (doubts, wrong) = p.doubts_and_wrong()
+    let (doubts, wrong, _) = p.doubts_and_wrong()
     let all = [Sample {
         run: r.clone(), of: p.thread(r).parent.clone(), hidden: p.is_hidden(r), settings: named(p.started(r).command)
         state: if (p.posts(r).find { n => p.entry(n).what is .Ended }) is .Some(n) { p.text(n).split(",")[0].clone() } else { "running" }

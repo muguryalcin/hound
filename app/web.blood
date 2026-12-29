@@ -49,8 +49,8 @@ fn Server.visit(mut s: Server, desk: u64, socket: i32, a: http.Ask) -> Option<ht
             for t in look.projects { if (try s.projects.get(t.name)) is .Ok(p) { home.add(p.project, page.Look { name: t.name.clone(), seen: p.seen(), most: 5, ..look.clone() }) } }
             return .Some(http.whole("text/html", home.done()))
         }
-        if a.path == "/page.css" { return .Some(http.whole("text/css", page.CSS)) }
-        if a.path == "/page.js" { return .Some(http.whole("text/javascript", page.JS)) }
+        if a.path == "/page.css" { return .Some(http.whole("text/css", "${page.CSS}${page.GRAPH_CSS}")) }
+        if a.path == "/page.js" { return .Some(http.whole("text/javascript", "${page.JS}${page.GRAPH_JS}")) }
         if parts.len() != 3 || name != plain_name(name) { return .Some(nothing(a.path)) }
         // Loaded now, or read again if somebody changed it.
         let fresh = s.take(name)?
@@ -113,6 +113,10 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
         look.intro = p.introduction() ?? ""
         look.mark = p.mark("project")
         return http.whole("text/html", page.now(p.project, look, p.framed(core.Id.project())))
+    }
+    if leaf == "graph" {
+        look.mark = p.mark("project")
+        return http.whole("text/html", page.graph(p.project, look, [id for name in a.word("open").split(",") if core.Id.parse(name) is .Some(id)]))
     }
     if leaf == "find" {
         let words = a.word("q").trim().clone()

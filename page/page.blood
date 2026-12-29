@@ -30,14 +30,14 @@ pub struct Look {
 pub struct Tab { pub name: str, pub waiting: u64, pub running: u64, pub last: Option<core.Time> }
 
 /// What is worked out from the whole project and needed all over a page.
-struct Known { waiting: Vec<u64>, doubts: Map<str, u64>, rows: Vec<core.Row>, priv at: Map<core.Id, u64> }
+struct Known { waiting: Vec<u64>, doubts: Map<str, u64>, ties: core.Ties, rows: Vec<core.Row>, priv at: Map<core.Id, u64> }
 
 fn Known.of(p: core.Project) -> Known {
     // Deleted ones too: others still name them.
     let ids = [t.id.clone() for t in p.threads]
     let at: Map<core.Id, u64> = Map.new()
     for i in 0..ids.len() { at.insert(ids[i].clone(), i) }
-    Known { waiting: p.waiting(), doubts: p.doubts(), rows: p.rows(ids), at }
+    Known { waiting: p.waiting(), doubts: p.doubts(), ties: p.ties(), rows: p.rows(ids), at }
 }
 
 fn Known.row(k: Known, id: core.Id) -> view core.Row from { k } { k.rows[k.at.get(id) ?? k.rows.len()] }
@@ -104,6 +104,7 @@ priv fn Html.rail(mut h: Html, p: core.Project, look: Look, k: Known, here: core
         h.el("form", "find", [("id", "find"), ("action", "find")]) { h => h.open("input", "", [("name", "q"), ("type", "search"), ("placeholder", "Find"), ("aria-label", "Find")]) }
         h.el("div", "nav", [("id", "nav")]) { h =>
             h.put("a", "", "Now", if title == look.name { [("id", "nav-now"), ("href", "./"), ("aria-current", "page")] } else { [("id", "nav-now"), ("href", "./")] })
+            h.put("a", "", "Graph", if title == HANGS { [("id", "nav-graph"), ("href", "graph"), ("aria-current", "page")] } else { [("id", "nav-graph"), ("href", "graph")] })
             let questions = p.listed_in(core.Id.project(), .Question)
             let loose = p.thread(core.Id.project()).inside.filter { t => t.kind() == .Experiment && p.state(t) != .Deleted && !p.is_hidden(t) }
             questions.reverse()
@@ -194,7 +195,7 @@ fn Html.doubts(mut h: Html, p: core.Project, k: Known, id: core.Id) {
 /// Some experiments of a trail with their lines. They are drawn like the history of a program, the oldest on top.
 fn Html.trail(mut h: Html, p: core.Project, look: Look, k: Known, key: str, ids: Vec<core.Id>) {
     if ids.is_empty() { return }
-    let stops = p.trail(ids)
+    let stops = p.trail(k.ties, ids)
     let wide = std.num.min(stops.fold(0u64) { most, s => std.num.max(most, s.lane) }, 5)
     // The latest say most when there are too many.
     let from = std.num.max(stops.len(), look.most) - look.most

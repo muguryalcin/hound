@@ -5,7 +5,7 @@ fn id(text: str) -> core.Id { core.Id.parse(text) ?? core.Id.project() }
 priv const NOON: i64 = 1_798_000_000_000
 priv const DAY: i64 = 86_400_000
 
-priv fn agent() -> core.By { .Agent { chat: id("c1") } }
+fn agent() -> core.By { .Agent { chat: id("c1") } }
 
 /// A project that is told in few words. Every entry comes a second after the last, from `start` on.
 struct Story { p: core.Project, start: i64 }
@@ -28,14 +28,14 @@ fn Story.runs(mut s: Story, thread: str, name: str, code: u8) fails { core.Misfi
     s.tell(.Hound, name, .Ended { how: .Code(code), ms: 4000, files: .No })?
 }
 
-priv fn Story.result(mut s: Story, thread: str, text: str, runs: Vec<str>) fails { core.Misfit } {
+fn Story.result(mut s: Story, thread: str, text: str, runs: Vec<str>) fails { core.Misfit } {
     s.tell(agent(), thread, .Result { text: text.clone(), runs: [id(r) for r in runs], file: .None })?
 }
 
 fn look() -> Look { Look { name: "birds", now: core.Time { ms: NOON }, zone: 0, seen: Map.new(), projects: [] } }
 
 /// The owner has read everything up to the entry `n`.
-priv fn read_until(p: core.Project, n: u64) -> Look {
+fn read_until(p: core.Project, n: u64) -> Look {
     let look = look()
     for t in p.threads { look.seen.insert(t.id.clone(), n) }
     look
@@ -310,8 +310,8 @@ test "an experiment says what it builds on, what goes on from it and what is dif
     s.runs("e2", "r2", 0)?
     s.tell(.Hound, "r2", .Linked { to: core.Place.parse("r1"), tie: .BuildsOn, source: .Seen })?
     let html = thread(s.p, look(), id("e2"), .None, .None, [], .Some(Changed { since: id("r1"), run: id("r2"), rows: [("train.py:41", "batch 64 -> 32", false)] }))
-    for part in ["<dt>Builds on</dt><dd><p><a class=\"u\" href=\"e1\">", "Different from ", "batch 64 \u{2192} <ins>32</ins></code><span class=\"q\"> nobody mentioned it"] { assert html.contains(part) }
-    assert thread(s.p, look(), id("e1")).contains("<dt>Goes on in</dt><dd><p><a class=\"u\" href=\"e2\">")
+    for part in ["Builds on <a href=\"e1\">make the split</a>", "href=\"graph?open=q1\"", "Different from ", "batch 64 \u{2192} <ins>32</ins></code><span class=\"q\"> nobody mentioned it"] { assert html.contains(part) }
+    assert thread(s.p, look(), id("e1")).contains("Goes on in <a href=\"e2\">train on it</a>") && !html.contains("Around it")
 }
 
 test "a limit that an agent proposes is only compared with the one it replaces" {

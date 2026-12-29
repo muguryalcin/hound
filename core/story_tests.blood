@@ -8,7 +8,7 @@ priv fn told(links: Vec<(str, str)>, count: u64) -> Project fails { Misfit } {
 }
 
 priv fn laid(p: Project) -> Vec<str> {
-    ["${s.id} ${s.lane}${if s.from is .Some(l) { " from $l" } else { "" }}${if s.through.is_empty() { "" } else { " past ${std.text.join(["$l" for l in s.through], ",")}" }}${if s.goes_on { " on" } else { "" }}" for s in p.trail(p.list("experiments") ?? [])]
+    ["${s.id} ${s.lane}${if s.from is .Some(l) { " from $l" } else { "" }}${if s.through.is_empty() { "" } else { " past ${std.text.join(["$l" for l in s.through], ",")}" }}${if s.goes_on { " on" } else { "" }}" for s in p.trail(p.ties(), p.list("experiments") ?? [])]
 }
 
 test "a trail goes on in its lane, and what branches off leaves it to the right" {
