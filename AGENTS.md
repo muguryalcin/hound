@@ -17,7 +17,7 @@ Read `docs/how-it-works.md` before you change code. It is the contract.
 | `page/` | the web page: finished HTML from the server, one small script | no build step, no framework |
 | `tests/` | tests that start the whole program | in a temporary home, never the real one |
 
-It is written in Blood. Load the skill `blood` first, then `blood guide TOPIC` and
+It is Blood. Load the skill `blood` first, then `blood guide TOPIC` and
 `blood map --sig 'NAME.*'`. Trouble with Blood goes into `docs/blood.md`.
 
 ## How a change gets in
@@ -26,13 +26,13 @@ It is written in Blood. Load the skill `blood` first, then `blood guide TOPIC` a
    then `git switch -c NAME`. First see the open pull requests, `gh pr list --json number,title,files`.
    If one changes the same file, tell the orchestrator.
 2. Test what the change promises, by function or command. Try `./prove FILE`.
-3. `./check` passes.
+3. `./check` passes. `./see` shows what it changes.
 4. Push the branch and open a pull request to `dev`. `.github/pull_request_template.md` says how
    title and text look, also of commits.
 5. A fresh agent reviews it. Fix every point or say why not.
 6. The orchestrator squash-merges it and removes the checkout.
 
-Nobody pushes to `dev` or `main`, and nobody force-pushes. `main` is what the owner accepted.
+Nobody pushes to `dev` or `main`, or force-pushes. `main` is what the owner accepted.
 
 ## What good means here
 
@@ -55,7 +55,7 @@ Nobody pushes to `dev` or `main`, and nobody force-pushes. `main` is what the ow
 
 ## Reviewing
 
-Read the task first, then the change, then run it. Look for, in this order: does it do what was asked,
+Read the task first, then the change, then run it. In this order: does it do what was asked,
 can it lose or invent data, what happens when it fails halfway, can it be smaller, is it tested through
 its promise. Say what you ran. Report at most seven points, the worst first, each with a place and
 a failing example. "Nothing found" is a good answer. Taste is not a finding.
@@ -72,7 +72,7 @@ If the third round still finds the same kind of problem, stop patching: make it 
 
 ## Changing these rules
 
-A mistake that happened twice becomes a type, else a line in `check`, else a test, and only then a line
+A mistake that happened twice becomes a type, else a line in `check`, else a test, only then a line
 here. Delete the line here once something checks it. Plans and task lists stay out of the repository: the
 pull request says why, `docs/how-it-works.md` says what is true now.
 

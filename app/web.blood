@@ -82,7 +82,7 @@ priv fn nothing(path: str) -> http.Reply { http.said("404 Not Found", "there is 
 fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
 
 /// Everything that a page needs besides its project: the tabs, the time, and what the owner has seen.
-priv fn Server.look(s: Server, name: str) -> page.Look needs { std.sys.Clock } {
+priv fn Server.look(s: Server, name: str) -> page.Look needs { std.sys.Clock, std.sys.Env } {
     let tabs: Vec<page.Tab> = []
     for (other, p) in s.projects.entries() {
         let last = p.project.entries.len()
@@ -94,7 +94,8 @@ priv fn Server.look(s: Server, name: str) -> page.Look needs { std.sys.Clock } {
     // The list of all projects begins with those that need the owner, then the last one that did something. The tabs
     // of a project stay where they are.
     if name.is_empty() { tabs.sort_by { a, b => std.Ord.cmp((b.waiting > 0, ms(b.last)), (a.waiting > 0, ms(a.last))) } } else { tabs.sort_by { a, b => std.Ord.cmp(a.name, b.name) } }
-    let at = std.sys.Clock.wall()
+    // Pictures of a page can only be compared if they are taken at the same time.
+    let at = std.time.parse_rfc3339(std.sys.Env.var("HOUND_CLOCK") ?? "") ?? std.sys.Clock.wall()
     let (seen, looked): (Map<core.Id, u64>, Option<core.Time>) = (Map.new(), .None)
     if (try s.projects.get(name)) is .Ok(p) { seen = p.seen(); looked = p.last_look() }
     page.Look { name: name.clone(), now: core.Time { ms: at.ns / 1_000_000 }, zone: (std.sys.Clock.zone_offset(at) ?? 0) / 60, seen, looked, projects: tabs }

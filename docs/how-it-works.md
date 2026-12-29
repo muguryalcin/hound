@@ -334,7 +334,9 @@ requests can make the page wait, but not the commands.
 | `/P/changes?since=N&of=e48` | waits until the page of `e48` would look different, 25 s at most |
 | `/P/do`, `/P/seen?e48=N` | a click as a list of words, and up to where the owner has read. `seen?project=` only says that they looked |
 
-Four pages can wait at the same time, the next one is told to come again.
+Four pages can wait at the same time, the next one is told to come again. With `HOUND_CLOCK=2026-12-28T17:40:00Z` a
+server takes that for now on its pages, so that `./see` can compare pictures. Everything else keeps the real time.
+Without Chrome or Chromium `./see` compares only what commands print, and says so.
 
 **What it says.** Every sentence comes from the record. Only what a project is about can also come from outside: if nobody
 wrote it with `hound`, it is the first paragraph in the first 8 KB of its `README.md`. The first page has an answer for every
