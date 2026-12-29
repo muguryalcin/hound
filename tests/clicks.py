@@ -23,6 +23,7 @@ class Page:
             chrome.ask(method, self.tab, **more)
     def open(self, path):
         self.mouse("mouseMoved", (1, 1))
+        self.run("history.replaceState(null, '')") # a visit from anew, and not the same page loaded again
         self.chrome.ask("Page.navigate", self.tab, url=self.here + path)
         self.chrome.loads[self.tab].get(timeout=5)
         self.until("[...document.querySelectorAll('#views iframe')].every(f => f.style.height)") # they say late how high they are
@@ -150,13 +151,39 @@ def menus(p, agent):
         close()
         if not p.until("!document.querySelector('.more[open]')"): return "the menu stays open"
 
+def back_to_the_same_place(p, agent):
+    fold, scroll = "document.querySelector('#scroll details[id]:not(.more)')", "document.querySelector('#scroll')"
+    # A view says late how high it is.
+    agent("mkdir -p .hound/views; echo '<div style=height:1200px>tall</div><script>function draw() {}</script>' >.hound/views/tall.html; hound view e2 tall -w 'show me all of it'")
+    p.open("/roles/e2")
+    # A link inside the page is a step of its own, also before anybody scrolled.
+    for at, far in ("", 0), ("", 1500), ("answer", 33):
+        if at: p.run(f"location.hash = '{at}'")
+        if not p.until(f"({scroll}.scrollTop = {far}, history.state?.top === {far})"): return "the browser doesn't know how far down the page is"
+        p.run("location.hash = 'write'")
+        if not p.until(f"{scroll}.scrollTop > 1600"): return "a link inside the page doesn't lead to its place"
+        p.run("history.back()")
+        if not p.until(f"{scroll}.scrollTop === {far}"): return f"back from a link inside the page leads to {p.run(f'{scroll}.scrollTop')} px instead of {far}"
+    p.press(f"{fold}.querySelector('summary')")
+    p.until(f"({scroll}.scrollTop = 1500, history.state?.top === 1500)")
+    p.press("document.querySelector('#nav-graph')")
+    p.until("!!document.querySelector('#graph')")
+    for way in "history.back()", "location.reload()":
+        p.run(way)
+        if not p.until(f"{scroll}?.scrollTop === 1500 && {fold}.open"): return f"{way} leads to {p.run(f'[{scroll}.scrollTop, {fold}.open]')}, and not to the place and the open part of before"
+    # A trackpad goes back when nothing on the page keeps the sideways swipe.
+    if p.run("[...document.querySelectorAll('*')].some(e => getComputedStyle(e).overscrollBehaviorX !== 'auto')"): return "a swipe to the side doesn't go back"
+    agent("hound run e2 -- seq 200")
+    p.open("/roles/r9?line=100#out")
+    if not p.until("(r => r.top > 0 && r.bottom < innerHeight)(document.querySelector('#out .at').getBoundingClientRect())"): return "a link to a printed line shows another place"
+
 def main():
     if not see.CHROME: return print("no Chrome or Chromium here, nothing was clicked")
     box, wrong = pathlib.Path(tempfile.mkdtemp(prefix="hound-clicks.")).resolve(), 0
     chrome = see.Chrome(box)
     try:
         chrome.open()
-        for f in moved_under_the_mouse, two_ask_at_once, what_is_read_stays, words_that_nobody_sent, words_go_to_no_other_page, words_in_find, said_beside, menus, details_in_a_narrow_window:
+        for f in moved_under_the_mouse, two_ask_at_once, what_is_read_stays, words_that_nobody_sent, words_go_to_no_other_page, words_in_find, said_beside, menus, details_in_a_narrow_window, back_to_the_same_place:
             home = box / f.__name__
             with see.server(see.State("clicks | roles | /roles/"), TOP / "build/hound", home) as (door, sh):
                 p = Page(chrome, door, home / "home/projects/roles/record.jsonl")

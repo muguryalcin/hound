@@ -5,8 +5,7 @@ pub const JS: str = r##"'use strict'
 const all = (q, at = document) => [...at.querySelectorAll(q)], $ = (q, at = document) => at.querySelector(q), url = () => location.pathname + location.search
 let shown = document.cloneNode(true) // the page as the server last wrote it
 let turn = new AbortController() // ends what still waits for the page before
-let sent = false, here = url()
-const tops = {} // how far down each page was
+let sent = false, here = url(), part = location.hash // the step of the browser's history that is shown
 const busy = new Set() // what is on its way
 const MENUS = ':is(.more, .menu)[open]'
 // What lies over the page: menus, and in a narrow window the details.
@@ -59,6 +58,19 @@ function hold(room) {
     }
   }
 }
+// Where somebody is on a page, and what they unfolded there, goes into this step of the browser's history. Back, forward and loading the
+// page again lead to the same place. A view says late how high it is, so that is kept too.
+const place = () => { if (url() === here && location.hash === part) history.replaceState({ top: $('#scroll')?.scrollTop, high: all('#views iframe').map(f => f.style.height), open: all('#scroll details[open][id]:not(.more)').map(d => d.id) }, '') }
+const resume = () => {
+  const was = history.state
+  if (was) {
+    for (const id of was.open) document.getElementById(id)?.setAttribute('open', '')
+    all('#views iframe').forEach((f, i) => { f.style.height ||= was.high?.[i] })
+    $('#scroll')?.scrollTo(0, was.top)
+  }
+  part = location.hash
+  place()
+}
 // Nobody loses what they are writing. The browser keeps it by the name of what it answers.
 const folder = () => location.pathname.slice(0, location.pathname.lastIndexOf('/') + 1)
 const main = () => $('#write textarea'), beside = () => $('.beside .write textarea')
@@ -74,19 +86,17 @@ function put(held, live) {
   } else if (!same && live && held.text && !busy.size && room && !room.value) { room.value = held.text; keep(room) }
 }
 
-function swap(next, back, live) {
+function swap(next, live) {
   const at = $('#main').dataset.at, top = $('#scroll').scrollTop, f = document.activeElement, out = $('#out'), picked = all('.pick:checked').map(b => b.value)
   const settle = live && hold($('#scroll')), held = f?.matches('form[data-do] textarea') && { key: f.form.dataset.do, text: f.value.trim(), at: f.selectionStart }
   const up = out && out.scrollHeight - out.scrollTop - out.clientHeight > 8 && out.scrollTop
-  tops[at] = top
   patch(document.body, shown.body, next.body, $('#main', next).dataset.at === at)
   document.title = next.title
   shown = next
   fill()
   if (held) put(held, live)
   else if (live && f?.id && !f.isConnected) document.getElementById(f.id)?.focus({ preventScroll: true })
-  const to = $('#main').dataset.at
-  $('#scroll').scrollTop = to === at ? top : back && tops[to] || 0
+  $('#scroll').scrollTop = $('#main').dataset.at === at ? top : 0
   if (!live) $('#beside')?.scrollTo(0, 0)
   for (const b of all('.pick')) b.checked = picked.includes(b.value)
   if ($('#out')) $('#out').scrollTop = out && up !== false ? up : 1e9
@@ -102,6 +112,8 @@ async function get(to, held, signal) {
   return new DOMParser().parseFromString(await page.text(), 'text/html')
 }
 async function go(to, back) {
+  if (!back) place()
+  here = '' // so a step back or forward before it is there loads the right page
   turn.abort()
   const mine = turn = new AbortController(), { seen } = document.body.dataset, held = seen.startsWith(to.pathname.split('/').at(-1) + ':') ? seen : ''
   try {
@@ -109,8 +121,9 @@ async function go(to, back) {
     if (!back) history.pushState(null, '', to)
     here = url()
     for (const card of over()) card.open = false
-    swap(next, back)
+    swap(next)
     there()
+    resume()
     follow(mine.signal)
   } catch { if (!mine.signal.aborted) location = to }
 }
@@ -122,7 +135,7 @@ async function follow(signal) {
     if (!news.ok) throw news
     if (await news.text() === last) continue
     const next = await get(url(), seen, signal)
-    if (!signal.aborted) swap(next, false, true)
+    if (!signal.aborted) swap(next, true)
   } catch { await new Promise(r => setTimeout(r, 2000)) }
 }
 // The views of the owner stand in frames that can't reach anything. They get rows, and say how high they are.
@@ -202,20 +215,21 @@ document.addEventListener('keydown', e => {
   if (e.key === 'j') rows[at + 1]?.focus()
   else if (e.key === 'k') rows[at - 1]?.focus()
 })
-const there = () => { // a link can lead into something that is folded
-  const e = document.getElementById(decodeURIComponent(location.hash.slice(1)))
+const there = () => { // a link can lead into something that is folded, or to one line of a long text
+  const e = document.getElementById(decodeURIComponent(location.hash.slice(1))), line = $(':is(#out, #text) .at')
   for (let d = e?.closest('details'); d; d = d.parentNode.closest('details')) d.open = true
-  e?.scrollIntoView({ block: 'center' })
+  ;(line && (!e || e.contains(line)) ? line : e)?.scrollIntoView({ block: 'center' })
   if (!e && /^#\d+$/.test(location.hash) && !location.search.includes('at=')) location.search = '?at=' + location.hash.slice(1) // a step of a chat that isn't on the page
   beside()?.focus({ preventScroll: true })
 }
-addEventListener('hashchange', there)
-addEventListener('popstate', () => url() !== here && go(location, true))
+for (const what of ['scrollend', 'toggle']) addEventListener(what, place, true)
+addEventListener('hashchange', () => { if (url() === here) { there(); resume() } })
+addEventListener('popstate', () => { if (url() !== here) go(location, true); else if (location.hash === part) resume() })
+history.scrollRestoration = 'manual'
 fill()
+$('#out')?.scrollTo(0, 1e9)
 there()
-const line = !location.hash && $(':is(#out, #text) .at')
-if (line) line.scrollIntoView({ block: 'center' })
-else if ($('#out')) $('#out').scrollTop = 1e9
+resume()
 all('#views iframe').forEach(feed)
 follow(turn.signal)
 "##
