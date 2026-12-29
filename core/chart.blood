@@ -1,0 +1,209 @@
+/// A chart that an agent asks for: rows out of what runs left, drawn like the plots that hound picks itself, and in words for
+/// whoever can't see it.
+namespace core
+
+/// More dots than this are one blot.
+priv const MOST_DOTS: u64 = 2_000
+priv const HUES: u64 = 60
+
+/// Rows with names, all as text. `left` says what isn't in them.
+pub struct Rows { pub columns: Vec<str> = [], pub rows: Vec<Vec<str>> = [], pub left: Vec<str> = [] }
+
+pub struct Chart { pub title: str = "", pub rows: str = "", pub x: str = "", pub y: str = "", pub colour: str = "" }
+
+/// `spots` says for each trace what somebody points at there.
+pub struct Drawn { pub plot: Plot, pub all: Vec<Sample>, pub say: str, pub spots: Vec<str> }
+
+pub fn Chart.parse(block: str) -> Chart fails { Refusal } {
+    let c = Chart {}
+    for line in block.lines() {
+        if line.trim().is_empty() { continue }
+        let at = line.find(":") ?? fail no("a chart has lines like \"x: lr\", and this is none: $line")
+        let value = std.text.trim_matches(line[at + 1..].trim(), "\"'").clone()
+        match line[0..at].trim().lower() {
+            "title" => c.title = value, "rows" => c.rows = value, "x" => c.x = value, "y" => c.y = value, "colour" | "color" => c.colour = value
+            name => fail no("a chart has title, rows, x, y, and if you want colour. There is no \"$name: $value\""),
+        }
+    }
+    for (name, value) in [("title", c.title.clone()), ("rows", c.rows.clone()), ("x", c.x.clone()), ("y", c.y.clone())] { if value.is_empty() { fail no("a chart needs a line \"$name: ...\". All of them: title: Loss for each rate, rows: r6 (or e4, or r6:rows.csv), x: lr, y: loss") } }
+    c
+}
+
+pub fn Chart.text(c: Chart) -> str { "title: ${c.title}\nrows: ${c.rows}\nx: ${c.x}\ny: ${c.y}\n${if c.colour.is_empty() { "" } else { "colour: ${c.colour}\n" }}" }
+
+/// The runs and threads that the rows come from. None: it is a file.
+pub fn Chart.threads(c: Chart) -> Option<Vec<Id>> {
+    let ids: Vec<Id> = []
+    for word in c.rows.split(",") { ids.push(Id.parse(word.trim())?) }
+    .Some(ids)
+}
+
+fn Rows.cell(r: Rows, row: u64, column: u64) -> str { r.rows[row].get_cloned(column) ?? "" }
+
+priv fn Rows.put(mut r: Rows, cells: Vec<(str, str)>) {
+    let row = Vec.filled(r.columns.len(), "")
+    for (name, value) in cells {
+        let i = r.columns.find_index({ c => c == name }) ?? r.columns.len()
+        if i == r.columns.len() { r.columns.push(name.clone()); row.push("") }
+        row[i] = value.clone()
+    }
+    r.rows.push(row)
+}
+
+fn Rows.column(r: Rows, name: str, what: str) -> u64 fails { Refusal } {
+    r.columns.find_index({ c => c == name }) ?? fail no("there is no column $name in $what. It has: ${std.text.join(r.columns, ", ")}")
+}
+
+/// Understands what a file has, or what a run printed if `name` is the one of a run.
+pub fn read_rows(name: str, text: str) -> Rows fails { Refusal } {
+    let (r, small) = (Rows {}, name.lower())
+    if small.ends_with(".csv") || small.ends_with(".tsv") {
+        let head = text.lines().get_cloned(0) ?? ""
+        let between: u8 = if small.ends_with(".tsv") { '\t' } else if !head.contains(",") && head.contains(";") { ';' } else { ',' }
+        csv.for_each_record(std.bytes.of_str(text), csv.Options { delimiter: between, ..csv.Options.rfc4180() }) { _, x =>
+            let cells = [std.text.trim_matches(std.text.from_utf8_lossy(x.field(i)), " \r\u{feff}").clone() for i in 0..x.len()]
+            if r.columns.is_empty() { r.columns = cells } else if cells.any({ c => !c.is_empty() }) { r.rows.push(cells) }
+        } catch {
+            csv.Error.UnclosedQuote { line, .. } | csv.Error.BareQuote { line, .. } | csv.Error.TrailingAfterQuote { line, .. } | csv.Error.FieldTooLarge { line, .. } | csv.Error.TooManyFields { line, .. } => fail no("$name is no table that hound can read: something is wrong in line $line, mostly a quote")
+        }
+    } else {
+        let (lines, others) = (printed_lines(text), 0u64)
+        for line in lines {
+            let cells: Vec<(str, str)> = []
+            if line.starts_with("{") { let whole = try fields(std.json.Cursor.new(std.bytes.of_str(line)), "", mut cells); if whole.is_err() { cells.clear() } }
+            else { cells = [(what.clone(), exactly(value)) for (what, value) in pairs(line)] }
+            if cells.is_empty() { others += if line.trim().is_empty() { 0 } else { 1 } } else { r.put(cells) }
+        }
+        if others > 0 { r.left.push("${some(others, "line")} that ${if others == 1 { "is no row" } else { "are no rows" }}") }
+    }
+    if r.rows.is_empty() { fail no("$name has no rows that hound can read. It reads .csv, .tsv, .jsonl, and printed lines like {\"lr\": 1, \"loss\": 0.3} or lr 1 loss 0.3") }
+    r
+}
+
+/// Exact, and 3 instead of 3.0.
+priv fn exactly(x: f64) -> str { let s = "$x"; (std.text.strip_suffix(s, ".0") ?? s).clone() }
+
+priv fn fields(c: std.json.Cursor, under: str, mut out: Vec<(str, str)>) fails { std.json.Bad } {
+    let all = c
+    while all.next_field()? is .Some(f) {
+        let name = "$under${std.json.decode<str>("\"${std.text.from_utf8_lossy(f.key_raw)}\"")?}"
+        match f.value.kind()? {
+            .Object => fields(f.value, "$name.", mut out)?,
+            .Str => out.push((name, f.value.as_str()?)),
+            .Null => {}
+            _ => out.push((name, std.text.from_utf8_lossy(f.value.raw()?).trim().clone())),
+        }
+    }
+}
+
+/// `16,442 to 24,196`
+priv fn reach(values: Vec<f64>) -> str {
+    let (low, high) = (values.fold(values[0]) { a, b => std.f64.min(a, b) }, values.fold(values[0]) { a, b => std.f64.max(a, b) })
+    if low == high { brief(low) } else { "${brief(low)} to ${brief(high)}" }
+}
+
+/// At most eight of them, and how many more.
+pub fn some_of(all: Vec<str>) -> str { if all.len() > 8 { "${std.text.join(all.slice(0, 8), ", ")} and ${all.len() - 8} more" } else { std.text.join(all, ", ") } }
+
+/// A row that is drawn.
+priv struct Dot { row: u64, name: str, at: f64, value: f64, group: u64 }
+
+/// A dot for each row, or a line for each colour if `x` counts steps or time. `base` is the run of each row, or the one that all
+/// are from.
+pub fn Chart.over_rows(c: Chart, r: Rows, what: str, base: Vec<Sample>) -> Drawn fails { Refusal } {
+    let (x, y) = (r.column(c.x, what)?, r.column(c.y, what)?)
+    let by: Option<u64> = if c.colour.is_empty() { .None } else { .Some(r.column(c.colour, what)?) }
+    let (dots, lost, groups): (Vec<Dot>, Vec<str>, Vec<str>) = ([], [], [])
+    for row in 0..r.rows.len() {
+        let (value, name) = (std.num.parse_f64(r.cell(row, y)) ?? std.f64.NAN, r.cell(row, x))
+        if !std.f64.is_finite(value) || name.is_empty() { lost.push(if base.len() > 1 { r.cell(row, 0) } else { "row ${row + 1}" }); continue }
+        let group = place_of(if by is .Some(g) { c.hue(r.cell(row, g)) } else { "" }, mut groups)
+        if groups.len() > HUES { fail no("${c.colour} has more than $HUES different values, and nobody can tell so many colours apart") }
+        dots.push(Dot { row, at: std.num.parse_f64(name) ?? std.f64.NAN, name, value, group })
+    }
+    if dots.is_empty() { fail no("no row of $what has a number in ${c.y}. The first one says: ${r.cell(0, y)}") }
+    let left = r.left.clone()
+    if !lost.is_empty() { left.push("${some_of(lost)}, without a number in ${c.y} or nothing in ${c.x}") }
+    let numeric = dots.all { d => std.f64.is_finite(d.at) }
+    let lines = numeric && dots.len() > 2 && is_course(c.x)
+    if !lines && dots.len() > MOST_DOTS { fail no("${dots.len()} dots are too many to see anything, $MOST_DOTS are allowed. Write the rows that matter into a file of their own") }
+    let places: Vec<str> = []
+    if !numeric { for d in mut dots { d.at = place_of(d.name, mut places).to_f64() } }
+    let bundles = if lines { [dots.filter { d => d.group == g } for g in 0..groups.len()] } else { [dots.slice(i, i + 1) for i in 0..dots.len()] }
+    let (traces, all, spots): (Vec<Trace>, Vec<Sample>, Vec<str>) = ([], [], [])
+    for bundle in bundles {
+        let own = bundle.clone()
+        own.sort_by { a, b => std.Ord.cmp(a.at, b.at) }
+        for i in 1..own.len() { if own[i].at == own[i - 1].at { fail no("${c.x} ${own[i].name} stands in several rows${if by is .None { "" } else { " of ${groups[own[i].group]}" }}. A line for each of something? Add \"colour: COLUMN\". Columns: ${std.text.join(r.columns, ", ")}") } }
+        let last = own[own.len() - 1].clone()
+        spots.push("${groups[last.group]} ${if lines { "ends at" } else { "${last.name}:" }} ${brief(last.value)}".trim())
+        traces.push(Trace { at: all.len(), points: [(d.at, d.value) for d in own], group: last.group })
+        all.push(base[std.num.min(last.row, base.len() - 1)].clone())
+    }
+    let told: Vec<str> = ["${some(bundles.len(), if lines { "line" } else { "dot" })} over ${c.x}, ${if places.is_empty() { reach([d.at for d in dots]) } else { some_of(places) }}"]
+    told.push("${c.y} ${reach([d.value for d in dots])}, ${some_of(spots)}")
+    if by is .Some(_) { told.push("colours: ${some_of(groups)}") } else { groups.clear() }
+    Plot { name: c.y.clone(), lines, over: c.x.clone(), places, traces, groups }.drawn(all, spots, told, left)
+}
+
+/// With the words for whoever can't see it.
+priv fn Plot.drawn(move p: Plot, move all: Vec<Sample>, move spots: Vec<str>, move told: Vec<str>, left: Vec<str>) -> Drawn {
+    let hollow = p.traces.count { t => !all[t.at].is_sound() }
+    if hollow > 0 { told.push("$hollow drawn hollow, because their runs failed, are hidden or don't stand") }
+    told.push("Left out: ${if left.is_empty() { "nothing" } else { std.text.join(left, "; ") }}")
+    Drawn { plot: p, all, spots, say: std.text.join(told, ". ") }
+}
+
+/// What a colour stands for. A number says nothing without its name: `seed 3`.
+priv fn Chart.hue(c: Chart, value: str) -> str { if (try std.num.parse_f64(value)) is .Ok(_) { "${c.colour} $value" } else { value.clone() } }
+
+/// Where a name stands in a list. A new one goes to the end.
+priv fn place_of(name: str, mut names: Vec<str>) -> u64 {
+    if names.find_index({ known => known == name }) is .Some(i) { return i }
+    names.push(name.clone())
+    names.len() - 1
+}
+
+/// Over their steps, if `x` counts them, else the last value of each run over a setting. What goes up is always what the
+/// runs measured, never a setting with the same name.
+pub fn Chart.over_runs(c: Chart, all: Vec<Sample>, of: u64) -> Drawn fails { Refusal } {
+    let names = all_numbers(all)
+    if !names.contains(c.y) { fail no(if all.any({ s => s.unread }) { "the numbers of ${c.rows} are not read yet. Try again" } else { "no run of ${c.rows} left a number ${c.y}. They left: ${some_of(names)}" }) }
+    let left: Vec<str> = if of > all.len() { ["the first ${of - all.len()} runs"] } else { [] }
+    let p = plot(all, c.y)
+    let d = if p.lines && p.over == c.x { c.over_steps(p, all, left)? } else {
+        let rows = Rows { left }
+        for s in all {
+            let cells: Vec<(str, str)> = [("run", "${s.run}")]
+            for (name, value) in s.settings.entries() { if dashless(name) != c.y { cells.push((dashless(name), value.clone())) } }
+            for (name, n) in s.numbers.entries() { if !cells.any({ x => x.0 == name }) { cells.push((name.clone(), if n.lost is .Some(_) { "NaN" } else { exactly(n.last.value) })) } }
+            rows.put(cells)
+        }
+        let d = c.over_rows(rows, "${c.rows}, with one row for each run${if p.lines { " (over its course: \"x: ${p.over}\")" } else { "" }}", all)?
+        if p.lines { d.say = "the last ${c.y} of each run. ${d.say}" }
+        d
+    }
+    if all.any({ s => s.settings.entries().any({ x => dashless(x.0) == c.y }) }) { d.say = "${c.y} is what the runs measured, not their setting of the same name. ${d.say}" }
+    d
+}
+
+/// A setting without the dashes in front.
+priv fn dashless(name: str) -> str { std.text.trim_matches(name, "-").clone() }
+
+priv fn Chart.over_steps(c: Chart, move p: Plot, all: Vec<Sample>, move left: Vec<str>) -> Drawn fails { Refusal } {
+    let changed = differing(all)
+    let by = changed.find { x => dashless(x) == dashless(c.colour) }
+    if by is .None && !c.colour.is_empty() && c.colour != "run" { fail no("${c.colour} is no setting that differs between these runs. There are: run${std.text.join([", ${dashless(x)}" for x in changed], "")}") }
+    let spots: Vec<str> = []
+    for t in mut p.traces {
+        let run = all[t.at]
+        let name = if by is .Some(x) { c.hue(run.setting(x)) } else { "${run.run}" }
+        t.group = place_of(name, mut p.groups)
+        spots.push("$name ends at ${(run.numbers.get_cloned(c.y) ?? Series { file: "", name: "" }).ending()}")
+    }
+    if all.len() > p.traces.len() { left.push("${some(all.len() - p.traces.len(), "run")} without ${c.y}") }
+    let silent = p.silent(all)
+    if !silent.is_empty() { left.push(silent[2..].clone()) }
+    let told: Vec<str> = ["${some(p.traces.len(), "line")} over ${c.x}", "${c.y}: ${some_of(spots)}"]
+    p.drawn(all.clone(), spots, told, left)
+}

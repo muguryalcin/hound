@@ -28,8 +28,9 @@ pub fn Look.run(e: Look) -> Option<Hits> needs { std.sys.Fs, std.sys.Clock, std.
         try {
             // Only a page needs the points, and they are many. It looks at the time of the file to see news.
             let (file, points, known) = ("${l.dir}/points.json", std.json.encode(core.telling(curves)), read_json<core.Numbers>("${l.dir}/numbers.json") ?? core.Numbers {})
-            std.sys.Fs.write_atomic("${l.dir}/numbers.json", std.json.encode(numbers))?
             if known.series != numbers.series || (std.sys.Fs.read_text(file) ?? "") != points { std.sys.Fs.write_atomic(file, points)? }
+            // Last, because a chart takes the points as soon as the numbers are there.
+            std.sys.Fs.write_atomic("${l.dir}/numbers.json", std.json.encode(numbers))?
         } catch { std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind)) }
     }
     .None

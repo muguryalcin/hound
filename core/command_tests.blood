@@ -293,11 +293,12 @@ test "a question and an experiment that stood on each other get out of doubt" {
 test "the page for agents is short, and its commands are understood" {
     let d = Desk.new()?
     let page = d.type("skill")
-    assert page.len() < 2600
+    assert page.len() < 3000
     for line in page.lines() {
         if !line.starts_with("   hound ") { continue }
         let args: Vec<str> = []
-        let parts = line.trim().split("\"")
+        // What the shell does with it is no word of ours.
+        let parts = line.replace("<<'END'", "").trim().split("\"")
         for i in 0..parts.len() { if i % 2 == 1 { args.push(parts[i].clone()) } else { args.append_move(std.text.split_whitespace(parts[i])) } }
         let _ = cli.parse<Command>(args.slice(1, args.len()))?
     }

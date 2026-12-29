@@ -1,0 +1,148 @@
+/// What a post can show besides its words: files that runs left, charts and drawings. All of it stands in the text of the post.
+/// hound adds the print of each file when the post is written, so that a piece stays as it was.
+namespace core
+
+/// `r6:split.py#40-52@3fa9...`: some lines of a file as a run had it. Without a run it is a file of the project, line 0 is all of it.
+@derive(Eq)
+pub struct Ref { pub run: Option<Id> = .None, pub path: str, pub from: u64 = 0, pub to: u64 = 0, pub print: str = "" }
+
+@derive(Copy, Eq, Show)
+pub enum Form { Picture, Table, Code, Page, Chart, Drawing }
+
+/// `key` is the name of the file, or what stands in the block.
+pub struct Piece { pub form: Form, pub key: str, pub caption: str = "" }
+
+pub fn Ref.parse(text: str) -> Ref {
+    let .File { path, line, print } = Place.parse(text) else { return Ref { path: text.clone() } }
+    let r = Ref { path, from: line, to: line, print }
+    if (try std.text.split_once(r.path, ":")) is .Ok(x) && Id.parse(x.before) is .Some(id) && id.kind() == .Run { r.run = .Some(id); r.path = x.after.clone() }
+    let .Ok(x) = try std.text.rsplit_once(r.path, "#") else { return r }
+    let ends = x.after.replace("L", "").split("-")
+    let from: Option<u64> = try std.num.parse_u64(ends[0])
+    let .Some(from) = from else { return r }
+    Ref { from: std.num.max(from, 1), to: std.num.max(std.num.parse_u64(ends.get_cloned(1) ?? "") ?? from, std.num.max(from, 1)), path: x.before.clone(), ..r }
+}
+
+impl std.Show for Ref {
+    fn show(x: Ref, mut s: str) {
+        if x.run is .Some(run) { s.push("$run:") }
+        s.push(x.path)
+        if x.from > 0 { s.push("#${x.from}-${x.to}") }
+        if !x.print.is_empty() { s.push("@${x.print}") }
+    }
+}
+
+/// How people read it, without the print.
+pub fn Ref.brief(r: Ref) -> str { "${Ref { print: "", ..r.clone() }}" }
+
+pub fn Ref.runs(r: Ref) -> Vec<Id> { if r.run is .Some(run) { [run.clone()] } else { [] } }
+
+pub fn Ref.form(r: Ref) -> Form {
+    let end = r.path[(std.text.rfind(r.path, ".") ?? r.path.len())..].lower()
+    if r.from > 0 { return .Code }
+    match end { ".png" | ".jpg" | ".jpeg" | ".gif" | ".webp" | ".svg" => .Picture, ".csv" | ".tsv" | ".jsonl" => .Table, ".html" | ".htm" => .Page, _ => .Code }
+}
+
+priv fn utf8(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+/// The pieces of a text, in order. A picture from the web is none: the page loads nothing from there.
+pub fn pieces(text: str) -> Vec<Piece> {
+    let all: Vec<Piece> = []
+    if !["![", "```", "~~~"].any({ sign => text.contains(sign) }) { return all }
+    md.parse_events(text, .Gfm) { batch, inlines =>
+        for event in batch.events {
+            match event {
+                .Code { info, text: at } => if piece_in(utf8(info.slice(batch.text)), utf8(at.slice(batch.text))) is .Some(x) { all.push(x) },
+                .Para { text: at, .. } => {
+                    let inside = false
+                    inlines.parse(at.slice(batch.text)) { x =>
+                        match x {
+                            .Image { dest, .. } => {
+                                let key = utf8(dest)
+                                inside = !key.is_empty() && !key.contains("://") && !key.starts_with("data:")
+                                if inside { all.push(Piece { form: Ref.parse(key).form(), key }) }
+                            }
+                            .Text { text: word } | .Code { text: word } if inside => { let last = all.len() - 1; all[last].caption.push(utf8(word)) }
+                            .EndImage => inside = false,
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    all
+}
+
+/// The piece that a block with this first line is.
+pub fn piece_in(info: str, block: str) -> Option<Piece> {
+    let form = match info.trim() { "chart" => Form.Chart, "mermaid" => Form.Drawing, _ => return .None }
+    .Some(Piece { form, key: block.clone() })
+}
+
+/// How it stands in a text.
+pub fn Piece.raw(x: Piece) -> str {
+    match x.form {
+        .Chart => "```chart\n${x.key}```",
+        .Drawing => "```mermaid\n${x.key}```",
+        _ => "![${x.caption}](${if x.key.contains(" ") { "<${x.key}>" } else { x.key.clone() }})",
+    }
+}
+
+/// The file that it is made from. A chart of runs has none, and no print.
+pub fn Piece.file(x: Piece) -> Ref { Ref.parse(if x.form == .Chart { (Chart.parse(x.key) ?? Chart {}).rows } else { x.key }) }
+
+/// A text for people who can't see its pieces: each is one line that says what it is.
+pub fn in_words(text: str) -> str {
+    let said = text.clone()
+    for x in pieces(text) { said = said.replace(x.raw(), x.line()) }
+    said
+}
+
+/// A text without its pieces, for where there is little room, and the words for them: `chart, table`.
+pub fn unpieced(text: str) -> (str, str) {
+    let (said, words): (str, Vec<str>) = (text.clone(), [])
+    for x in pieces(text) {
+        said = said.replace(x.raw(), "")
+        let word = match x.form { .Picture => "picture", .Table => "table", .Code => "code", .Page => "page", .Chart => "chart", .Drawing => "drawing" }
+        if !words.contains(word) { words.push(word) }
+    }
+    (said.trim().clone(), std.text.join(words, ", "))
+}
+
+/// `[chart "New tokens": tokens_new over arm, rows of r6]`
+pub fn Piece.line(x: Piece) -> str {
+    match x.form {
+        .Chart => match try Chart.parse(x.key) { .Ok(c) => "[chart \"${c.title}\": ${c.y} over ${c.x}, rows of ${if c.threads() is .Some(ids) { runs_in_words(ids) } else { x.file().brief() }}]", .Err(_) => "[chart]" },
+        .Drawing => "[drawing, ${x.key.trim().lines().get_cloned(0) ?? ""}]",
+        form => "[${match form { .Picture => "picture", .Table => "table", .Page => "page", _ => "code" }} \"${x.caption}\": ${Ref.parse(x.key).brief()}]",
+    }
+}
+
+/// What hound can say of a picture without seeing it. Refuses one that no browser could show.
+pub fn picture(path: str, bytes: [u8]) -> str fails { Refusal } {
+    let head = std.text.from_utf8_lossy(bytes[0..std.num.min(bytes.len(), 1000)])
+    let known = bytes.len() > 24 && (bytes[0] == 0x89 && head.contains("PNG") || bytes[0] == 0xff && bytes[1] == 0xd8)
+    if !known && !["GIF8", "WEBP", "<svg"].any({ sign => head.contains(sign) }) { fail no("$path is no picture that a browser can show, or it is broken") }
+    "${bytes.len() / 1000 + 1} KB. hound can't see what is on it"
+}
+
+priv fn runs_in_words(ids: Vec<Id>) -> str { if ids.len() > 4 { "${ids.len()} runs, ${ids[0]} to ${ids[ids.len() - 1]}" } else { listed(ids) } }
+
+/// Under a piece: which runs it is from and when, and what hound saw of them since. Never that it is the newest.
+pub fn Project.origin(p: Project, all: Vec<Id>, now: Time, zone: i64) -> str {
+    let runs = all.filter { r => p.state(r) != .Deleted }
+    if runs.is_empty() { return "As it was when this was written. hound saw no run write it" }
+    let (doubts, wrong, _) = p.doubts_and_wrong()
+    let last = runs[runs.len() - 1].clone()
+    let parts: Vec<str> = ["${runs_in_words(runs)}, ${(p.over(last) ?? p.entry(p.thread(last).opened).at).said(now, zone)}"]
+    let bad = runs.filter { r => wrong.contains("$r") }
+    let shaken = runs.filter { r => !wrong.contains("$r") && doubts.contains("$r") }
+    if !bad.is_empty() { parts.push("${listed(bad)} marked wrong") }
+    if !shaken.is_empty() { parts.push("${listed(shaken)} to check again") }
+    let scripts = [script(p.started(r).command) for r in runs]
+    let newer = p.runs().filter { r => r.number() > last.number() && !p.is_hidden(r) && scripts.contains(script(p.started(r).command)) }
+    parts.push(if newer.is_empty() { "No newer run of this program" } else { "${some(newer.len(), "run")} more since, the last is ${newer[newer.len() - 1]}" })
+    std.text.join(parts, ". ")
+}

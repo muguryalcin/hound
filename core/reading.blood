@@ -193,7 +193,7 @@ priv fn barred(text: str) -> str { "| ${text.trim().replace("\n", "\n| ")}" }
 priv fn Project.in_full(p: Project, call: Call, n: u64) -> str {
     let e = p.entry(n)
     let on = if e.what is .Note { on: .Some(on), .. } | .Answered { on, .. } { " on $on" } else { "" }
-    "${p.name(n)}  ${e.what.label()}$on   (${p.who(e.by, call.by)}, ${e.at.said(call.now, call.zone)})\n${barred(p.text(n))}"
+    "${p.name(n)}  ${e.what.label()}$on   (${p.who(e.by, call.by)}, ${e.at.said(call.now, call.zone)})\n${barred(in_words(p.text(n)))}"
 }
 
 /// What hound knows by itself.

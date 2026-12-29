@@ -44,7 +44,7 @@ pub fn graph(p: core.Project, look: Look, open: Vec<core.Id>, at: Option<Open> =
 }
 
 /// What a card says.
-priv struct Card { title: str, answer: str, who: str, words: Vec<(str, str)>, answered: bool, wrong: bool, fresh: bool, idea: bool, needs: bool, class: str }
+priv struct Card { title: str, answer: str, kinds: str, who: str, words: Vec<(str, str)>, answered: bool, wrong: bool, fresh: bool, idea: bool, needs: bool, class: str }
 
 priv fn Card.of(p: core.Project, look: Look, k: Known, id: core.Id) -> Card {
     let (words, wrong, idea): (Vec<(str, str)>, bool, bool) = ([], k.doubts.contains("$id"), p.state(id) == .Idea)
@@ -54,9 +54,10 @@ priv fn Card.of(p: core.Project, look: Look, k: Known, id: core.Id) -> Card {
     if words.is_empty() && (idea || p.is_checked(id)) { words.push((if idea { "idea" } else { "checked" }, "")) }
     let result = p.result(id)
     let by = p.entry(result ?? p.about(id) ?? p.thread(id).opened).by
-    let answer = if result is .Some(n) { let (first, rest) = core.headline(p.text(n)); if first.is_empty() { rest } else { first } } else { p.unanswered(id) }
+    let (text, kinds) = if result is .Some(n) { core.unpieced(p.text(n)) } else { ("", "") }
+    let answer = if result is .Some(_) { let (first, rest) = core.headline(text); if first.is_empty() { rest } else { first } } else { p.unanswered(id) }
     Card {
-        title: core.short(p.title(id), 56), answer: plain_words(answer, 56), words, answered: result is .Some(_), wrong, idea, needs, fresh
+        title: core.short(p.title(id), 56), answer: plain_words(answer, 56), kinds, words, answered: result is .Some(_), wrong, idea, needs, fresh
         class: std.text.join([name.clone() for (name, is) in [("fresh", fresh), ("fell", wrong), ("idea", idea)] if is], " ")
         who: std.text.join(p.known_as(hand(by)).split(" ").slice(0, if by.is_owner() { 1 } else { 2 }), " ")
     }
@@ -73,7 +74,7 @@ priv fn Html.lane(mut h: Html, p: core.Project, k: Known, lane: core.Lane, cards
         h.el("hgroup", "", []) { h =>
             // A click anywhere in a folded lane opens it. The dots lie above that.
             h.link("", title, if lane.folded { "graph?open=${if others.is_empty() { "" } else { "$others," }}$id#lane-$id" } else if whole { "project" } else { "$id" })
-            if !whole { h.put(if k.doubts.contains("$id") { "del" } else { "p" }, "", if p.result(id) is .Some(n) { plain_words(core.headline(p.text(n)).0, 130) } else { p.unanswered(id) }) }
+            if !whole { h.put(if k.doubts.contains("$id") { "del" } else { "p" }, "", if p.result(id) is .Some(n) { plain_words(core.headline(core.unpieced(p.text(n)).0).0, 130) } else { p.unanswered(id) }) }
             if !lane.folded && !early { h.link("u", "Fold", "graph${if others.is_empty() { "" } else { "?open=$others" }}") }
         }
         if lane.folded { return }
@@ -93,7 +94,7 @@ priv fn Html.spot(mut h: Html, id: core.Id, c: Card, to: str, on: bool) {
     // Short tags: 500 cards make half of the page.
     h.el("a", if on { std.text.trim("${c.class} on") } else { c.class.clone() }, [("href", to.clone())]) { h =>
         h.put("span", "", c.title)
-        if !c.idea { h.put(if !c.answered { "p" } else if c.wrong { "del" } else { "b" }, "", c.answer) }
+        if !c.idea { h.put(if !c.answered { "p" } else if c.wrong { "del" } else { "b" }, "", c.answer); h.kinds(c.kinds) }
         h.el("i", "", []) { h => h.say("$id ${c.who}"); for (say, colour) in c.words { h.put("em", colour, say) } }
     }
 }

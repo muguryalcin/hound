@@ -36,6 +36,7 @@ pub fn Loaded.show(mut p: Loaded, call: Call, by: core.Call, name: str, full: bo
             _ => {
                 let out = core.Lines.new(p.project.show(by, name, full)?)
                 if core.Id.parse(name) is .Some(id) && id.kind() == .Experiment { p.say_later(id, mut out)? }
+                if full || core.Place.parse(name) is .Post { .. } { p.say_pieces(name, mut out) }
                 Answer { code: 0, out: out.text }
             }
         }

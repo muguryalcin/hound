@@ -44,7 +44,8 @@ priv fn ungrouped(t: [u8]) -> str {
 /// The numbers of a text that must come from somewhere. Whole ones are mostly counts: "5 seeds", "64 birds".
 /// Differences and factors are worked out: "by 0.15", "± 0.01", "2.3x".
 pub fn wanted(given: str) -> Vec<Wanted> {
-    let (text, all, at): (str, Vec<Wanted>, u64) = (ungrouped(given), [], 0)
+    // The numbers of a piece come out of the runs by themselves.
+    let (text, all, at): (str, Vec<Wanted>, u64) = (ungrouped(in_words(given)), [], 0)
     while next_number(text, at) is .Some((from, to)) {
         at = to
         let digits = text[from..to].lower()

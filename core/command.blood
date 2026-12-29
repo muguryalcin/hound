@@ -23,6 +23,7 @@ pub enum Command {
     Note {
         @cli.Command(positional: true)
         place: str
+        /// Markdown, with - from the standard input. It can show charts, pictures and tables: hound skill
         @cli.Command(positional: true)
         text: Option<str>
         /// The experiment that a comment on a file belongs to
@@ -35,7 +36,7 @@ pub enum Command {
     Done {
         @cli.Command(positional: true)
         name: str
-        /// What came out, for somebody who reads only this
+        /// What came out, for somebody who reads only this. With - from the standard input
         @cli.Command(positional: true)
         text: Option<str>
         /// A file that is the result, or belongs to it

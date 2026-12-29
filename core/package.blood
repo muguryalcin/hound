@@ -3,5 +3,5 @@
 Package {
     name: "core"
     caps: []
-    deps: [Dep { name: "ansi", source: .Blood }]
+    deps: [Dep { name: "ansi", source: .Blood }, Dep { name: "csv", source: .Blood }, Dep { name: "md", source: .Blood }]
 }

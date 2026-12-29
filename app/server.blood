@@ -316,7 +316,7 @@ priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { Machine } fails
     let caller = asked.caller
     // A sandbox can hide the agent around it.
     if fenced && caller is .None { caller = .Some(Caller { program: "unsure", session: "" }) }
-    s.obey(found.name, Call { at: l.sent(), typed: l.sent(), caller, dir: asked.dir, top: found.top, fenced, vars: asked.vars.clone(), made, args: asked.args.clone() }, c)?
+    s.obey(found.name, Call { at: l.sent(), typed: l.sent(), caller, dir: asked.dir, top: found.top, fenced, vars: asked.vars.clone(), made, args: asked.args.clone(), text: asked.text.clone() }, c)?
 }
 
 /// Runs one command in a project and writes down what it told.
@@ -328,7 +328,12 @@ fn Server.obey(mut s: Server, name: str, call: Call, c: core.Command) -> Reply n
     if call.caller is .Some(agent) { s.catch_up(mut p, agent) catch { core.Misfit { why, .. } => fail Refusal { why } } }
     let before = p.project.entries.len()
     let now = Call { at: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, ..call.clone() }
-    let reply = try { s.run(mut p, now, c)? } catch {
+    let reply = try {
+        if s.posted(mut p, now, c)? is .Some((kept, drew)) {
+            let reply = s.run(mut p, now, kept)?
+            match reply { .Now(answer) if answer.code == 0 => Reply.Now(Answer { out: "$drew${answer.out}", ..answer.clone() }), _ => reply }
+        } else { Reply.Later }
+    } catch {
         Refusal { why } | core.Refusal { say: why } | core.Misfit { why, .. } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
         std.sys.IoError { path, kind } => Reply.Now(Answer { code: 1, err: "hound: ${io_text(path, kind)}\n" })
     }

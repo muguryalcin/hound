@@ -110,6 +110,8 @@ pub struct Trace {
     pub lost: Option<f64> = .None
     /// Of a run with very many columns hound only keeps the points of some.
     pub kept: bool = true
+    /// Its place among the groups of the plot.
+    pub group: u64 = 0
 }
 
 /// Where it stops, on the way to the right.
@@ -124,6 +126,8 @@ pub struct Plot {
     /// The names along the bottom if they are no numbers.
     pub places: Vec<str> = []
     pub traces: Vec<Trace>
+    /// What the colours mean. Empty: the experiments.
+    pub groups: Vec<str> = []
 }
 
 /// What the lines and points don't show: `; 1 with NaN in between; 2 failed without it`
@@ -181,6 +185,9 @@ pub fn plot(all: Vec<Sample>, name: str) -> Plot {
     Plot { name: name.clone(), lines: false, over, places, traces }
 }
 
+/// Whether a column counts steps or time.
+fn is_course(name: str) -> bool { has(words(name), COURSE) }
+
 /// Whether the runs only printed it as a column of a table: with others in the same rows, and none of them counts a step or
 /// the time. Such rows are no course of anything.
 pub fn is_table(all: Vec<Sample>, name: str) -> bool {
@@ -188,7 +195,7 @@ pub fn is_table(all: Vec<Sample>, name: str) -> bool {
     !long.is_empty() && long.all({ s =>
         let n = s.numbers.get_cloned(name) ?? Series { file: "", name: "" }
         let beside = s.numbers.values_view().to_vec().filter { x => x.file.is_empty() && x.count == n.count && x.first.at == n.first.at && x.last.at == n.last.at }
-        n.file.is_empty() && beside.len() > 1 && !beside.any({ x => x.first.value == x.low && x.last.value == x.high && has(words(x.name), COURSE) })
+        n.file.is_empty() && beside.len() > 1 && !beside.any({ x => x.first.value == x.low && x.last.value == x.high && is_course(x.name) })
     })
 }
 

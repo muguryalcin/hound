@@ -1,6 +1,6 @@
 namespace core
 
-/// What an agent reads that has never heard of hound. Every byte costs each of them, so it stays under 2.5 KB.
+/// What an agent reads that has never heard of hound. Every byte costs each of them, so it stays under 3 KB.
 pub const SKILL: str = """
 hound keeps what was asked, what ran and what came out. The owner reads that, not your chat, often weeks later. Write everything for somebody who knows nothing of it.
 
@@ -25,6 +25,13 @@ hound keeps what was asked, what ran and what came out. The owner reads that, no
 4. Close it, also when it failed:
    hound done e48 "Mostly. It drops from 0.31 to 0.12 bits, 3 seeds. Not tested: large model" --runs r213,r214
    First the answer to the title: how much, against what. Then what you didn't test.
+
+Show it where a picture says more, in a note or result. hound answers in words what it drew:
+   hound note e48 - <<'END'
+   ![What one sees](r213:loss.png)
+   END
+   Also rows.csv, train.py#40-52, your own page.html, and blocks ```mermaid or ```chart. A chart has the lines
+   title: Loss per rate / rows: e48 (its runs), r213 (what it printed) or r213:rows.csv / x: lr / y: loss / colour: seed
 
 Tell your helpers: "start every program with: hound run e48 --".
 

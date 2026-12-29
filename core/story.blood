@@ -80,7 +80,7 @@ pub fn headline(text: str) -> (str, str) {
     let end = all.find("\n") ?? all.len()
     let line = std.text.trim_matches(all[0..end].clone(), "# ").clone()
     // A table or a list says nothing without its other lines.
-    if ["|", "- ", "* ", "```", "1. ", ">"].any({ sign => line.starts_with(sign) }) { return ("", all) }
+    if ["|", "- ", "* ", "```", "1. ", ">"].any({ sign => line.starts_with(sign) }) || line.contains("![") { return ("", all) }
     // One word like "Yes." is no answer yet, so a short sentence takes the next one along.
     let end_of: Option<u64> = if line.len() > 90 { sentence_end("$line ", 40) } else { .None }
     if end_of is .Some(at) && at < line.len() && at <= 240 { return (line[0..at].clone(), "${line[at..].trim()}${all[end..]}") }

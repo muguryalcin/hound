@@ -54,18 +54,13 @@ priv fn Html.plot(mut h: Html, p: core.Project, s: Shown, i: u64) {
     let from = core.sources(runs)
     // One number is no plot. The run and its row say it.
     if runs.len() < 2 && !plot.lines { return }
+    for t in mut plot.traces { t.group = from.find_index({ id => id == s.all[t.at].of }) ?? 0 }
+    plot.groups = ["$id" for id in from]
+    let (x, y) = axes(plot)
     h.el("figure", "plot", [("id", "plot-$i")]) { h =>
-        let (xs, ys): (Vec<f64>, Vec<f64>) = ([], [])
-        for t in plot.traces {
-            for (x, y) in t.points { xs.push(x); ys.push(y) }
-            if t.lost is .Some(x) { xs.push(x) }
-        }
-        let x = if plot.places.is_empty() { core.Axis.new(xs, if plot.lines { std.f64.INFINITY } else { 100.0 }, if plot.lines { 0.0 } else { 0.04 }, LEFT_EDGE, RIGHT_EDGE) }
-            else { core.Axis { low: -0.5, high: plot.places.len().to_f64() - 0.5, log: false, from: LEFT_EDGE, to: RIGHT_EDGE } }
-        let y = core.Axis.new(ys, 1000.0, 0.04, BOTTOM_EDGE, TOP_EDGE)
         h.el("figcaption", "", []) { h =>
             h.put("b", "m", plot.name)
-            h.say("${if y.log { " on a log scale" } else { "" }}${if plot.over.is_empty() { "" } else { " over ${std.text.trim_matches(plot.over, "-")}${if x.log { " on a log scale" } else { "" }}" }}")
+            h.say(over(plot, x, y))
             let (hollow, silent) = (runs.any({ r => !r.is_sound() }), plot.silent(s.all))
             if hollow || s.of > 1 || !silent.is_empty() { h.put("small", "", "${core.count_runs(runs, s.of)}${if hollow { ", drawn hollow" } else { "" }}$silent") }
             if from.len() > 1 {
@@ -77,21 +72,53 @@ priv fn Html.plot(mut h: Html, p: core.Project, s: Shown, i: u64) {
                 }
             }
         }
-        h.el("svg", "", [("viewBox", "0 0 ${place(WIDTH)} ${place(HEIGHT)}"), ("role", "group"), ("class", if runs.len() > 12 { "many" } else { "" }), ("aria-label", "${plot.name} of ${core.some(runs.len(), "run")}")]) { h =>
-            let d = Drawing { plot: plot.clone(), i, x, y, changed: core.differing(s.all) }
-            h.grid(d)
-            // Where names stand already.
-            let named: Vec<(f64, f64)> = []
-            for id in from {
-                let own = d.plot.traces.filter { t => s.all[t.at].of == id }
-                // Those that end early lie above the others, or nobody could read their names.
-                own.sort_by { a, b => std.Ord.cmp(b.end(), a.end()) }
-                let before = named.len()
-                h.el("g", "c${s.colour(id)}", []) { h =>
-                    for t in own {
-                        let name = if !d.is_full() || from.len() == 1 { d.name(s.all[t.at], t.lost is .Some(_)) } else if named.len() == before { "$id" } else { "" }
-                        h.trace(s, d, t, name, mut named)
-                    }
+        h.canvas(s.all, Drawing { plot: plot.clone(), i, x, y, changed: core.differing(s.all), colours: [s.colour(id) for id in from] })
+    }
+}
+
+/// A chart that an agent asked for.
+fn Html.chart(mut h: Html, title: str, d: core.Drawn, i: u64) {
+    let ((x, y), groups) = (axes(d.plot), d.plot.groups.clone())
+    h.el("figcaption", "", []) { h =>
+        h.put("b", "", title)
+        h.put("small", "", "${d.plot.name}${over(d.plot, x, y)}")
+        if groups.len() > 1 { h.el("p", "", []) { h => for g in 0..std.num.min(groups.len(), COLOURS) { h.put("span", "c${g + 1}", core.short(groups[g], 40)) }; if groups.len() > COLOURS { h.put("span", "c0", "${groups.len() - COLOURS} more") } } }
+    }
+    h.canvas(d.all, Drawing { plot: d.plot.clone(), i, x, y, changed: core.differing(d.all), colours: [if g < COLOURS { g + 1 } else { 0 } for g in 0..std.num.max(groups.len(), 1)], spots: d.spots.clone() })
+}
+
+priv fn axes(plot: core.Plot) -> (core.Axis, core.Axis) {
+    let (xs, ys): (Vec<f64>, Vec<f64>) = ([], [])
+    for t in plot.traces {
+        for (x, y) in t.points { xs.push(x); ys.push(y) }
+        if t.lost is .Some(x) { xs.push(x) }
+    }
+    let x = if plot.places.is_empty() { core.Axis.new(xs, if plot.lines { std.f64.INFINITY } else { 100.0 }, if plot.lines { 0.0 } else { 0.04 }, LEFT_EDGE, RIGHT_EDGE) }
+        else { core.Axis { low: -0.5, high: plot.places.len().to_f64() - 0.5, log: false, from: LEFT_EDGE, to: RIGHT_EDGE } }
+    (x, core.Axis.new(ys, 1000.0, 0.04, BOTTOM_EDGE, TOP_EDGE))
+}
+
+/// ` over lr on a log scale`
+priv fn over(plot: core.Plot, x: core.Axis, y: core.Axis) -> str {
+    "${if y.log { " on a log scale" } else { "" }}${if plot.over.is_empty() { "" } else { " over ${std.text.trim_matches(plot.over, "-")}${if x.log { " on a log scale" } else { "" }}" }}"
+}
+
+priv fn Html.canvas(mut h: Html, all: Vec<core.Sample>, d: Drawing) {
+    let plot = d.plot.clone()
+    h.el("svg", "", [("viewBox", "0 0 ${place(WIDTH)} ${place(HEIGHT)}"), ("role", "group"), ("class", if plot.traces.len() > 12 { "many" } else { "" }), ("aria-label", "${plot.name} of ${core.some(plot.traces.len(), if d.spots.is_empty() { "run" } else { "point" })}")]) { h =>
+        h.grid(d)
+        // Where names stand already.
+        let named: Vec<(f64, f64)> = []
+        for g in 0..d.colours.len() {
+            let own = plot.traces.filter { t => t.group == g }
+            // Those that end early lie above the others, or nobody could read their names.
+            own.sort_by { a, b => std.Ord.cmp(b.end(), a.end()) }
+            let before = named.len()
+            h.el("g", "c${d.colours[g]}", []) { h =>
+                for t in own {
+                    let first = if named.len() == before { plot.groups.get_cloned(g) ?? "" } else { "" }
+                    let name = if !d.spots.is_empty() { core.short(first, 18) } else if !d.is_full() || d.colours.len() == 1 { d.name(all[t.at], t.lost is .Some(_)) } else { first }
+                    h.trace(all[t.at], d, t, name, mut named)
                 }
             }
         }
@@ -105,7 +132,7 @@ priv fn Shown.colour(s: Shown, id: core.Id) -> u64 {
 }
 
 /// One plot while it is drawn. `changed` are the settings that aren't the same in all runs of the page.
-priv struct Drawing { plot: core.Plot, i: u64, x: core.Axis, y: core.Axis, changed: Vec<str> }
+priv struct Drawing { plot: core.Plot, i: u64, x: core.Axis, y: core.Axis, changed: Vec<str>, colours: Vec<u64>, spots: Vec<str> = [] }
 
 priv fn Html.grid(mut h: Html, d: Drawing) {
     let (x, y, plot) = (d.x, d.y, d.plot.clone())
@@ -120,16 +147,17 @@ priv fn Html.grid(mut h: Html, d: Drawing) {
     for (at, text) in bottom { h.put("text", "under", text, [("x", place(at)), ("y", place(BOTTOM_EDGE + 20.0))]) }
 }
 
-priv fn Html.trace(mut h: Html, s: Shown, d: Drawing, t: core.Trace, name: str, mut named: Vec<(f64, f64)>) {
+priv fn Html.trace(mut h: Html, run: core.Sample, d: Drawing, t: core.Trace, name: str, mut named: Vec<(f64, f64)>) {
     let (x, y) = (d.x, d.y)
-    let run = s.all[t.at]
     let most = std.num.max(POINTS / d.plot.traces.len(), 16)
     let points = if t.points.len() > most { core.thinned(t.points, 2 * t.points.len() / most + 1, { p => p.1 }) } else { t.points.clone() }
-    let more: Vec<(str, str)> = [("href", "${run.run}")]
+    // Rows of a file that no run wrote lead nowhere.
+    let key = if d.spots.is_empty() { "${run.run}" } else { "${t.at}" }
+    let more: Vec<(str, str)> = if run.run == core.Id.project() { [] } else { [("href", "${run.run}")] }
     // Nobody wants to press Tab three hundred times to get to the posts.
     if d.is_full() { more.push(("tabindex", "-1")) }
     h.el("a", if run.is_sound() { "" } else { "hollow" }, more) { h =>
-        h.put("title", "", d.about(run))
+        h.put("title", "", if d.spots.is_empty() { d.about(run) } else { d.spots[t.at].clone() })
         let end = if points.is_empty() { (x.at(t.lost ?? 0.0), BOTTOM_EDGE) } else { (x.at(points[points.len() - 1].0), y.at(points[points.len() - 1].1)) }
         if points.len() > 1 {
             let (path, scale, from): (str, f64, (f64, f64)) = ("M", if d.plot.traces.len() > MANY { 1.0 } else { 10.0 }, (0.0, 0.0))
@@ -139,9 +167,9 @@ priv fn Html.trace(mut h: Html, s: Shown, d: Drawing, t: core.Trace, name: str, 
                 path.push("${place((to.0 - from.0) / scale)} ${place((to.1 - from.1) / scale)}")
                 from = to
             }
-            h.put("path", "", "", [("id", "line-${d.i}-${run.run}"), ("d", path)])
+            h.put("path", "", "", [("id", "line-${d.i}-$key"), ("d", path)])
             // Two pixels are hard to hit.
-            h.put("use", "", "", [("href", "#line-${d.i}-${run.run}")])
+            h.put("use", "", "", [("href", "#line-${d.i}-$key")])
         }
         if !points.is_empty() && (!d.plot.lines || !d.is_full() || !run.is_sound() || points.len() == 1) { h.put("circle", "", "", [("cx", place(end.0)), ("cy", place(end.1)), ("r", "4")]) }
         if t.lost is .Some(at) { h.put("path", "lost", "", [("d", "M${place(x.at(at) - 4.0)} ${place(end.1 - 4.0)}l8 8m0 -8l-8 8")]) }

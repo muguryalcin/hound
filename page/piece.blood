@@ -1,0 +1,94 @@
+/// What posts show besides words. Files of runs are foreign text: it is always escaped, or stands in a closed frame.
+namespace page
+
+/// So many rows of a table stand in a post.
+priv const FEW: u64 = 12
+/// Nobody follows the lines between more boxes.
+priv const BOXES: u32 = 60
+
+pub struct Piece { pub shape: Shape, pub from: str }
+
+pub enum Shape {
+    Picture
+    Own
+    Table { rows: core.Rows }
+    Code { from: u64, lines: Vec<str> }
+    Chart { title: str, drawn: core.Drawn }
+    Drawing(Svg)
+    Gone { why: str }
+}
+
+/// Boxes and lines that we drew ourselves out of a description. Its texts are escaped already.
+pub struct Svg { priv text: str }
+
+fn Html.piece(mut h: Html, p: core.Project, x: core.Piece) { h.el("figure", if x.form == .Chart { "piece plot" } else { "piece" }, []) { h => h.shape(p, x) } }
+
+/// Behind a text that is shown without its pieces.
+fn Html.kinds(mut h: Html, words: str) { if !words.is_empty() { h.say(" "); h.put("small", "kinds", words) } }
+
+priv fn Html.shape(mut h: Html, p: core.Project, x: core.Piece) {
+    let .Some(y) = h.pieces.get_cloned(x.key) else { return h.put("p", "by", x.line()) }
+    let r = x.file()
+    let kept = address(.File { path: r.path, line: 0, print: r.print }) ?? ""
+    match y.shape {
+        .Picture => h.el("a", "", [("href", kept.clone())]) { h => h.open("img", "", [("src", kept.clone()), ("alt", x.caption.clone()), ("loading", "lazy")]) },
+        .Own => {
+            h.owns += 1
+            let at = "own?at="
+            std.url.encode_component(mut at, x.key)
+            h.el("details", "", if h.owns == 1 { [("open", ""), ("id", at.clone())] } else { [("id", at.clone())] }) { h =>
+                h.put("summary", "by", "Page of the agent")
+                // It only loads once somebody opens it.
+                h.put("iframe", "", "", [("title", x.caption.clone()), ("sandbox", "allow-scripts"), ("loading", "lazy"), ("src", at.clone())])
+            }
+        }
+        .Table { rows } => {
+            h.rows(rows)
+            if rows.rows.len() > FEW { h.link("rest", "all ${rows.rows.len()} rows", kept) }
+        }
+        .Code { from, lines } => h.el("pre", "", []) { h => for i in 0..lines.len() { h.put("span", "no", "${from + i} "); h.say("${lines[i]}\n") } },
+        .Chart { title, drawn } => { h.charts += 1; h.chart(title, drawn, 100 + h.charts) }
+        .Drawing(svg) => h.el("div", "drawn", []) { h => h.raw(svg) },
+        .Gone { why } => h.put("p", "by", "This can't be shown: $why"),
+    }
+    h.el("figcaption", "", []) { h => if !x.caption.is_empty() { h.put("b", "", x.caption) }; if !y.from.is_empty() { h.el("small", "", []) { h => h.names(p, core.Id.project(), y.from) } } }
+}
+
+priv fn Html.rows(mut h: Html, r: core.Rows) {
+    h.el("table", "", []) { h =>
+        h.el("tr", "", []) { h => for name in r.columns { h.put("th", "", name) } }
+        for row in r.rows.slice(0, std.num.min(FEW, r.rows.len())) {
+            h.el("tr", "", []) { h => for cell in row { h.put("td", if (try std.num.parse_f64(cell)) is .Ok(_) { "n" } else { "" }, core.short(cell, 200)) } }
+        }
+    }
+}
+
+/// Mermaid as a picture in our colours, and what is in it.
+pub fn sketch(source: str) -> (Svg, str) fails { core.Refusal } {
+    // Colours of an agent would fight with ours, and in the dark nobody could read them.
+    let ours = [l.clone() for l in source.lines() if !["style ", "classDef ", "linkStyle ", "%%"].any({ w => l.trim().starts_with(w) })]
+    let style = mermaid.Style.light()
+    try {
+        let scene = mermaid.layout(mermaid.parse_with_limits(std.text.join(ours, "\n"), mermaid.Limits { max_nodes: BOXES, max_edges: 4 * BOXES })?, style)?
+        let svg = mermaid.to_svg_bare(scene, style)
+        for (hex, name) in [("#1f2328", "ink"), ("#59636e", "soft"), ("#ffffff", "paper"), ("#d0d7de", "rule"), ("#f6f8fa", "fill"), ("#0969da", "need"), ("#57606a", "soft"), ("#afb8c1", "dot")] { svg = svg.replace("\"$hex\"", "\"var(--$name)\"") }
+        let names = [std.text.join(n.lines, " ") for n in scene.nodes]
+        (Svg { text: svg }, if names.is_empty() { "hound drew it" } else { "${if names.len() == 1 { "1 box" } else { "${names.len()} boxes" }}: ${core.some_of(names)}. ${core.some(scene.edges.len(), "line")} between them" })
+    } catch {
+        mermaid.Error.Empty => fail core.Refusal { say: "the drawing is empty" }
+        mermaid.Error.UnsupportedDiagram { header, .. } => fail core.Refusal { say: "hound can't draw \"$header\". It draws flowchart, sequenceDiagram, stateDiagram, classDiagram and pie" }
+        mermaid.Error.Syntax { line, message, .. } => fail core.Refusal { say: "line $line of the drawing: $message" }
+        mermaid.Error.LimitExceeded { .. } => fail core.Refusal { say: "the drawing is too big. With more than $BOXES boxes nobody sees anything, so draw the part that matters" }
+    }
+}
+
+pub const PIECES: str = r##"
+.pieces { margin: 14px 0; } .pieces .piece { display: inline-block; vertical-align: top; width: calc(50% - 12px); margin: 0 12px 14px 0; } .pieces .piece:only-of-type { display: block; width: auto; }
+.piece { overflow-x: auto; font-family: var(--sans); font-size: 13.5px; }
+.piece img { display: block; max-width: 100%; max-height: 520px; } .piece .drawn svg { width: auto; max-width: 100%; height: auto; }
+.piece iframe { display: block; width: 100%; height: 320px; border: 0; }
+.piece table { width: auto; } .piece pre { margin: 0; } .piece .no { display: inline-block; min-width: 4ch; text-align: right; color: var(--dot); user-select: none; }
+.piece figcaption { margin-top: 8px; } .piece figcaption b { color: var(--ink); font-weight: 600; } .piece figcaption small { display: block; font-size: 12px; margin: 0; }
+.kinds { font-family: var(--sans); font-size: 11.5px; font-weight: 400; color: var(--soft); }
+.piece svg a { text-decoration: none; } .new .piece b::after { content: none; }
+"##

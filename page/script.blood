@@ -115,7 +115,7 @@ const feed = async f => {
 }
 document.addEventListener('load', e => e.target.matches?.('#views iframe') && feed(e.target), true)
 addEventListener('message', e => {
-  const frame = all('#views iframe').find(f => f.contentWindow === e.source)
+  const frame = all('iframe').find(f => f.contentWindow === e.source)
   if (frame && Number.isFinite(e.data)) frame.style.height = Math.min(e.data, 3000) + 'px'
 })
 async function send(at, words, field) {

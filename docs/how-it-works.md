@@ -362,6 +362,7 @@ requests can make the page wait, but not the commands.
 | `/P/r213?line=41#out` | a run with what it printed around line 41. Lines count as a terminal shows them, everywhere |
 | `/P/compare?of=e2,e3,r9` | their curves in one plot, and a row for each run |
 | `/P/e48?plot=val.loss` | the same page with the plot of this number first |
+| `/P/own?at=r7:view.html@3fa9...` | the page of an agent in a post, for its frame |
 | `/P/e48?to=e48.7#e48.7`, `?ask=e48.9` | the field answers this post, the dock shows this one of the things that wait |
 | `/P/view?name=loss`, `/P/rows?view=loss&of=e48` | a view of the owner for the frame, and its runs as JSON |
 | `/P/file?at=train.py:41` | a file of the project now, with `&of=r213` as this run found it |
@@ -412,6 +413,17 @@ which of them have no such number, a gap of NaN in between, or no points because
 hidden or doesn't stand is drawn hollow, never left out. An experiment has one colour, the seventh and later ones are
 grey. The server draws finished SVG from `points.json`. While somebody looks at a run that goes on, its numbers are
 read again every 5 s, or less often if reading takes over half a second.
+
+**Pieces.** What an agent writes can show more than words: `![caption](r7:loss.png)` a picture, `rows.csv` a table, `split.py#40-52`
+lines of code, `page.html` a page of its own, and the blocks `mermaid` and `chart`. All of it is in the text of the post, so there
+is nothing else to keep. When the post is written, hound adds the print of each file, `r7:loss.png@3fa9...`, and keeps its content.
+Of what a run wrote hound only knows size and time, so a file that changed since is refused. Code is as the run found it.
+A chart takes rows that a run printed (`rows: r6`), a file (`r6:rows.csv`), or one row for each run (`rows: e4`). For the last
+kind hound writes the runs that are over into the text, so the chart never changes, and the line below counts those that came since.
+It becomes lines if `x` counts steps or time, else dots. The answer says in words what was drawn and what was left out, and a
+wrong name refuses the command and says which there are. This holds for every text that an agent gives a command, `-u` and `-d`
+too, and happens before the command runs. Limits: 1 MB for a file, 10 MB for a picture, 60 boxes, 2,000 dots, 24 pieces on a
+page. Cards and lists show the text without its pieces and only the words for them, "chart, table". A page of an agent has the frame and the policy of a view, and gets no rows. Texts of the owner have no pieces.
 
 **Views.** `.hound/views/NAME.html` is a page of the owner's own, mostly written by an agent. It stands in a frame
 without an origin and with a policy of its own: no network, no storage, no links, and nothing of the page around it or
@@ -492,6 +504,7 @@ the same moves along, else it says "changed since" with the old line. It looks a
 | `files` | which files a run read and wrote |
 | `numbers` | reads the numbers of a run, and looks for those of a result |
 | `views` | the files of the owner's views and the rows for them |
+| `pieces` | what posts show: keeps their files, says what was drawn, gets it for the page |
 | `plots` | what the page draws of the numbers, and when they are read again |
 | `talk` | where commented lines are now, what a repair changed, and what the owner wrote before a run |
 | `look` | `hound show` for runs, lines and files, and `hound diff` |

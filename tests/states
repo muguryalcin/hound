@@ -20,6 +20,8 @@ done-phone | concepts | /concepts/e48 390 | nobody keeps it | r214 failed with 1
 going | concepts | /concepts/r294 | epoch 12 | loss over epoch
 compare | concepts | /concepts/compare?of=e41&of=e48 | loss over epoch
 graph | concepts | /concepts/graph?open=q11 1800 | disputed | check again | Fold
+pieces | pieces | /pieces/e1 | Last loss for each learning rate | 6 runs, r1 to r6 | loss over lr
+pieces-phone | pieces | /pieces/e1 390 dark | Loss while it learns
 graph-thread | concepts | /concepts/graph?at=e48 1800 | nobody keeps it | Outside of a question | Newest
 graph-dark | concepts | /concepts/graph 1800 dark | disputed
 long | long | /long/e1 | asks you
@@ -29,6 +31,8 @@ long-phone | long | /long/ 390 | Needs you
 overview | concepts | hound | OPEN QUESTIONS
 overview-empty | empty | hound
 show | concepts | hound show e48 | under q9
+show-pieces | pieces | for r in 1 2 3 4 5 6; do hound show r$r >/dev/null; done; hound show e1 && hound show e1 --full && hound show e1.10 | chart "Loss while it learns" | didn't keep this content | 6 lines over epoch
+draw | pieces | printf '%s\n' 'Dots:' '```chart' 'title: Loss at the end' 'rows: e1' 'x: lr' 'y: loss' '```'|hound note e1 -; printf '```chart\ntitle: a\nrows: e1\nx: rate\ny: loss\n```'|hound note e1 -; hound note e1 '![a](r1:b.png)' | 6 dots | there is no column rate | left no b.png
 show-long | long | hound show e1 | nowhere
 show-run | concepts | hound show r214 | failed with 1
 show-lists | concepts | hound show runs && hound show waiting && hound show ideas | r294

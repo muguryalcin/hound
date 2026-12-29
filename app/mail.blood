@@ -9,6 +9,8 @@ pub struct Request {
     pub args: Vec<str>
     pub dir: str
     pub caller: Option<Caller>
+    /// What the words of a post were if they came from the standard input.
+    @std.Json(omit_empty) pub text: str = ""
     /// NAME=value, only from a sandbox: there the server starts the program.
     @std.Json(omit_empty) pub vars: Vec<str> = []
 }
@@ -27,8 +29,9 @@ pub struct Call {
     pub vars: Vec<str> = []
     /// What `hound init` made before the project was there.
     pub made: Vec<str> = []
-    /// The words of the command.
+    /// The words of the command, and what stands for a - in them.
     pub args: Vec<str> = []
+    pub text: str = ""
 }
 
 @derive(Eq, std.Json)

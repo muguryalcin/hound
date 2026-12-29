@@ -85,6 +85,7 @@ fn Html.wrote(mut h: Html, class: str, p: core.Project, v: Voice, text: str, by:
 
 /// What somebody wrote, in full. The owner's words stay as they were typed, agents write Markdown.
 fn Html.prose(mut h: Html, p: core.Project, v: Voice, text: str, by: core.By) {
+    h.owns = 0
     if by.is_owner() { return h.el("p", "owner", []) { h => h.names(p, v.here, text) } }
     md.parse_events(text, .Gfm) { batch, inlines =>
         for i in 0..batch.events.len() {
@@ -99,9 +100,20 @@ fn Html.prose(mut h: Html, p: core.Project, v: Voice, text: str, by: core.By) {
                 .EndItem => h.shut("li"),
                 .EndList { kind, count } => for _ in 0..count { h.shut("li"); h.shut(list(kind)) },
                 .Heading { text: at, .. } => h.inline("h3", "", p, v, mut inlines, utf8(at.slice(batch.text))),
-                .Para { text: at, .. } => h.inline(if md.is_tight_para(batch.events, i) { "span" } else { "p" }, "", p, v, mut inlines, utf8(at.slice(batch.text))),
+                .Para { text: at, .. } => {
+                    let para = utf8(at.slice(batch.text))
+                    let pieces = core.pieces(para)
+                    // Inside a sentence its caption stays, or that would have a hole.
+                    for i in 1..=pieces.len() { let x = pieces[pieces.len() - i]; para = para.replace(x.raw(), if para.trim().ends_with(x.raw()) { "" } else { x.caption }) }
+                    if !para.trim().is_empty() { h.inline(if md.is_tight_para(batch.events, i) { "span" } else { "p" }, "", p, v, mut inlines, para) }
+                    if !pieces.is_empty() { h.el("div", "pieces", []) { h => for x in pieces { h.piece(p, x) } } }
+                }
                 .Rule => h.open("hr"),
-                .Code { text: at, .. } | .Raw { text: at } => h.put("pre", "", utf8(at.slice(batch.text))),
+                .Code { info, text: at } => {
+                    let block = utf8(at.slice(batch.text))
+                    if core.piece_in(utf8(info.slice(batch.text)), block) is .Some(x) { h.el("div", "pieces", []) { h => h.piece(p, x) } } else { h.put("pre", "", block) }
+                }
+                .Raw { text: at } => h.put("pre", "", utf8(at.slice(batch.text))),
                 .Table { text: at, layout } => h.table(p, v, mut inlines, utf8(at.slice(batch.text)), layout.body),
             }
         }

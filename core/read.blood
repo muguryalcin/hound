@@ -18,7 +18,7 @@ pub fn wide(text: str, to: u64) -> str {
 
 /// The first line of a text, cut at a word. Three dots say that there is more.
 pub fn short(text: str, most: u64) -> str {
-    let lines = text.trim().lines()
+    let lines = in_words(text).trim().lines()
     let line = (lines.get_cloned(0) ?? "").trim()
     if line.len() <= most { return if lines.len() > 1 { "$line ..." } else { line } }
     let cut = line[0..line.floor_char_boundary(most)].clone()
@@ -367,7 +367,7 @@ fn Project.show_post(p: Project, call: Call, id: Id, n: u64) -> str fails { Refu
 /// A post as its thread shows it. Of the owner's message the line that was quoted, because it can be about ten other
 /// things, and of what was understood and what came out more than the first line.
 fn Project.brief(p: Project, n: u64) -> str {
-    let (e, text) = (p.entry(n), p.text(n).trim())
+    let (e, text) = (p.entry(n), in_words(p.text(n)).trim())
     if e.what is .Asked && e.by is .Passed { said, .. } {
         for line in text.lines() {
             let at = line.lower().find(said.lower()) ?? continue
@@ -397,10 +397,13 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
             continue
         }
         let e = p.entry(posts[i])
-        let text = if full { "${p.text(posts[i])}${p.offers(posts[i])}" } else { p.brief(posts[i]) }
+        let text = if full { "${in_words(p.text(posts[i]))}${p.offers(posts[i])}" } else { p.brief(posts[i]) }
         let place = p.points_at(posts[i])
         let line = "${if place.is_empty() { "" } else { "${place[1..]}${call.line_now(p, posts[i])}: " }}$text   (${p.signed(e.n, call.by)}, ${e.at.said(call.now, call.zone)})"
-        if full { out.text.push("\n${wide("${p.name(posts[i])}", 8)}${wide(e.what.label(), 12)}$line") } else { out.add(e.what.label(), line) }
+        if full { out.text.push("\n${wide("${p.name(posts[i])}", 8)}${wide(e.what.label(), 12)}$line") } else {
+            out.add(e.what.label(), line)
+            if !e.by.is_owner() { for x in pieces(p.text(posts[i])) { if text.contains(x.line()) { continue }; out.add("  shows", x.line()) } }
+        }
     }
     for (n, chat) in p.calls_in(id) { if !kept.contains(n) { out.add("turn", "${p.name(n)} waits for ${p.who(.Agent { chat: chat.clone() }, call.by)}") } }
     p.say_used(id, mut out)

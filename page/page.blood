@@ -26,6 +26,8 @@ pub struct Look {
     pub checks: Vec<str> = []
     /// Changes whenever this page would. Empty means that the number of entries is enough.
     pub mark: str = ""
+    /// What the posts show, by what stands in their text.
+    pub pieces: Map<str, Piece> = Map.new()
     /// What stood in the lines that somebody points at, by their places.
     pub lines: Map<str, str> = Map.new()
     /// Which of the things that wait for the owner is shown, and the post that they want to answer, both by name.
@@ -66,6 +68,7 @@ struct Frame { title: str, here: str, open: Option<core.Id> = .None, of: str = "
 /// A whole page: the way around, a room, and beside it a thread or what is new. Any page can be the room of a thread.
 fn frame(p: core.Project, look: Look, k: Known, f: Frame, room: (mut Html) -> (), beside: (mut Html) -> ()) -> str {
     let h = Html.page()
+    h.pieces = look.pieces.clone()
     let last = if look.mark.is_empty() { "${p.entries.len()}" } else { look.mark.clone() }
     // What was new when a page was opened stays new on it, so the script gives this back.
     let held = ["$id:${look.seen.get_cloned(id) ?? 0}:${if look.visits.get_cloned(id) is .Some(at) { at.ms } else { 0 }}" for id in f.held]
@@ -176,8 +179,9 @@ fn hand(by: core.By) -> core.By { if by is .Quoted { chat, .. } { .Agent { chat:
 /// What came out, struck through if it no longer holds, without links.
 fn Html.answer(mut h: Html, p: core.Project, k: Known, v: Voice, id: core.Id) {
     let .Some(n) = p.result(id) else { return h.put("p", "a none", "${p.unanswered(id)}.") }
-    let (first, rest) = core.headline(p.text(n))
-    h.el("p", if k.doubts.contains("$id") { "a off" } else { "a" }, []) { h => h.line(p, v, if first.is_empty() { core.short(rest, 160) } else { first }) }
+    let (text, kinds) = core.unpieced(p.text(n))
+    let (first, rest) = core.headline(text)
+    h.el("p", if k.doubts.contains("$id") { "a off" } else { "a" }, []) { h => h.line(p, v, if first.is_empty() { core.short(rest, 160) } else { first }); h.kinds(kinds) }
 }
 
 /// What a list says about a thread in one or two words, and the colour of that.

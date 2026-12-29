@@ -79,10 +79,11 @@ priv fn variables() -> Vec<str> needs { std.sys.Env } {
     ["${std.text.from_utf8_lossy(v.key.view_of())}=${std.text.from_utf8_lossy(v.value.view_of())}" for v in std.sys.Env.vars_bytes()]
 }
 
-priv fn send(command: core.Command, args: Vec<str>, caller: Option<Caller>) -> Answer needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refusal, std.sys.IoError } {
+priv fn send(command: core.Command, args: Vec<str>, caller: Option<Caller>) -> Answer needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refusal, std.sys.IoError } {
     let home = home_dir()?
     let dir = std.sys.Fs.resolve(".")?
     let request = Request { args: args.clone(), dir: dir.clone(), caller: caller.clone() }
+    if command is .Note | .Done && args.contains("-") { request.text = std.text.from_utf8_lossy(std.sys.Stdio.read_all_bytes(TEXT)?) }
     let id = "${std.sys.Clock.wall().ns}-${std.sys.Process.pid()}"
     let folder = "$home/mail"
     let fenced = false

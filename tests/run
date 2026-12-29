@@ -472,6 +472,17 @@ is "a number from nowhere" "0.7 is nowhere in $leak. leak ended at 0.2589" "$sai
 is "a file from elsewhere" "outside of the project" "$(cd .. && "$hound" done e4 --file ../err 2>&1)"
 is "the file is kept" "\"text\":\"It is 0.26 and 0.8, not 0.7\",\"runs\":[\"$leak\"],\"file\":{\"path\":\"src/result.md\"" "$(cat "$record")"
 
+# A file in the post of an agent stays as it was, and its page gets the scripts but no way out.
+"$hound" run e4 -- sh -c 'echo "<b>one</b>" >own.html' >/dev/null
+is "a page in a post" 'page "Try it": r' "$(printf '![Try it](own.html)\n' | reader 'note e4 -')"
+echo two >own.html
+at=$(grep -o 'r[0-9]*:src/own.html@[0-9a-f]*' "$record" | tail -1)
+is "it stays as it was" "<b>one</b>" "$(get "${page}own?at=$at")"
+is "a changed file" "has changed since" "$(reader "note e4 '![a](${at%@*})'")"
+is "also in a decision" "none.csv in birds" "$(reader "note e4 -d 'see ![x](none.csv)'")"
+is "a way out of the project" "outside of the project" "$(ln -s /etc/hosts out.csv; reader "note e4 '![a](out.csv)'"; rm out.csv)"
+is "a file in the folder of the experiment" "1 row" "$(printf 'a,b\n1,2\n' >../.hound/files/e4/own.csv; reader "note e4 '![a](own.csv)'")"
+
 # hound is never the reason that a program doesn't run.
 is "no home" "[hi]" "[$(HOUND_HOME=/dev/null/x "$hound" run -- echo hi 2>/dev/null)]"
 if [ "$(uname)" = Darwin ]; then

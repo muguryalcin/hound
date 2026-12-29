@@ -49,7 +49,7 @@ fn Server.visit(mut s: Server, desk: u64, socket: i32, a: http.Ask) -> Option<ht
             for t in look.projects { if (try s.projects.get(t.name)) is .Ok(p) { home.add(p.project, page.Look { name: t.name.clone(), seen: p.seen(), most: 5, ..look.clone() }) } }
             return .Some(http.whole("text/html", home.done()))
         }
-        if a.path == "/page.css" { return .Some(http.whole("text/css", "${page.CSS}${page.GRAPH_CSS}")) }
+        if a.path == "/page.css" { return .Some(http.whole("text/css", "${page.CSS}${page.PIECES}${page.GRAPH_CSS}")) }
         if a.path == "/page.js" { return .Some(http.whole("text/javascript", "${page.JS}${page.GRAPH_JS}")) }
         if parts.len() != 3 || name != plain_name(name) { return .Some(nothing(a.path)) }
         // Loaded now, or read again if somebody changed it.
@@ -120,6 +120,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
     if leaf.is_empty() {
         look.intro = p.introduction() ?? ""
         look.mark = p.mark("project")
+        look.pieces = p.pieces(core.Id.project(), look)
         return http.whole("text/html", page.now(p.project, look, p.framed(core.Id.project()), [p.shown([who.going[0].clone()], "", "") for who in p.project.agents(5) if !who.going.is_empty()]))
     }
     if leaf == "graph" {
@@ -143,6 +144,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
         return http.said("200 OK", "")
     }
     let want = a.word("plot")
+    if leaf == "own" { return p.own_page(a.word("at"))? }
     if leaf == "view" { return p.view(a.word("name"))? }
     if leaf == "rows" { return p.rows(a.word("view"), p.project.named(a.word("of"))?)? }
     if leaf == "compare" {
@@ -170,6 +172,7 @@ priv fn Loaded.beside(mut p: Loaded, id: core.Id, mut look: page.Look, a: http.A
     if p.checked.get_cloned(id) is .Some(c) { look.checks = c.lines }
     p.read_lines(id)
     look.lines = p.lines.clone()
+    look.pieces = p.pieces(id, look)
     // A question shows its experiments, so only runs that are right in it.
     let runs = if id.kind() is .Question | .Project { p.project.thread(id).inside.filter { r => r.kind() == .Run } } else { p.drawn("$id") }
     let shown = p.shown(runs, "$id?", a.word("plot"), look.most)
@@ -202,6 +205,8 @@ priv fn Loaded.file(mut p: Loaded, look: page.Look, a: http.Ask) -> http.Reply n
         if print.is_empty() { fail Refusal { why: "hound didn't keep $path as $run found it. Now it is at file?at=$path" } }
     }
     let reply = http.Reply { policy: http.THEIRS }
+    let end = path[(std.text.rfind(path, ".") ?? path.len())..].lower()
+    let picture = match end { ".png" => "image/png", ".jpg" | ".jpeg" => "image/jpeg", ".gif" => "image/gif", ".webp" => "image/webp", ".svg" => "image/svg+xml", _ => "" }
     if print.is_empty() {
         let top = std.sys.Fs.resolve(p.options.top)?
         // Follows every link and every `..` first, and then looks where that leads.
@@ -214,13 +219,11 @@ priv fn Loaded.file(mut p: Loaded, look: page.Look, a: http.Ask) -> http.Reply n
         p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
         try {
             if p.code is .Some(c) {
-                if c.size(print)? > TEXT { fail Refusal { why: "$path was over 1 MB then. In ${p.dir}/code.git this prints it: git cat-file blob $print" } }
+                if c.size(print)? > (if picture.is_empty() { TEXT } else { PICTURE }) { fail Refusal { why: "$path was over 1 MB then. In ${p.dir}/code.git this prints it: git cat-file blob $print" } }
                 reply.body = c.read(print, "")?
             }
         } catch { code.GitError { .. } => fail Refusal { why: "hound didn't keep this content of $path" }, e => fail e }
     }
-    let end = path[(std.text.rfind(path, ".") ?? path.len())..].lower()
-    let picture = match end { ".png" => "image/png", ".jpg" | ".jpeg" => "image/jpeg", ".gif" => "image/gif", ".webp" => "image/webp", ".svg" => "image/svg+xml", _ => "" }
     if !picture.is_empty() { return http.Reply { kind: picture, ..reply } }
     if reply.file.is_empty() && reply.body.len() <= TEXT && !reply.body.contains(0) && (try std.text.from_utf8_slice(reply.body)) is .Ok(text) {
         return http.whole("text/html", page.file(p.project, look, path, line, text, if print.is_empty() { "as it is now" } else { "as it was" }))

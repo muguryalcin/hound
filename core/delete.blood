@@ -99,6 +99,7 @@ pub fn Project.prints(p: Project) -> std.Set<str> {
             .Result { file: .Some(kept), .. } | .File { file: kept } => { let _ = prints.insert(kept.print.clone()) }
             _ => {}
         }
+        for x in pieces(p.text(e.n)) { let _ = prints.insert(x.file().print.clone()) }
         for place in e.what.places() { if place is .File { print, .. } { if !print.is_empty() { let _ = prints.insert(print.clone()) } } }
     }
     prints

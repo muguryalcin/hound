@@ -271,6 +271,7 @@ pub fn apart(text: str, most: u64) -> (str, str) {
     if end < most / 3 { end = std.text.rfind(window, " ") ?? window.len() }
     let head = all[0..end].clone()
     if std.text.count(head, "```") % 2 == 1 { end = std.text.rfind(head, "```") ?? 0 }
+    if (try std.text.rfind(head, "![")) is .Ok(at) && at < end && !head[at..].contains(")") { end = at }
     // A table goes with its first line.
     head = all[0..end].trim().clone()
     while head.contains("\n") && std.text.trim_start(head[(std.text.rfind(head, "\n") ?? 0)..]).starts_with("|") { head = head[0..std.text.rfind(head, "\n") ?? 0].trim().clone() }

@@ -217,10 +217,11 @@ priv fn Html.remark(mut h: Html, p: core.Project, look: Look, k: Known, id: core
             let end = after[after.len() - 1]
             h.el("summary", "", []) { h =>
                 h.place(p, look, id, n)
-                h.put("div", "brief", core.short(p.text(n).replace("**", "").replace("`", ""), 130))
+                let (text, kinds) = core.unpieced(p.text(n))
+                h.el("div", "brief", []) { h => h.say(core.short(text.replace("**", "").replace("`", ""), 130)); h.kinds(kinds) }
                 h.el("div", "s dim", []) { h =>
                     if p.is_settled(after) { h.put("span", "good", "✓ settled. ") }
-                    h.say("${p.known_as(p.entry(end).by)} ${p.verb(end).0}: ${core.short(wish(p, look, end).replace("`", ""), 110)} ")
+                    h.say("${p.known_as(p.entry(end).by)} ${p.verb(end).0}: ${core.short(core.in_words(wish(p, look, end)).replace("`", ""), 110)} ")
                     h.put("u", "", "show")
                 }
             }

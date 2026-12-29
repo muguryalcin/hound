@@ -154,7 +154,7 @@ priv fn Html.side(mut h: Html, p: core.Project, look: Look, k: Known, id: core.I
             let (e, (verb, bad)) = (p.entry(n), p.verb(n))
             h.el("a", "", [("href", "${e.thread}#${p.name(n)}")]) { h =>
                 h.face(p, hand(e.by), true)
-                h.el("span", "", []) { h => h.put("b", if bad { "bad" } else { "" }, "${p.known_as(hand(e.by))} $verb"); h.say(" ${core.short(core.headline(if e.thread == id || e.what is .Mark { p.text(n) } else { p.title(e.thread) }).0, 90)}") }
+                h.el("span", "", []) { h => h.put("b", if bad { "bad" } else { "" }, "${p.known_as(hand(e.by))} $verb"); let (text, kinds) = core.unpieced(if e.thread == id || e.what is .Mark { p.text(n) } else { p.title(e.thread) }); h.say(" ${core.short(core.headline(text).0, 90)}"); h.kinds(kinds) }
             }
         }
         if news.len() > 6 { h.put("p", "s dim", "and ${news.len() - 5} more") }

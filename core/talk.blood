@@ -330,7 +330,7 @@ pub fn Project.seen_by(p: Project, n: u64, now: Time, zone: i64) -> Option<str> 
 
 /// The owner's words, whole up to 1,000 characters. What is longer names the command that shows the rest.
 fn Project.in_whole(p: Project, n: u64) -> str {
-    let text = indented(p.text(n))
+    let text = indented(if p.entry(n).by.is_owner() { p.text(n) } else { in_words(p.text(n)) })
     if [c for c in text.chars()].len() <= 1000 { text } else { "${text[0..text.floor_char_boundary(1000)]} ... (cut. All of it: hound show ${p.name(n)})" }
 }
 

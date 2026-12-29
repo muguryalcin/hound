@@ -1,0 +1,19 @@
+{"format":1}
+{"n":1,"at":"2026-12-28T09:00:00Z","in":"project","by":{"who":"hound"},"what":{"kind":"met","id":"c1","program":"claude","session":"1f0c2a77"}}
+{"n":2,"at":"2026-12-28T09:01:00Z","in":"project","by":{"who":"agent","chat":"c1"},"what":{"kind":"opened","id":"e1","title":"Which learning rate is best?"}}
+{"n":3,"at":"2026-12-28T09:01:00Z","in":"e1","by":{"who":"agent","chat":"c1"},"what":{"kind":"own","text":"before the long training starts"}}
+{"n":4,"at":"2026-12-28T09:01:00Z","in":"e1","by":{"who":"agent","chat":"c1"},"what":{"kind":"understood","text":"We train the small bird model with three learning rates, two seeds each. The loss says how wrong it still is, so lower is better."}}
+{"n":5,"at":"2026-12-28T09:05:00Z","in":"e1","by":{"who":"agent","chat":"c1"},"what":{"kind":"started","id":"r1","run":{"command":["python","train.py","--lr","0.1","--seed","1"],"host":"mac","code":""}}}
+{"n":6,"at":"2026-12-28T09:07:00Z","in":"r1","by":{"who":"hound"},"what":{"kind":"ended","how":{"code":{"0":0}},"ms":120000,"files":"all"}}
+{"n":7,"at":"2026-12-28T09:08:00Z","in":"e1","by":{"who":"agent","chat":"c1"},"what":{"kind":"started","id":"r2","run":{"command":["python","train.py","--lr","0.1","--seed","2"],"host":"mac","code":""}}}
+{"n":8,"at":"2026-12-28T09:10:00Z","in":"r2","by":{"who":"hound"},"what":{"kind":"ended","how":{"code":{"0":0}},"ms":120000,"files":"all"}}
+{"n":9,"at":"2026-12-28T09:11:00Z","in":"e1","by":{"who":"agent","chat":"c1"},"what":{"kind":"started","id":"r3","run":{"command":["python","train.py","--lr","0.3","--seed","1"],"host":"mac","code":""}}}
+{"n":10,"at":"2026-12-28T09:13:00Z","in":"r3","by":{"who":"hound"},"what":{"kind":"ended","how":{"code":{"0":0}},"ms":120000,"files":"all"}}
+{"n":11,"at":"2026-12-28T09:14:00Z","in":"e1","by":{"who":"agent","chat":"c1"},"what":{"kind":"started","id":"r4","run":{"command":["python","train.py","--lr","0.3","--seed","2"],"host":"mac","code":""}}}
+{"n":12,"at":"2026-12-28T09:16:00Z","in":"r4","by":{"who":"hound"},"what":{"kind":"ended","how":{"code":{"0":0}},"ms":120000,"files":"all"}}
+{"n":13,"at":"2026-12-28T09:17:00Z","in":"e1","by":{"who":"agent","chat":"c1"},"what":{"kind":"started","id":"r5","run":{"command":["python","train.py","--lr","1","--seed","1"],"host":"mac","code":""}}}
+{"n":14,"at":"2026-12-28T09:19:00Z","in":"r5","by":{"who":"hound"},"what":{"kind":"ended","how":{"code":{"0":0}},"ms":120000,"files":"all"}}
+{"n":15,"at":"2026-12-28T09:20:00Z","in":"e1","by":{"who":"agent","chat":"c1"},"what":{"kind":"started","id":"r6","run":{"command":["python","train.py","--lr","1","--seed","2"],"host":"mac","code":""}}}
+{"n":16,"at":"2026-12-28T09:22:00Z","in":"r6","by":{"who":"hound"},"what":{"kind":"ended","how":{"code":{"0":0}},"ms":120000,"files":"all"}}
+{"n":17,"at":"2026-12-28T09:24:00Z","in":"e1","by":{"who":"agent","chat":"c1"},"what":{"kind":"note","text":"How the parts hang together:\n\n```mermaid\nflowchart LR\n  A[Photos] --> B[Split by bird]\n  B --> C[Train]\n  B --> D[Test]\n```\n\n![What the model looks at](r1:map.png@3fa9c1e0aa3fa9c1e0aa3fa9c1e0aa3fa9c1e0aa)"}}
+{"n":18,"at":"2026-12-28T09:26:00Z","in":"e1","by":{"who":"agent","chat":"c1"},"what":{"kind":"result","text":"None of them is clearly best: the two seeds differ as much as the rates.\n\n```chart\ntitle: Last loss for each learning rate\nrows: r1, r2, r3, r4, r5, r6\nx: lr\ny: loss\n```\n\n```chart\ntitle: Loss while it learns\nrows: r1, r2, r3, r4, r5, r6\nx: epoch\ny: loss\ncolour: lr\n```\n\nNot tested: more seeds.","runs":["r1","r2","r3","r4","r5","r6"]}}

@@ -267,17 +267,22 @@ priv fn Table.printed(mut t: Table, line: [u8]) {
     if line.len() > 2000 { return }
     if std.bytes.find_byte_opt(line, 0x1b) is .Some(_) { t.printed(uncolored(line).view_of()); return }
     if line.len() > 0 && line[0] == '{' { t.row = t.line; let _ = t.json(line); t.levels.clear(); return }
+    for (name, value) in pairs(std.text.from_utf8_lossy(line)) { t.add(t.column(name), t.line, value) }
+}
+
+/// The names and numbers of a printed line, or nothing if it has other words too.
+fn pairs(line: str) -> Vec<(str, f64)> {
     let (name, found): (str, Vec<(str, f64)>) = ("", [])
-    for word in std.text.split_whitespace(std.text.from_utf8_lossy(line).replace(",", " ").replace(";", " ").replace("|", " ").replace("=", " ").replace(": ", " ")) {
+    for word in std.text.split_whitespace(line.replace(",", " ").replace(";", " ").replace("|", " ").replace("=", " ").replace(": ", " ")) {
         if word == "-" { continue }
         let short = std.text.trim_matches(word, "()[]:")
-        if short.is_empty() { return }
+        if short.is_empty() { return [] }
         let value = value_of(short)
         if value is .Some(x) && !name.is_empty() { found.push((name, x)); name = ""; continue }
-        if value is .Some(_) || !std.text.is_ascii_alpha(short.byte(0)) || name.len() > 30 { return }
+        if value is .Some(_) || !std.text.is_ascii_alpha(short.byte(0)) || name.len() > 30 { return [] }
         name = "$name $short".trim()
     }
-    if name.is_empty() { for (name, value) in found { t.add(t.column(name), t.line, value) } }
+    if name.is_empty() { found } else { [] }
 }
 
 /// `3/10` is 3, `31ms` and `31°C` are 31. By bytes, because a unit can end in the middle of a letter.
@@ -304,7 +309,7 @@ pub fn weight(name: str) -> u64 {
     if has(all, COUNTING) { 0 } else { (if has(all, TELLING) { 4u64 } else { 1 }) + (if has(all, ["val", "test", "eval", "held"]) { 1 } else { 0 }) }
 }
 
-priv fn has(all: Vec<str>, list: [str]) -> bool { all.any { w => list.any({ x => w == x || x.len() > 2 && w.starts_with(x) }) } }
+fn has(all: Vec<str>, list: [str]) -> bool { all.any { w => list.any({ x => w == x || x.len() > 2 && w.starts_with(x) }) } }
 
 /// The most telling first. What a run writes it often prints too, or once more as the end of a curve, and once is
 /// enough.
