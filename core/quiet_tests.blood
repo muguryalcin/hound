@@ -6,7 +6,7 @@ test "a comment or a decision never makes a link, what somebody understood or fo
     let d = day()?
     let _ = d.type("new later -u why -w later")
     let e2 = Id.new(.Experiment, 2)
-    let _ = (d.type("note e2 'the same as in e1'"), d.type("note e2.2 'see e1'"), d.type("mark e2 'e1 has it too' --as question"), d.type("note e2 -d 'not as in e1'"))
+    let _ = (d.type("note e2 'the same as in e1'"), d.type("note e2.2 'see e1'"), d.type("note e2 'e1 has it too' --as question"), d.type("note e2 -d 'not as in e1'"))
     let asked = d.project.entries.len()
     let _ = d.type("answer ${d.project.name(asked)} 'as in e1'")
     assert d.project.grounds(e2).is_empty()

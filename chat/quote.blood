@@ -37,6 +37,12 @@ priv fn search(steps: Vec<Step>, words: str, pasted: bool) -> Quote {
     if hits.is_empty() { .NotThere } else if hits.len() == 1 || same { .Found { n: hits[0].0.n, text: hits[0].0.text.clone(), pasted } } else { .Several { ns: [h.0.n for h in hits], pasted } }
 }
 
+/// Whether one or two words stand in a message that has more than them.
+pub fn is_part(steps: Vec<Step>, words: str) -> bool {
+    let want = std.text.join(plain(words), "")
+    steps.any { s => s.kind == .Typed && stands_in(plain(core.typed_and_pasted(s.text).0), want) }
+}
+
 /// Whether a message has anything that the owner didn't paste.
 pub fn Step.is_own(s: Step) -> bool { s.kind == .Typed && !core.typed_and_pasted(s.text).0.trim().is_empty() }
 
@@ -61,8 +67,11 @@ priv fn digit(c: std.text.Char) -> bool { c >= '0' && c <= '9' }
 /// The same letters in the same order, from the beginning of a word to the end of one: "fine-tune" is "finetune".
 priv fn holds(have: Vec<str>, want: Vec<str>) -> bool {
     let all = std.text.join(want, "")
-    if want.len() < 3 { return !want.is_empty() && std.text.join(have, "") == all }
-    all.push(" ")
+    if want.len() < 3 { !want.is_empty() && std.text.join(have, "") == all } else { stands_in(have, all) }
+}
+
+priv fn stands_in(have: Vec<str>, letters: str) -> bool {
+    let all = "$letters "
     for start in 0..have.len() {
         let at = 0
         for i in start..have.len() {

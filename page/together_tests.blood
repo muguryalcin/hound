@@ -26,7 +26,7 @@ test "the field asks why something is wrong, or about a line, and sends the comm
     let (result, decided) = ("${s.p.name(s.p.entries.len() - 1)}", "${s.p.name(s.p.entries.len())}")
     assert page_of(s, "e1").contains("href=\"e1?to=$decided&amp;wrong\"") && page_of(s, "r1").contains("href=\"r1?to=r1&amp;wrong\"")
     assert page_of(s, "e1", result, true).contains("[&quot;wrong&quot;,&quot;$result&quot;,&quot;--&quot;]")
-    assert page_of(s, "e1", decided, true).contains("[&quot;mark&quot;,&quot;$decided&quot;,&quot;--as&quot;,&quot;mistake&quot;,&quot;--&quot;]")
+    assert page_of(s, "e1", decided, true).contains("[&quot;note&quot;,&quot;$decided&quot;,&quot;--as&quot;,&quot;mistake&quot;,&quot;--&quot;]")
     assert page_of(s, "r1", "r1", true).contains("[&quot;wrong&quot;,&quot;r1&quot;,&quot;--&quot;]")
     assert page_of(s, "r1").contains("href=\"r1?to=r1%3A2\"") && page_of(s, "r1", "r1:2").contains("[&quot;note&quot;,&quot;r1:2&quot;,&quot;--&quot;]")
     assert page_of(s, "e1", "a.py:4").contains("[&quot;note&quot;,&quot;a.py:4&quot;,&quot;--on&quot;,&quot;e1&quot;,&quot;--&quot;]")

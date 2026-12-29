@@ -60,7 +60,7 @@ test "an axis fits every number that a run can print" {
 
 priv const COMMANDS: [str; 28] = [
     "note|e1|TEXT", "note|TEXT|TEXT", "note|r1:N|TEXT", "note|train.py:N|TEXT|--on|e1", "note|e1|--title|TEXT", "new|TEXT|-u|TEXT|-w|TEXT", "new|TEXT|--idea", "done|e1|TEXT", "done|e1|TEXT|--runs|TEXT"
-    "show|TEXT", "show|e1.N", "show|TEXT|--full", "find|TEXT", "limit|project|N", "limit|project|N|--hours", "limit|q1|TEXT", "mark|e1.N|TEXT|--as|mistake", "mark|e1|TEXT|--as|checked", "answer|e1.N|TEXT", "wrong|TEXT|TEXT"
+    "show|TEXT", "show|e1.N", "show|TEXT|--full", "find|TEXT", "limit|project|N", "limit|project|N|--hours", "limit|q1|TEXT", "note|e1.N|TEXT|--as|mistake", "note|e1|TEXT|--as|checked", "answer|e1.N|TEXT", "wrong|TEXT|TEXT"
     "link|e1|TEXT", "undo|e1.N|TEXT", "ask|e1|TEXT", "hide|TEXT|TEXT", "move|e1|TEXT", "tag|e1|TEXT", "TEXT|TEXT", "TEXT"
 ]
 

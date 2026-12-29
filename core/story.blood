@@ -96,7 +96,7 @@ priv fn is_whole(text: str, quote: str) -> bool {
 pub fn Project.told_since(p: Project, id: Id, seen: u64) -> Vec<u64> {
     p.posts(id).filter { n =>
         n > seen && !p.entry(n).by.is_owner() && !p.is_kept(n) && p.entry(n).what
-            is .Own | .Understood | .Decided | .Note | .Result | .File | .Asks | .Answered | .Mark | .Limit | .Rule | .Fence
+            is .Unfound | .Own | .Understood | .Decided | .Note | .Result | .File | .Asks | .Answered | .Mark | .Limit | .Rule | .Fence
     }
 }
 

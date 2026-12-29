@@ -26,28 +26,37 @@ fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, e
         return say
     }
     if id.kind() != .Experiment { fail Refusal { why: "a reader reads an experiment, a run or a file of a run: hound read e48" } }
-    // All of a family share it, because hound can know the name of a helper at one part and not at the next.
-    let family = if by.by.chat() is .Some(chat) { p.project.starters(chat) } else { [] }
-    let reader = if family.is_empty() { by.by.chat() ?? core.Id.project() } else { family[family.len() - 1].clone() }
-    let file = "${p.dir}/reads/$reader-$id.json"
+    let file = p.packet_file(by, id)
     if end {
         let say = p.project.end_reading(by, id)?
         // Other helpers of the same chat may still read it.
         if !by.by.is_unsure() { std.sys.Fs.remove(file) ?? () }
         return say
     }
-    let k = if part == 1 { p.packet(call, by, id, checks) catch { code.GitError { text } => fail Refusal { why: text }, e => fail e } } else {
-        read_json<core.Packet>(file) catch { _ => fail Refusal { why: "begin with: hound read $id" } }
-    }
+    let kept = p.kept_packet(by, id, part)
+    if kept is .None && part > 1 && p.project.continues(id, by.by, part) { fail Refusal { why: "the parts that you began with are gone. Begin again with: hound read $id" } }
+    let k = if kept is .Some(k) { k.clone() } else { p.packet(call, by, id, checks) catch { code.GitError { text } => fail Refusal { why: text }, e => fail e } }
     let say = k.page(name, part)?
     // Only who checks has to have opened everything.
     if k.is_check { p.project.read_part(by, id, part, k)? }
     // One part that is no check, as the line to pass on, leaves the parts of a helper alone.
-    if part == 1 && (k.is_check || k.parts.len() > 1) {
+    if kept is .None && (k.is_check || k.parts.len() > 1) {
         std.sys.Fs.make_dir_all("${p.dir}/reads")?
         std.sys.write_text(file, std.json.encode(k))?
     }
     say
+}
+
+/// All of a family share it, because hound can know the name of a helper at one part and not at the next.
+priv fn Loaded.packet_file(p: Loaded, by: core.Call, id: core.Id) -> str {
+    let family = if by.by.chat() is .Some(chat) { p.project.starters(chat) } else { [] }
+    "${p.dir}/reads/${if family.is_empty() { by.by.chat() ?? core.Id.project() } else { family[family.len() - 1].clone() }}-$id.json"
+}
+
+/// The parts that somebody has begun to read. Whoever begins a check gets new ones, or they would check what was there before.
+fn Loaded.kept_packet(p: Loaded, by: core.Call, id: core.Id, part: u64) -> Option<core.Packet> needs { std.sys.Fs } {
+    let k = read_json<core.Packet>(p.packet_file(by, id)) ?? return .None
+    if p.project.continues(id, by.by, part) || part > 1 && !k.is_check { .Some(k) } else { .None }
 }
 
 priv fn Loaded.packet(mut p: Loaded, call: Call, asked_by: core.Call, id: core.Id, checks: Vec<str>) -> core.Packet needs { Machine } fails { code.GitError, std.sys.IoError } {
@@ -167,8 +176,8 @@ fn Loaded.content(p: Loaded, print: str) -> Option<str> needs { std.sys.Process 
 }
 
 /// What stands at a place that somebody wants to mark: an output, or a file as the runs of the experiment
-/// had it, the latest first.
-fn Loaded.held(mut p: Loaded, call: Call, place: str, on: Option<str>) -> Vec<core.Held> needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+/// had it, the latest first, and then as it is now.
+fn Loaded.held(mut p: Loaded, call: Call, by: core.Call, place: str, on: Option<str>) -> Vec<core.Held> needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
     let here = core.Place.parse(place)
     if here is .Line { run, .. } | .Whole { id: run } {
         let id = p.project.named("$run")?
@@ -176,7 +185,7 @@ fn Loaded.held(mut p: Loaded, call: Call, place: str, on: Option<str>) -> Vec<co
         let .Some(text) = p.printed(id) else { return [] }
         return [core.Held { place: here, text: std.text.join(core.printed_lines(text), "\n") }]
     }
-    let .File { path, print, .. } = here else { return [] }
+    let .File { path, line, print } = here else { return [] }
     p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
     // Named from where the reader stands, or as hound names it.
     let names = [std.text.strip_prefix(std.path.normalize(std.path.join(call.dir, path)), "${call.top}/") ?? path.clone(), path.clone()]
@@ -188,8 +197,12 @@ fn Loaded.held(mut p: Loaded, call: Call, place: str, on: Option<str>) -> Vec<co
             let is = p.print(run, name)
             if is.is_empty() || !is.starts_with(print) || prints.contains(is) { continue }
             prints.push(is.clone())
-            if p.content(is) is .Some(text) { held.push(core.Held { place: .File { path: name.clone(), line: 0, print: is }, text }) }
+            if p.content(is) is .Some(text) { held.push(core.Held { place: .File { path: name.clone(), line, print: is }, text }) }
         }
+    }
+    if by.files.get_cloned(0) is .Some(f) && !prints.contains(f.print) {
+        if print.is_empty() { p.keep(f.path, call.top)? }
+        if p.content(f.print) is .Some(text) { held.push(core.Held { place: .File { path: f.path.clone(), line, print: f.print.clone() }, text }) }
     }
     held
 }

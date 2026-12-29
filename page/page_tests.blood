@@ -173,6 +173,14 @@ test "an answer is sent as the words that somebody would type" {
     assert thread(s.p, Look { ask: "e1.3", ..look() }, Open { id: id("e1") }).contains("id=\"need-e1.3\"")
 }
 
+test "words that the owner never typed are shown as not found, under the agent's name" {
+    let s = Story.new()?
+    s.open("project", "e1", "without it")?
+    for what in [core.What.Unfound { text: "use the old split" }, .Understood { text: "The old split again" }] { s.tell(agent(), "e1", what.clone())? }
+    let html = thread(s.p, look(), Open { id: id("e1") })
+    assert html.contains("not found in the chat: ") && html.contains("quotes you") && !html.contains("class=\"owner\"")
+}
+
 test "a talk says whose turn it is, what became of a comment and who has seen the owner's words" {
     let s = Story.new()?
     s.open("project", "e1", "without it")?

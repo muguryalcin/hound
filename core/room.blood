@@ -102,7 +102,7 @@ priv fn Project.goes_with(p: Project, a: Post, b: Post, last: u64) -> bool {
     // What an answer stands on belongs to it, and nothing else does.
     if a.weight == .Repaired || p.is_remark(a.n) && p.is_remark(y.n) && p.is_same_reading(a.n, y.n) { return true }
     if a.weight == .Happened { return !(x.what is .Started || y.what is .Started) && if a.all.contains(last) { y.what is .Linked } else { y.n != last || a.all.all({ n => p.entry(n).what is .Linked }) } }
-    y.at.ms - x.at.ms <= AT_ONCE && [x, y].all { e => e.by is .Agent && !p.is_remark(e.n) && e.what is .Own | .Understood | .Decided | .Note }
+    y.at.ms - x.at.ms <= AT_ONCE && [x, y].all { e => e.by is .Agent && !p.is_remark(e.n) && e.what is .Unfound | .Own | .Understood | .Decided | .Note }
 }
 
 /// Whether an agent says something about a place: a line, a run or a post.
@@ -131,7 +131,7 @@ priv fn Project.is_first(p: Project, all: Vec<u64>, n: u64, id: Id) -> bool { al
 pub fn Project.verb(p: Project, n: u64) -> (str, bool) {
     let e = p.entry(n)
     match e.what {
-        .Asked => ("asked", false), .Own => ("had an idea", false), .Understood => ("explains", false), .Decided => ("decided", false), .Result => ("answered", false), .Asks => ("asks you", false),
+        .Asked => ("asked", false), .Unfound => ("quotes you", false), .Own => ("had an idea", false), .Understood => ("explains", false), .Decided => ("decided", false), .Result => ("answered", false), .Asks => ("asks you", false),
         .Mark { sign, .. } => match sign { .Mistake | .Wrong => ("found a mistake", true), .Decision => ("asks about a decision", false), .Request => ("misses something", false), .Look => ("doubts something", false), .Checked => (if p.is_no_check(n) { "looked at it" } else { "checked it" }, false) },
         .Answered { fixed: .Some(by), .. } => ("repaired it in $by${if by is .Whole { id } && id.kind() == .Run && !p.fell(id).is_empty() { ", which ${p.fell(id)}" } else { "" }}", false),
         .Answered { yes: .Some(false), .. } => (if e.by.is_owner() { "said no" } else { "disagrees" }, false),

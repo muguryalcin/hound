@@ -32,7 +32,7 @@ test "no odd request ends the server: from a browser" (seed: u64) {
                 query.push("&${word.replace("N", o.number())}")
                 if o.below(3) > 0 && !word.contains("N") { std.url.encode_component(mut query, o.text()) }
             }
-            let click: Vec<str> = [["note", "find", "mark", "limit", "new", "title", "options"][o.below(7)].clone(), "e1", o.text(), "--", o.text()]
+            let click: Vec<str> = [["note", "find", "undo", "limit", "new", "title", "options"][o.below(7)].clone(), "e1", o.text(), "--", o.text()]
             let body = if o.below(2) == 0 { o.near(std.json.encode(click)) } else { std.json.encode(click) }
             let first = if o.below(4) == 0 { "POST /aa/do" } else { "${["GET", "GET", "GET", "POST"][o.below(4)]} /aa/${LEAVES[o.below(LEAVES.len())]}?$query" }
             let heard = http.Heard {}
@@ -53,7 +53,7 @@ test "no odd request ends the server: from a command" (seed: u64) {
         let (o, s) = (core.Odd.new(seed), two_projects()?)
         odd_project(mut s, mut o)?
         for i in 0..25 {
-            let args: Vec<str> = [["note", "show", "read", "mark", "find", "limit", "done", "link", "view", "diff"][o.below(10)].clone(), ["e1", "r1", "r1:2", "train.py:1", o.text()][o.below(5)].clone(), o.text()]
+            let args: Vec<str> = [["note", "show", "read", "undo", "find", "limit", "done", "link", "view", "diff"][o.below(10)].clone(), ["e1", "r1", "r1:2", "train.py:1", o.text()][o.below(5)].clone(), o.text()]
             for more in ["--part", "--on", "--full", "--json"] { if o.below(4) == 0 { args.push(more.clone()); if more == "--part" { args.push(o.number()) } else if more == "--on" { args.push(o.text()) } } }
             std.sys.Fs.write("/h/mail/$i-1.json", if i % 2 == 0 { o.bytes(REQUEST) } else { std.bytes.of_str(std.json.encode(Request { args, dir: "/aa", caller: .None })) })?
             let waiting: Vec<Letter> = Vec.new_linear()

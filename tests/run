@@ -147,7 +147,7 @@ Please use the new split" "$(cd "$box/chatty" && "$hound" show c1:1)"
     scripted "'$hound' new 'do birds sing' --own 'to hear it' -u '$why'; '$hound' done e2 'They do'"
     logged b1 2
     written "\"kind\":\"typed\".*\"step\":3" >/dev/null
-    scripted "'$hound' read e2; '$hound' mark e2 'I heard them' --as checked; '$hound' read e2 --end"
+    scripted "'$hound' read e2; '$hound' note e2 'I heard them' --as checked; '$hound' read e2 --end"
     is "a reader without a name may check" "Your check counts once hound knows who you are" "$said"
     is "and is told what counts" "if that chat opened the only part and did no work on e2" "$said"
     says() { sings | grep -q "$1"; }
@@ -271,16 +271,16 @@ is "stop" "r5 is stopped" "$("$hound" stop r5)"
 is "it was stopped" "r5  sleep 60   stopped, " "$("$hound" show r5)"
 is "only what is running" "r5 is over already" "$("$hound" stop r5 2>&1)"
 
-# A reader gets everything about an experiment, and its marks have to quote the code as the run had it.
+# A reader gets everything about an experiment, and its marks point at the code as the run had it.
 "$hound" done e1 "it reads the split" --runs r2 >/dev/null
 reader() { CODEX_SESSION_ID=b3 "$box/codex" "'$hound' $1" 2>&1; }
 packet=$(reader "read e1")
 is "what a run printed" "     1|bird,1" "$packet"
 is "a failed run" "failed      r1" "$packet"
 is "the report" "| it reads the split" "$packet"
-is "a wrong quote" "It says: bird,1" "$(reader "mark r1:1 'it says \"bird,2\"' --as mistake")"
-is "a mark on a file" "decision on src/split.csv:1@" "$(reader "mark split.csv:1 'only one \"bird,1\"' --on e1 --as decision")"
-is "the end of a reading" "runs opened, 1 mark" "$(reader "read e1 --end")"
+is "a wrong quote" "hound didn't find \"bird,2\" there. There stands: bird,1" "$(reader "note r1:1 'it says \"bird,2\"' --as look")"
+is "a mark on a file" "decision on src/split.csv:1@" "$(reader "note split.csv:1 'only one \"bird,1\"' --on e1 --as decision")"
+is "the end of a reading" "runs opened, 2 marks" "$(reader "read e1 --end")"
 is "it waits for the owner" "only one" "$("$hound" show waiting)"
 called=$(sed -n 's/.*"id":"\(c[0-9]*\)","program":"codex","session":"b3".*/\1/p' "$record")
 "$hound" note project "@$called please take over the split" >/dev/null
@@ -724,7 +724,7 @@ printf 'lr = 3\nseed = 1\n' >try.py
 first=$(author "run $talk -- cat try.py" | sed -n 's/ started for.*//p')
 author "done $talk 'it is slow' --runs $first" >/dev/null
 reader "read $talk" >/dev/null
-mark=$(reader "mark try.py:1 'It has \"lr = 3\"' --on $talk --as mistake" | sed -n 's/  mistake on.*//p')
+mark=$(reader "note try.py:1 'It has \"lr = 3\"' --on $talk --as mistake" | sed -n 's/  mistake on.*//p')
 reader "read $talk --end" >/dev/null
 printf '# new\nlr = 3\nseed = 1\n' >try.py
 is "it is the agent's turn, and the line moved" 'It has "lr = 3" (now line 2)' "$(author check)"
@@ -734,6 +734,7 @@ is "and the page shows the line that was meant" '<code class="place">lr = 3</cod
 second=$(author "run $talk -- cat try.py" | sed -n 's/ started for.*//p')
 is "a repair, and what hound saw of it" "fixed in $second: lr is 1 now ($second ended, src/try.py:1 lr 3 -> 1)" "$(author "answer $mark 'lr is 1 now' --fixed $second")"
 is "the reader hears it" "answer on $mark: fixed in $second" "$(reader check)"
+is "a mark is typed as a note" "hound note 'try.py:1' 'too big' '--as' 'look'" "$(reader "mark try.py:1 'too big' --as look")"
 author wait >"$box/heard" & waits=$!
 sleep 0.3
 click "[\"note\",\"$second:1\",\"--\",\"why not 2?\"]" >"$box/out"
@@ -942,6 +943,16 @@ is "changed meanwhile" "changed while $(sed -n 's/ started for.*//p' "$box/a") r
 echo again >a1.csv
 is "a run elsewhere did nothing here" "1 file, not mentioned: src/a1.csv" "$("$hound" run "$twins" -- python3 ev.py a1.csv 2>&1)"
 rm "$box/copy/going"; wait $!
+
+# The parts of a check can be opened in any order, and they stay the ones that were there at the first.
+long=$(author "new 'the long talk' --own 'to see it' -u '$why'" | sed -n 's/ opened.*//p')
+author "done $long 'it is long'" >/dev/null
+author "note $long -d '$(seq -s ' ' 3500)' -d '$(seq -s ' ' 3500)'" >/dev/null
+is "part 2 first" "$long, part 2 of 2" "$(reader "read $long --part 2")"
+is "the end asks for part 1" "part 1 of 2 is still unread" "$(reader "read $long --end")"
+author "note $long -d 'later'" >/dev/null
+is "part 1 belongs to it" "[]" "[$(reader "read $long" | grep '^| later')]"
+is "every part was opened" "read by codex" "$(reader "read $long --end")"
 
 # Another version of a package, in a Python of our own.
 python3 -m venv --without-pip "$box/env" && site=$(echo "$box"/env/lib/python3.*/site-packages) && mkdir "$site/torch-2.9.dist-info"

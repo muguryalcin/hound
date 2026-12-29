@@ -68,6 +68,8 @@ pub enum What {
 
     /// The owner's words, copied from the chat.
     Asked { text: str }
+    /// An agent says that these are the owner's words, but they aren't in the chat. So they are the agent's, and nothing may count them as asked.
+    Unfound { text: str }
     /// Nobody asked. The agent says why it wants to try this.
     Own { text: str }
     Understood { text: str }

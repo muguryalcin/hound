@@ -111,7 +111,7 @@ priv fn Html.top(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id
         for (head, text) in p.doubts_in(id, k.doubts, look.call()) { h.el("p", "s bad", []) { h => h.names(p, id, "$head$text") } }
         for (a, b) in p.disputes(id) { h.el("p", "meta", []) { h => h.names(p, id, "$a and $b disagree. "); h.link("u", "Side by side", "compare?of=$a,$b") } }
         h.verdict(p, k, id)
-        if k.doubts.contains("$id") { h.el("div", "act", []) { h => h.button("", "Still right", ["mark", "$id", "still right", "--as", "checked"]) } }
+        if k.doubts.contains("$id") { h.el("div", "act", []) { h => h.button("", "Still right", ["note", "$id", "still right", "--as", "checked"]) } }
     }
 }
 

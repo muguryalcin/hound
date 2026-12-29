@@ -22,11 +22,13 @@ fn Desk.reads(mut d: Desk) fails { Refusal } { d.project.read_part(d.call(), Id.
 
 fn Desk.ends(mut d: Desk) -> str { d.project.end_reading(d.call(), Id.new(.Experiment, 1)) catch { Refusal { say } => "NO $say" } }
 
+const NOTHING: With = With { understood: [], said: Said { words: [] }, decided: [], tag: [] }
+
 /// A mark on e1. `says` is what hound kept of the place.
 fn Desk.mark(mut d: Desk, place: str, text: str, kind: str, says: str) -> str {
-    let on = match Place.parse(place) { .File { path, .. } => Place.File { path: path.clone(), line: 0, print: std.text.repeat("ab", 20) }, on => on.clone() }
+    let on = match Place.parse(place) { .File { path, line, .. } => Place.File { path: path.clone(), line, print: std.text.repeat("ab", 20) }, on => on.clone() }
     let held: Vec<Held> = if says.is_empty() { [] } else { [Held { place: on, text: says.clone() }] }
-    d.project.mark(d.call(), place, text, .Some("e1"), kind, held) catch { Refusal { say } => "NO $say" }
+    d.project.note(Call { held, ..d.call() }, place, text.trim(), .Some("e1"), .Some(kind.clone()), .None, NOTHING) catch { Refusal { say } => "NO $say" }
 }
 
 test "a packet has everything in order and the report last" {
@@ -83,29 +85,52 @@ test "a patch has the line numbers of the new file" {
     assert lines == ["@@ -40,2 +40,2 @@ def f", "    40| a", "      |-b", "    41|+c"]
 }
 
-test "a mark has to quote its place" {
+test "a mark is saved whatever its form, and says when its quote isn't there" {
     let d = read_day()?
-    assert d.mark("r1:2", "It says 0.71", "mistake", "a\nloss 0.71").starts_with("NO quote what stands there")
-    assert d.mark("r1:2", "It says \"0.17\"", "mistake", "a\nloss 0.71")== "NO no quote of yours is at r1:2. It says: loss 0.71\nCopy it exactly, without a double quote inside"
-    assert d.mark("r1:1", "It says \"0.71\"", "mistake", "a\nloss 0.71") == "NO \"0.71\" is on line 2, not on line 1"
-    assert d.mark("r1:9", "It says \"0.71\"", "mistake", "a\nloss 0.71").starts_with("NO r1:9 has only 2 lines")
-    assert d.mark("train.py:1", "It says \"0.71\"", "mistake", "").starts_with("NO no run of e1 has train.py:1")
-    assert d.mark("e1", "It says \"0.71\"", "mistake", "").starts_with("NO name the exact place")
-    assert d.mark("e1.4", "It says \"0.71\"", "wrong", "").starts_with("NO wrong is no kind of mark")
-    assert d.mark("e1.9", "It says \"0.71\"", "mistake", "").starts_with("NO e1 has ")
-    assert d.mark("r1:2", "\"loss 0.71\" ${std.text.repeat("word ", 34)}", "mistake", "a\nloss 0.71").starts_with("NO a mark has at most 35 words, and this one has 36")
-    assert d.mark("r1:2", "It says \"loss  0.71\"", "mistake", "a\nloss 0.71") == "e1.6  mistake on r1:2. Whoever works on e1 answers it"
+    assert d.mark("r1:2", "It says 0.71 ${std.text.repeat("word ", 90)}", "mistake", "a\nloss 0.71") == "e1.6  mistake on r1:2. Whoever works on e1 answers it"
+    assert d.mark("r1:2", "It says \"loss  0.71\"", "mistake", "a\nloss 0.71") == "e1.7  mistake on r1:2. Whoever works on e1 answers it"
+    assert d.mark("r1:2", "It says \"0.17\"", "request", "a\nloss 0.71") == "e1.8  request on r1:2. Whoever works on e1 answers it. hound didn't find \"0.17\" there. There stands: loss 0.71"
     let said = d.mark("train.py:1", "three is too much", "decision", "lr = 3")
     assert said.contains("decision on train.py:1@abab") && said.ends_with(". There stands: lr = 3")
     assert d.mark("r1", "It ran with \"--drop all\"", "mistake", "x").contains("on r1. Whoever works on e1 answers it")
 }
 
-test "a request needs the words that it breaks" {
+test "a mark names a place that is there" {
     let d = read_day()?
-    let says = "drop = \"front\""
-    assert d.mark("train.py:1", "Not what was asked, \"drop =\"", "request", says).starts_with("NO a request needs a second quote")
-    assert d.mark("train.py:1", "\"drop =\" and \"front\"", "request", says).starts_with("NO a request needs a second quote")
-    assert d.mark("train.py:1", "\"take it away\", but \"drop =\" the front only", "request", says).contains("request on")
+    assert d.mark("r1:9", "wrong", "mistake", "a\nloss 0.71").starts_with("NO r1:9 has only 2 lines")
+    assert d.mark("train.py:1", "wrong", "mistake", "").starts_with("NO there is no train.py:1 here")
+    assert d.mark("e1.4", "wrong", "wrong", "").starts_with("NO wrong is no kind of comment")
+    assert d.mark("e1.9", "wrong", "mistake", "").starts_with("NO ")
+    assert d.mark("e1", " ", "mistake", "").starts_with("NO say it in a sentence")
+    assert d.mark("e1", "The answer is about another question", "mistake", "").contains("mistake on e1.5")
+}
+
+test "words that the owner never typed are the agent's, wherever they are shown" {
+    let d = read_day()?
+    d.chat = "c1"
+    let (id, from) = (Id.new(.Experiment, 1), d.project.entries.len() + 1)
+    let said = d.project.note(Call { unfound: ["use the old split"], ..d.call() }, "e1", "", .None, .None, .None, NOTHING)?
+    assert said.contains("not found   \"use the old split\" isn't in the chat")
+    assert !d.project.entry(from).by.is_owner() && !d.project.posts(id).any({ n => n >= from && d.project.entry(n).what is .Asked })
+    let words = "not found in the chat: \"use the old split\""
+    assert d.type("show e1").contains(words) && d.type("show e1.6").contains(words)
+    d.chat = "c2"
+    let text = std.text.join(d.packet([]).parts, "\n")
+    assert text.find(words)? > text.find("WHAT THE AGENT UNDERSTOOD")?
+    assert !text.contains("what you say")
+    // They don't make a reader one who worked there.
+    for text in ["wrong", "wrong again"] {
+        assert d.project.note(Call { unfound: ["more invented words"], ..d.call() }, "e1", text, .None, .Some("mistake"), .None, NOTHING)?.contains("mistake on e1.5")
+    }
+    assert d.project.note(d.call(), "e1", "also wrong", .None, .Some("mistake"), .None, With { decided: ["look at the runs first"], ..NOTHING })?.contains("mistake on e1.5")
+}
+
+test "a quote tells which content of a file is meant" {
+    let d = read_day()?
+    let held = [Held { place: .File { path: "a.py", line: 1, print: std.text.repeat(x, 20) }, text: text.clone() } for (x, text) in [("ab", "lr = 3"), ("cd", "lr = 1")]]
+    let call = Call { held, ..d.call() }
+    assert d.project.note(call, "a.py:1", "\"lr = 1\" is too small", .Some("e1"), .Some("mistake"), .None, NOTHING)?.contains("on a.py:1@cdcdcdc")
+    assert d.project.note(call, "a.py:1", "too big", .Some("e1"), .Some("mistake"), .None, NOTHING)?.contains("on a.py:1@abababa")
 }
 
 test "few marks: five, one look, and never on the own work" {
@@ -142,11 +167,23 @@ test "a reading says what was opened, and never that it is fine" {
     assert d.mark("r1:1", "Again \"0.71\"", "mistake", "0.71").contains("answers it")
 }
 
+test "parts can be opened in any order, and all of them count" {
+    let (d, e1) = (read_day()?, Id.new(.Experiment, 1))
+    let k = Packet { parts: ["x", "y"], cut: [Id.new(.Run, 2)] }
+    let who = d.call().by
+    assert !d.project.continues(e1, who, 2)
+    d.project.read_part(d.call(), e1, 2, k)?
+    assert d.ends() == "NO part 1 of 2 is still unread: hound read e1 --part 1" && d.project.continues(e1, who, 1)
+    d.project.read_part(d.call(), e1, 1, k)?
+    // Once more would be another beginning.
+    assert !d.project.continues(e1, who, 1) && d.project.continues(e1, who, 2)
+    assert d.ends() == "read by codex c2: 2 of 2 runs opened, 1 output cut, no marks"
+}
+
 test "a reading with unread parts can't be closed" {
     let d = read_day()?
     let e1 = Id.new(.Experiment, 1)
     let k = Packet { parts: ["x", "y"] }
-    assert (try d.project.read_part(d.call(), e1, 2, k)).is_err()
     d.project.read_part(d.call(), e1, 1, k)?
     assert d.ends() == "NO part 2 of 2 is still unread: hound read e1 --part 2"
     d.project.read_part(d.call(), e1, 2, k)?
@@ -210,6 +247,6 @@ test "a run without an experiment can be marked, and a run given with --on means
     let d = read_day()?
     d.runs("project", "r3", "python loose.py", 0)?
     let held: Vec<Held> = [Held { place: Place.parse("r3:1"), text: "loose out" }]
-    assert d.project.mark(d.call(), "r3:1", "says \"loose out\"", .None, "mistake", held)?.starts_with("r3.")
+    assert d.project.note(Call { held, ..d.call() }, "r3:1", "says \"loose out\"", .None, .Some("mistake"), .None, NOTHING)?.starts_with("r3.")
     assert "${d.project.marked_thread("train.py", .Some("r1"))?}" == "e1"
 }

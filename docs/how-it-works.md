@@ -23,7 +23,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | step | one thing in a chat, numbered: `c5:120`. An entry of an agent names the step whose command wrote it |
 | owner | the one person whose words count. Only what they typed or clicked is theirs |
 | agent | a program such as Claude Code that works for the owner. A chat, `c5`, is one session of it, the fifth that hound met in this project |
-| mark | an entry that points at a place: mistake, decision, request, look, checked, wrong |
+| mark | a note with a kind, which points at a place: mistake, decision, request, look, checked, wrong |
 | turn | who has to say the next word in a conversation: the owner, an agent or nobody |
 | check | a reading that opened every part and was ended by a known chat that did no work there |
 | stands | where the work on an experiment is, as `core/stand.blood` works it out: nobody has worked on it, in work, done, being checked, comments to repair, repaired, checked. Every command and the page say it in the same words |
@@ -108,7 +108,7 @@ which experiment was last worked on in each copy.
 - **Who disagrees.** `hound link e2 e1 --as disagrees` stands at both and at the questions above them, until it is taken back or one is deleted.
 - **Who works on it.** Whoever has a run going there or did something in the last hour, since the last pause of an hour. Nobody, once it is done.
 - **Whose words.** The owner's own, or passed on by an agent from a message that hound found. Where hound
-  can't look, it is a quote, and a quote is only a proposal. What the owner pasted is a quote too, with its message: "pasted by the owner in c1:3".
+  can't look, it is a quote, and a quote is only a proposal. What the owner pasted is a quote too, with its message: "pasted by the owner in c1:3". What isn't in the chat at all is no quote but the agent's own word, shown with "not found in the chat".
 - **Doubt.** It starts at a wrong run, result or content of a file, goes to every result that stands on it,
   and stops where the owner or another chat than its author checked since. An author's own check is only told. Links go to a result, not to an experiment, so an old result can
   be wrong while the new one is fine.

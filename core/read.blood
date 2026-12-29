@@ -178,6 +178,8 @@ pub fn Project.text(p: Project, n: u64) -> str {
         .Moved { to } => "to $to",
         .Asked { text } | .Own { text } | .Understood { text } | .Decided { text } | .Note { text, .. } | .Asks { text, .. } => text.clone(),
         .Result { text, .. } | .Mark { text, .. } => text.clone(),
+        // In front, so that no list cuts it off.
+        .Unfound { text } => "not found in the chat: \"$text\"",
         .Answered { fixed: .Some(by), text, saw, .. } => "fixed in $by: $text${if saw.is_empty() { "" } else { " ($saw)" }}",
         .Answered { yes: .None, text, .. } => text.clone(),
         .Answered { text, .. } if p.entry(n).by is .Agent => "declined: $text",
@@ -214,7 +216,7 @@ fn evidence(through: str, from: Id, by: Id) -> str { "$through changed while $fr
 pub fn What.label(what: What) -> str {
     match what {
         .Met => "met", .Typed => "typed", .Opened => "opened", .Titled => "title", .Started => "run", .Ended => "ended", .Moved => "moved", .Hidden => "hidden",
-        .Asked => "asked", .Own => "own idea", .Understood => "understood", .Decided => "decided", .Note => "note",
+        .Asked => "asked", .Unfound => "quotes owner", .Own => "own idea", .Understood => "understood", .Decided => "decided", .Note => "note",
         .Result => "result", .File => "file", .Asks => "question", .Answered => "answer", .Tagged => "tag",
         .Mark { sign, .. } => said(sign),
         .Linked { tie, source, .. } => if source == .Guessed { "perhaps ${said(tie)}" } else { said(tie) },

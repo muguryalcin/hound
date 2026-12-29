@@ -30,7 +30,7 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     s.comments.sort_by { a, b => std.Ord.cmp(a.0[0], b.0[0]) }
     // Who began before the last work can't have checked it.
     let last = std.num.max(end, std.num.max(result, fixed))
-    let readers = posts.filter { n => n > last && p.entry(n).what is .Read { part: 1, .. } && p.may_check(p.entry(n).by, id, std.u64.MAX) && p.readings(id, p.entry(n).by).any({ r => r.begun == n && r.end == 0 }) }
+    let readers = posts.filter { n => n > last && p.entry(n).what is .Read && p.may_check(p.entry(n).by, id, std.u64.MAX) && p.readings(id, p.entry(n).by).any({ r => r.begun == n && r.end == 0 }) }
     let next: Step = if s.since > 0 { .Recheck } else { .Check }
     if result == 0 && end == 0 {
         let first = p.entry(p.thread(id).opened).by.chat()

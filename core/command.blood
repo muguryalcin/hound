@@ -28,8 +28,10 @@ pub enum Command {
         /// A comment says what goes wrong and for whom, how to see it, the smallest fix. Markdown, with - from the standard input. It can show charts, pictures and tables: hound skill
         @cli.Command(positional: true)
         text: Option<str>
-        /// The experiment that a comment on a file belongs to
+        /// The experiment that a comment on a file belongs to, or that you read
         on: Option<str>
+        /// What a comment of a reader says: mistake, decision, request, look or checked
+        r#as: Option<str>
         /// A better title. The first -u then says anew what it is about
         title: Option<str>
         with: With
@@ -125,7 +127,7 @@ pub enum Command {
     Answer {
         @cli.Command(positional: true)
         place: str
-        /// A sentence, or the number of a choice. The owner also says just yes or no. For a mark: yes if it matters, no if not
+        /// A sentence, or the number of a choice. The owner also says just yes or no. For a comment: yes if it matters, no if not
         @cli.Command(positional: true)
         answer: str
         /// What repaired it, a run or a new result. hound says what it saw of that
@@ -143,18 +145,6 @@ pub enum Command {
         part: u64
         /// You are done reading
         end: bool
-    }
-    /// Hangs a mark on a line, a run, a post or a file: hound mark train.py:41 "..." --on e48 --as request
-    Mark {
-        @cli.Command(positional: true)
-        place: str
-        /// What the owner should know, with a quote from the place. 35 words at most, 60 on a line of a file
-        @cli.Command(positional: true)
-        text: str
-        /// The experiment that you read
-        on: Option<str>
-        /// mistake, decision, request, look or checked
-        r#as: str
     }
     /// Marks something as wrong and shows what stands on it
     Wrong {
@@ -299,7 +289,7 @@ pub enum Command {
 
 /// The commands in the order in which somebody needs them. A test finds the one that is missing.
 priv const GROUPS: [(str, str); 7] = [
-    ("Every day", "new run note done"), ("Looking something up", "find show why diff check"), ("While something runs", "attach wait stop"), ("Pointing at things", "ask answer mark wrong link tag read")
+    ("Every day", "new run note done"), ("Looking something up", "find show why diff check"), ("While something runs", "attach wait stop"), ("Pointing at things", "ask answer wrong link tag read")
     ("Keeping order", "move hide undo copy limit rule fence view tidy"), ("Once", "init options skill open"), ("Only the owner", "delete off")
 ]
 
@@ -372,8 +362,12 @@ pub struct Call {
     pub zone: i64
     /// The messages of the owner behind every `-w`.
     pub words: Vec<Words>
+    /// What an agent says the owner typed, but the chat doesn't have it. It is never the owner's word.
+    pub unfound: Vec<str> = []
     /// The files that the command names.
     pub files: Vec<Looked>
+    /// What stands at the place of a comment with a kind, as the latest run had it first.
+    pub held: Vec<Held> = []
     /// For something that is wrong: the runs that can have used what came out of it.
     pub used: Vec<Used> = []
     /// What hound could see of a repair.
@@ -432,7 +426,7 @@ pub fn Command.works_on(c: Command) -> str {
 /// Files whose content has to be looked up before the command can run.
 pub fn Command.files(c: Command) -> Vec<Kept> {
     if c is .Done { file: .Some(path), .. } { return [Kept { path: path.clone(), print: "" }] }
-    let place = match c { .Wrong { name, .. } => name.clone(), .Link { to, .. } => to.clone(), .Note { place, .. } | .Mark { place, .. } => place.clone(), _ => return [] }
+    let place = match c { .Wrong { name, .. } => name.clone(), .Link { to, .. } => to.clone(), .Note { place, .. } => place.clone(), _ => return [] }
     if Place.parse(place) is .File { path, print, .. } { [Kept { path: path.clone(), print: print.clone() }] } else { [] }
 }
 
@@ -487,7 +481,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
     match c {
         .Overview => p.overview(call),
         .New(new) => p.open(call, new)?,
-        .Note { place, text, on, title, with } => p.note(call, place, text ?? "", on, title, with)?,
+        .Note { place, text, on, r#as: kind, title, with } => p.note(call, place, (text ?? "").trim(), on, kind, title, with)?,
         .Done { name, text, file, runs, with, .. } => p.done(call, name, text ?? "", file, runs, with)?,
         .Show { name, full, .. } => p.show(call, name, full)?,
         .Check => "nothing new",
@@ -503,7 +497,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Fence { name, what, open, .. } => p.fence(call, name, what, open)?,
         .Skill { about } => skill(about),
         .View { name, view, .. } => p.show_view(call, name, view)?,
-        .Run | .Find | .Why | .Diff | .Attach | .Wait | .Stop | .Read | .Mark | .Copy | .Init | .Options | .Open | .Delete | .Tidy | .Off | .Rule => {
+        .Run | .Find | .Why | .Diff | .Attach | .Wait | .Stop | .Read | .Copy | .Init | .Options | .Open | .Delete | .Tidy | .Off | .Rule => {
             fail no("hound can't do this yet")
         }
     }

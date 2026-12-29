@@ -201,7 +201,7 @@ priv fn Project.why_so(p: Project, call: Call, id: Id, kept: std.Set<u64>, is_sh
     }
     asked.append_move(p.holding(id).filter { n => !(p.entry(n).what is .View) && !asked.contains(n) })
     asked.retain { n => n > since }
-    let agent = p.posts(id).filter { n => n > since && (p.entry(n).what is .Own | .Understood | .Decided || p.entry(n).what is .Note { on: .None, .. } && p.entry(n).by is .Agent) }
+    let agent = p.posts(id).filter { n => n > since && (p.entry(n).what is .Unfound | .Own | .Understood | .Decided || p.entry(n).what is .Note { on: .None, .. } && p.entry(n).by is .Agent) }
     let (parts, blocks): (Vec<(str, Vec<u64>)>, Vec<str>) = ([("WHAT THE OWNER SAID", asked), ("WHAT THE AGENT UNDERSTOOD AND DECIDED", agent)], [])
     let (most, sizes): (u64, Vec<u64>) = (if is_short { 1000 } else { std.u64.MAX }, [])
     if is_short { for (_, posts) in parts { for n in ends(posts) { sizes.push(p.text(n).len()) } } }
@@ -301,7 +301,7 @@ priv fn Project.by_runs(p: Project, call: Call, id: Id, w: Work, mut blocks: Vec
 
 /// Under 100 words, or nobody reads it.
 fn how_to_mark(id: Id, path: str = "") -> str {
-    let mark = if path.is_empty() { "hound mark r2:41 'It printed \"0.71\", the result says 0.17'" } else { "hound mark $path:41 'what goes wrong, when, and the smallest fix'" }
+    let mark = if path.is_empty() { "hound note r2:41 'It printed \"0.71\", the result says 0.17'" } else { "hound note $path:41 'what goes wrong, when, and the smallest fix'" }
     """
 
     HOW TO MARK
@@ -372,7 +372,7 @@ fn Project.worked(p: Project, id: Id) -> Vec<(u64, Id)> {
     let done: Vec<(u64, Id)> = []
     // When each reader began.
     let read: Map<Id, u64> = Map.new()
-    for n in p.posts(id) { if p.entry(n).what is .Read { part: 1, .. } && !p.entry(n).by.is_unsure() && p.entry(n).by.chat() is .Some(chat) && !read.contains(chat) { read.insert(chat, n) } }
+    for n in p.posts(id) { if p.entry(n).what is .Read && !p.entry(n).by.is_unsure() && p.entry(n).by.chat() is .Some(chat) && !read.contains(chat) { read.insert(chat, n) } }
     let all = p.within(id)
     all.push(id.clone())
     for t in all {
@@ -414,20 +414,22 @@ pub fn Project.starters(p: Project, chat: Id) -> Vec<Id> {
     all.slice(1, all.len())
 }
 
-/// One reading: the entry it began with, the last time that the reader began at part 1, and its end, or 0.
+/// One reading: the entry it began with, the last time that the reader opened part 1 again, and its end, or 0.
 @derive(Copy)
 struct Reading { first: u64, begun: u64, end: u64 }
 
 /// All readings of one reader, the oldest first. Beginning again without an end is still the same one, or
 /// it would be a way to get more marks in front of the owner.
 fn Project.readings(p: Project, id: Id, by: By) -> Vec<Reading> {
-    let all: Vec<Reading> = []
+    let (all, has_first): (Vec<Reading>, bool) = ([], false)
     for n in p.posts(id) {
         if p.entry(n).by != by { continue }
         let going = !all.is_empty() && all[all.len() - 1].end == 0
         match p.entry(n).what {
-            .Read { part: 1, .. } if going => { let last = all.len() - 1; all[last].begun = n }
-            .Read { part: 1, .. } => all.push(Reading { first: n, begun: n, end: 0 }),
+            .Read { part, .. } => {
+                if !going { all.push(Reading { first: n, begun: n, end: 0 }) } else if part == 1 && has_first { let last = all.len() - 1; all[last].begun = n }
+                has_first = part == 1 || going && has_first
+            }
             .ReadEnd if going => { let last = all.len() - 1; all[last].end = n }
             _ => {}
         }
@@ -449,10 +451,13 @@ fn Project.checked_since(p: Project, n: u64) -> Option<u64> {
     p.readings(e.thread, e.by).find({ r => r.end == n && p.unread(e.thread, e.by, r).0.is_empty() }).map { move r => r.begun }
 }
 
-/// Writes down that somebody opened a part. Only part 1 says what was cut.
+/// Whether this part belongs to a reading that is going. Part 1 begins it again, unless it is still unread.
+pub fn Project.continues(p: Project, id: Id, by: By, part: u64) -> bool { p.readings(id, by).any { r => r.end == 0 && (part > 1 || p.unread(id, by, r).0.contains(1)) } }
+
+/// Writes down that somebody opened a part. The one that a reading begins with says what was cut.
 pub fn Project.read_part(mut p: Project, call: Call, id: Id, part: u64, k: Packet) fails { Refusal } {
-    if part > 1 && id.kind() != .Run && !call.by.is_unsure() && !p.is_reading(id, call.by) { fail no("begin with: hound read $id") }
-    let _ = p.write(call, call.by, id, .Read { part, of: k.parts.len(), cut: if part == 1 { k.cut.clone() } else { [] }, cut_files: if part == 1 { k.cut_files } else { 0 } })?
+    let begins = part == 1 || !p.is_reading(id, call.by)
+    let _ = p.write(call, call.by, id, .Read { part, of: k.parts.len(), cut: if begins { k.cut.clone() } else { [] }, cut_files: if begins { k.cut_files } else { 0 } })?
 }
 
 /// Never of an unsure one, or `hound show` would keep marks from a whole family.
@@ -460,7 +465,7 @@ fn Project.is_reading(p: Project, id: Id, by: By) -> bool { !by.is_unsure() && p
 
 pub fn Project.end_reading(mut p: Project, call: Call, id: Id) -> str fails { Refusal } {
     let .Some(r) = p.readings(id, call.by).find { r => r.end == 0 && !call.by.is_unsure() } else {
-        let begun = p.posts(id).filter { n => p.entry(n).what is .Read { part: 1, .. } && p.may_be(p.entry(n).by, call.by) }
+        let begun = p.posts(id).filter { n => p.entry(n).what is .Read && p.may_be(p.entry(n).by, call.by) }
         let .Read { of, .. } = p.entry(begun.try_pop() ?? fail no("you aren't reading $id. Begin with: hound read $id")).what else { assert false }
         let _ = p.write(call, call.by, id, .ReadEnd)?
         return "this counts as a check once hound knows who read, if that chat opened ${if of == 1 { "the only part" } else { "all $of parts" }} and did no work on $id"

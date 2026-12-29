@@ -77,6 +77,8 @@ test "an agent says how it reads the request and whose idea it was" {
     assert d.type("new x -w 'try x'").starts_with("NO the owner reads this weeks later")
     assert d.type("new x -u 'like e1' -w 'try x'").starts_with("NO the owner reads this weeks later")
     assert d.type("new x -u why -u 'try x'").starts_with("NO whose idea is it?")
+    let both = d.type("new x")
+    assert both.starts_with("NO the owner reads this") && both.contains("\nwhose idea is it?") && both.contains("\nBoth together: hound new ")
     assert d.type("new x -u why -u 'try x' --own 'e1 looked odd'").starts_with("e2 opened")
     assert d.type("new 'later' --idea").starts_with("e3 opened")
     assert d.type("new e3 -u why -u 'now' -w 'go on'").starts_with("e3 opened")
@@ -138,7 +140,7 @@ test "what turns out wrong reaches everybody who built on it" {
         r1 is marked as wrong. hound undo r1.2 takes it back
         check again e2   y
         check again e1   without the side channel: Mostly
-        still right whoever looked at one of them says so: hound mark e2 "why" --as checked
+        still right whoever looked at one of them says so: hound note e2 "why" --as checked
         """.trim()
     d.chat = "c1"
     assert d.type("check") == "NEWS\nr1.2  wrong: 64 birds are in it twice   (codex c2). Check again: e1, e2"

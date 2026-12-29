@@ -36,13 +36,6 @@ test "without a proof who typed it hound names both and lets nobody check" {
     assert d.packet([]).parts[0].starts_with("NOW: a check")
 }
 
-test "on a line of a file a mark has room for the smallest fix" {
-    let d = helper_day()?
-    let long = "\"lr = 3\" ${std.text.repeat("word ", 57)}"
-    assert d.mark("train.py:1", long, "mistake", "lr = 3").contains("mistake on train.py:1")
-    assert d.mark("train.py:1", "$long more", "mistake", "lr = 3").starts_with("NO a mark has at most 60 words, and this one has 61")
-}
-
 test "what goes on in a later experiment is what that one builds on" {
     let d = day()?
     let _ = d.type("new later -u why -w later")
@@ -104,7 +97,7 @@ priv fn Desk.typed(mut d: Desk, n: u64, chat: str) fails { Misfit } {
 priv fn Desk.checks(mut d: Desk, parts: u64) -> (u64, str) fails { Refusal } {
     let (e1, from) = (Id.new(.Experiment, 1), d.project.entries.len() + 1)
     for part in 1..=parts { d.project.read_part(d.either(), e1, part, Packet { parts: ["x", "y"] })? }
-    let _ = d.project.mark(d.either(), "e1", "I ran it twice", .Some("e1"), "checked", [])?
+    let _ = d.project.note(d.either(), "e1", "I ran it twice", .None, .Some("checked"), .None, NOTHING)?
     (from, d.project.end_reading(d.either(), e1)?)
 }
 
@@ -139,7 +132,7 @@ test "two unsure readers don't get into each other's way" {
     assert d.project.packet(d.either(), e1, Work {}).parts[0].contains("Your check counts once hound knows who you are, if you did no work on e1.")
     // The other one goes on after that, and leaves as many marks as the first.
     d.project.read_part(d.either(), e1, 2, k)?
-    for i in 0..7 { assert d.project.mark(d.either(), "r1:1", "\"0.71\" $i", .Some("e1"), "mistake", [Held { place: Place.parse("r1:1"), text: "0.71" }])?.contains("mistake on") }
+    for i in 0..7 { assert d.project.note(d.either(), "r1:1", "it says $i", .Some("e1"), .Some("mistake"), .None, NOTHING)?.contains("mistake on") }
     // One whose first part is still unsure can end it under its own name.
     d.chat = "c4"
     assert d.ends().starts_with("this counts as a check once")

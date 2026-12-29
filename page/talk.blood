@@ -297,7 +297,7 @@ priv fn aim(p: core.Project, look: Look, id: core.Id) -> Option<(Vec<str>, str)>
             let m = p.post_at(.Post { id: t.clone(), n }) ?? 0
             if m == 0 || p.is_gone(m) { return .None }
             if !look.wrong { return .Some((["note", to], "Answer ${p.known_as(p.entry(m).by, id)}: ${core.short(p.text(m), 60)}")) }
-            .Some((if p.entry(m).what is .Result { ["wrong", to] } else { ["mark", to, "--as", "mistake"] }, "Why is this wrong? ${core.short(p.text(m), 60)}"))
+            .Some((if p.entry(m).what is .Result { ["wrong", to] } else { ["note", to, "--as", "mistake"] }, "Why is this wrong? ${core.short(p.text(m), 60)}"))
         }
         .Whole { id: t } if t == id && t.kind() == .Run && look.wrong => .Some((["wrong", to], "Why is $t wrong?")),
         .Line { run, line } if run == id => .Some((["note", to], "What about line $line?")),

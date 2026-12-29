@@ -115,10 +115,14 @@ test "the owner's words are looked up, also in the chat that started a helper" {
             assert record(box).contains("\"by\":{\"who\":\"passed\",\"chat\":\"c1\",\"step\":1,\"said\":\"the new split\"},\"what\":{\"kind\":\"asked\",\"text\":\"please use the new split\"}")
             assert record(box).contains("\"by\":{\"who\":\"agent\",\"chat\":\"c2\",\"unsure\":false},\"what\":{\"kind\":\"opened\"")
             let before = record(box)
-            assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "the old split"])?.contains("typed no message with")
+            assert s.say(box, MAIN, ["limit", "e1", "9", "-w", "the old split"])?.contains("typed no message with")
             assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "go on"])?.contains("fits 2 messages of the owner, the latest first: c1:3, c1:2")
+            assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "new split"])?.contains("Quote more words in a row")
             assert record(box) == before
             assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("asked       go on   (owner in c1:2)")
+            // What they never typed is kept as the agent's word, and nothing holds or is answered by it.
+            assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "the old split"])?.contains("not found   \\\"the old split\\\" isn't in the chat")
+            assert record(box).contains("\"by\":{\"who\":\"agent\",\"chat\":\"c1\",\"unsure\":true},\"what\":{\"kind\":\"unfound\",\"text\":\"the old split\"}")
             // This log doesn't tell who typed, so nobody can say that it is wrong.
             std.sys.write_text("$box/user/.codex/sessions/rollout-$CODEX.jsonl", codex_log(box))?
             s.read_all()
@@ -420,7 +424,7 @@ priv fn Server.whose(mut s: Server, box: str, key: str, said: str, ms: i64) -> s
         let p = s.take("birds")?
         s.catch_up(mut p, MAIN)?
         let c = cli.parse<core.Command>(["limit", "project", "900", "-w", said.clone()])?
-        let .Some(words) = s.find_words(p, call, key, core.Id.new(.Chat, 1), c)? else { return "later" }
+        let .Some((words, _)) = s.find_words(p, call, key, core.Id.new(.Chat, 1), c)? else { return "later" }
         p.project.who(words[0].by, .Hound)
     } catch { Refusal { why } => "NO $why", std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }, core.Misfit { why, .. } => why, u => "USAGE ${cli.show(u)}" }
     s.projects.insert("birds", s.take("birds")?)

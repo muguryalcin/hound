@@ -52,7 +52,7 @@ priv fn Project.copied(p: Project) -> Map<str, Vec<u64>> {
 }
 
 /// What people and agents wrote about the work. Of a question or an experiment it is on the card.
-priv fn is_told(what: What) -> bool { what is .Tagged | .Asked | .Own | .Understood | .Decided | .Result | .Mark | .Answered }
+priv fn is_told(what: What) -> bool { what is .Tagged | .Asked | .Unfound | .Own | .Understood | .Decided | .Result | .Mark | .Answered }
 
 /// The best stretch of a line: what its words weigh, where the line begins, and the stretch.
 priv fn passage(text: str, found: [Match], weights: [f64]) -> (f64, u64, str) {
