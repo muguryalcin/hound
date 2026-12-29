@@ -55,7 +55,7 @@ test "dots say what was left out, and a wrong name says what is there" {
     assert d.plot.places == ["with", "without"] && d.spots[1] == "without: 1"
     assert refusal(rows, "title: T\nrows: r6\nx: arms\ny: n") == "there is no column arms in r6. It has: arm, n, s"
     assert refusal(rows, "title: T\nrows: r6\nx: s\ny: arm").contains("no row of r6 has a number in arm. The first one says: with")
-    assert refusal(rows, "title: T\nrow: r6").contains("There is no \"row: r6\"") && refusal(rows, "rows: r6").contains("needs a line \"title: ...\"")
+    assert refusal(rows, "title: T\nrow: r6").contains("There is no \"row: r6\"") && refusal(rows, "rows: r6").contains("needs a line \"title: ...\"") && refusal(rows, "rows: r6").contains("colour: seed")
     let many = Rows { columns: ["a", "b"], rows: [["$i", "$i"] for i in 0..3000] }
     assert refusal(many, "title: T\nrows: r6\nx: a\ny: b").starts_with("3000 dots are too many")
     assert refusal(many, "title: T\nrows: r6\nx: a\ny: b\ncolour: a").starts_with("a has more than 60 different values")

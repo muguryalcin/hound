@@ -39,6 +39,8 @@ words() {
 rules() {
     size=$(wc -c <AGENTS.md)
     [ "$size" -le 4500 ] || { echo "AGENTS.md has $size bytes, 4500 are allowed: cut a line or turn one into a check"; return 1; }
+    # The help shows only the first line of the comment above an option.
+    ! awk '/^ +\/\/\// { if (was) print FILENAME ":" FNR ": the help of an option has to stand in one line"; was = 1; next } { was = 0 }' core/command.blood | grep .
 }
 
 # Shell functions can't go through ./slot, so the whole check takes one place.

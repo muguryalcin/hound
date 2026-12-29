@@ -1,49 +1,60 @@
 namespace core
 
-/// What an agent reads that has never heard of hound. Every byte costs each of them, so it stays under 3 KB.
+/// What an agent reads that has never heard of hound. Every byte costs each of them, so it stays under 4.5 KB.
 pub const SKILL: str = """
-hound keeps what was asked, what ran and what came out. The owner reads that, not your chat, often weeks later. Write for somebody who knows nothing of it.
+hound saves code, settings and outputs by itself. You write down why, what you chose and what it means. The owner reads that on a page, often weeks later, without your chat.
 
-1. Look first: `hound`, then `hound show e48` for what is close. e48 is an experiment, r213 a run, q9 a question.
+HOW TO WRITE
+1. The first sentence says what is true, how much and against what, and it works without the title. In most places hound shows only the beginning.
+   weak: Yes. It drops a lot.
+   good: Yes, the model reads the file names: with random names it gets 61 of 100 birds right instead of 83.
+2. Say what a thing is. The owner doesn't know "option B" or a name from the code. A name like e41 comes with what it was.
+   weak: Same split as e41.
+   good: Same split as in e41: no bird is in both training and test.
+3. Say what is less than the owner asked, and what you didn't test. "Not known" is a good answer.
+Then read your first sentence alone. Each it, this, both or three needs its noun in the same text. Add only what is missing.
 
-2. Open an experiment before you run something to learn something:
-   hound new "Does the leak stop without the side channel?" -w "what if we drop it" -u "The model may cheat through a small extra path, the side channel. So we train and test without it and measure what still leaks, in bits: 0 is nothing." -u "same split and seeds as e41"
-   The title is a question that stands alone.
-   -u  first two or three sentences: what we want to find out, why, what you do, what the numbers mean. Then a line each for what you change or keep.
-   -w  a few exact words of the owner's message. Your own idea? --own "why" instead.
-   -d  what the owner left open, and what you chose.
+HOW TO WORK
+Look first: `hound`, then `hound show e48` for what is close. e48 is an experiment, r213 a run, q9 a question.
+
+Open an experiment before you run something to learn something:
+   hound new "Does the bird model cheat by reading the file names?" -w "try it without the names" -u "The model names 83 of 100 birds right, which looks too good. The files are called robin_12.jpg, so it may read the answer there. We train again with random names. Far below 83 means that it cheated." -u "same photos and seeds as e41, the first training"
+   The title is a question that names the thing.
+   -u  the trouble, what you do, what you count, what would mean yes. Then a line each for what you change or keep.
+   -w  a few exact words of the message that made you do this. None fits? --own "why". Never invent words.
    Another seed or a repair: a new run. Another question: a new experiment.
-   Several for one question: hound new --question "Where does the leak come from?" -u "...", then --under q9.
-   Better words: hound note e48 --title "..." -u "..."
+   A change of a program is one too: what is wrong today, what you change, how one sees that it works. A small edit needs none.
+   Several for one question: hound new --question "What does the bird model learn from?" -u "...", then --under q9.
 
-3. Put the name in front of every program, short tests too:
-   hound run e48 -- python train.py --lr 3
+Put the name in front of every program, short tests too. Tell your helpers the same:
+   hound run e48 -- python train.py --names random
    For a long one add --bg, then hound wait r213
-   "changed" says what differs from the last run. Not meant? Stop. Meant? Write it down:
-   hound note e48 -d "lr 3, because 1 was too slow"
+   "changed" says what differs from the last run. Not meant? Stop.
 
-4. Close it, also when it failed:
-   hound done e48 "Mostly. It drops from 0.31 to 0.12 bits, 3 seeds. Not tested: large model" --runs r213,r214
-   First the answer: how much, against what. Then what you didn't test.
+Write down each choice that the owner could notice, pay for or want otherwise. The rest goes into the commit:
+   hound note e48 -d "Learning rate 3, not 1, because at 1 the model was still improving when the run ended"
+   Chose again? Begin with: Replaces e48.5.
+
+Close it, also when it failed. First the number that decides, details after an empty line:
+   hound done e48 "Yes, the model reads the file names: with random names it gets 61 of 100 birds right instead of 83 (3 seeds). Not tested: the large model." --runs r213,r214,r215
    Leading others? Keep hound done project "where it stands, what is next" true. The owner sees it first.
 
-Show it where a picture says more, in a note or result. hound says what it drew:
+HOW TO TALK
+YOUR TURN is a comment for you: hound answer e48.7 "No bird is in both training and test any more" --fixed r214, or why not: --no. NEWS comes from the owner or another agent. Read both first. A standing wish ("always use the new split") is never settled.
+A comment says what goes wrong and for whom, how to see it, the smallest fix:
+   hound note train.py:41 "300 of 2,000 photos never count: those without a date are left out silently. Fix: stop with an error." --on e48
+A question to the owner says what each answer brings, what you would do, and what you do meanwhile. No code:
+   hound ask e48 "28 of 200 kinds of birds have under 5 photos, so their score is luck. Leave them out? The score gets steadier, but says nothing about rare birds. I would. Until you answer they stay in." --or "Leave them out" --or "Keep them"
+A mistake: hound wrong r213 "64 birds are in both training and test"
+"check again": something under a result was wrong. Run again what it touches, then write a new result.
+Check or repair: tell a fresh agent "type hound read e48 and do what it says."
+`hound wait` in the background ends when the owner or a checker writes.
+
+Long texts, pictures and texts that begin with a dash go in through -
    hound note e48 - <<'END'
    ![What one sees](r213:loss.png)
    END
-   Also rows.csv, train.py#40-52, your own page.html, and blocks ```mermaid or ```chart. A chart has the lines
-   title: Loss per rate / rows: e48 (its runs), r213 (what it printed) or r213:rows.csv / x: lr / y: loss / colour: seed
-
-Tell your helpers: "start every program with: hound run e48 --".
-
-YOUR TURN under an answer is a comment for you: hound answer e48.7 "split by bird now" --fixed r214, or why not: --no. NEWS comes from the owner or another agent. Read both first. A standing wish ("always use the new split") is never settled.
-`hound wait` in the background ends when the owner or a checker writes.
-"check again": something under a result was wrong. Run again what it touches, then write a new result.
-A mistake: hound wrong r213 "64 birds are in it twice"
-
-Check or repair: tell a fresh agent "type hound read e48 and do what it says."
-A question to the owner: hound ask e48 "The new split lacks 2 of 28 concepts. Drop them? I would." --or "Drop" --or "Keep"
-To call one agent: hound note e48 "@c7 take over the split"
+   Also rows.csv, train.py#40-52, your own page.html, ```mermaid and ```chart. hound says what a chart needs.
 """
 
 pub fn skill(about: Option<str>) -> str { match about ?? "" { "rules" => rules_skill(), "views" => VIEWS, _ => SKILL } }

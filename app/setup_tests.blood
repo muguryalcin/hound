@@ -91,6 +91,29 @@ test "both files get the order, unless one leads to the other or can't be writte
     }
 }
 
+test "init renews the lines that hound wrote, and leaves those that somebody changed" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = folders(["/old"])?
+        let around = std.bytes.of_str("Be kind.\r\n\n$OLD_ORDER\n\nBe quick.")
+        around[3] = 255
+        std.sys.Fs.write("/old/AGENTS.md", around)?
+        let changed = "$OLD_ORDER\n".replace("once, right", "twice, right")
+        std.sys.write_text("/old/CLAUDE.md", changed)?
+        let say = s.type("/old", ["init"])?
+        assert say.contains("\nrenewed     the lines of hound in /old/AGENTS.md\nkept        the lines of hound in /old/CLAUDE.md, because somebody changed them.") && say.contains(ORDER)
+        let new = std.sys.Fs.read("/old/AGENTS.md")?
+        let wanted = std.bytes.of_str("Be kind.\r\n\n$ORDER\n\nBe quick.")
+        wanted[3] = 255
+        assert new == wanted && text("/old/CLAUDE.md") == changed
+        assert !s.type("/old", ["init"])?.contains("AGENTS.md")
+        // Git on Windows writes every line end as CRLF, and nobody changed a word.
+        std.sys.write_text("/old/AGENTS.md", "Be kind.\n\n$OLD_ORDER\nBe quick.\n".replace("\n", "\r\n"))?
+        assert s.type("/old", ["init"])?.contains("\nrenewed     the lines of hound in /old/AGENTS.md")
+        assert text("/old/AGENTS.md") == "Be kind.\n\n$ORDER\nBe quick.\n".replace("\n", "\r\n")
+        assert !s.type("/old", ["init"])?.contains("AGENTS.md")
+    }
+}
+
 test "a home folder is no project, also when it is kept in git" {
     provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = folders(["/home/me/.git", "/home/me/birds"])?

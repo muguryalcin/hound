@@ -251,7 +251,7 @@ fn then(p: Project, id: Id, step: Step, comments: Vec<(Vec<u64>, bool)>, w: Work
         .Check | .Over => how_to_mark(id, if w.change is .Some(files) && !files.is_empty() { files[0].path } else { "" }),
         .Recheck => "\nTHEN\n${if first.is_empty() { "" } else { "still wrong: hound answer $first \"...\"\n" }}new: hound note PLACE \"...\" --on $id\nat the end, also if nothing is wrong: hound read $id --end",
         .Repair => "\nTHEN\nfor what you run: hound run $id -- PROGRAM\nfor each comment: hound answer $first \"what you did\" --fixed RUN, or why not: --no",
-        .Begin | .GoOn => "\nTHEN\nfor what you run: hound run $id -- PROGRAM\nfor what you decide: hound note $id -d \"...\"\nat the end: hound done $id \"what came out\"",
+        .Begin | .GoOn => "\nTHEN\nfor what you run: hound run $id -- PROGRAM\nfor what you decide: hound note $id -d \"...\"\nat the end: hound done $id \"...\"   The first sentence says what is true, how much and against what, and works without the title",
     }
 }
 
@@ -299,13 +299,13 @@ priv fn Project.by_runs(p: Project, call: Call, id: Id, w: Work, mut blocks: Vec
     (cut, cut_files)
 }
 
-/// Under 90 words, or nobody reads it.
+/// Under 100 words, or nobody reads it.
 fn how_to_mark(id: Id, path: str = "") -> str {
     let mark = if path.is_empty() { "hound mark r2:41 'It printed \"0.71\", the result says 0.17'" } else { "hound mark $path:41 'what goes wrong, when, and the smallest fix'" }
     """
 
     HOW TO MARK
-    Mark what changes what the owner concludes or does next, the worst first, five at most. Say what happened, not why, in 35 words. On a line of a file 60, with the smallest fix. None is fine. First open what was cut.
+    Mark what changes what the owner concludes or does next, the worst first, five at most. First what goes wrong and for whom, then how to see it, then the smallest fix. 35 words are enough, 60 on a line of code. None is fine. First open what was cut.
     $mark --on $id --as mistake
     mistake: two places disagree
     decision: a choice the owner may not share

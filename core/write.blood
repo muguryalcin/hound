@@ -82,12 +82,14 @@ pub fn Project.open(mut p: Project, call: Call, c: New) -> str fails { Refusal }
 
 /// The owner's words, what was understood and decided, and tags. Every experiment that is named in them
 /// becomes a link: whoever writes "like e41" builds on e41.
-fn Project.write_with(mut p: Project, call: Call, id: Id, with: With) fails { Refusal } {
+fn Project.write_with(mut p: Project, call: Call, id: Id, with: With, note: Option<What> = .None) fails { Refusal } {
     for w in call.words { p.write(call, w.by, id, .Asked { text: w.text.clone() })? }
     for text in with.understood {
         p.write(call, call.by, id, .Understood { text: text.clone() })?
         p.link_names(call, id, text)?
     }
+    // It can be the heading of the decisions.
+    if note is .Some(what) { p.write(call, call.by, id, what.clone())? }
     for text in with.decided { p.write(call, call.by, id, .Decided { text: text.clone() })? }
     for word in with.tag { p.write(call, call.by, id, .Tagged { word: word.clone() })? }
 }
@@ -162,14 +164,11 @@ pub fn Project.note(mut p: Project, call: Call, place: str, text: str, thread: O
         if !(id.kind() is .Question | .Experiment) { fail no("only questions and experiments have a title") }
         p.write(call, call.by, id, .Titled { title: better.trim() })?
     }
-    p.write_with(call, id, with)?
-    if !text.trim().is_empty() {
-        p.write(call, call.by, id, .Note { text: text.trim(), on: if on is .Whole { .. } { .None } else { .Some(on) } })?
-    }
+    p.write_with(call, id, with, if text.trim().is_empty() { .None } else { .Some(What.Note { text: text.trim(), on: if on is .Whole { .. } { .None } else { .Some(on) } }) })?
     let last = p.entries.len()
     if last == before { fail no("there is nothing to write: hound note $place \"...\"") }
     let out = Lines.new("written as ${p.name(before + 1)}")
-    if p.is_proposal(last) { out.text.push(p.waits(last)) }
+    for n in before + 1..=last { if p.is_proposal(n) { out.text.push(p.waits(n)) } }
     if title is .Some(_) { p.say_title(id, mut out) }
     p.say_grounds(id, before, mut out)
     for n in before + 1..=p.entries.len() {
@@ -214,7 +213,16 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, file: Opti
         let so_far = if p.result(q) is .Some(n) { "$q says so far: ${short(p.text(n), 200)}\n${again}If that changes" } else { "$q, \"${short(p.title(q), 80)}\", has no answer so far. If you know more now" }
         out.add("question", "$so_far: hound done $q \"...\"")
     }
+    if p.begins_short(result) && !p.thread(id).posts.any({ n => n < result && p.begins_short(n) }) {
+        out.add("begins", "\"${first_sentence(p.text(result), 0)}\" In most places the owner sees only this beginning. What is true, how much, against what? To say it better: hound done $id \"...\"")
+    }
     out.text
+}
+
+/// Whether an agent began a result with so few words that they say little without the title.
+priv fn Project.begins_short(p: Project, n: u64) -> bool {
+    let e = p.entry(n)
+    e.by is .Agent && e.what is .Result { text, .. } && first_sentence(text, 0).split(" ").len() <= 8
 }
 
 /// The runs of a thread that began after its last result and ended well, as it was before an entry. The answer

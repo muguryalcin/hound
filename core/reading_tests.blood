@@ -44,7 +44,7 @@ test "a packet has everything in order and the report last" {
     // A helper whose name isn't known yet can be anybody, so it gets everything.
     let either = Call { by: .Agent { chat: Id.new(.Chat, 1), unsure: true }, ..d.call() }
     assert d.project.packet(either, Id.new(.Experiment, 1), Work { runs: [], missing: [] }).parts[0].contains("WHAT THE OWNER SAID")
-    assert std.text.split_whitespace(how_to_mark(Id.new(.Experiment, 1))).len() < 90
+    assert std.text.split_whitespace(how_to_mark(Id.new(.Experiment, 1))).len() < 100
 }
 
 test "a long output is cut in the middle, and the packet says how to see the rest" {

@@ -92,6 +92,7 @@ test "a new experiment says what was asked, what it builds on and what holds" {
         runs        r1
         not named   r2 ended well
         question    q1, "is it the side channel?", has no answer so far. If you know more now: hound done q1 "..."
+        begins      "Mostly." In most places the owner sees only this beginning. What is true, how much, against what? To say it better: hound done e1 "..."
         """.trim()
     assert d.type("new 'only the hard ones' --under q1 -u why -u 'same as e1, but only for 28 concepts' -w 'only the hard ones'") == """
         e2 opened under q1 is it the side channel?
@@ -236,14 +237,35 @@ test "the overview starts with news and leaves out nothing without counting it" 
 
 test "a question keeps an answer so far, and hound asks whether it still holds" {
     let d = day()?
-    assert d.type("done e1 'Mostly. The leak drops to 0.12 bits' --runs r1").ends_with("question    q1, \"is it the side channel?\", has no answer so far. If you know more now: hound done q1 \"...\"")
-    assert d.type("done q1 'Mostly'") == "q1 done\nstands on   nothing yet. Name the experiments that say so: hound done q1 \"... (e41, e48)\""
+    assert d.type("done e1 'Mostly. The leak drops to 0.12 bits' --runs r1").contains("question    q1, \"is it the side channel?\", has no answer so far. If you know more now: hound done q1 \"...\"")
+    assert d.type("done q1 'Mostly'").starts_with("q1 done\nstands on   nothing yet. Name the experiments that say so: hound done q1 \"... (e41, e48)\"\nbegins ")
     assert d.type("done q1 'Mostly, it drops to 0.12 bits (e1)'") == "q1 done\nbuilds on   e1   without the side channel: Mostly. The leak drops to 0.12 bits"
     let _ = d.type("new 'Only the hard ones?' --under q1 -u why -w hard")
-    assert d.type("done e2 'No'").ends_with("question    q1 says so far: Mostly, it drops to 0.12 bits (e1)\nIf that changes: hound done q1 \"...\"")
+    assert d.type("done e2 'No'").contains("question    q1 says so far: Mostly, it drops to 0.12 bits (e1)\nIf that changes: hound done q1 \"...\"")
     // What it stands on turns out wrong, and the answer to the question has to be checked too.
     let wrong = d.type("wrong e1 'half of the birds were missing'")
     assert wrong.contains("check again") && wrong.contains("q1")
+}
+
+test "a result that begins with eight words or fewer says so to its agent, once in a thread" {
+    let d = day()?
+    let hint = "\nbegins      \"r2 gives 0.31 bits, see e1.2 and train.py.\" In most places the owner sees only this beginning."
+    assert !d.type("done e1 'r2 gives 0.31 bits, so the leak is smaller now. Good'").contains("\nbegins")
+    assert d.type("done e1 'r2 gives 0.31 bits, see e1.2 and train.py. It was more before'").contains(hint)
+    assert !d.type("done e1 'Yes.'").contains("\nbegins")
+    d.chat = ""
+    let _ = d.type("new 'Does another seed change it?' -u why")
+    assert !d.type("done e2 'Yes.'").contains("\nbegins")
+    d.chat = "c1"
+    assert d.type("done e2 'Yes.'").contains("\nbegins      \"Yes.\" ")
+}
+
+test "the text of a note stands above its decisions" {
+    let d = day()?
+    let _ = d.type("note e1 'The rates' -d 'Learning rate 3' -d 'No decay'")
+    let last = d.project.entries.len()
+    assert d.project.entry(last - 2).what is .Note && d.project.entry(last).what is .Decided
+    assert d.type("note project 'Use the new split' -d 'By bird'").contains("It holds once the owner says yes")
 }
 
 test "a title and what it is about can be said better later" {
@@ -268,7 +290,7 @@ test "every answer to a question stands on what it names, not on what older ones
     let _ = d.type("done e2 'Yes, south'")
     let _ = d.type("done q1 'South (e2)'")
     let _ = d.type("wrong e2 'half of the birds were missing'")
-    assert d.type("done e3 'Yes, north'").ends_with("question    q1 says so far: South (e2)\nThat has to be checked again. If that changes: hound done q1 \"...\"")
+    assert d.type("done e3 'Yes, north'").contains("question    q1 says so far: South (e2)\nThat has to be checked again. If that changes: hound done q1 \"...\"")
     assert d.project.doubts().contains("q1")
     // e3 was asked about r5 already.
     assert d.type("done q1 'North (e3)'") == "q1 done\nbuilds on   e3   Does it work in the north? Yes, north"
@@ -296,7 +318,7 @@ test "a question and an experiment that stood on each other get out of doubt" {
 test "the page for agents is short, and its commands are understood" {
     let d = Desk.new()?
     let page = d.type("skill")
-    assert page.len() < 3000
+    assert page.len() <= 4500
     for line in page.lines() {
         if !line.starts_with("   hound ") { continue }
         let args: Vec<str> = []

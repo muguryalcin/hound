@@ -25,7 +25,7 @@ pub enum Command {
     Note {
         @cli.Command(positional: true)
         place: str
-        /// Markdown, with - from the standard input. It can show charts, pictures and tables: hound skill
+        /// A comment says what goes wrong and for whom, how to see it, the smallest fix. Markdown, with - from the standard input. It can show charts, pictures and tables: hound skill
         @cli.Command(positional: true)
         text: Option<str>
         /// The experiment that a comment on a file belongs to
@@ -38,7 +38,7 @@ pub enum Command {
     Done {
         @cli.Command(positional: true)
         name: str
-        /// What came out, for somebody who reads only this. With - from the standard input
+        /// What came out. The first sentence works without the title: "Yes, the model reads the file names: 61 of 100 birds right instead of 83". With - from the standard input
         @cli.Command(positional: true)
         text: Option<str>
         /// A file that is the result, or belongs to it
@@ -263,13 +263,11 @@ pub enum Command {
         no_chats_from: Vec<str>
         /// A folder outside of the project whose files are watched too
         data: Vec<str>
-        /// A command that checks the whole project, such as "./check". hound then says whether it passed on exactly
-        /// this code. All of them at once, and "" for none
+        /// A command that checks the whole project, such as "./check". hound then says whether it passed on exactly this code. All of them at once, and "" for none
         check: Vec<str>
         /// Don't watch this folder any more
         no_data: Vec<str>
-        /// on or off: start runs of agents in a sandbox outside of it, in a fence of hound. Only the owner switches
-        /// it on. This fence is not tested against attacks
+        /// on or off: start runs of agents in a sandbox outside of it, in a fence of hound. Only the owner switches it on. This fence is not tested against attacks
         from_sandbox: Option<str>
         said: Said
     }
@@ -346,8 +344,7 @@ pub struct New {
 /// What can come with a new thread, a note and a result.
 @derive(cli.Command)
 pub struct With {
-    /// First two or three sentences for somebody who knows nothing of it: what you want to find out, why, and
-    /// what you do. Then a line each for what you change or keep
+    /// For somebody who knows nothing of it: the trouble, what you do, what you count, what would mean yes. Then a line each for what you change or keep
     @cli.Command(short: "u")
     understood: Vec<str>
     said: Said

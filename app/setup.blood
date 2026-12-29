@@ -4,6 +4,15 @@ namespace app
 /// A direct order is followed more often than an "if".
 const ORDER: str = """
 <!-- hound -->
+Record every experiment with hound: `hound new` opens it, `hound run e48 -- COMMAND` runs each program, `hound done` closes it. Small edits need none.
+Run `hound skill` before the first of these commands, and again after your context was compacted.
+The owner reads what you write there on a page, often weeks later and without your chat. Begin each text with a full sentence that names its subject. Not "Yes, it helps." but "Yes, the model reads the file names: with random names it gets 61 of 100 birds right instead of 83."
+<!-- /hound -->
+"""
+
+/// What hound wrote there before. `hound init` renews it if nobody changed it.
+const OLD_ORDER: str = """
+<!-- hound -->
 Record every experiment with hound: `hound new` starts it, `hound run e48 -- COMMAND` runs each program, `hound done` ends it.
 Run `hound skill` once, right before your first experiment.
 <!-- /hound -->
@@ -67,10 +76,11 @@ priv fn tell_agents(top: str) -> Vec<str> needs { std.sys.Fs } {
     let did: Vec<str> = []
     for file in ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"] {
         if file != "AGENTS.md" && !(std.sys.Fs.exists("$top/$file") ?? false) { continue }
-        let old = read_lossy("$top/$file")
+        // Git may write CRLF here.
+        let old = read_lossy("$top/$file").replace("\r\n", "\n")
         let links = old.lines().any { l => l.trim() == "@AGENTS.md" || l.trim() == "@../AGENTS.md" }
-        if has_order(old) || links && has_order(read_lossy("$top/AGENTS.md")) { continue }
-        did.push(append(top, file, ORDER) catch { std.sys.IoError { kind, .. } => "not added   to $top/$file: ${kind.message()}. Add these lines there yourself" })
+        if old.contains(ORDER) || !old.contains("<!-- hound -->") && (has_order(old) || links && has_order(read_lossy("$top/AGENTS.md"))) { continue }
+        did.push(put(top, file, ORDER) catch { std.sys.IoError { kind, .. } => "not added   to $top/$file: ${kind.message()}. Add these lines there yourself" })
     }
     if !did.is_empty() { did.push(ORDER.clone()) }
     did
@@ -80,8 +90,8 @@ priv fn has_order(text: str) -> bool { text.contains("`hound skill`") }
 
 priv fn read_lossy(path: str) -> str needs { std.sys.Fs } { std.text.from_utf8_lossy((std.sys.Fs.read(path) ?? []).view_of()) }
 
-/// Adds a paragraph at the end of a file, and says so.
-priv fn append(top: str, name: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Renews the old order in a file, or adds this one as a paragraph at the end, and says so.
+priv fn put(top: str, name: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = "$top/$name"
     // A link that leads nowhere is there too, and must not make a file somewhere else.
     if (try std.sys.Fs.lstat(path)).is_err() {
@@ -91,6 +101,18 @@ priv fn append(top: str, name: str, text: str) -> str needs { std.sys.Fs } fails
     let real = std.sys.Fs.resolve(path)?
     if !holds(top, real) { return "not added   to $path, because it leads out of the project to $real. Add these lines there yourself" }
     let old = std.sys.Fs.read(real)?
+    for end in ["\n", "\r\n"] {
+        let was = OLD_ORDER.replace("\n", end)
+        let at = std.bytes.find(old, 0, old.len(), was)
+        if at == old.len() { continue }
+        let new = std.bytes.Bytes.new()
+        new.push_bytes(old[0..at])
+        new.push_str(text.replace("\n", end))
+        new.push_bytes(old[at + was.len()..])
+        std.sys.Fs.write(real, std.bytes.Bytes.into_vec(move new))?
+        return "renewed     the lines of hound in $path"
+    }
+    if read_lossy(real).contains("<!-- hound -->") { return "kept        the lines of hound in $path, because somebody changed them. These are the new ones" }
     let gap = if old.is_empty() { "" } else if old[old.len() - 1] == '\n' { "\n" } else { "\n\n" }
     let fd = std.sys.Fs.open(real, .Append)?
     defer std.sys.Fs.close_quiet(move fd)

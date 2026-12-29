@@ -211,8 +211,30 @@ rules() {
     is "until there is a reason" "rule        five: 0 of 5 runs" "$("$hound" done "$strict" "It works" --because "no more birds" 2>&1)"
     return $failed
 }
+# Every command that `hound skill` shows is typed as it stands there, by an agent. Only the names are those of this project.
+guide() {
+    export HOUND_HOME=$box/home-guide hound
+    project "$HOUND_HOME" guide true
+    cd "$box/guide" || return 1
+    export CODEX_THREAD_ID=01a00000-0000-0000-0000-000000000002
+    printf '%s\n' '{"type":"session_meta","payload":{"id":"'$CODEX_THREAD_ID'","cwd":"'"$PWD"'","originator":"codex-tui"}}' \
+        '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"m1","content":[{"type":"text","text":"Please try it without the names"}]}}}' >"$HOME/.codex/sessions/rollout-$CODEX_THREAD_ID.jsonl"
+    printf '#!/bin/sh\nexec python3 "$@"\n' >"$box/bin/python" && chmod +x "$box/bin/python"
+    printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\010\002\000\000\000' >"$box/loss.png"
+    { yes '# a line' | head -40; echo "import shutil; shutil.copy('$box/loss.png', 'loss.png')"; } >train.py
+    {
+        echo 'hound() { "$hound" "$@"; }'
+        echo "hound new 'The first training' --own 'to begin' -u '$why'"
+        for n in 1 2; do echo "hound run e1 -- python train.py --seed $n"; done
+        "$hound" skill | sed -n 's/^   //p' | awk '/^hound .*<</ { on = 1 } on || /^hound / { print } /^END$/ { on = 0 }' | sed 's/e41/e1/g; s/e48/e2/g; s/r213/r3/g; s/r214/r1/g; s/r215/r2/g; s/q9/q1/g'
+    } >"$box/guide.sh"
+    is "the guide has its commands" "[7]" "[$(grep -c '^hound .*e2\|^hound new "' "$box/guide.sh")]"
+    is "each command of the guide works" "all typed" "$("$box/codex" "sh -ex '$box/guide.sh' && echo all typed" 2>&1)"
+    return $failed
+}
 along chats chats
 along rules rules
+along guide guide
 
 # An answer can come later, and a command that was killed while it waited does no harm.
 question=$("$hound" ask project "which split?" | sed -nE 's/^asked as (project\.[0-9]+).*/\1/p')

@@ -369,8 +369,8 @@ fn sentence_end(text: str, least: u64) -> Option<u64> {
     .None
 }
 
-/// The first sentences of a text, as many as make 100 characters.
-pub fn first_sentence(text: str) -> str {
+/// The first sentences of a text, as many as make 100 characters, or with `least: 0` only one.
+pub fn first_sentence(text: str, least: u64 = 99) -> str {
     let line = std.text.join(std.text.split_whitespace(text), " ")
-    short(if sentence_end(line, std.num.min(99, line.len())) is .Some(at) { line[0..at].clone() } else { line.clone() }, 400)
+    short(if sentence_end(line, std.num.min(least, line.len())) is .Some(at) { line[0..at].clone() } else { line.clone() }, 400)
 }

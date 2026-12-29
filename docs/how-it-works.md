@@ -153,7 +153,7 @@ Under an answer an agent finds `YOUR TURN`, two comments at most with the comman
 News are calls, answers to the chat, words of the owner, a question or an idea that they open (for every main chat, no helper), a doubt about its results, and what others wrote in the experiment it works on.
 That is the last one where it did more than comment. All else is one line with a count and a command. A chat's own words are no news to it. If hound
 wasn't sure who wrote an entry in a copy, it is no news to that chat's helpers in that copy, unless it calls them.
-`hound done` lists what is open in its experiment. Only a rule of the owner can refuse an answer.
+`hound done` lists what is open in its experiment, and tells an agent once in a thread that a result begins with eight words or fewer. Only a rule of the owner can refuse an answer.
 
 The most important line of an answer comes first. What is left out is counted. `--json` gives the same as data for `show` and `find`,
 with text only for lines and files. It tells no news, the next command does.
