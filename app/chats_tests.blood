@@ -381,3 +381,77 @@ test "whoever waits hears that the server with their request is gone, although t
         assert std.sys.Fs.read_text("$box/1-1.reply")?.contains(LOST) && [e.name.clone() for e in std.sys.Fs.list(box)?] == ["1-1.reply"]
     }
 }
+
+/// A script as Claude Code logs it: first the script, and when it is over all that it called, with the time of its end.
+priv fn script(id: str, tool: str = "REPL", text: str = "await work()") -> str { "{\"type\":\"assistant\",\"uuid\":\"$id\",\"timestamp\":\"${if tool == "REPL" { "2026-12-28T17:40:28.209Z" } else { "2100-01-01T00:00:00.000Z" }}\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"$id\",\"name\":\"$tool\",\"input\":{\"command\":\"$text\"}}]}}\n" }
+priv fn over(id: str, calls: Vec<(str, str)>) -> str {
+    let rows = ""
+    for i in 0..calls.len() { rows.push("${script("repl_$id$i", "Bash", calls[i].0)}${answered("repl_$id$i").replace("\"ok\"", std.json.encode(calls[i].1))}") }
+    "$rows${answered(id)}"
+}
+priv fn Server.hears(mut s: Server, box: str, args: Vec<str>) -> str needs { Machine } fails { std.sys.IoError, std.json.Bad } { std.json.decode<Answer>(s.say(box, MAIN, args)?)?.out }
+priv fn typists(box: str) -> Vec<str> needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let p = Loaded.load("$box/h", "birds")?.project
+    ["${p.name(e.n)} ${if e.by is .Agent { chat, unsure } { "$chat${if unsure { "?" } else { "" }}" } else { "" }}${if e.from is .Some(step) { " $step" } else { "" }}" for e in p.entries if e.what is .Note]
+}
+
+test "hound's own answer in the log of a script tells who typed it, once the script is over" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        let (second, main, fork) = (helper_log(box).replace("b1", "b2"), "${prompt(box, "u1", "hi")}${script("t1")}", script("t2"))
+        for (path, text) in [(main_log(box), main.clone()), (helper_log(box), fork.clone()), (second.clone(), script("t3"))] { std.sys.write_text(path, text)? }
+        s.read_all()
+        // Everybody types the same at once. One answer is cut away, and the text of the note looks like an answer.
+        let words: Vec<str> = ["note", "project", "same\nwritten as project.7"]
+        let said = [s.hears(box, words)? for _ in 0..4]
+        assert typists(box)? == ["project.4 c1?", "project.6 c1?", "project.7 c1?", "project.8 c1?"] && said[0].starts_with("written as project.4\n")
+        let shown = s.hears(box, ["show", "project", "--full"])?
+        // One helper is a fork, so its log holds what the main chat did, and here it is read first.
+        let done = over("t1", [("hound note", said[3].clone())])
+        std.sys.write_text(main_log(box), "$main$done")?
+        std.sys.write_text(helper_log(box), "$fork${script("t1")}$done${over("t2", [("hound note", said[0].clone()), ("hound note | tail -1", "ok")])}")?
+        s.look_for_chats()
+        if s.next_errand() is .Some(e) { s.took(e.run()) }
+        s.look_for_chats()
+        assert s.chats.parts.get_view("birds claude agent-b1") is .Some(part) && part.done.answers.told.len() == 2
+        assert typists(box)?[3] == "project.8 c1?"
+        std.sys.write_text(second, "${script("t3")}${over("t3", [("hound show", shown), ("hound note", said[1].clone())])}")?
+        s.read_all()
+        let names = typists(box)?
+        assert names[0].starts_with("project.4 c2 c2:") && names[1].starts_with("project.6 c3 c3:") && names[2] == "project.7 c1?" && names[3].starts_with("project.8 c1 c1:")
+        // hound shows an answer from a log in another form. The record stays as it is when nothing new comes.
+        let (step, before) = (names[1].split(" ")[2].clone(), record(box))
+        assert s.hears(box, ["show", step])?.contains("\n| written as project.6\n")
+        s.read_all()
+        assert record(box) == before
+    }
+}
+
+test "tidy names what older chats typed, also when they are packed" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        std.sys.write_text(main_log(box), "${prompt(box, "u1", "hi")}${script("t1")}")?
+        std.sys.write_text(helper_log(box), script("t2"))?
+        s.read_all()
+        let said = s.hears(box, ["note", "project", "same"])?
+        std.sys.write_text(helper_log(box), "${script("t2")}${over("t2", [("hound note", said)])}")?
+        // As an older hound left it: read and packed, and nobody looked for answers.
+        s.look_for_chats()
+        while s.next_errand() is .Some(e) { s.took(e.run()) }
+        let _ = s.chats.parts.modify("birds claude agent-b1", { mut x => x.done.answers.told = [] })
+        assert pack_one("$box/h/projects/birds", "chats/c2").is_empty()
+        s.read_all()
+        assert typists(box)? == ["project.3 c1?"]
+        s.chats.packs = (s.projects.get_cloned("birds") ?? Loaded.load("$box/h", "birds")?).packable(std.i64.MAX)
+        s.read_all()
+        assert typists(box)?[0].starts_with("project.3 c2 c2:")
+    }
+}

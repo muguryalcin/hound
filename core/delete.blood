@@ -145,6 +145,6 @@ priv fn What.bare(what: What) -> What {
         .View { .. } => .View { name: text },
         .Judged { rule, broken, .. } => .Judged { rule: rule.clone(), broken, why: text },
         .TakenBack { post, .. } => .TakenBack { post },
-        .Met | .Ended | .Moved | .Read | .ReadEnd | .Check | .Heard | .Limit | .Deleted => what.clone(),
+        .Met | .Typed | .Ended | .Moved | .Read | .ReadEnd | .Check | .Heard | .Limit | .Deleted => what.clone(),
     }
 }

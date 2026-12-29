@@ -16,6 +16,7 @@ priv fn chats(first: Vec<chat.Step>, second: Vec<chat.Step>) needs { std.sys.Fs 
     p.tell(core.Time { ms: 1 }, .Hound, core.Id.project(), .Met { id: id("c1"), program: "claude", session: "c1", parent: .None })?
     p.tell(core.Time { ms: 1 }, .Hound, core.Id.project(), .Met { id: id("c2"), program: "claude", session: "c2", parent: .Some(id("c1")) })?
     p.tell(core.Time { ms: 2500 }, .Agent { chat: id("c2") }, core.Id.project(), .Opened { id: id("e1"), title: "the rate" })?
+    p.tell(core.Time { ms: 2500 }, .Agent { chat: id("c2") }, id("e1"), .Understood { text: "faster may be better" })?
     p.flush()?
     std.sys.Fs.make_dir_all("/h/projects/aa/chats")?
     for (name, steps) in [("c1", first.clone()), ("c2", second.clone())] {
@@ -38,7 +39,16 @@ test "a line leads to the oldest edit that brought it, its experiment and the ow
             if packed { for c in ["c1", "c2"] { assert pack_one("/h/projects/aa", "chats/$c").is_empty() } }
             let say = why(2)?
             assert say.contains("written in  c2:3, ") && say.contains("the oldest of 2 that fit. The next: c1:6")
-            assert say.contains("experiment  e1") && say.contains("owner       c1:1, ") && say.contains("\"try a higher rate\"")
+            assert say.contains("experiment  e1") && (packed || say.contains("owner       c1:1, ") && say.contains("\"try a higher rate\""))
+            // What the experiment quotes of the owner says more than their last message. A comment on another one is no work there.
+            let p = Loaded.load("/h", "aa")?
+            if !packed {
+                p.tell(core.Time { ms: 2600 }, .Passed { chat: id("c1"), step: 1, said: "higher rate" }, id("e1"), .Asked { text: "make it learn faster" })?
+                p.tell(core.Time { ms: 2700 }, .Agent { chat: id("c1") }, core.Id.project(), .Opened { id: id("e2"), title: "another" })?
+                p.tell(core.Time { ms: 2800 }, .Agent { chat: id("c2") }, id("e2"), .Note { text: "looks odd", on: .None })?
+                p.flush()?
+            }
+            assert why(2)?.contains("experiment  e1") && why(2)?.contains("owner       e1.2, c1:1: \"make it learn faster\"")
             // A script proves nothing, and what nobody wrote stays unknown.
             assert why(4)?.contains("perhaps in  c2:4, ") && why(4)?.contains("can't tell whether it brought the line into this file")
             assert why(5)?.contains("unknown. No edit in 2 chats") && why(3)?.contains("unknown. A line without words")

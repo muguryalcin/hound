@@ -4,3 +4,4 @@
 .blood/
 *.o
 /.claude/worktrees/
+__pycache__/

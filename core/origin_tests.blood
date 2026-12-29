@@ -28,8 +28,49 @@ test "a chat works on an experiment until it writes the result" {
     let (p, me): (Project, By) = (Project.new(), .Agent { chat: id("c1") })
     p.writes(.Hound, "project", .Met { id: id("c1"), program: "claude", session: "s1", parent: .None })?
     p.writes(me.clone(), "project", .Opened { id: id("e1"), title: "the split" })?
+    p.writes(me.clone(), "e1", .Understood { text: "it may leak" })?
     p.writes(me.clone(), "e1", .Result { text: "clean", runs: [], file: .None })?
     p.writes(.Owner, "project", .Opened { id: id("e2"), title: "another" })?
-    let at = [p.worked_on(id("c1"), Time { ms }) for ms in [1500i64, 2500, 9000]]
-    assert at == [.None, .Some(id("e1")), .None]
+    // A comment on the work of another one is no work.
+    p.writes(me.clone(), "e2", .Note { text: "looks odd", on: .None })?
+    let at = [p.worked_on(id("c1"), Time { ms }) for ms in [2500i64, 3500, 9000]]
+    assert at == [[], [id("e1")], []]
+    p.writes(me.clone(), "e2", .Decided { text: "a new seed" })?
+    p.writes(me.clone(), "e1", .Understood { text: "once more" })?
+    assert p.worked_on(id("c1"), Time { ms: 99_000 }) == [id("e2"), id("e1")]
+}
+
+test "only a line of hound about what it wrote names an entry" {
+    let names = [written_in(l) for l in ["written as e1.5", "written as e1.5: e1 done", "asked as project.3. The owner sees it first", "e4 opened under q1 is it?", "e4 opened in the project", "r5 started for e4"]]
+    assert names == [.Some(Written { place: Place.parse(n.0), around: n.1.clone() }) for n in [("e1.5", ""), ("e1.5", ""), ("project.3", ""), ("e4", "q1"), ("e4", "project"), ("r5", "e4")]]
+    for line in ["", "  written as e1.5", "| written as e1.5", "e1.5  note: written as e1.6", "written as", "opened      e4 in the project", "e4  opened in time", "e4 opened in", "\"written as e1.5\""] { assert written_in(line) is .None }
+}
+
+test "hound's answer gives an unsure command its chat and step, and nothing else changes" {
+    let p = Project.new()
+    let (main, helper, other) = (id("c1"), id("c2"), id("c3"))
+    p.writes(.Hound, "project", .Met { id: main.clone(), program: "claude", session: "s1", parent: .None })?
+    p.writes(.Hound, "project", .Met { id: helper.clone(), program: "claude", session: "s2", parent: .Some(main.clone()) })?
+    p.writes(.Hound, "project", .Met { id: other.clone(), program: "claude", session: "s3", parent: .None })?
+    p.writes(.Agent { chat: main.clone(), unsure: true }, "project", .Opened { id: id("e1"), title: "the split" })?
+    p.writes(.Owner, "e1", .Note { text: "good", on: .None })?
+    p.writes(.Agent { chat: main.clone() }, "e1", .Note { text: "mine", on: .None })?
+    let (at, count) = (p.entries[3].at, p.entries.len())
+    // Another family, a step that began later, the owner's entry, a sure one, and one that isn't there.
+    let e1 = Written { place: Place.parse("e1"), around: "project" }
+    p.typed_by(e1, other, 7, at)?
+    p.typed_by(e1, helper, 7, Time { ms: at.ms + 1 })?
+    for place in ["e1.1", "e1.2", "e1.9", "e7", "train.py"] { p.typed_by(Written { place: Place.parse(place) }, helper, 7, at)? }
+    // The same number under another thread, as in a copy of the record that went its own way.
+    p.typed_by(Written { around: "q1", ..e1.clone() }, helper, 7, at)?
+    assert p.entries.len() == count && p.signs(3, "e1 done", "") == "written as project.4: e1 done" && p.signs(3, "e1 opened in the project", "") == "e1 opened in the project" && p.signs(4, "ok", "") == "ok"
+    // A text that is only shown gets a sign in front, so a log that holds it proves nothing.
+    assert p.signs(count, "e1.1  note\nwritten as e1.1\nas it was", "") == "e1.1  note\n| written as e1.1\nas it was"
+    p.typed_by(e1, helper, 7, at)?
+    assert p.entries[3].by == (By.Agent { chat: helper.clone() }) && p.entries[3].from == .Some(Place.parse("c2:7")) && p.entries.len() == count + 1
+    // The second one that shows it comes too late, and the record says the same when it is read again.
+    p.typed_by(e1, main, 9, at)?
+    let again = Project.new()
+    for e in p.entries { again.add(std.json.decode<Entry>(std.json.encode(e))?)? }
+    assert p.entries.len() == count + 1 && again.entries == p.entries
 }

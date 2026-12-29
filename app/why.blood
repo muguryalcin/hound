@@ -39,7 +39,18 @@ fn Search.who_wrote(s: Search, w: Wanted) -> str needs { std.sys.Fs, std.tasks.T
     out.add(if sure { "written in" } else { "perhaps in" }, "$chat:${step.n}${s.said(step)}: ${core.short(step.text, 120)}   hound show $chat:${step.n}")
     if !sure { out.add("", "It holds the line and writes files. hound can't tell whether it brought the line into this file${if steps.find({ h => h.sure }) is .Some(h) { ". ${h.chat}:${h.step.n} surely did" } else { "" }}") }
     if steps.len() > 1 { out.add("", "It is the oldest of ${steps.len()} that fit. The next: ${core.either(["${h.chat}:${h.step.n}" for h in steps.slice(1, steps.len())], 3)}") }
-    out.add("experiment", if step.at is .None { "unknown, because $chat doesn't say when that was" } else if p.worked_on(chat, at) is .Some(id) { p.rows([id])[0].text() } else { "none was open in $chat" })
+    let (open, here): (Vec<core.Id>, Vec<core.Id>) = (if step.at is .None { [] } else { p.worked_on(chat, at) }, [])
+    // A copy is mostly made for one experiment, so its runs say most.
+    for r in p.runs() {
+        let (copy, around) = (p.started(r).copy.clone(), p.thread(r).parent.clone())
+        if !copy.is_empty() && steps[0].tops.any({ t => t.0 == copy }) && around.kind() == .Experiment && !here.contains(around) { here.push(around) }
+    }
+    if here.len() != 1 && open.len() == 1 && (here.is_empty() || here.contains(open[0])) { here = open.clone() }
+    out.add("experiment", if here.len() == 1 { p.rows(here)[0].text() } else if step.at is .None { "unknown, because $chat doesn't say when that was" } else if here.is_empty() && open.is_empty() { "none was open in $chat" } else { "unknown, it can be of several" })
+    if here.len() == 1 {
+        let said = p.posts(here[0]).filter { n => p.entry(n).what is .Asked && p.entry(n).at <= at }
+        if said.try_pop() is .Some(n) { out.add("owner", "${p.name(n)}${if p.entry(n).by is .Passed { chat: c, step: m, .. } { ", $c:$m" } else { "" }}: \"${core.short(p.text(n), 300)}\""); return out.text }
+    }
     let above: Vec<core.Id> = [chat.clone()]
     above.append_move(p.starters(chat))
     for c in above {

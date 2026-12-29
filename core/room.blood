@@ -63,7 +63,7 @@ pub fn Project.room(p: Project, id: Id, seen: u64 = 0) -> Room {
 }
 
 /// What somebody wrote or did in a thread itself, as a list counts it.
-pub fn Project.words(p: Project, id: Id) -> Vec<u64> { p.posts(id).filter { n => !(p.entry(n).what is .Heard | .Tagged | .Read) } }
+pub fn Project.words(p: Project, id: Id) -> Vec<u64> { p.posts(id).filter { n => !(p.entry(n).what is .Heard | .Typed | .Tagged | .Read) } }
 
 /// Whether somebody says something with it to others.
 priv fn Project.is_talk(p: Project, n: u64) -> bool { p.entry(n).what is .Note | .Mark | .Answered | .Asks && p.weight(n) == .Some(.Said) }
@@ -71,7 +71,7 @@ priv fn Project.is_talk(p: Project, n: u64) -> bool { p.entry(n).what is .Note |
 /// None for what nobody has to read.
 priv fn Project.weight(p: Project, n: u64) -> Option<Weight> {
     match p.entry(n).what {
-        .Met | .Heard | .Ended | .TakenBack | .Deleted | .Tagged | .Opened | .Linked { source: .Guessed, .. } => .None,
+        .Met | .Typed | .Heard | .Ended | .TakenBack | .Deleted | .Tagged | .Opened | .Linked { source: .Guessed, .. } => .None,
         .Started { id, .. } => if p.state(id) == .Deleted || p.is_hidden(id) { .None } else { .Some(.Happened) },
         .Read if p.is_step(n) => .None,
         .Read | .ReadEnd | .File | .Linked | .Titled | .Moved | .Hidden | .View | .Check | .Judged => .Some(.Happened),

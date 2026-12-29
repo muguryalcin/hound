@@ -68,8 +68,9 @@ fn steps_in(file: str, field: str) -> Vec<chat.Step> needs { std.sys.Fs } {
     []
 }
 
-/// Packs the plain end of a chat. Nothing changes for others before `c5.json` is written, and everything after.
-fn pack_chat(file: str) needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+/// Packs the plain end of a chat. Nothing changes for others before `c5.json` is written, and everything after. `again`
+/// also looks through all of it for answers of hound, which the server compares with the record.
+fn pack_chat(file: str, again: bool = false) needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     let old = kept(file)?
     if old.words.lengths.plain > 0 {
         let (from, others) = (old.words.lengths.base(), old.outs.lengths.base())
@@ -90,6 +91,11 @@ fn pack_chat(file: str) needs { std.sys.Fs } fails { Refusal, std.sys.IoError } 
         let done = read_json<Progress>("$file.json")?
         std.sys.Fs.write_durable("$file.json", std.json.encode(Progress { words: words.lengths, outs: outs.lengths, ..done }), .Stable)?
     }
+    if again {
+        let (answers, k, done) = (chat.Answers {}, kept(file)?, read_json<Progress>("$file.json")?)
+        for s in steps_in(file, "\"kind\":\"ran\"") { answers.take(k.whole(s)?) }
+        std.sys.Fs.write_durable("$file.json", std.json.encode(Progress { answers, ..done }), .Ordered)?
+    }
     for end in ["jsonl", "out"] { std.sys.Fs.remove_tree("$file.$end")? }
 }
 
@@ -106,6 +112,8 @@ priv fn Kept.print(mut k: Kept, from: u64) -> u64 needs { std.sys.Fs } fails { s
 /// What can be packed: chats, and outputs of runs that are over, if nobody wrote to them since `before`.
 fn Loaded.packable(p: Loaded, before: i64) -> Vec<(str, str)> needs { std.sys.Fs } {
     let names = [("chats/${e.name[0..e.name.len() - 6]}", ".jsonl", 1u64) for e in std.sys.Fs.list("${p.dir}/chats") ?? [] if e.name.ends_with(".jsonl")]
+    // The owner's tidy goes through every chat once more, also through what is packed.
+    if before == std.i64.MAX { names = [("chats/${e.name}", "", 1u64) for e in std.sys.Fs.list("${p.dir}/chats") ?? [] if e.name.ends_with(".json") && !e.name.starts_with(".")] }
     for r in p.project.runs() { if p.project.state(r) != .Running { names.push(("runs/$r/out", "", SMALL)) } }
     [(p.dir.clone(), n.0.clone()) for n in names if (try std.sys.Fs.stat("${p.dir}/${n.0}${n.1}")) is .Ok(is) && is.len >= n.2 && is.modified.ns <= before]
 }
@@ -124,8 +132,8 @@ fn pack_one(dir: str, name: str) -> str needs { std.sys.Fs } {
         // A delete waits until this is over.
         let lock = std.sys.Fs.lock_path("$dir/tidy")?
         defer std.sys.Fs.Lock.release(move lock)
-        let is_chat = name.starts_with("chats/")
-        if std.sys.Fs.exists("$dir/$name${if is_chat { ".json" } else { "" }}")? { if is_chat { pack_chat("$dir/$name")? } else { pack.finish("$dir/$name")? } }
+        let (is_chat, file) = (name.starts_with("chats/"), "$dir/${std.text.strip_suffix(name, ".json") ?? name}")
+        if std.sys.Fs.exists("$file${if is_chat { ".json" } else { "" }}")? { if is_chat { pack_chat(file, name.ends_with(".json"))? } else { pack.finish("$dir/$name")? } }
         ""
     } catch {
         Refusal { why } => why

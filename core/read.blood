@@ -164,6 +164,7 @@ fn Project.signed(p: Project, n: u64, asks: By) -> str {
 pub fn Project.text(p: Project, n: u64) -> str {
     match p.entry(n).what {
         .Met { program, id, .. } => "$program $id",
+        .Typed { of, chat, step } => "$chat:$step typed ${std.text.join(["${p.name(m)}" for m in of], ", ")}",
         .Opened { title, .. } | .Titled { title } => title.clone(),
         .Started { run, .. } => std.text.join(run.command, " "),
         .Ended { how, ms, .. } => "${match how { .Code(0) => "ok", .Code(code) => "failed with $code", .Signal(s) => "killed with $s", .Stopped(_) => "stopped", .Lost => "lost" }}, ${lasted(ms)}",
@@ -205,7 +206,7 @@ fn evidence(through: str, from: Id, by: Id) -> str { "$through changed while $fr
 /// The word in front of an entry.
 pub fn What.label(what: What) -> str {
     match what {
-        .Met => "met", .Opened => "opened", .Titled => "title", .Started => "run", .Ended => "ended", .Moved => "moved", .Hidden => "hidden",
+        .Met => "met", .Typed => "typed", .Opened => "opened", .Titled => "title", .Started => "run", .Ended => "ended", .Moved => "moved", .Hidden => "hidden",
         .Asked => "asked", .Own => "own idea", .Understood => "understood", .Decided => "decided", .Note => "note",
         .Result => "result", .File => "file", .Asks => "question", .Answered => "answer", .Tagged => "tag",
         .Mark { sign, .. } => said(sign),
@@ -404,7 +405,7 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     // Of a comment that is settled one line is enough, and an open one is there with every word, or with fewer if a result came after it or there are many.
     let (settled, open): (Map<u64, u64>, std.Set<u64>) = (Map.new(), std.Set.new())
     if !full { for (chain, is_open) in p.comments(id) { for n in chain { if is_open { let _ = open.insert(n) } else { settled.insert(n, if n == chain[0] { chain[chain.len() - 1] } else { 0 }) } } } }
-    let posts = p.posts(id).filter { n => !(p.entry(n).what is .Opened | .Started | .Ended | .Met | .Tagged) && (full || !(p.entry(n).what is .Titled | .TakenBack)) && !p.is_step(n) && !kept.contains(n) && settled.get_cloned(n) != .Some(0) }
+    let posts = p.posts(id).filter { n => !(p.entry(n).what is .Opened | .Started | .Ended | .Met | .Typed | .Tagged) && (full || !(p.entry(n).what is .Titled | .TakenBack)) && !p.is_step(n) && !kept.contains(n) && settled.get_cloned(n) != .Some(0) }
     // How it began and how it ended says most.
     let left = if full || posts.len() <= 40 { [] } else { posts.slice(10, posts.len() - 25).filter { n => !open.contains(n) } }
     for n in posts {

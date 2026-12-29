@@ -39,6 +39,8 @@ pub struct Progress {
     outs: pack.Lengths = pack.Lengths {}
     /// The last bytes that were read, as a hash. If they changed, the log was written anew.
     mark: u64 = 0
+    /// Answers of hound in new steps, until they are compared with the record.
+    answers: chat.Answers = chat.Answers {}
     reader: chat.Reader
 }
 
@@ -294,6 +296,21 @@ fn Server.follow(mut s: Server, mut p: Loaded) needs { Machine } fails { core.Mi
     // The oldest gets its number first.
     mine.sort()
     for (_, key) in mine { s.follow_one(mut p, key, mut ids)? }
+    s.name_typists(mut p)?
+}
+
+/// Whoever got hound's answer typed the command. The log of a helper can begin with a copy of its starter's, so the starter comes
+/// first, and its helpers wait until all of it is read.
+priv fn Server.name_typists(mut s: Server, mut p: Loaded) fails { core.Misfit } {
+    if !s.chats.packs.is_empty() || s.chats.busy.starts_with("pack ") { return }
+    let parts: Vec<(u64, core.Id, str, bool)> = []
+    for name in s.chats.parts.keys_view() { if name.starts_with("${p.name} ") && s.chats.parts.get_view(name) is .Some(x) { parts.push((x.id.number(), x.id.clone(), name.clone(), s.chats.logs.get_view(x.log.key()) is .Some(l) && x.is_behind(l))) } }
+    parts.sort_by { a, b => std.Ord.cmp(a.0, b.0) }
+    for (_, id, name, _) in parts {
+        if s.chats.parts.get_view(name) is .Some(x) && x.done.answers.told.is_empty() || parts.any({ o => o.3 && p.project.starters(id).contains(o.1) }) { continue }
+        for t in (s.chats.parts.get_cloned(name) ?? continue).done.answers.told { p.project.typed_by(t.what, id, t.step, t.since)? }
+        let _ = s.chats.parts.modify(name, { mut x => x.done.answers.told = [] })
+    }
 }
 
 priv fn Server.follow_one(mut s: Server, mut p: Loaded, key: str, mut ids: Map<str, core.Id>) needs { Machine } fails { core.Misfit } {
@@ -352,7 +369,7 @@ fn Server.next_errand(mut s: Server) -> Option<Errand> {
         s.chats.packs.push((std.path.parent(std.path.parent(part.file) ?? "") ?? "", "chats/${part.id}"))
     }
     let .Ok((dir, name)) = try s.chats.packs.pop() else { return .None }
-    s.chats.busy = "pack $dir/$name"
+    s.chats.busy = "pack $dir/${std.text.strip_suffix(name, ".json") ?? name}"
     .Some(.Pack { dir, name, trouble: "" })
 }
 
@@ -378,7 +395,8 @@ fn Server.took(mut s: Server, move done: Errand) needs { std.sys.Fs, std.sys.Std
         .List { logs, .. } => for l in move logs { s.add_log(l) },
         .Pack { dir, name, trouble } => {
             if !trouble.is_empty() { std.sys.Stdio.eprintln(trouble); s.chats.unpacked.push((dir.clone(), "$name: $trouble")) }
-            let part = s.chats.parts.keys_view().to_vec().find { k => s.chats.parts.get_view(k) is .Some(p) && p.file == "$dir/$name" }
+            let file = std.text.strip_suffix("$dir/$name", ".json") ?? "$dir/$name"
+            let part = s.chats.parts.keys_view().to_vec().find { k => s.chats.parts.get_view(k) is .Some(p) && p.file == file }
             if part is .Some(key) { let _ = s.chats.parts.modify(key, { mut p => p.stuck = if trouble.is_empty() { 0 } else { p.done.words.plain + p.done.outs.plain }; p.done.session = ""; p.load() }) }
         }
         _ => {}
@@ -478,6 +496,7 @@ fn Part.read(mut p: Part) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
 }
 priv fn Part.read_on(mut p: Part) needs { std.sys.Fs, std.sys.Process } fails { Refusal, std.sys.IoError } {
     let steps = match p.log.program { .Opencode => p.read_opencode()?, .Antigravity => p.read_antigravity()?, _ => p.read_file()? }
+    for s in steps { p.done.answers.take(s) }
     if !p.more { p.done.stamp = p.log.stamp; p.done.changed = p.log.changed }
     make_private(std.path.parent(p.file) ?? "")?
     keep_steps(p.file, steps, mut p.done.words, mut p.done.outs)?

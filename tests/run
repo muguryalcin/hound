@@ -101,6 +101,19 @@ is "a step names its entries" "it is three" "$(cd "$box/chatty" && "$hound" show
 is "who wrote a line" "perhaps in  c1:2" "$(cd "$box/chatty" && "$hound" why a.py:1)"
 is "and what the owner had said" '"Please use the new split"' "$(cd "$box/chatty" && "$hound" why a.py:1)"
 
+# Claude Code logs what a script typed only once the script is over. hound's own answer in there tells who it was.
+claude=$HOME/.claude/projects/chatty now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+mkdir -p "$claude/s9/subagents" && cp "$box/codex" "$box/claude"
+call() { printf '{"type":"assistant","timestamp":"%s","cwd":"%s","message":{"content":[{"type":"tool_use","id":"%s","name":"%s","input":{"command":"%s"}}]}}\n' "$now" "$box/chatty" "$1" "$2" "$3"; }
+call t1 REPL "await work()" >"$claude/s9.jsonl"
+call t2 REPL "await work()" >"$claude/s9/subagents/agent-b1.jsonl"
+written() { tries=0; until grep "$1" "$HOUND_HOME/projects/chatty/record.jsonl" || [ $tries -gt 100 ]; do sleep 0.1; tries=$((tries + 1)); done; }
+helper=$(written '"session":"agent-b1"' | sed -n 's/.*"id":"\(c[0-9]*\)".*/\1/p')
+said=$(cd "$box/chatty" && CLAUDE_CODE_SESSION_ID=s9 "$box/claude" "'$hound' note project 'from a script'")
+is "nobody knows yet who typed it" '"unsure":true' "$(grep 'from a script' "$HOUND_HOME/projects/chatty/record.jsonl")"
+{ call repl_1 Bash "hound note"; printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"repl_1","content":"%s"}]}}\n' "$said"; } >>"$claude/s9/subagents/agent-b1.jsonl"
+is "the helper did" "\"chat\":\"$helper\"" "$(written '"kind":"typed"')"
+
 # An answer can come later, and a command that was killed while it waited does no harm.
 question=$("$hound" ask project "which split?" | sed -nE 's/^asked as (project\.[0-9]+).*/\1/p')
 "$hound" wait project >"$box/late" & late=$!

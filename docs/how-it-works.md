@@ -514,16 +514,26 @@ typed counts as their words.
 
 - **Which step.** A call is in the log before its command runs. If one call holds all words of the command, the entries that
   the command writes get `"from":"c5:120"`. If the call is over and the chat still runs something, the step isn't said. If two
-  chats of a family hold the words at once, or none does, hound says "or a helper". The time alone never counts. Claude Code logs what a script typed only when the script is over, so what a script types has no step.
+  chats of a family hold the words at once, or none does, hound says "or a helper". The time alone never counts. Claude Code logs what a script typed only when the script is over.
+- **Who typed it, later.** An answer to "c1 or a helper" always names what was written: `written as e4.7`, `e4 opened in q1`,
+  `r5 started for e4`. Once the log of a script holds that line, its step typed the command. One new entry of the kind `typed`
+  then gives all that the command wrote its chat and its step, and whose turn it is, news and pages follow. It counts only for an entry
+  that is unsure, in the same family, and if the step (in a script: the script) began before the entry. The starter's log comes
+  before that of its helpers, because a fork begins with a copy. hound puts `| ` in front of a shown text that looks like such a line.
+  An answer that was cut away stays unsure. `hound tidy` looks through all saved chats once more.
 - **Who wrote a line.** `hound why train.py:41` reads the saved chats when somebody asks, in the process that also searches,
   and keeps nothing. It takes the oldest edit that brought the line into the file with this path, in any copy of the project. A failed
   edit, a deleted file and a line that a patch only moved don't count. "Perhaps" stands before a folder that is gone and where
   no run ever was, and before a new file in a chat read by an older hound: its steps don't say what was new. Without an edit it takes the oldest script that holds the line and has something in it that writes files, and says that this
   proves nothing. A line that changed since, or that was never in a chat, is unknown.
 
+The experiment is the one whose runs were in the copy of the edit, else the one where the chat had written down what it understood or
+decided, or started a run, without a result yet. Comments, answers and readings are no work, and of several it names none. The
+owner's words are those that the experiment quotes, else their last message before the step.
+
 The page of a chat doesn't move while the chat goes on: load it again.
 
-Known limits: a command inside a script file or behind an alias counts as typed by the main chat. Long outputs
+Known limits: a command inside a script file or behind an alias counts as typed by the main chat. A script that prints, unchanged, the answer that another one got while both ran can get its name, if its log is read first. Long outputs
 that Claude Code keeps in files of their own are only named, and it deletes them after about 30 days.
 
 ## A reading

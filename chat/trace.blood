@@ -42,3 +42,17 @@ pub fn Step.wrote(s: Step, l: Line) -> Vec<(str, bool)> {
 pub fn Step.may_have_written(s: Step, l: Line) -> bool {
     s.kind == .Ran && ["write", "edit", "<<", "tee ", "sed -i", "perl -", "patch", "git apply", "echo ", "printf "].any({ x => std.text.contains(s.text, x) }) && std.text.contains(s.text.replace("\\", ""), l.text.replace("\\", ""))
 }
+
+/// What hound's own answers in new steps say that they wrote, each with its step and the time before which that can't have
+/// begun. Calls inside of a script stand in the log behind it, with the time of its end, so for them it is the oldest call since
+/// the last script that was over.
+@derive(std.Json) pub struct Answers { pub told: Vec<Told> = [], pub since: Option<core.Time> = .None, pub over: bool = true }
+@derive(std.Json) pub struct Told { pub step: u64, pub what: core.Written, pub since: core.Time }
+
+pub fn Answers.take(mut a: Answers, s: Step) {
+    if s.kind != .Ran { return }
+    let inside = s.key.starts_with("repl_")
+    if inside { a.over = true } else if s.output is .None && s.out is .None && a.over { a.since = s.at; a.over = false }
+    let .Some(since) = if inside { a.since } else { s.at } else { return }
+    for line in (s.output ?? "").lines() { if core.written_in(line) is .Some(what) { a.told.push(Told { step: s.n, what, since }) } }
+}

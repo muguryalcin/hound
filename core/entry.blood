@@ -74,6 +74,8 @@ pub enum What {
 
     /// A fresh agent shall read this experiment.
     Check
+    /// Whose step typed these entries, by their numbers in the record. Before, it could have been any of a family.
+    Typed { of: Vec<u64>, chat: Id, step: u64 }
     /// This chat got to see what the owner wrote there. Of the project itself: from here on hound writes that down.
     Heard { of: Place }
     /// Somebody opened a part of what `hound read` shows, here an experiment or a run. Part 1 names the runs

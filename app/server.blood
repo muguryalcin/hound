@@ -338,6 +338,7 @@ fn Server.obey(mut s: Server, name: str, call: Call, c: core.Command) -> Reply n
         std.sys.IoError { path, kind } => Reply.Now(Answer { code: 1, err: "hound: ${io_text(path, kind)}\n" })
     }
     if !(reply is .Begun || reply is .Now(answer) && (answer.code == 0 || c is .Wait)) { p.project.rewind(before) }
+    if reply is .Now(answer) && answer.code == 0 { reply = .Now(Answer { out: p.project.signs(before, answer.out, answer.err), ..answer.clone() }) }
     p.typed(call.top, before)
     if std.mem.replace(mut p.step, .None) is .Some(step) { p.project.came_from(before, step) }
     p.flush() catch {

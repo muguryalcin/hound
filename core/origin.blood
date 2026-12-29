@@ -17,13 +17,57 @@ pub fn Project.say_wrote(p: Project, step: Place, mut out: Lines) {
     for e in p.entries { if e.from == .Some(step.clone()) && !p.is_gone(e.n) && !(e.what is .Opened | .Started | .Heard | .Read) { out.add("wrote", p.tells(e.n)) } }
 }
 
-/// The experiment that a chat worked on at a time: the one it wrote into last, if it hadn't closed that yet.
-pub fn Project.worked_on(p: Project, chat: Id, at: Time) -> Option<Id> {
-    let last: Option<Id> = .None
+/// An entry as an answer names it, and for a thread the one around it. A copy of the record counts on with the same numbers,
+/// so both have to fit.
+@derive(Eq, std.Json)
+pub struct Written { pub place: Place, pub around: str = "" }
+
+/// What a line of an answer names as written: `written as e4.7`, `e4 opened under q1`, `r5 started for e4`. Whatever only
+/// shows the record begins its lines in another way.
+pub fn written_in(line: str) -> Option<Written> {
+    let w = line.split(" ")
+    if w.len() < 3 { return .None }
+    if (w[0] == "written" || w[0] == "asked") && w[1] == "as" { return .Some(Written { place: Place.parse(std.text.trim_matches(w[2], ".:")) }) }
+    if w.len() == 3 || !(w[1] == "opened" && (w[2] == "in" || w[2] == "under") || w[1] == "started" && w[2] == "for") { return .None }
+    .Some(Written { place: Place.parse(w[0]), around: if w[3] == "the" { "project" } else { w[3].clone() } })
+}
+
+priv fn Project.entry_at(p: Project, w: Written) -> Option<u64> {
+    if w.place is .Whole { id } { if p.has(id) && p.thread(id).opened > 0 && "${p.thread(id).parent}" == w.around { .Some(p.thread(id).opened) } else { .None } } else { p.post_at(w.place) }
+}
+
+priv fn Project.names_new(p: Project, line: str, before: u64) -> bool { written_in(line) is .Some(w) && p.entry_at(w) is .Some(n) && n > before }
+
+/// What hound says after a command. If nobody knows who typed it, it names what was written since `before`, because once their
+/// log has that, it proves who it was. A text that is only shown may look like it, so that gets a sign in front.
+pub fn Project.signs(p: Project, before: u64, say: str, beside: str) -> str {
+    let (lines, named) = (say.split("\n"), beside.lines().any({ l => p.names_new(l, before) }))
+    for i in 0..lines.len() { if p.names_new(lines[i], before) { named = true } else if i > 0 && written_in(lines[i]) is .Some(_) { lines[i] = "| ${lines[i]}" } }
+    let text = std.text.join(lines, "\n")
+    let .Some(e) = p.entries.slice(before, p.entries.len()).find { e => e.by is .Agent { unsure: true, .. } && !(e.what is .Heard | .Read) } else { return text }
+    if named { text } else { "written as ${p.name(e.n)}: $text" }
+}
+
+/// An answer that names this place stands in a step of a chat. If nobody knew which of its family typed that command, it
+/// was this step, unless the step began only after the command.
+pub fn Project.typed_by(mut p: Project, w: Written, chat: Id, step: u64, since: Time) fails { Misfit } {
+    let e = p.entry(p.entry_at(w) ?? return).clone()
+    let .Agent { chat: main, unsure: true } = e.by else { return }
+    if main != chat && !p.starters(chat).contains(main) || since > e.at { return }
+    // All that one command writes has the same time.
+    let of = [x.n for x in p.entries if x.at == e.at && x.by == e.by]
+    p.add(Entry { n: p.entries.len() + 1, at: e.at, thread: Id.project(), by: .Hound, what: .Typed { of, chat: chat.clone(), step } })?
+}
+
+/// The experiments that a chat worked on at a time: it wrote down what it understood or decided, or
+/// started a run there, and they had no result yet. Comments, answers and readings are no work.
+pub fn Project.worked_on(p: Project, chat: Id, at: Time) -> Vec<Id> {
+    let open: Vec<Id> = []
     for e in p.entries {
-        if e.at > at || p.is_gone(e.n) || e.by.chat() != .Some(chat.clone()) || e.what is .Heard | .Read | .ReadEnd { continue }
-        let on = if e.what is .Opened { id, .. } { id.clone() } else { e.thread.clone() }
-        if p.path(on).find({ t => t.kind() == .Experiment }) is .Some(id) { last = if e.what is .Result { .None } else { .Some(id) } }
+        if e.at > at { continue }
+        let .Some(id) = p.path(e.thread).find({ t => t.kind() == .Experiment }) else { continue }
+        if e.what is .Result { open.retain { x => x != id } }
+        else if e.by == (By.Agent { chat: chat.clone() }) && !p.is_gone(e.n) && e.what is .Understood | .Decided | .Started && !open.contains(id) { open.push(id) }
     }
-    last
+    open
 }
