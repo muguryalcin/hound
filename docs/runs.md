@@ -44,6 +44,14 @@ or for `uv run`, which takes the `.venv` of the project. Whatever else starts on
 `pytest`, the `python` of pyenv, `uv run` with options. Then hound says nothing about packages. It doesn't see
 what another machine has, a package without such a folder, one from conda that isn't for Python, and one that was changed by hand.
 
+**Settings in files.** What stands in a config file is a setting like one of the command, with the name `optim.lr` or `layers.0.size`: in
+"changed", `diff`, charts, tables, views and rules. A word of the command with that name wins, whether as `optim.lr` or `--optim.lr`, and where runs are compared all have the name as it was typed. `hound show r1` and its page name those that only came from files. hound takes the
+files that the run read or its command names, if they end in `.yaml`, `.yml`, `.toml` or `.json`, have at most 64 KB and are in the saved code. A
+`.json` counts if `config` or `settings` is in its name or the command names it, and never if a run wrote it. Manifests such as `pyproject.toml` don't.
+At most 20 files and 200 settings for a run, a file that brings more is data. At the start hound goes by what the last run of the program
+read, and the end corrects that. Left out are names with two values, aliases, texts over several lines, and names with a part that ends like a key or a password. `max_tokens: 5` and `attention.key.dim: 64` stay, because they are numbers, but no number in a list under such a name.
+A setting in a file is compared only between runs that have it, and what is new in a file is told with its line.
+
 **From inside a sandbox,** such as that of Codex, a command can't write into `~/.hound`, so `hound run` starts
 nothing there and says why. The owner can switch it on for a project: `hound options --from-sandbox on`. It is not
 tested against attacks: hound's own fence keeps a normal program where it belongs, and nobody has tried to get out of

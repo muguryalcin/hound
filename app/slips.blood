@@ -97,8 +97,11 @@ priv fn Loaded.reseeded(mut p: Loaded, first: core.Sample, others: Vec<core.Samp
 
 /// The numbers of a run and of those among the others that only have another seed. None: ask again when they are read.
 fn Server.seeds(mut s: Server, mut p: Loaded, call: Call, run: core.Id, among: Vec<core.Id>) -> Option<Vec<(core.Id, core.Numbers)>> needs { Machine } {
-    let all = p.project.samples(among)
-    let first = p.project.samples([run.clone()])[0].clone()
+    // Asked together, so that a setting has one name in all of them. The last ones are never left out.
+    let runs = among.filter { r => r != run }
+    runs.push(run.clone())
+    let all = p.project.samples(runs)
+    let first = all.filter { s => s.run == run }[0].clone()
     let numbers: Vec<(core.Id, core.Numbers)> = []
     for r in p.reseeded(first, all) { numbers.push((r.clone(), s.numbers(p, call, r)?)) }
     .Some(numbers)

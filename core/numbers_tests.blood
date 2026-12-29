@@ -129,7 +129,7 @@ test "differences and factors are not looked for" {
 priv fn check(ends: Vec<str>, commands: Vec<str>, text: str) -> Checked {
     let c = Checked { wanted: wanted(text) }
     c.found = Vec.filled(c.wanted.len(), false)
-    c.seek([read("log.csv", "step,val_accuracy,loss\n1,0.5,0.9\n2,$x,0.3") for x in ends], [[w.clone() for w in line.split(" ")] for line in commands], text)
+    c.seek([read("log.csv", "step,val_accuracy,loss\n1,0.5,0.9\n2,$x,0.3") for x in ends], [named(line.split(" ")) for line in commands], text)
     c
 }
 

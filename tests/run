@@ -23,7 +23,8 @@ trap : PIPE # who reads this can be gone first, and then bash would end before i
 TMPDIR=$box along away python3 -I tests/away.py
 TMPDIR=$box along hold python3 -I tests/hold.py
 TMPDIR=$box along pack python3 -I tests/pack.py 15
-# The logs of agents and the keys that a run can find are ours too.
+# The logs of agents and the keys that a run can find are ours too. And nobody types but who a test names, as on GitHub.
+unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CODEX_SESSION_ID OPENCODE_SESSION_ID PI_SESSION_ID
 export HOUND_HOME="$box/home" HOME="$box/user"
 
 record=$HOUND_HOME/projects/birds/record.jsonl
@@ -363,7 +364,9 @@ is "and changed after it" "src/conf.yaml has another time, and hound kept no con
 (echo id,what; seq -f "%g,a bird with a number" 9) >train.csv; (echo id,what; seq -f "%g,a bird with a number" 8 12) >test.csv
 "$hound" new "is it too good" --own "to see it" -u "$why" >"$box/out"
 good=$(sed -n 's/ opened.*//p' "$box/out")
-echo 'cat train.csv test.csv >/dev/null; for i in 1 2 3 4 5; do echo "epoch $i loss 0.$((90 - 11 * i - $2))"; done' >fit.sh
+echo 'cat train.csv test.csv conf.yaml >/dev/null; for i in 1 2 3 4 5; do echo "epoch $i loss 0.$((90 - 11 * i - $2))"; done' >fit.sh
+# Another run types what stands in the file of the three.
+"$hound" run "$good" -- sh fit.sh --seed 4 --lr 9 >/dev/null 2>&1
 for seed in 1 3 2; do "$hound" run "$good" -- sh fit.sh --seed $seed >/dev/null 2>"$box/err"; done
 out=$("$hound" done "$good" "a loss of 0.33" --runs "$(sed -n 's/ started for.*//p' "$box/err")")
 is "the same rows" "same rows   2 of 5 rows of src/test.csv also stand in src/train.csv" "$out"
@@ -938,6 +941,25 @@ bare=$(sed -n 's/ started for.*//p' "$box/err")
 "$hound" wait "$bare" >/dev/null
 rm -r "$HOUND_HOME/projects/birds/runs/${bare:?}"
 is "a run whose folder is gone" "the numbers of $bare, its folder is gone" "$("$hound" show "$bare" 2>&1)"
+
+# What a program reads out of a file of its own is a setting like one of the command.
+set_to=$("$hound" new settings --own 'to see them' -u "$why" 2>&1 | sed -n 's/ opened.*//p')
+mkdir -p conf && echo 'cat conf/base.yaml >/dev/null; echo "loss $1"; ${LOSE:+rm $LOSE}' >fit.sh
+for lr in 0.1 0.2; do
+    printf 'optim:\n  lr: %s\n' $lr >conf/base.yaml
+    "$hound" run "$set_to" -- sh fit.sh 0.5 --seed 1 --out ../../none.json >/dev/null 2>"$box/err"
+    before=$now now=$(sed -n 's/ started for.*//p' "$box/err")
+done
+is "a run names it" "settings    from its files: optim.lr 0.2" "$("$hound" show "$now")"
+is "a setting in a file" "since $before: optim.lr 0.1 -> 0.2. All" "$(cat "$box/err")"
+end_server
+is "and in the record" "settings    optim.lr                  0.1 -> 0.2" "$("$hound" diff "$before" "$now")"
+printf 'It is flat.\n\n```chart\ntitle: Loss per rate\nrows: %s\nx: optim.lr\ny: loss\n```' "$set_to" >"$box/flat"
+is "a chart over it" "2 dots over optim.lr, 0.1 to 0.2" "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' note $set_to -" <"$box/flat" 2>&1)"
+LOSE=conf/base.yaml "$hound" run "$set_to" -- sh fit.sh 0.5 --seed 1 >/dev/null 2>"$box/err"
+now=$(sed -n 's/ started for.*//p' "$box/err")
+"$hound" wait "$now" >/dev/null
+is "a config file that is gone at the end" "from its files: optim.lr 0.2" "$("$hound" show "$now")"
 
 # Without its folder a server ends by itself.
 "$hound" show project >/dev/null

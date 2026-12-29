@@ -24,12 +24,14 @@ pub fn counted(files: Vec<str>, all: bool = false) -> str {
     "${some(files.len(), "file")}: ${either(files, if all { files.len() } else { 6 })}"
 }
 
-pub fn Project.say_start(p: Project, call: Call, run: Id, mut out: Lines) {
+pub fn Project.say_start(p: Project, call: Call, run: Id, mut out: Lines, full: bool = false) {
     let e = p.entry(p.thread(run).opened)
     let start = p.started(run)
     out.add("started", "${e.at.said(call.now, call.zone)} by ${p.who(e.by, call.by)} in ${start.folder()} on ${start.host}")
     if e.from is .Some(step) { out.add("typed in", "$step   hound show $step") }
     if !start.because.is_empty() { out.add("because", start.because) }
+    let set = p.said_in_files(run, full)
+    if !set.is_empty() { out.add("settings", "from its files: $set") }
     out.add("code", if start.code.is_empty() { "wasn't saved" } else { "saved. Any file as it was: hound show FILE@$run" })
     if !start.commit.is_empty() { out.add("commit", "${start.commit[0..7]}${if start.uncommitted { ", and something wasn't committed" } else { "" }}") }
 }
@@ -63,8 +65,7 @@ pub fn Project.pair(p: Project, a: Vec<Id>, b: Vec<Id>) -> (Id, Id) {
 }
 
 /// The settings of several runs, each with all its values: "0, 1, 2".
-priv fn Project.settings_of(p: Project, runs: Vec<Id>) -> Map<str, str> {
-    let all = [named(p.started(r).command) for r in runs]
+priv fn joined(all: Vec<Map<str, str>>) -> Map<str, str> {
     let found: Map<str, str> = Map.new()
     for one in all {
         for name in one.keys_view() {
@@ -93,14 +94,19 @@ pub fn Project.say_apart(p: Project, a: Id, b: Id, f: Apart) -> str fails { Refu
     let (old, new) = (p.started(x), p.started(y))
     let same: Vec<str> = if alike { [script(new.command)] } else { [] }
     let rows: Vec<(str, str, str)> = []
-    for (name, before, after) in settings(p.settings_of(left), p.settings_of(right)) {
+    let compared = left.clone()
+    compared.append_cloned(right)
+    let each = p.given(compared)
+    let typed = [undashed(name) for name in named(new.command).keys_view()]
+    for (name, before, after) in settings(joined(each.slice(0, left.len())), joined(each.slice(left.len(), each.len()))) {
         if before != after { rows.push(("settings", name.clone(), "${short(before, 40)} -> ${short(after, 40)}")) }
-        else if name != "program" && !name.starts_with("argument ") { same.push(if after == "on" { name.clone() } else { "$name ${short(after, 24)}" }) }
+        else if typed.contains(undashed(name)) && name != "program" && !name.starts_with("argument ") { same.push(if after == "on" { name.clone() } else { "$name ${short(after, 24)}" }) }
     }
     for (label, before, after) in [("folder", old.folder(), new.folder()), ("machine", old.host.clone(), new.host.clone())] {
         if before == after { same.push(label.clone()) } else { rows.push((label.clone(), "", "$before -> $after")) }
     }
-    for c in f.changes { for (place, change, _) in c.rows() { rows.push(("code", place.clone(), change.clone())) } }
+    let told = p.both(x, y).filter { s => rows.any({ r => undashed(r.1) == undashed(s.0) }) }
+    for c in besides(f.changes, told) { for (place, change, _) in c.rows() { rows.push(("code", place.clone(), change.clone())) } }
     for l in f.packages { rows.push(("packages", l.name.clone(), "${short(l.before, 60)} -> ${short(l.after, 60)}")) }
     if !f.same_packages.is_empty() { same.push(f.same_packages.clone()) }
     for path in f.big { rows.push(("big files", path.clone(), "another content")) }

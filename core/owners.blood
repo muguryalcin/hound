@@ -17,7 +17,7 @@ pub fn Project.owners(p: Project, run: Id, beside: Vec<Id>, path: str, at: i64) 
     let can = beside.filter { r => p.started(r).host == start.host && (path.starts_with("/") || p.started(r).copy == start.copy) && (!known || p.span(r).0 <= at && at <= p.span(r).1) }
     can.push(run.clone())
     can.sort_by { a, b => std.Ord.cmp(a.number(), b.number()) }
-    let told = can.filter { r => named(p.started(r).command).entries().any({ x => says(path, dashless(x.0), x.1) }) }
+    let told = can.filter { r => p.given([r.clone()])[0].entries().any({ x => says(path, dashless(x.0), x.1) }) }
     if can.len() > 1 && told.len() == 1 { (told, true) } else { (can, false) }
 }
 

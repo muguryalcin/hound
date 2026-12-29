@@ -67,7 +67,7 @@ fn Loaded.files_in(p: Loaded, id: core.Id) -> (Vec<(str, str)>, u64) needs { std
 priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, full: bool, numbers: core.Numbers) -> Answer
     needs { Machine } fails { core.Refusal, code.GitError, std.sys.IoError } {
     let out = core.Lines.new(p.project.show(by, "$run", full)?)
-    p.project.say_start(by, run, mut out)
+    p.project.say_start(by, run, mut out, full)
     let around = packages_of(p.dir, run)
     if !around.is_empty() { out.add("with", core.installed(around)) }
     p.open_code()?

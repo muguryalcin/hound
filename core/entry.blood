@@ -59,9 +59,10 @@ pub enum What {
     /// This thread has another title from now on. What is understood next says anew what it is about.
     Titled { title: str }
     /// A program starts inside this thread.
-    Started { id: Id, run: Start }
-    /// The program of this run is over.
-    Ended { how: Exit, ms: u64, files: Watched }
+    /// `config` is what stands in the config files that it most likely reads.
+    Started { id: Id, run: Start, @std.Json(omit_empty) config: Map<str, str> = Map.new() }
+    /// The program of this run is over. `config` is there if it read other settings than its start says.
+    Ended { how: Exit, ms: u64, files: Watched, @std.Json(omit_empty) config: Option<Map<str, str>> = .None }
     Moved { to: Id }
     Hidden { why: str }
 

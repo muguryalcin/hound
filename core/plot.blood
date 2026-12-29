@@ -20,6 +20,8 @@ pub struct Sample {
     pub doubt: str
     pub hidden: bool
     pub settings: Map<str, str>
+    /// The `undashed` names of those that stand in its config files.
+    pub files: Vec<str> = []
     /// By a name that means the same in all runs.
     pub numbers: Map<str, Series> = Map.new()
     /// Only those that somebody asked for.
@@ -44,11 +46,16 @@ pub fn Project.inside(p: Project, ids: Vec<Id>) -> Vec<Id> { p.runs().filter { r
 /// hidden or wrong.
 pub fn Project.samples(p: Project, runs: Vec<Id>) -> Vec<Sample> {
     let (doubts, wrong, _) = p.doubts_and_wrong()
-    let all = [Sample {
-        run: r.clone(), of: p.thread(r).parent.clone(), hidden: p.is_hidden(r), settings: named(p.started(r).command)
-        state: if p.end_of(r) is .Some(n) { p.text(n).split(",")[0].clone() } else { "running" }
-        doubt: if wrong.contains("$r") { "wrong" } else if doubts.contains("$r") { "check again" } else { "" }
-    } for r in runs.slice(std.num.max(runs.len(), SHOWN) - SHOWN, runs.len())]
+    let (last, all): (Vec<Id>, Vec<Sample>) = (runs.slice(std.num.max(runs.len(), SHOWN) - SHOWN, runs.len()), [])
+    let given = p.given(last, true)
+    for i in 0..last.len() {
+        let r = last[i]
+        all.push(Sample {
+            run: r.clone(), of: p.thread(r).parent.clone(), hidden: p.is_hidden(r), settings: given[i].clone(), files: [undashed(name) for name in p.in_files(r).keys_view()]
+            state: if p.end_of(r) is .Some(n) { p.text(n).split(",")[0].clone() } else { "running" }
+            doubt: if wrong.contains("$r") { "wrong" } else if doubts.contains("$r") { "check again" } else { "" }
+        })
+    }
     all.sort_by { a, b => std.Ord.cmp((p.thread(a.of).opened, a.run.number()), (p.thread(b.of).opened, b.run.number())) }
     all
 }
@@ -91,12 +98,17 @@ pub fn all_numbers(all: Vec<Sample>) -> Vec<str> {
     names
 }
 
-/// The settings that aren't the same in all of these runs.
+/// The settings that aren't the same in all of these runs. One from a file is compared between those that have it.
 pub fn differing(all: Vec<Sample>) -> Vec<str> {
     let names: Vec<str> = []
     let known: std.Set<str> = std.Set.new()
     for s in all { for name in s.settings.keys_view() { let _ = known.insert(name.clone()) } }
-    for name in known.items_view() { if all.any({ s => value(s.settings, name) != value(all[0].settings, name) }) { names.push(name.clone()) } }
+    let files: std.Set<str> = std.Set.new()
+    for s in all { for name in s.files { let _ = files.insert(name.clone()) } }
+    for name in known.items_view() {
+        let each = [value(s.settings, name) for s in all if s.settings.contains(name) || !files.contains(undashed(name))]
+        if each.any({ x => x != each[0] }) { names.push(name.clone()) }
+    }
     names
 }
 

@@ -167,22 +167,25 @@ pub fn Code.size(c: Code, print: str) -> u64 needs { std.sys.Process } fails { G
     std.num.parse_u64(c.text(c.dir, ["cat-file", "-s", print.clone()], c.ours(c.dir, ""), "")?.trim()) ?? 0
 }
 
-/// Those of the prints that are here. One git for all of them.
-pub fn Code.have(c: Code, prints: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
-    let lines = c.text(c.dir, ["cat-file", "--batch-check=%(objectname)"], c.ours(c.dir, ""), "${std.text.join(prints, "\n")}\n")?.lines()
-    lines.filter { l => !l.is_empty() && !l.ends_with(" missing") }
+/// Those of the prints, or of `TREE:PATH`, that are here and have at most `most` bytes. One git for all of them.
+pub fn Code.have(c: Code, prints: Vec<str>, most: u64 = std.u64.MAX) -> Vec<str> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    // The length, or what was asked and " missing"
+    let lines = c.text(c.dir, ["cat-file", "--batch-check=%(objectsize)"], c.ours(c.dir, ""), "${std.text.join(prints, "\n")}\n")?.lines()
+    [prints[i].clone() for i in 0..std.num.min(prints.len(), lines.len()) if !lines[i].ends_with(" missing") && (std.num.parse_u64(lines[i]) ?? 0) <= most]
 }
 
-/// The texts of kept files by their prints, without those that are gone. One git for all of them.
+/// The texts of kept files by their prints, or by `TREE:PATH`, without those that are gone. One git for all of them.
 pub fn Code.contents(c: Code, prints: Vec<str>) -> Map<str, str> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
     let (all, out, at): (Map<str, str>, Vec<u8>, u64) = (Map.new(), c.git(c.dir, ["cat-file", "--batch"], c.ours(c.dir, ""), "${std.text.join(prints, "\n")}\n")?, 0)
-    // PRINT blob LENGTH, the text and an empty line, or PRINT missing
+    let i: u64 = 0
+    // PRINT blob LENGTH, the text and an empty line, or what was asked and " missing"
     while std.bytes.find_byte_opt(out[at..], '\n') is .Some(end) {
-        let head = std.text.from_utf8_lossy(out[at..at + end]).split(" ")
+        let head = std.text.from_utf8_lossy(out[at..at + end])
         at += end + 1
-        if head.len() < 3 { continue }
-        let next = std.num.min(at + (std.num.parse_u64(head[2]) ?? 0), out.len())
-        all.insert(head[0].clone(), std.text.from_utf8_lossy(out[at..next]))
+        i += 1
+        if head.ends_with(" missing") { continue }
+        let next = std.num.min(at + (std.num.parse_u64(head.split(" ")[2]) ?? 0), out.len())
+        all.insert(prints[i - 1].clone(), std.text.from_utf8_lossy(out[at..next]))
         at = std.num.min(next + 1, out.len())
     }
     all

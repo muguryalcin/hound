@@ -42,7 +42,7 @@ test "a rule sees the settings, the end, and what differs from the run before" {
     let c = p.case(Id.new(.Run, 3), .Some(Edits { files: [line] }), .None, .None)
     assert c.settings.get_cloned("lr") == .Some("9") && c.end is .None && c.commit is .None && c.experiment is .Some(e) && !e.understood.is_empty()
     assert c.differs is .Some(all) && all.any({ x => x.name == "lr" && x.to == "9" }) && all.any({ x => x.name == "train.py:4 k" && x.from == "1" && x.to == "2" })
-    assert bare(["a", "--seed", "3"]) == bare(["a", "seed=3"])
+    assert bare(named(["a", "--seed", "3"])) == bare(named(["a", "seed=3"]))
     let was = p.case(Id.new(.Run, 1), .None, .None, .None)
     assert was.differs is .None && was.end is .Some(end) && end.code == .Some(0) && end.seconds == 372 && end.read is .None
 }

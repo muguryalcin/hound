@@ -175,7 +175,7 @@ fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, 
             n.series.retain { s => s.among.all { r => runs.contains(r) } }
             all.push(n)
         }
-        c.seek(all, [p.project.started(run).command.clone() for run in runs], text)
+        c.seek(all, p.project.given(runs), text)
         p.project.seek(p.project.below(id), c.wanted, mut c.found)
         for run in runs { core.seek(p.project.title(run), c.wanted, mut c.found) }
     }

@@ -1,0 +1,116 @@
+/// The settings that a run had: those of its command, and those in its config files.
+namespace core
+
+/// More than this many settings are data.
+priv const SETTINGS: u64 = 200
+
+/// Whether a file that a run opened, or that its command names, can hold its settings. JSON is often data or a result, and
+/// what lies outside the project isn't in the saved code.
+pub fn Start.is_config(s: Start, path: str) -> bool {
+    let name = (std.path.file_name(path) ?? path).lower()
+    [".yaml", ".yml", ".toml", ".json"].any({ end => name.ends_with(end) }) && (is_by_hand(path) || s.names(path)) && !is_secret(path) && !path.starts_with("../")
+        && !["pyproject.toml", "cargo.toml", "package.json", "tsconfig.json"].any({ other => name == other })
+}
+
+/// The settings in these files, given with their texts: `optim.lr`, `layers.0.size`. A name with two values is left out,
+/// because nobody knows which one counted.
+pub fn config(files: Vec<(str, str)>) -> Map<str, str> {
+    let (all, twice): (Map<str, str>, std.Set<str>) = (Map.new(), std.Set.new())
+    for (path, text) in files {
+        let found: Vec<(str, str)> = []
+        try {
+            let bytes = std.bytes.Bytes.new()
+            if path.lower().ends_with(".toml") { toml.json_into(std.bytes.of_str(text), mut bytes)? } else { bytes.push_str(text) }
+            // JSON is YAML too.
+            let doc = yaml.parse_bytes_with(bytes, yaml.Options { max_depth: 32, max_nodes: 5_000, ..yaml.Options.default() })?
+            if doc.root_id() is .Some(root) && doc.kind(root) == .Map { collect(doc, root, "", mut found) }
+        } catch { toml.Error { .. } => continue, yaml.Error { .. } => continue }
+        if all.len() + found.len() > SETTINGS { continue }
+        for (name, value) in found {
+            if all.get_cloned(name) is .Some(other) && other != value { let _ = twice.insert(name.clone()) }
+            all.insert(name.clone(), value.clone())
+        }
+    }
+    for name in twice.items_view() { let _ = all.shift_remove(name) }
+    all
+}
+
+/// Leaves out long texts, keys, and what only points at another place in the file.
+priv fn collect(doc: yaml.Doc, at: yaml.NodeId, name: str, mut out: Vec<(str, str)>) {
+    let under = if name.is_empty() { "" } else { "$name." }
+    match doc.kind(at) {
+        .Map => for i in 0..doc.pair_count(at) {
+            if doc.at(at, 2 * i) is .Some(k) && doc.at(at, 2 * i + 1) is .Some(v) && doc.as_str(k) is .Some(key) { collect(doc, v, "$under$key", mut out) }
+        },
+        .Seq => for i in 0..doc.child_count(at) { if doc.at(at, i) is .Some(v) { collect(doc, v, "$under$i", mut out) } },
+        _ => if doc.as_str(at) is .Some(text) && text.len() <= 200 && !text.contains("\n") && !is_key(name, text) { out.push((name.clone(), if text.is_empty() { "empty" } else { text })) },
+    }
+}
+
+/// `wandb.api_key`, `secrets.openai` and `api_keys.0` belong in no list. `max_tokens: 5` and `attention.key.dim: 64` are settings.
+priv fn is_key(name: str, value: str) -> bool {
+    let parts = name.lower().split(".")
+    [i for i in 0..parts.len()].any { i =>
+        let next = parts.get_cloned(i + 1) ?? ""
+        // A number in a list can be a key, one under a name is a size.
+        let size = is_number(value) && !is_number(next)
+        ["key", "token", "secret", "password", "passwd"].any({ end =>
+            parts[i].ends_with(end) && !(size && parts[i] == "key" && !next.is_empty()) || parts[i].ends_with("${end}s") && (end.starts_with("pass") || !size)
+        })
+    }
+}
+
+/// What stood in the config files of a run that hound saw it read. Until its end those that it most likely reads.
+pub fn Project.in_files(p: Project, run: Id) -> Map<str, str> {
+    if p.end_of(run) is .Some(n) && p.entry(n).what is .Ended { config: .Some(seen), .. } { return seen.clone() }
+    if p.entry(p.thread(run).opened).what is .Started { config, .. } { config.clone() } else { Map.new() }
+}
+
+/// One name for `--max-len` and `max_len`.
+fn undashed(name: str) -> str { dashless(name).replace("-", "_") }
+
+/// What a run had from its files alone: `optim.lr 0.1, seed 1 and 4 more`
+pub fn Project.said_in_files(p: Project, run: Id, all: bool = false) -> str {
+    let typed = [undashed(name) for name in named(p.started(run).command).keys_view()]
+    let found = ["$name ${short(value, 40)}" for (name, value) in p.in_files(run).entries() if !typed.contains(undashed(name))]
+    either(found, if all { found.len() } else { 6 })
+}
+
+/// The settings of each of these runs. What was typed wins, `--optim.lr` for `optim.lr` too, and gives all of them its name.
+/// One that only stands in a file counts if all of them have it, or `any`: the others can have had it where hound didn't
+/// look, and what is new in a file is told with its line.
+pub fn Project.given(p: Project, runs: Vec<Id>, any: bool = false) -> Vec<Map<str, str>> {
+    let (known, names): (std.Set<str>, Map<str, str>) = (std.Set.new(), Map.new())
+    let (given, full): (Vec<Map<str, str>>, Vec<Map<str, str>>) = ([], [])
+    for r in runs { for name in p.in_files(r).keys_view() { let _ = known.insert(undashed(name)) } }
+    for r in runs { for name in named(p.started(r).command).keys_view() { if known.contains(undashed(name)) { names.insert(undashed(name), name.clone()) } } }
+    for r in runs {
+        let (typed, all) = (renamed(named(p.started(r).command), names), renamed(p.in_files(r), names))
+        for (name, value) in typed.entries() { all.insert(name.clone(), value.clone()) }
+        given.push(typed)
+        full.push(all)
+    }
+    for i in 0..runs.len() {
+        for (name, value) in full[i].entries() { if !given[i].contains(name) && (any || full.all({ f => f.contains(name) })) { given[i].insert(name.clone(), value.clone()) } }
+    }
+    given
+}
+
+priv fn renamed(all: Map<str, str>, names: Map<str, str>) -> Map<str, str> {
+    let found: Map<str, str> = Map.new()
+    for (name, value) in all.entries() { found.insert(names.get_cloned(undashed(name)) ?? name.clone(), value.clone()) }
+    found
+}
+
+/// Every setting of two runs, with both values.
+pub fn Project.both(p: Project, since: Id, run: Id) -> Vec<(str, str, str)> {
+    let each = p.given([since.clone(), run.clone()])
+    settings(each[0], each[1])
+}
+
+/// The changed files without those that only gave these settings another value.
+pub fn besides(files: Vec<Change>, told: Vec<(str, str, str)>) -> Vec<Change> {
+    files.filter { c => c.lines.is_empty() || !is_settings(c.path) || !c.lines.all { l =>
+        told.any { x => ".${undashed(x.0)}".ends_with(".${undashed(l.name)}") && x.1 == std.text.trim_matches(l.before, "\"'") && x.2 == std.text.trim_matches(l.after, "\"'") }
+    } }
+}

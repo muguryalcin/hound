@@ -155,15 +155,15 @@ pub struct Ruling { pub rule: u64, pub run: Id, pub broken: bool, pub why: str }
 pub fn Project.case(p: Project, run: Id, changes: Option<Edits>, read: Option<Vec<str>>, made: Option<Vec<str>>) -> Case {
     let (start, around, differs) = (p.started(run), p.path(run), Option<Vec<Differs>>.None)
     if changes is .Some(e) {
-        let was = if p.compared(run) is .Some(r) { bare(p.started(r).command) } else { bare(start.command) }
-        let rows = [Differs { name: name.clone(), from: from.clone(), to: to.clone() } for (name, from, to) in settings(was, bare(start.command)) if from != to]
+        let each = p.given([p.compared(run) ?? run.clone(), run.clone()])
+        let rows = [Differs { name: name.clone(), from: from.clone(), to: to.clone() } for (name, from, to) in settings(bare(each[0]), bare(each[1])) if from != to]
         for l in e.packages { rows.push(Differs { name: l.name.clone(), from: l.before.clone(), to: l.after.clone() }) }
         for c in e.files { rows.append_move(c.differs()) }
         differs = .Some(rows)
     }
     let about: Option<About> = if around.find({ t => t.kind() == .Experiment }) is .Some(e) { .Some(p.told_of(e)) } else { .None }
     let commit: Option<Commit> = if start.commit.is_empty() { .None } else { .Some(Commit { id: start.commit.clone(), clean: !start.uncommitted }) }
-    let case = Case { command: std.text.join(start.command, " "), settings: bare(start.command), differs, commit, experiment: about }
+    let case = Case { command: std.text.join(start.command, " "), settings: bare(p.given([run.clone()])[0]), differs, commit, experiment: about }
     for n in p.posts(run) {
         if p.entry(n).what is .Ended { how, ms, .. } { case.end = .Some(End { code: if how is .Code(code) { .Some(code) } else { .None }, seconds: ms / 1000, read: read.clone(), made: made.clone() }) }
     }
@@ -204,15 +204,15 @@ pub fn Project.claim(p: Project, result: u64, numbers: Map<Id, Numbers>) -> Clai
         let known: Option<Vec<Number>> = if numbers.get_cloned(r) is .Some(n) && n.missed.is_empty() {
             .Some([Number { file: s.file.clone(), name: s.name.clone(), first: s.first.value, last: if s.lost is .None { .Some(s.last.value) } else { .None }, low: s.low, high: s.high } for s in n.series])
         } else { .None }
-        runs.push(Past { id: "$r", experiment: "${p.thread(r).parent}", command: std.text.join(command, " "), settings: bare(command), code, named: named.contains(r), numbers: known })
+        runs.push(Past { id: "$r", experiment: "${p.thread(r).parent}", command: std.text.join(command, " "), settings: bare(p.given([r.clone()])[0]), code, named: named.contains(r), numbers: known })
     }
     Claim { text: p.text(result), experiment: p.told_of(id), runs }
 }
 
 /// `--seed 3` and `seed=3` are one setting for a rule.
-priv fn bare(command: Vec<str>) -> Map<str, str> {
+priv fn bare(settings: Map<str, str>) -> Map<str, str> {
     let all: Map<str, str> = Map.new()
-    for (name, value) in named(command).entries() { all.insert(std.text.trim_matches(name, "-"), value.clone()) }
+    for (name, value) in settings.entries() { all.insert(std.text.trim_matches(name, "-"), value.clone()) }
     all
 }
 

@@ -118,8 +118,8 @@ pub fn Project.seek(p: Project, ids: Vec<Id>, wanted: Vec<Wanted>, mut found: Ve
 }
 
 /// The runs that differ in one setting only, for every setting: those with other seeds, those with another lr.
-priv fn alike(commands: Vec<Vec<str>>) -> Vec<Vec<u64>> {
-    let (all, names, groups): (Vec<Map<str, str>>, Vec<str>, Vec<Vec<u64>>) = ([named(words) for words in commands], [], [])
+priv fn alike(all: Vec<Map<str, str>>) -> Vec<Vec<u64>> {
+    let (names, groups): (Vec<str>, Vec<Vec<u64>>) = ([], [])
     for one in all { for name in one.keys_view() { if !names.contains(name) { names.push(name.clone()) } } }
     // A seed or a folder that no other run has says nothing about which ones belong together.
     let own = names.filter { name =>
@@ -143,7 +143,7 @@ priv fn alike(commands: Vec<Vec<str>>) -> Vec<Vec<u64>> {
 
 /// Looks at the ends and extremes of the numbers of all runs. The mean of the last values of runs that differ in
 /// one setting only is fine too, if the text has a word of its name. Notes the ends that the text is most likely about.
-pub fn Checked.seek(mut c: Checked, all: Vec<Numbers>, commands: Vec<Vec<str>>, text: str) {
+pub fn Checked.seek(mut c: Checked, all: Vec<Numbers>, given: Vec<Map<str, str>>, text: str) {
     let (said, index, best): (Vec<str>, Map<str, u64>, u64) = (words(text), Map.new(), 0)
     // Each end with its run, and which one of that name it is there: a run can write several files.
     let (names, ends): (Vec<str>, Vec<Vec<(u64, u64, f64)>>) = ([], [])
@@ -160,7 +160,7 @@ pub fn Checked.seek(mut c: Checked, all: Vec<Numbers>, commands: Vec<Vec<str>>, 
             ends[at].push((run, nth, s.last.value))
         }
     }
-    let groups = alike(commands)
+    let groups = alike(given)
     for at in 0..names.len() {
         let shared = words(names[at]).filter({ w => has(said, [w.clone()]) }).len()
         if shared > 0 {

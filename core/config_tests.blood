@@ -1,0 +1,85 @@
+namespace core
+
+test "yaml, toml and json give the same settings" {
+    let wanted = "{\"seed\":\"1\",\"model.name\":\"a b\",\"model.layers.0.size\":\"64\",\"model.layers.1.size\":\"1e-4\"}"
+    let yaml = "seed: 1 # why\nmodel:\n  name: 'a b'\n  layers:\n    - size: 64\n    - size: 1e-4\n"
+    let toml = "seed = 1\n[model]\nname = \"a b\"\nlayers = [{size = 64}, {size = 1e-4}]\n"
+    let json = "{\n\t\"seed\": 1,\n\t\"model\": {\"name\": \"a b\", \"layers\": [{\"size\": 64}, {\"size\": 1e-4}]}\n}"
+    for (path, text) in [("a.yaml", yaml), ("a.json", json)] { assert std.json.encode(config([(path.clone(), text.clone())])) == wanted }
+    assert std.json.encode(config([("a.toml", toml)])).replace("0.0001", "1e-4") == wanted
+}
+
+test "what isn't plainly a setting is left out" {
+    let found = config([("a.yaml", "base: &b\n  lr: 1\nuse: *b\n<<: *b\ntext: |\n  two\n  lines\napi_key: x\nmax_tokens: 5\nnone:\n"), ("b.yaml", "max_tokens: 6\nn: 2")])
+    assert std.json.encode(found) == "{\"base.lr\":\"1\",\"none\":\"empty\",\"n\":\"2\"}"
+    let long = std.text.join(["k$i: $i" for i in 0..201], "\n")
+    assert config([("a.yaml", long), ("b.yaml", "n: 2")]).len() == 1
+}
+
+test "no odd file ends the server" {
+    let deep = std.text.repeat("[", 30_000)
+    for text in ["", "7", "- 1", "\t", "a: &a [*a]", "&a a: *a", "? [x, y]\n: 1", "--- \na: 1\n---\nb: 2", "a: [1", "{\"a\": ", "a = = 1", "\0", deep, "a: $deep", "a = $deep", "{\"a\": $deep"] {
+        for end in ["yaml", "toml", "json"] { assert config([("a.$end", text.clone())]).len() < 3 }
+    }
+}
+
+test "only files that people write settings in count" {
+    let s = Start { command: ["python", "train.py", "--data=in/a.json"], host: "", code: "", dir: "src" }
+    for yes in ["conf/a.YAML", "b.toml", "model_config.json", "src/in/a.json"] { assert s.is_config(yes) }
+    for no in ["pyproject.toml", "web/tsconfig.json", "in/a.json", "a.ini", "train.py", "../a.yaml"] { assert !s.is_config(no) }
+}
+
+fn Desk.configured(mut d: Desk, command: str, text: str, to: u64 = 1) -> Id fails { Refusal } {
+    let start = Start { command: command.split(" "), host: "mac", code: "" }
+    let (run, _) = d.project.start(Call { by: .Owner, now: d.now(), zone: 180, words: [], files: [], heard: 0 }, Id.new(.Experiment, to), start, .None, "", config([("c.yaml", text.clone())]))?
+    run
+}
+
+test "a setting in a file is one like those of the command" {
+    let d = Desk.new()?
+    let _ = d.type("new first -u why -u first -w x")
+    let (a, b) = (d.configured("python t.py", "optim:\n  lr: 0.1\nseed: 1")?, d.configured("python t.py --seed 2", "optim:\n  lr: 0.2\nseed: 1\nnew: 3")?)
+    let changed = Change { path: "c.yaml", how: .Edited, added: 1, removed: 1, lines: [Line { n: 2, name: "lr", before: "0.1", after: "0.2" }] }
+    let other = Change { path: "c.yaml", how: .Edited, added: 1, removed: 1, lines: [Line { n: 2, name: "lr", before: "0.1", after: "0.3" }] }
+    // The name of a value can be the same by chance, so another value is told with its line.
+    assert besides([changed, other.clone()], d.project.both(a, b)) == [other]
+    let rows = ["$name $change" for (name, change, _) in d.project.told(Id.new(.Experiment, 1), b, a, Edits {})]
+    assert rows == ["optim.lr 0.1 -> 0.2", "--seed 1 -> 2"]
+    // Nobody knows what a run without them had.
+    let old = d.configured("python t.py", "")?
+    assert d.project.told(Id.new(.Experiment, 1), b, old, Edits {}).len() == 1
+    let all = d.project.samples([a.clone(), b.clone(), old.clone()])
+    assert differing(all) == ["optim.lr", "--seed"] && all[1].setting("--seed") == "2"
+    d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: old.clone(), by: .Hound, what: .Ended { how: .Code(0), ms: 1, files: .All, config: .Some(config([("c.yaml", "optim: {lr: 9}")])) } })?
+    assert d.project.given([old])[0].get_cloned("optim.lr") == .Some("9")
+}
+
+test "no part of a name may look like a key" {
+    let found = config([("a.yaml", "api_keys:\n  - x\nsecrets: {openai: x}\ntokens: {hf: x}\npasswd: x\npasswords: [123]\nwandb: {API_KEY: x}\nmax_tokens: 5\nnum_keys: 4"), ("b.yaml", "hf_keys: [123456]\nkey: [7]\nmy_key: {id: 8}\nattention: {key: {dim: 64, text: x}}")])
+    assert std.json.encode(found) == "{\"max_tokens\":\"5\",\"num_keys\":\"4\",\"attention.key.dim\":\"64\"}"
+}
+
+test "a setting has the name of the command in all runs" {
+    let d = Desk.new()?
+    let _ = d.type("new first -u why -u first -w x")
+    let (a, b, c) = (d.configured("python t.py --max-len 3", "")?, d.configured("python t.py --max-len 3", "max_len: 1")?, d.configured("python t.py", "max_len: 1\nseed: 2")?)
+    let all = d.project.samples([a.clone(), b.clone(), c.clone()])
+    assert [s.setting("--max-len") for s in all] == ["3", "3", "1"]
+    assert differing(all.slice(0, 2)).is_empty() && differing(all) == ["--max-len"]
+    // The first run typed it, so it is known there too.
+    assert d.project.both(a, c).contains(("--max-len", "3", "1"))
+    assert d.project.said_in_files(b) == "" && d.project.said_in_files(c) == "max_len 1 and seed 2"
+}
+
+test "a changed file is only left out if its settings are told" {
+    let d = Desk.new()?
+    let _ = d.type("new first -u why -u first -w x")
+    let _ = d.type("new second -u why -u second -w x")
+    let none = d.configured("python t.py --seed 7", "")?
+    let (a, b) = (d.configured("python t.py --seed 7", "lr: 0.2\nseed: 1")?, d.configured("python t.py --seed 7", "lr: 0.9\nseed: 1", 2)?)
+    for r in [none, a.clone(), b.clone()] { d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: r.clone(), by: .Hound, what: .Ended { how: .Code(0), ms: 1, files: .All } })? }
+    let f = Apart { changes: [Change { path: "c.yaml", how: .Edited, added: 1, removed: 1, lines: [Line { n: 1, name: "lr", before: "0.2", after: "0.9" }] }] }
+    let runs = d.project.say_apart(a, b, f)?
+    assert runs.contains("same        t.py, --seed 7,") && runs.contains("settings    lr") && !runs.contains("c.yaml")
+    assert d.project.say_apart(Id.new(.Experiment, 1), Id.new(.Experiment, 2), f)?.contains("c.yaml:1")
+}
