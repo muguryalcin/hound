@@ -23,6 +23,8 @@ pub struct Seen {
     pub disk: u64
     /// When it was read, noted before the access time was set back. 0 if it wasn't.
     pub read: i64 = 0
+    /// When it was written, moved or given other rights, which no program can set. 0 if an older hound saw it.
+    pub entry: i64 = 0
 }
 
 /// What `look` has to know. It is saved, because the server can restart in the middle of a run.
@@ -62,6 +64,9 @@ pub struct Files {
     @std.Json(omit_empty)
     pub late: Vec<str> = []
     pub wrote: Vec<Stamp> = []
+    /// They look as before, but somebody wrote or moved them and put them back, or gave them other rights.
+    @std.Json(omit_empty)
+    pub touched: Vec<str> = []
     pub new: Vec<Stamp> = []
     pub gone: Vec<str> = []
     pub big: Vec<core.Kept> = []
@@ -72,6 +77,13 @@ pub struct Files {
 pub fn Files.made(f: Files) -> Vec<Stamp> {
     let all = f.wrote.clone()
     all.append_cloned(f.new)
+    all
+}
+
+/// The files that were there before, and that the run can have read in another state.
+pub fn Files.changed(f: Files) -> Vec<str> {
+    let all = [w.path.clone() for w in f.wrote]
+    all.append_cloned(f.touched)
     all
 }
 
@@ -99,14 +111,19 @@ pub fn arm(tops: Vec<str>, now: i64, ours: i64, mut running: Vec<Before>, mut di
         if whole { b.whole.push(top.clone()) }
         for path in move paths {
             let .Ok(.Some(is)) = try now_at(path) else { continue }
-            let back = std.num.min(is.changed, now) - SECOND
+            let (back, own) = (std.num.min(is.changed, now) - SECOND, false)
             if is.accessed > back && disks.lookup(is.disk) != .Some(false) {
                 if is.accessed < ours { note(mut running, path, is) }
-                if !set_back(path, back) && is.changed >= SECOND { mute += 1 }
+                own = set_back(path, back)
+                if !own && is.changed >= SECOND { mute += 1 }
             }
             // macOS never moves the access time of a file that was last changed at time 0.
-            if is.size > 0 && is.changed >= SECOND && !disks.contains(is.disk) && moves(path, back, b.since) is .Some(yes) { disks.insert(is.disk, yes) }
-            b.files.insert(path, is)
+            if is.size > 0 && is.changed >= SECOND && !disks.contains(is.disk) {
+                own = true
+                if moves(path, back, b.since) is .Some(yes) { disks.insert(is.disk, yes) }
+            }
+            let entry = if own { ours_now(mut running, path, is) } else { is.entry }
+            b.files.insert(path, Seen { entry, ..is })
         }
     }
     for is in b.files.values_view() {
@@ -129,8 +146,11 @@ pub fn look(b: Before, end: i64 = std.i64.MAX) -> Files needs { std.sys.Fs, std.
         if read > 0 { out.read.push(was.stamp(name)) }
         if read > b.since + EARLY { out.late.push(name.clone()) }
         let .Some(i) = is else { out.gone.push(name); continue }
-        if i.accessed - SECOND > end || i.changed > end { later += 1 }
-        if i.changed <= end && (i.size != was.size || i.changed != was.changed || i.inode != was.inode) { out.wrote.push(i.stamp(name)) }
+        let same = i.size == was.size && i.changed == was.changed && i.inode == was.inode
+        let touched = same && was.entry != 0 && i.entry != was.entry
+        if i.accessed - SECOND > end || i.changed > end || touched && i.entry > end { later += 1 }
+        if i.changed <= end && !same { out.wrote.push(i.stamp(name)) }
+        if touched && i.entry <= end { out.touched.push(name) }
     }
     let found: std.Set<str> = std.Set.new()
     for top in b.whole {
@@ -152,6 +172,15 @@ pub fn note(mut running: Vec<Before>, path: str, is: Seen) {
         let .Some(was) = b.files.get_cloned(path) else { continue }
         if was.read == 0 && b.touched(was, is) { b.files.insert(path.clone(), Seen { read: is.accessed, ..was }); b.unsaved = true }
     }
+}
+
+/// The time of a file's entry after hound itself set its access time back. For the runs that are going that is no change.
+priv fn ours_now(mut running: Vec<Before>, path: str, is: Seen) -> i64 needs { std.os.Libc } {
+    let .Ok(.Some(set)) = try now_at(path) else { return is.entry }
+    for b in mut running {
+        if b.files.get_cloned(path) is .Some(was) && was.entry == is.entry { b.files.insert(path.clone(), Seen { entry: set.entry, ..was }); b.unsaved = true }
+    }
+    set.entry
 }
 
 /// A file that was replaced got its access time by being made, so it tells nothing about the old one.
@@ -207,7 +236,7 @@ priv fn now_at(path: str) -> Option<Seen> needs { std.os.Libc } fails { std.os.E
     if meta.kind != .File { return .None }
     // A file can have any date, and a second before it has to be one too.
     let (a, most) = (std.sys.stat_atime(st), 9_000_000_000i64)
-    .Some(Seen { size: meta.len, changed: std.num.max(meta.modified.ns, -most * SECOND), inode: meta.inode, accessed: std.num.clamp(a.sec, -most, most) * SECOND + a.nsec, disk: meta.dev })
+    .Some(Seen { size: meta.len, changed: std.num.max(meta.modified.ns, -most * SECOND), inode: meta.inode, accessed: std.num.clamp(a.sec, -most, most) * SECOND + a.nsec, disk: meta.dev, entry: meta.changed.ns })
 }
 
 priv fn set_back(path: str, to: i64) -> bool needs { std.sys.Fs } {

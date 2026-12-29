@@ -47,6 +47,79 @@ test "where an experiment stands follows from the record, the whole way round" {
     assert d.stands() == "Recheck done again, not checked"
 }
 
+test "whoever looks at an answer hears of an open mistake in what it rests on" {
+    let d = read_day()?
+    worked(d.as("c1", "new 'with ducks' --from e1 --own x -u why"))?
+    d.runs("e2", "r3", "python ducks.py", 0)?
+    worked(d.as("c1", "done e2 'Ducks gain too' --runs r3"))?
+    assert !d.type("show e2").contains("rests on")
+    worked(d.as("c2", "note e1.2 'It reads the old split' --as mistake"))?
+    assert d.as("c1", "show e2").contains("\nbut         e2 rests on e1, which has an open mistake: hound show e1\n") && !d.type("show e1").contains("rests on")
+}
+
+test "whoever goes on or reads a list hears of an open mistake below" {
+    let d = read_day()?
+    worked(d.as("c1", "new 'And ducks?' --question --own x -u why"))?
+    worked(d.as("c1", "new 'with ducks' --under q2 --from e1 --own x -u why"))?
+    d.runs("e2", "r3", "python ducks.py", 0)?
+    worked(d.as("c1", "done e2 'Ducks gain too' --runs r3"))?
+    worked(d.as("c2", "note e1.2 'It reads the old split' --as mistake"))?
+    assert d.type("show q2").lines().any { line => line.starts_with("  e2 ") && line.ends_with("rests on e1, which has an open mistake") }
+    worked(d.as("c1", "done q2 'They do'"))?
+    assert d.type("show project").lines().any { line => line.starts_with("  q2 ") && line.ends_with("rests on e1, which has an open mistake") }
+    d.chat = "c2"
+    assert d.project.packet(d.call(), Id.new(.Experiment, 2), Work {}).parts[0].contains("\nbut: e2 rests on e1, which has an open mistake: hound show e1\n")
+    worked(d.as("c2", "note q2 'Only wild ones' --as mistake"))?
+    assert d.type("show project").lines().any { line => line.starts_with("  q2 ") && line.ends_with("1 comment to repair") }
+}
+
+test "whoever reads an answer over something wrong is asked whether it holds, and can say so at any time" {
+    let d = read_day()?
+    worked(d.as("c1", "new 'with ducks' --under e1 --own x -u why"))?
+    worked(d.as("c1", "done e2 'Ducks gain too'"))?
+    worked(d.as("c2", "wrong e2 'It counts geese'"))?
+    let end = d.checked("c2", "")?
+    assert end.contains("\nbut: e1 rests on e2, which has an open mistake: hound show e2\nstill right: somebody who didn't write it can say so: hound note e1 \"...\" --as checked")
+    // They find the next one while they read, and say at once that e1 holds.
+    d.reads()?
+    for line in ["wrong e2 'And ducks twice'", "note e1 'It holds without ducks' --as checked"] { worked(d.type(line))? }
+    let end = d.ends()
+    assert end.starts_with("read by ") && !end.contains("rests on")
+    // Nobody is asked while somebody has to repair something there.
+    worked(d.as("c2", "note e2 'It reads the old split' --as mistake"))?
+    let text = d.type("show e1")
+    assert text.contains("\nbut         e1 rests on e2, which has an open mistake: hound show e2\n") && !text.contains("still right")
+}
+
+test "what was built on an older answer is shown with the words of that one" {
+    let d = read_day()?
+    worked(d.as("c1", "new 'with ducks' --from e1 --own x -u why"))?
+    worked(d.as("c1", "done e2 'Ducks gain too'"))?
+    worked(d.as("c1", "done e1 'The leak rises to 0.3 bits' --runs r1"))?
+    d.chat = "c2"
+    let shown = d.type("show e2")
+    let read = d.project.packet(d.call(), Id.new(.Experiment, 2), Work {}).parts[0]
+    assert shown.contains("\nbuilds on   e1.5  The leak drops to 0.12 bits   (now e1 says: The leak rises to 0.3 bits)")
+    assert read.contains("The leak rises to 0.3 bits   (e2 was built on e1.5, which said: The leak drops to 0.12 bits)")
+}
+
+test "an answer that is taken back takes the links from its words with it, and no other" {
+    let d = read_day()?
+    let (q1, e2) = (Id.new(.Question, 1), Id.new(.Experiment, 2))
+    worked(d.as("c1", "new 'with ducks' --own x -u why"))?
+    worked(d.as("c1", "new 'with owls' --from e1 --own x -u why"))?
+    for t in ["q1", "e2", "e3"] { worked(d.as("c1", "done $t 'More, as in e1'"))? }
+    // The second answer needs the link too, and an experiment has it only once.
+    worked(d.as("c1", "new 'with geese' --own x -u why"))?
+    for text in ["More, as in e1", "Still more, as in e1"] { worked(d.as("c1", "done e4 '$text'"))? }
+    let old = d.project.posts(Id.new(.Experiment, 4)).find({ n => d.project.entry(n).what is .Result }) ?? 0
+    worked(d.as("c1", "undo ${d.project.name(old)}"))?
+    assert d.project.grounds(Id.new(.Experiment, 4)) == [Id.new(.Experiment, 1)]
+    assert d.project.grounds(q1) == [Id.new(.Experiment, 1)] && d.project.grounds(e2) == [Id.new(.Experiment, 1)]
+    for t in [q1.clone(), e2.clone(), Id.new(.Experiment, 3)] { worked(d.as("c1", "undo ${d.project.name(d.project.result(t) ?? 0)}"))? }
+    assert d.project.grounds(q1).is_empty() && d.project.grounds(e2).is_empty() && !d.project.grounds(Id.new(.Experiment, 3)).is_empty()
+}
+
 test "who only looks at a checked experiment begins no check" {
     let d = read_day()?
     d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
@@ -250,7 +323,7 @@ test "an answer ends with where the experiment stands, and the last one hands th
     for say in ["why 3?", "why 0.1?"] { worked(d.as("", "note e1 '$say'"))? }
     worked(d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71"))?
     worked(d.mark("r1:2", "It says \"0.71\" too", "request", "\n0.71"))?
-    let open = d.project.stand(Id.new(.Experiment, 1), d.call()).comments.filter { c => c.to_repair }
+    let open = d.project.stand(Id.new(.Experiment, 1), d.call()).comments.filter { c => c.turn == .Agent }
     let last = open.len() - 1
     for i in 0..open.len() {
         let said = d.as("c1", "answer ${d.project.name(open[i].root)} 'it was the old one' --fixed r2")

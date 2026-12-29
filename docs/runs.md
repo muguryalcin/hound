@@ -120,7 +120,9 @@ and proposes it with the outcome. The entry names the content of the file, so a 
 - Rules need a fence, so on Linux `bwrap`, and a Blood compiler, `~/.blood/bin/blood` or one in the PATH of the server.
 
 **Files.** Before a run the server sets the access time of the project's files to before their last change.
-After it, a newer access time means read, a changed file means written, until the end of the run. The real last
+After it, a newer access time means read, a changed file means written, until the end of the run. One that was put back as it was, moved
+away and back, or given other rights counts as changed too, because the time of its entry is another. No program can set that one,
+except on a disk that keeps none of its own, as in every copy that ovnfs makes. The real last
 access is lost, so keep hound away from disks that are cleaned by access time. A file written through mapped memory
 is only seen if the program flushes it. What hound reads itself leaves the access times alone on a Mac. On Linux
 reads during a save count for nobody.
@@ -201,6 +203,7 @@ check   ./check failed on exactly this code, r33. It passed in r31, since then: 
 - An experiment has the line only if the check ran for it or it is worked on in a copy. Plain `hound` always has it. If the
   code lies in another folder than yours, the line names it.
 - Only the exact command counts, started from the top. One that was stopped or lost says nothing.
+- If one of the files that git would see changed while the check ran, the line says that instead, also if it is as before again.
 - Where hound can't tell, it says "passed in r31, but hound didn't see all of it" and why: links that lead out of the project,
   a repository inside it, files that were used after the run before hound could look, a lost
   list of files, or a check that read an ignored file in another folder.
@@ -211,7 +214,7 @@ check   ./check failed on exactly this code, r33. It passed in r31, since then: 
 - Beside the loop hound notes the size, the number on the disk and the time of the last change of the files that git doesn't
   ignore, and of their folders. Nobody can set that time back. As long as all are the same it doesn't ask git for the code.
 - It doesn't see: a change in the ignore file of your home folder, a new ignored file at the top of the project, a file that
-  came with the check and went before hound looked, a moment after its end, one that git ignores and that changed while the check ran, and what is in `.venv`,
+  came with the check and went before hound looked, a moment after its end, one that git ignores and that changed while the check ran, a whole folder that somebody moved away and back while the check ran, and what is in `.venv`,
   `node_modules` and the like, or outside of the project and its data folders.
 - "Saw no run" doesn't mean that nobody tested it, for example in a sandbox.
 

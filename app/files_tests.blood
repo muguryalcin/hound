@@ -87,18 +87,38 @@ test "a second run keeps what the first has read, and sees its own reads of the 
     }
 }
 
+test "a file that was put back is named, but not what hound did with it itself" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["broken", "moved", "read", "same"])?
+        let running = [start(t.path(), mut [])].to_vec()
+        let _ = std.sys.Fs.read(t.join("read")?)?
+        // The clock of Linux ticks every few milliseconds.
+        app.code.sh(t.path(), "sleep 0.03; cp -p broken .git; echo no >broken; cp -p .git broken; mv moved .git; mv .git moved")?
+        let second = start(t.path(), mut running)
+        let (f, later) = (look(running[0]), look(second))
+        f.touched.sort()
+        assert f.touched == ["broken", "moved"] && names(f.read) == ["read"] && f.changed() == f.touched && f.made().is_empty()
+        assert later == Files {}
+    }
+}
+
 test "what happened after the run isn't taken for its own" {
     provide { std.sys.Host, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("hound-files")?
         defer t.close()?
         fill(t.path(), ["edited", "read", "same"])?
+        for name in ["edited", "read", "same"] { date(t.join(name)?, 5_000_000_000)? }
         let b = start(t.path(), mut [])
+        app.code.sh(t.path(), "sleep 0.03")?
+        let end = std.sys.Clock.wall().ns - SLACK
         std.sys.write_text(t.join("new")?, "later")?
-        let end = std.sys.Clock.wall().ns + SECOND
         let after = std.time.Timestamp { ns: end + SECOND + 1 }
         for name in ["edited", "new"] { std.sys.Fs.set_times(t.join(name)?, .Omit, .At { value: after })? }
         std.sys.Fs.set_times(t.join("read")?, .At { value: after }, .Omit)?
-        assert look(b, end) == Files { partly: "3 files used after the run, before hound could look" }
+        std.sys.Fs.set_times(t.join("same")?, .Omit, .At { value: std.time.Timestamp { ns: 5_000_000_000 } })?
+        assert look(b, end) == Files { partly: "4 files used after the run, before hound could look" }
     }
 }
 

@@ -263,6 +263,18 @@ fn Project.all_open(p: Project) -> Vec<(u64, Turn, Vec<Id>)> {
     all
 }
 
+/// The threads with a comment that waits for somebody, or that was repaired with a program that failed. `faults` says which of them is an open mistake.
+fn Project.unsettled(p: Project) -> Vec<Id> {
+    let all: Vec<Id> = []
+    for t in p.threads.filter({ t => !p.is_gone(t.opened) }) {
+        if !p.comments(t.id).any({ c => c.1 != .Nobody || c.0.any({ n => p.entry(n).what is .Answered { fixed: .Some(by), .. } && !p.fell_in(by).is_empty() }) }) { continue }
+        // It is one on the experiment around it too, but not on their question.
+        let path = p.path(t.id).filter { at => at.kind() != .Run }
+        for i in 0..path.len() { if i > 0 && path[i].kind() != .Experiment { break }; if !all.contains(path[i]) { all.push(path[i].clone()) } }
+    }
+    all
+}
+
 /// What the owner wrote where this chat works and no agent was shown yet, but not their notes to everybody, then what it has to answer, by the first posts.
 pub fn Project.turns(p: Project, by: By) -> Vec<u64> {
     let .Some(chat) = by.chat() else { return [] }

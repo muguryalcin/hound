@@ -2,7 +2,8 @@
 namespace page
 
 /// In which thread a text stands, and what the owner said there: a quote only looks like theirs if it is.
-struct Voice { here: core.Id, heard: Vec<str> }
+/// If the text is a file, `folder` is where that lies.
+struct Voice { here: core.Id, heard: Vec<str>, folder: str = "" }
 
 fn Voice.of(p: core.Project, id: core.Id) -> Voice {
     let heard: Vec<str> = []
@@ -12,6 +13,13 @@ fn Voice.of(p: core.Project, id: core.Id) -> Voice {
         if e.by.is_owner() || e.what is .Asked && e.by.message() is .Some(_) { heard.push(core.typed_and_pasted(p.text(n)).0.clone()) }
     } }
     Voice { here: id.clone(), heard }
+}
+
+/// Where a link in a document leads. In a README `docs/page.md` is a file beside it, and that has a page here.
+priv fn Voice.goal(v: Voice, link: str) -> str {
+    if link.is_empty() || link.contains(":") || link.starts_with("#") || link.starts_with("/") { return link.clone() }
+    let .File { path, line, print } = core.Place.parse(link.split("#")[0]) else { return link.clone() }
+    address(.File { path: std.path.normalize(std.path.join(v.folder, path)), line, print }) ?? ""
 }
 
 /// The address of a place in its project.
@@ -102,7 +110,8 @@ fn Html.prose(mut h: Html, p: core.Project, v: Voice, text: str, by: core.By) {
                 .Quote { count } => for _ in 0..count { h.open("blockquote") },
                 .EndQuote { count } => for _ in 0..count { h.shut("blockquote") },
                 .Item { kind, position, task } => {
-                    if position is .First { .. } { h.open(list(kind)) }
+                    // A list can go on after a heading, with the next number.
+                    if position is .First { .. } { h.open(list(kind), "", if kind is .Ordered { start } && start != 1 { [("start", "$start")] } else { [] }) }
                     h.open("li")
                     if !(task is .None) { h.say(if task is .Checked { "[x] " } else { "[ ] " }) }
                 }
@@ -188,7 +197,7 @@ priv fn Html.inline(mut h: Html, tag: str, class: str, p: core.Project, v: Voice
                 .Close { tag: mark } => h.shut(match mark { .Em => "em", .Strong => "strong", .Del => "del" }),
                 // A picture would be loaded from somewhere else, so it is a link too.
                 .Link { dest, safe, .. } | .Image { dest, safe, .. } => {
-                    if safe && !linked { h.open("a", "", [("href", utf8(dest)), ("rel", "noreferrer")]); linked = true }
+                    if safe && !linked { h.open("a", "", [("href", v.goal(utf8(dest))), ("rel", "noreferrer")]); linked = true }
                 }
                 .EndLink | .EndImage => if linked { h.shut("a"); linked = false },
                 .Autolink { kind: .Uri, text: raw, safe: true } if !linked => h.put("a", "", utf8(raw), [("href", utf8(raw)), ("rel", "noreferrer")]),

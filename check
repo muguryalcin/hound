@@ -68,7 +68,7 @@ style() {
 # Shell functions can't go through ./slot, so the whole check takes one place.
 if [ -z "${HOUND_IN_SLOT:-}" ]; then exec ./slot ./check "$@"; fi
 step types blood check || exit 1 # the rest would only repeat it
-# Both mostly wait, so they go beside the others. Each is a group of its own (-m), so all of it can be ended.
+# They mostly wait, so they go beside the others. Each is a group of its own (-m), so all of it can be ended.
 along() { set -m; step "$@" </dev/null & set +m; all="$all $!"; }
 trap 'for one in $all; do kill -- "-$one" 2>/dev/null; while kill -0 -- "-$one" 2>/dev/null; do sleep 0.05; done; done' EXIT
 trap 'exit 130' INT TERM HUP
@@ -78,6 +78,7 @@ step build sh -c 'mkdir -p build && blood build app.main -o build/hound' || exit
 export HOUND_BUILT=1
 along tests blood test --timeout 120
 along looks sh -c './see --wrong && tests/clicks.py'
+along signs tests/signs.py
 if [ "${1:-}" != --fast ] && [ -x tests/run ]; then along whole tests/run; fi
 step lint lint || failed=1
 step words words || failed=1

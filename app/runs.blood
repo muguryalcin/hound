@@ -227,7 +227,7 @@ priv fn Server.is_same(s: Server, p: Loaded, run: core.Id, top: str, now: code.S
     let saw: Option<files.Files> = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { .Some(files.look(s.running[i])) } else { try { read_json<files.Files>("$dir/files.json")? } }
     let (.Some(did), .Some(c)) = (saw, p.code.clone()) else { return false }
     // It may have read a file before it changed or after, and nobody can tell which.
-    if !did.wrote.is_empty() || !did.gone.is_empty() || did.new.any({ f => core.is_by_hand(f.path) || files.stamp_of(top, f.path) != .Some(f.clone()) }) { return false }
+    if !did.changed().is_empty() || !did.gone.is_empty() || did.new.any({ f => core.is_by_hand(f.path) || files.stamp_of(top, f.path) != .Some(f.clone()) }) { return false }
     let here = start.copy == p.copy_at(top)
     let later = drift(c, .Some(did.clone()), c.touched(start.code, now.tree) ?? return false, p.project.over(run) ?? core.Time { ms: std.i64.MAX }, top, here, now, p.options.data)
     let (read, own) = (set_of(paths(did.read)), set_of(paths(did.new)))
@@ -421,7 +421,7 @@ pub fn Loaded.ran(mut p: Loaded, run: core.Id, line: u64) -> page.Ran needs { st
     if line > 0 && !there { screen = p.lines(run, 0) ?? screen }
     let (middle, half) = if there { (line, KEPT / 5) } else { (screen.last(), KEPT) }
     let from = std.num.max(std.num.max(middle, half + 1) - half, screen.first)
-    page.Ran { read, pictures: did.pictures().len(), late: did.late, changed: [f.path.clone() for f in did.wrote], new: [f.path.clone() for f in did.new], gone: did.gone, partly: did.partly, printed: screen.text(from, middle + half), first: from, line }
+    page.Ran { read, pictures: did.pictures().len(), changed: did.changed(), late: did.late, new: [f.path.clone() for f in did.new], gone: did.gone, partly: did.partly, printed: screen.text(from, middle + half), first: from, line }
 }
 
 /// What a run did with files. Empty if nobody could see it, and only with the big ones while it is going.

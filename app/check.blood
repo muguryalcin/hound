@@ -71,6 +71,7 @@ fn drift(git: code.Code, saw: Option<files.Files>, move changes: Vec<core.Change
     for dir in dirs.items() { if (std.sys.Fs.stat(std.path.join(top, dir)) catch { std.sys.IoError { .. } => continue }).modified.ns / 1_000_000 > end.ms { out.others.push("$dir/") } }
     let touched = paths(did.made())
     touched.append_cloned(did.gone)
+    touched.append_cloned(did.touched)
     // Of what a build leaves git sees nothing.
     let inside = touched.filter { path => !path.starts_with("/") }
     let ignored = set_of(git.ignored(top, inside.filter { path => !known.contains(path) }))

@@ -96,6 +96,14 @@ pub fn Project.ground(p: Project, place: Place) -> Option<str> {
 /// results, and it stops where somebody has checked since.
 pub fn Project.doubts(p: Project) -> Map<str, u64> { p.doubts_and_wrong().0 }
 
+/// What holds although something under it was wrong, each with the last entry in which somebody said so who may. The names are those of `ground`.
+/// Only a mark does that. Whoever read it to the end without a word may have seen the doubt and left it to others.
+fn Project.found_right(p: Project) -> Map<str, u64> {
+    let right: Map<str, u64> = Map.new()
+    for t in p.threads { for n in p.posts(t.id) { if p.entry(n).what is .Mark { sign: .Checked, on, .. } && !p.is_no_check(n) && p.ground(on) is .Some(ground) { right.insert(ground, n) } } }
+    right
+}
+
 /// Whether a mark "checked" takes no doubt away: nobody does that for their own result, and hound has to know who it was.
 fn Project.is_no_check(p: Project, n: u64) -> bool {
     let .Mark { sign: .Checked, on, .. } = p.entry(n).what else { return false }
@@ -106,7 +114,7 @@ fn Project.is_no_check(p: Project, n: u64) -> bool {
 /// The doubts, what they start at, and every step from one to the next.
 pub fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>, Vec<(str, str)>) {
     let users: Map<str, Vec<str>> = Map.new()
-    let checked: Map<str, u64> = Map.new()
+    let checked = p.found_right()
     let wrong: Vec<(u64, str)> = []
     for (n, by) in p.gone.entries() {
         match p.entry(n).what {
@@ -129,7 +137,6 @@ pub fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>, Vec
                     claims.push("${p.name(n)}")
                     for run in runs { users.push_entry("$run", "${p.name(n)}") }
                 }
-                .Mark { sign: .Checked, on, .. } => if !p.is_no_check(n) && p.ground(on) is .Some(ground) { checked.insert(ground, n) },
                 .Mark { sign: .Wrong, on, .. } => if p.ground(on) is .Some(ground) { wrong.push((n, ground)) },
                 _ => {}
             }

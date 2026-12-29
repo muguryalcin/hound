@@ -111,8 +111,14 @@ copy, until a log tells who it was or the copy is gone.
 - **Whose words.** The owner's own, or passed on by an agent from a message that hound found, in a chat or among the posts here ("owner in e4.7"). Where hound
   can't look, it is a quote, and a quote is only a proposal. What the owner pasted is a quote too, with its message: "pasted by the owner in c1:3". What isn't in the chat at all is no quote but the agent's own word, shown with "not found in the chat".
 - **Doubt.** It starts at a wrong run, result or content of a file, goes to every result that stands on it,
-  and stops where the owner or another chat than its author checked since. An author's own check is only told. Links go to a result, not to an experiment, so an old result can
-  be wrong while the new one is fine.
+  and stops where the owner or another chat than its author has said since, with a mark `checked`, that it holds. An author's own is only told, and who read it to the end
+  without that mark is asked for it. Links go to a result, not to an experiment, so an old result can be wrong while the new one is fine.
+- **An open mistake.** Every answer that rests on it names it, on the page and in `hound show`, until it is repaired or declined, also while it waits for the owner because
+  two agents can't agree. An answer rests on what it names, on what its experiment builds on, on everything inside it, hidden or not, and so on. Guessed links don't count,
+  nor does what only an older answer to a question named. A comment on a program without an experiment counts for that program only.
+  An answer that is marked wrong or has to be checked again counts like an open mistake. Nobody repairs it, so there it ends as a doubt does. A new answer alone doesn't end it,
+  because its writer may not have heard of it. `tests/signs.py` has these two rules a second time and compares them with what hound says, so change them there too.
+  An answer that is taken back or deleted takes the links along that hound made from its words, unless a later answer of the same experiment, or of the project, can need them.
 - **Whose turn.** A comment and what answers it are one conversation. A mistake or a request of a reader, and what the
   owner writes at a post, a run or a line, is for the agent that last worked there. A question and a decision are for the
   owner. A note to a thread itself asks for nothing.

@@ -660,6 +660,8 @@ passed e1; line >/dev/null; echo two >.hound/files/e1/note.md
 is "a file of a thread is no code" "passed on exactly this code, r1" "$(line)"
 fresh wagtail; touch slow; passed e1; line >/dev/null; rm fix.txt
 is "a file that was there only for the check" "passed in r1, but 1 file changed while it ran: fix.txt" "$(line)"
+fresh dipper; printf '#!/bin/sh\nsleep 0.03; mv code.txt was; echo bad >code.txt; mv was code.txt\n' >test.sh; passed e1
+is "a file that was moved away and back" "passed in r1, but 1 file changed while it ran: code.txt" "$(line)"
 fresh linnet; passed e1; line >/dev/null; rm "$HOUND_HOME/projects/linnet/runs/r1/files.json"
 is "without the list of files" "passed in r1, but hound didn't see all of it: what it did" "$(line)"
 printf '#!/bin/sh\nexit 0\n' >test.sh; passed e1; echo more >more.txt; passed e1

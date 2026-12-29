@@ -36,8 +36,9 @@ pub struct Look {
 
 pub struct Tab { pub name: str, pub waiting: u64, pub last: Option<core.Time> }
 
-/// What is worked out from the whole project and needed all over a page. `last` is the latest entry in a thread or in anything inside it.
-struct Known { waiting: Vec<u64>, doubts: Map<str, u64>, wrong: std.Set<str>, ties: core.Ties, busy: Vec<core.Busy>, last: Map<core.Id, u64> }
+/// What is worked out from the whole project and needed all over a page. `last` is the latest entry in a thread or in anything inside it,
+/// `faulty` the threads with an open mistake, each with every one, and `shaky` what rests on those.
+struct Known { waiting: Vec<u64>, doubts: Map<str, u64>, wrong: std.Set<str>, ties: core.Ties, busy: Vec<core.Busy>, last: Map<core.Id, u64>, faulty: Vec<(core.Id, u64)>, shaky: Map<core.Id, Vec<core.Id>> }
 
 fn Known.of(p: core.Project, look: Look) -> Known {
     let last: Map<core.Id, u64> = Map.new()
@@ -46,7 +47,8 @@ fn Known.of(p: core.Project, look: Look) -> Known {
         for id in p.path(t.id) { if n > (last.get_cloned(id) ?? 0) { last.insert(id.clone(), n) } }
     }
     let (doubts, wrong, _) = p.doubts_and_wrong()
-    Known { waiting: p.waiting(), doubts, wrong, ties: p.ties(), busy: p.busy(look.now), last }
+    let (faulty, shaky) = p.shaky(look.call(), doubts)
+    Known { waiting: p.waiting(), doubts, wrong, ties: p.ties(), busy: p.busy(look.now), last, faulty, shaky }
 }
 
 /// Whether something came after the last visit. Before the first one everything did.
@@ -211,24 +213,25 @@ priv fn ran(p: core.Project, id: core.Id) -> (Trust, str) {
 priv fn tried(p: core.Project, look: Look, k: Known, id: core.Id) -> (Trust, str) {
     if p.state(id) == .Idea { return (.Open, "only an idea") }
     let (s, has, now) = (p.stand(id, look.call()), p.result(id) is .Some(_), k.busy.find({ w => w.at == id }))
-    let bad = faults(p, s)
+    let bad = p.faults(s)
     // Who it is stands below, with a face.
     if s.busy || !has && now is .Some(_) { return (.Work, "${if has { "being checked" } else { "in work" }}${if bad.is_empty() { "" } else { ", ${core.some(bad.len(), "comment")} to repair" }}") }
-    let say = if s.step is .Repair && bad.is_empty() { "what you wrote isn't answered yet" } else { (s.brief ?? s.say).clone() }
+    let sign = held(p, k, id, s)
+    let on: Option<Vec<core.Id>> = if has && sign != .Bad && s.step != .Repair { k.shaky.get_cloned(id) } else { .None }
+    let mine = s.step is .Repair && bad.is_empty()
+    // What has to be checked again says only that, however often it was checked before.
+    let say = if on is .Some(these) { core.rests(these) } else if mine { "what you wrote isn't answered yet" } else if sign == .Bad && bad.is_empty() { "" } else { (s.brief ?? s.say).clone() }
     // Programs can go on in what has its answer and its check.
-    if now is .Some(w) && !w.going.is_empty() { return (.Work, "$say, and ${w.going[0]} goes on") }
-    (held(p, k, id, s), say)
+    if now is .Some(w) && !w.going.is_empty() { return (.Work, "${if say.is_empty() { "" } else { "$say, and " }}${w.going[0]} goes on") }
+    (if on is .Some(_) { .Said } else { sign }, say)
 }
 
 /// How sure the answer of an experiment is, whoever works there at the moment. Without an answer nothing is wrong yet.
 priv fn held(p: core.Project, k: Known, id: core.Id, s: core.Stand) -> Trust {
     if p.result(id) is .None { return .Open }
-    if k.doubts.contains("$id") || !faults(p, s).is_empty() { return .Bad }
+    if k.doubts.contains("$id") || !p.faults(s).is_empty() { return .Bad }
     match s.step { .Over => .Good, .Recheck => .Mend, .Check | .Repair => .Said, .Begin | .GoOn => .Open }
 }
-
-/// What others found wrong and nobody has repaired, or only with a program that failed. What the owner writes is a wish and no mistake.
-fn faults(p: core.Project, s: core.Stand) -> Vec<u64> { [c.root for c in s.comments if (c.to_repair || s.fell.contains(c.root)) && !p.entry(c.root).by.is_owner() && !(p.entry(c.root).what is .Asks)] }
 
 /// Where a thread stands, with the comments on it. A comment on an experiment is none on its question.
 fn stand(p: core.Project, look: Look, id: core.Id) -> core.Stand {
@@ -237,19 +240,41 @@ fn stand(p: core.Project, look: Look, id: core.Id) -> core.Stand {
     s
 }
 
-/// A question is as sure as the experiments behind its answer. It is red only if its own answer doesn't hold.
+/// Why the own answer of a question doesn't hold, if somebody has shown that.
+priv fn falls(p: core.Project, k: Known, id: core.Id) -> Option<str> {
+    if p.doubts_in(id, k.doubts).get_cloned(0) is .Some((head, text)) { return .Some("$head${core.short(text, 90)}") }
+    let wrong = k.faulty.count { one => one.0 == id }
+    if wrong > 0 { .Some("${core.some(wrong, "comment")} to repair") } else { .None }
+}
+
+/// What the answer of a question rests on, however far behind it: the experiments in it that have an answer, the questions in it, what the
+/// answer names, and the same again for each of those questions. Two that name each other come once.
+priv fn behind(p: core.Project, id: core.Id) -> Vec<core.Id> {
+    let (all, seen, i): (Vec<core.Id>, Set<core.Id>, u64) = ([id.clone()], Set.new(), 0)
+    let _ = seen.insert(id.clone())
+    while i < all.len() {
+        let at = all[i].clone()
+        i += 1
+        if at.kind() == .Experiment { continue }
+        let inside = own(p, at).filter { t => p.result(t) is .Some(_) }
+        inside.append_move(p.listed_in(at, .Question))
+        inside.append_move(p.stands_on(at).filter { t => t.kind() != .Run })
+        for t in inside { if seen.insert(t.clone()) { all.push(t.clone()) } }
+    }
+    all.slice(1, all.len())
+}
+
+/// A question is as sure as all that is behind its answer. It is red only if its own answer doesn't hold.
 priv fn asked(p: core.Project, look: Look, k: Known, id: core.Id) -> (Trust, str) {
     if p.result(id) is .None { return if k.busy.any({ w => p.path(w.at).contains(id) }) { (.Work, "in work") } else { (.Open, "no answer yet") } }
-    if p.doubts_in(id, k.doubts).get_cloned(0) is .Some((head, text)) { return (.Bad, "$head${core.short(text, 90)}") }
-    let wrong = faults(p, stand(p, look, id)).len()
-    if wrong > 0 { return (.Bad, "${core.some(wrong, "comment")} to repair") }
-    let behind = own(p, id).filter { t => p.result(t) is .Some(_) }
-    for t in p.grounds(id) { if t.kind() == .Experiment && !behind.contains(t) { behind.push(t.clone()) } }
-    let stands = [p.stand(t, look.call()) for t in behind]
-    let signs = [held(p, k, behind[i], stands[i]) for i in 0..behind.len()]
+    if falls(p, k, id) is .Some(why) { return (.Bad, why) }
+    if k.shaky.get_cloned(id) is .Some(on) { return (.Said, core.rests(on)) }
+    // Of what is marked wrong somebody knew who looked at this answer again.
+    let tried = behind(p, id).filter { t => t.kind() == .Experiment && !k.doubts.contains("$t") }
+    let stands = [p.stand(t, look.call()) for t in tried]
+    let signs = [held(p, k, tried[i], stands[i]) for i in 0..tried.len()]
+    let good = signs.count { s => s == .Good }
     if signs.is_empty() { return (.Said, "answered") }
-    let (good, bad) = (signs.count { s => s == .Good }, [behind[i].clone() for i in 0..behind.len() if signs[i] == .Bad])
-    if !bad.is_empty() { return (.Said, "rests on ${core.either(["$t" for t in bad], 3)}, which ${if bad.len() == 1 { "has a mistake" } else { "have mistakes" }} to repair") }
     let closed = stands.fold(0u64) { sum, s => sum + s.named.len() }
     if good == signs.len() { return (.Good, if closed > 0 { "checked, ${core.not_opened(closed)}" } else { "checked, nothing open" }) }
     (if signs.all({ s => s == .Good || s == .Mend }) { .Mend } else { .Said }, "$good of ${signs.len()} checked")

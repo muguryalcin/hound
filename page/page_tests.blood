@@ -419,6 +419,11 @@ test "whose idea it was is one line above an answer, and open without one" {
     s.tell(.Hound, "r1", .Ended { how: .Code(0), ms: 4000, files: .No })?
     s.result("e1", "the leak drops", ["r1"])?
     for name in ["e1", "r1"] { assert thread(s.p, look(), Open { id: id(name) }).contains("<details class=\"why long\" id=\"why\"><summary>") }
+    // Of a long message it is the line that was meant.
+    s.open("project", "e2", "the list")?
+    s.tell(.Passed { chat: id("c1"), step: 3, said: "keep the list" }, "e2", .Asked { text: "1. yes\n2. also Keep the list of owls" })?
+    s.result("e2", "it is kept", [])?
+    assert thread(s.p, look(), Open { id: id("e2") }).contains("<span>2. also Keep the list of owls</span>")
 }
 
 test "a question of an agent leads to its card as long as it waits" {
@@ -487,6 +492,16 @@ test "a page of a file marks the line and shows markup as text" {
     assert html.contains("</span>one</li><li class=\"at\"><span class=\"no\">2 </span>&lt;script&gt;x&lt;/script&gt;</li>")
     let kept = file(plain()?, look(), "a.html", 2, "one", "as it is now", core.Id.new(.Experiment, 48), "3fa9")
     assert kept.contains("href=\"e48?to=a.html%3A1%403fa9\"")
+}
+
+test "a document is drawn, and shows its lines on demand" {
+    let text = "# Plan\n\n3. **three**\n\n<script>x</script>\n\n[y](y.md#top) [up](../README.md) [w](https://a.b/c) [t](q1) [j](javascript:x)"
+    let html = file(plain()?, look(), "docs/plan.MD", 0, text, "as it is now", core.Id.project(), "3fa9")
+    assert html.contains("<h3>Plan</h3>") && html.contains("<ol start=\"3\"><li>") && html.contains("&lt;script&gt;x")
+    for to in ["file?at=docs%2Fy.md", "file?at=README.md", "https://a.b/c", "q1"] { assert html.contains("<a href=\"$to\"") }
+    assert !html.contains("javascript:")
+    assert html.contains("href=\"file?at=docs%2Fplan.MD%3A1%403fa9\">With line numbers</a>")
+    assert file(plain()?, look(), "docs/plan.MD", 1, text, "as it is now", core.Id.project(), "3fa9").contains("# Plan</li>")
 }
 
 test "a page follows today's rules and breaks long words" {

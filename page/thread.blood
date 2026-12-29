@@ -77,8 +77,8 @@ priv fn Html.comments(mut h: Html, p: core.Project, look: Look, k: Known, id: co
     let s = stand(p, look, id)
     let all = s.comments.filter { c => !(p.entry(c.root).what is .Asks) && !k.waiting.contains(c.root) }
     if all.is_empty() { return }
-    let open = faults(p, s)
-    let yours = [c.root for c in all if (c.to_repair || s.fell.contains(c.root)) && !open.contains(c.root)]
+    let open = p.faults(s).filter { n => !k.waiting.contains(n) }
+    let yours = [c.root for c in all if (c.turn == .Agent || s.fell.contains(c.root)) && !open.contains(c.root)]
     let over = [c.root for c in all if !yours.contains(c.root) && !open.contains(c.root)]
     h.el("section", "", [("id", "comments")]) { h =>
         if !yours.is_empty() { h.put("h2", "", "You wrote, still open"); for n in yours { h.remark(p, look, id, n, "open-") } }
@@ -105,7 +105,7 @@ priv fn Html.context(mut h: Html, p: core.Project, look: Look, id: core.Id, v: V
     if all.is_empty() { return }
     let is_over = if id.kind() == .Run { p.state(id) != .Running } else { p.result(id) is .Some(_) }
     h.el(if is_over { "details" } else { "section" }, if is_over { "why long" } else { "why" }, [("id", "why")]) { h =>
-        if is_over { h.el("summary") { h => h.face(p, p.entry(all[0]).by, id); h.el("span") { h => h.line(p, v, core.unpieced(wish(p, look, all[0])).0) }; h.icon("right") } }
+        if is_over { h.el("summary") { h => h.face(p, p.entry(all[0]).by, id); h.el("span") { h => h.line(p, v, p.quoted_line(all[0]) ?? core.unpieced(wish(p, look, all[0])).0) }; h.icon("right") } }
         for n in all {
             h.el("div", "one", [("id", "${p.name(n)}")]) { h =>
                 h.face(p, p.entry(n).by, id)
@@ -156,8 +156,10 @@ priv fn Html.needs_here(mut h: Html, p: core.Project, look: Look, k: Known, id: 
         // With a name of its own, so a card above in which somebody writes stays as it is when this changes.
         h.el("div", "", [("id", "doubts")]) { h =>
             for (head, text) in p.doubts_in(id, k.doubts) { h.el("p", "note bad") { h => h.names(p, id, "$head$text") } }
+            let below = if p.result(id) is .Some(_) && !k.doubts.contains("$id") { core.only_doubted(k.shaky.get_cloned(id) ?? [], k.doubts, k.faulty) } else { [] }
+            for t in below { h.el("p", "note") { h => h.names(p, id, "$t has to be checked again. ${core.short(p.text(k.doubts.get_cloned("$t") ?? 0), 200)}") } }
             for (a, b) in p.disputes(id) { h.el("p", "note") { h => h.names(p, id, "$a and $b disagree. "); h.link("u", "Side by side", "compare?of=$a,$b") } }
-            if k.doubts.contains("$id") { h.button("", "Still right", ["note", "$id", "still right", "--as", "checked"]) }
+            if k.doubts.contains("$id") || !below.is_empty() { h.button("", "Still right", ["note", "$id", "still right", "--as", "checked"]) }
             h.verdict(p, k, id)
         }
     }

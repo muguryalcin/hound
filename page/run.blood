@@ -110,10 +110,12 @@ pub fn file(p: core.Project, look: Look, path: str, line: u64, text: str, when: 
     frame(p, look, Known.of(p, look), Frame { title: path.clone(), here: "file", way: [(path.clone(), "")], of: "file" }, { h =>
         // Without its content nobody could tell later which line was meant.
         if !print.is_empty() { h.here = "$id" }
-        h.el("div", "col wide", [("id", "file")]) { h =>
+        // Whoever names a line of a document wants to see that line, with its number.
+        let drawn = line == 0 && path.lower().ends_with(".md")
+        h.el("div", if drawn { "col" } else { "col wide" }, [("id", "file")]) { h =>
             h.put("h1", "cmd", path)
-            h.put("p", "sub", core.capital(when))
-            h.numbered("text", text.lines(), 1, line, { n => .File { path: path.clone(), line: n, print: print.clone() } })
+            h.el("p", "sub") { h => h.say(core.capital(when)); if drawn { h.say(". "); h.link("u", "With line numbers", address(.File { path: path.clone(), line: 1, print: print.clone() }) ?? "") } }
+            if drawn { h.wrote("", p, Voice { folder: std.path.parent(path) ?? "", ..Voice.of(p, id) }, text, .Hound) } else { h.numbered("text", text.lines(), 1, line, { n => .File { path: path.clone(), line: n, print: print.clone() } }) }
         }
     })
 }

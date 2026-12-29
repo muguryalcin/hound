@@ -54,9 +54,7 @@ priv fn Html.needs(mut h: Html, p: core.Project, look: Look, k: Known) {
 /// Answers in which somebody found a mistake that nobody has repaired yet, with the first of them in its words, whatever else goes on there.
 priv fn Html.wrong(mut h: Html, p: core.Project, look: Look, k: Known) {
     let all: Vec<(core.Id, u64)> = []
-    for kind in [core.Kind.Question, core.Kind.Experiment] {
-        for t in p.listed_in(core.Id.project(), kind) { if p.result(t) is .Some(_) && !k.doubts.contains("$t") && faults(p, stand(p, look, t)).get_cloned(0) is .Some(n) { all.push((t.clone(), n)) } }
-    }
+    for (t, n) in k.faulty { if t != core.Id.project() && p.result(t) is .Some(_) && !p.is_hidden(t) && !k.waiting.contains(n) && !k.doubts.contains("$t") && !all.any({ one => one.0 == t }) { all.push((t.clone(), n)) } }
     if all.is_empty() { return }
     all.sort_by { a, b => std.Ord.cmp(k.last.get_cloned(b.0), k.last.get_cloned(a.0)) }
     let most = std.num.min(if look.most == std.u64.MAX { all.len() } else { 3 }, all.len())

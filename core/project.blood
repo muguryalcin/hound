@@ -72,8 +72,8 @@ pub fn Project.add(mut p: Project, move e: Entry) fails { Misfit } {
             p.threads[at].parent = to.clone()
             p.threads[at].placed = e.n
         }
-        .TakenBack { post, .. } => p.gone.insert(p.threads[at].posts[post - 1], e.n),
-        .Deleted { on: .Post { id, n } } => p.gone.insert(p.thread(id).posts[n - 1], e.n),
+        .TakenBack { post, .. } => p.take_out(p.threads[at].posts[post - 1], e.n),
+        .Deleted { on: .Post { id, n } } => p.take_out(p.thread(id).posts[n - 1], e.n),
         .Deleted { on: .Whole { id } } if p.has(id) => {
             let ids = p.within(id)
             ids.push(id.clone())
@@ -88,6 +88,15 @@ pub fn Project.add(mut p: Project, move e: Entry) fails { Misfit } {
     p.threads[at].posts.push(e.n)
     if e.by.chat() is .Some(chat) && !p.first.contains(chat) { p.first.insert(chat.clone(), e.n) }
     p.entries.push(move e)
+}
+
+/// A result that goes takes along the links that hound made from its words, in the same moment and right behind it. An experiment has each link
+/// only once, so they stay if a later result can need them.
+priv fn Project.take_out(mut p: Project, n: u64, by: u64) {
+    let (at, home) = (p.entry(n).at, p.entry(n).thread.clone())
+    let links = if p.entry(n).what is .Result && (home.kind() == .Question || (p.result(home) ?? 0) <= n) { p.thread(home).posts.filter { m => m > n && p.entry(m).at == at && p.entry(m).what is .Linked { source: .Said, .. } } } else { [] }
+    p.gone.insert(n, by)
+    for m in links { p.gone.insert(m, by) }
 }
 
 /// Why an entry can't be the next one. People and agents read this.

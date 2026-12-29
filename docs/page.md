@@ -89,8 +89,9 @@ colour. The chat stands behind it as a link.
 checked with nothing open, a grey ring with a tick for checked but changed since, a grey ring with a dot for not checked, half a circle
 for at work, a dashed ring for no answer, red for an answer with an open mistake or one that stands on something wrong, and
 a question mark for what needs the owner. Without an answer nothing is red. A question is as sure as all its answered
-experiments and those that its answer names. If one of them has an open mistake it is grey and names it, and it is red
-only if its own answer doesn't hold. A program that somebody stopped has the dashed ring. The page of the project
+experiments, those that its answer names, and what is behind the questions in it or named there. A question or an experiment that rests on one with an open mistake,
+however far, is grey and names it (`Project.shaky`), also while a program goes on there, and it is red only if its own answer doesn't hold. What is
+marked wrong stops counting when somebody says "Still right". The page has a button for that, with the reason beside it, but not while somebody has to repair something there. A program that somebody stopped has the dashed ring. The page of the project
 explains the signs at its end. The words for it are those of `core/stand.blood`, the same as in `hound read`. "Checked"
 stands only at an answer that somebody began to read after it was written. A comment says which run it was repaired in and
 how that ended. A repair whose run failed counts as a try until somebody has checked the answer again.
@@ -148,5 +149,5 @@ on to the right name. Everything needs the key from `server.json`, which `hound 
 stays there as a cookie. That stops other users of the machine. It doesn't stop a program of the same user: it can read
 the key and then click like the owner. So a click is a record and no proof.
 
-A file of the project is never a page of ours. Texts are shown as text, pictures get no scripts and an origin of their
-own, everything else is a download. Links and `..` are followed first, and what lies outside is refused.
+A file of the project is never a page of ours. Texts are shown as text, a document (`.md`) is drawn like what an agent
+writes and has a link to its lines, pictures get no scripts and an origin of their own, everything else is a download. Links and `..` are followed first, and what lies outside is refused.

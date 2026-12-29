@@ -36,7 +36,7 @@ time, .when, .id { white-space: nowrap; }
 .s, .saw, output { font-size: 13px; line-height: 20px; }
 .dim, .sub, .saw, th, .none { color: var(--soft); }
 .sub { margin-top: 8px; }
-.sub + #threads { margin-top: 28px; }
+.sub + :is(#threads, .prose) { margin-top: 28px; }
 .bad { color: var(--bad); }
 .good { color: var(--good); }
 .dot { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--need); }
@@ -197,6 +197,7 @@ mark { background: none; color: var(--ink); font-weight: 600; }
 .prose li + li { margin-top: 5px; }
 .prose li::marker { color: var(--dot); }
 .prose h3 { font-size: 15px; }
+.prose > * + h3 { margin-top: 26px; }
 span.owner { font-style: italic; }
 blockquote { padding-left: 14px; border-left: 2px solid var(--edge); color: var(--soft); }
 pre { padding: 10px 14px; border-radius: 8px; background: var(--fill); overflow-x: auto; overflow-wrap: normal; }
@@ -205,6 +206,7 @@ hr { border: 0; border-top: 1px solid var(--rule); }
 .note::before { content: ''; position: absolute; left: 18px; top: 15px; width: 16px; height: 16px; background: var(--work); mask: var(--i) center / contain no-repeat; }
 .note.bad { background: light-dark(#fdf0ef, #231415); box-shadow: inset 0 0 0 1px light-dark(#f3cfcd, #472526); color: var(--text); }
 .note.bad::before { background: var(--bad); }
+.note + button { margin-top: 12px; }
 /* A cell never breaks a word: its column would shrink to one letter. What is too wide scrolls. */
 table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
 .prose table { display: block; overflow-x: auto; }

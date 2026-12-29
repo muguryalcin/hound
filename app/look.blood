@@ -82,7 +82,7 @@ priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, 
     // The first run that read them has a post about it.
     for line in p.same_rows(run).0 { if !out.text.contains(line) { out.add("same rows", line) } }
     let did = p.did(run)
-    let seen = [("read", paths(did.read)), ("read late", did.late.clone()), ("changed", paths(did.wrote)), ("new", paths(did.new)), ("deleted", did.gone.clone())]
+    let seen = [("read", paths(did.read)), ("read late", did.late.clone()), ("changed", did.changed()), ("new", paths(did.new)), ("deleted", did.gone.clone())]
     if seen.any({ s => !s.1.is_empty() }) { out.add("files", "what happened to them while it was going, whoever did it") }
     for (label, files) in seen { if !files.is_empty() { out.add("  $label", core.counted(files, full)) } }
     if p.project.state(run) == .Running { out.add("files", "are known when it is over") }
@@ -132,7 +132,7 @@ priv fn Loaded.say_later(mut p: Loaded, id: core.Id, mut out: core.Lines) needs 
     }
     // A long list is mostly the work of others in the same folder.
     if !rows.is_empty() { out.add("since then", "${core.either(rows, 3)}   (read while $run ran)") }
-    else if did.partly.is_empty() { out.add("since then", "nothing that $run read has changed") }
+    else if did.partly.is_empty() && did.touched.is_empty() && !did.wrote.any({ w => core.is_by_hand(w.path) }) { out.add("since then", "nothing that $run read has changed") }
 }
 
 fn paths(stamps: Vec<files.Stamp>) -> Vec<str> { [f.path.clone() for f in stamps] }
@@ -257,7 +257,7 @@ priv fn Loaded.touched(p: Loaded, path: str) -> Vec<Touch> needs { std.sys.Fs } 
     for run in p.project.runs() {
         let did = p.did(run)
         let (read, made) = (did.read.find { f => f.path == path }, did.made().find { f => f.path == path })
-        let how = [word.clone() for (word, yes) in [(if did.late.contains(path) { "read late" } else { "read" }, read.is_some()), ("changed", made.is_some()), ("deleted", did.gone.contains(path))] if yes]
+        let how = [word.clone() for (word, yes) in [(if did.late.contains(path) { "read late" } else { "read" }, read.is_some()), ("changed", made.is_some() || did.touched.contains(path)), ("deleted", did.gone.contains(path))] if yes]
         if !how.is_empty() { found.push(Touch { run: run.clone(), how: std.text.join(how, ", "), only_read: how == ["read"] || how == ["read late"], stamp: if made.is_some() { made } else { read } }) }
     }
     found.reverse()
@@ -363,7 +363,7 @@ priv fn Loaded.apart(mut p: Loaded, a: core.Id, b: core.Id) -> core.Apart needs 
     for run in [a.clone(), b.clone()] {
         let did = p.did(run)
         if !did.partly.is_empty() { f.blind.push("$run: ${did.partly}") }
-        let edited = [x.path.clone() for x in did.wrote if core.is_by_hand(x.path) && (!did.partly.is_empty() || did.read.any({ r => r.path == x.path }))]
+        let edited = did.changed().filter { path => core.is_by_hand(path) && (!did.partly.is_empty() || did.read.any({ r => r.path == path })) }
         if !edited.is_empty() { f.blind.push("$run: ${core.either(edited)} changed while it ran, so it can have read either state") }
         if p.project.state(run) == .Running { f.blind.push("$run: it is still going, so what it reads and changes isn't known yet") }
     }

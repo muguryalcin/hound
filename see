@@ -15,8 +15,8 @@ CACHE = pathlib.Path.home() / ".cache/hound-dev/see"
 BOX = CACHE / "box"
 CHROME = next(filter(None, map(shutil.which, ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"])), None)
 START, END, LOOKS, AGAIN = "<!-- ./see wrote this -->", "<!-- until here -->", "the same words, another look", "... (differs again further on)"
-# Each server gets its own, and none that the system gives to somebody else meanwhile.
-PORTS = itertools.count(random.randrange(20000, 40000), 7)
+# Each server gets its own, and none that the system gives to somebody else meanwhile: on Linux those start at 32768.
+PORTS = itertools.count(random.randrange(20000, 30000), 7)
 # On a Mac the usual git is one that looks for the real one, and that takes 70 ms in every new home.
 GIT = subprocess.run(["git", "--exec-path"], capture_output=True, text=True).stdout.strip()
 TABS = 2 # one takes a quarter longer, a third one saves only 0.2 s

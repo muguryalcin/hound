@@ -196,7 +196,9 @@ pub fn Project.text(p: Project, n: u64) -> str {
         .Linked { to, through, .. } => {
             let id = match to { .Whole { id } | .Post { id, .. } => id.clone(), _ => return "$to" }
             let why = if through.is_empty() { "" } else { "   (${evidence(through, id, p.entry(n).thread)})" }
-            "$to  ${short(if p.result(id) is .Some(r) { p.text(r) } else { p.title(id) }, 80)}$why"
+            let now = short(if p.result(id) is .Some(r) { p.text(r) } else { p.title(id) }, 80)
+            // Somebody has to see on which words it was built.
+            "$to  ${if p.replaced(to) is .Some(old) { "$old   (now $id says: $now)" } else { now }}$why"
         }
         .Limit { of, most, force } => "${amount(of, most)}, ${said(force)}",
         .Rule { name, force, tried, .. } => {
@@ -283,20 +285,28 @@ pub fn Project.where_is(p: Project, id: Id) -> str {
 /// What a thread builds on, as far as it was written after an entry: what somebody said, and the threads
 /// whose runs made a file that one of its own runs read.
 pub fn Project.grounds(p: Project, id: Id, after: u64 = 0) -> Vec<Id> {
-    // What an answer stood on that is no longer the last one says nothing about the question now.
-    let since = if id.kind() == .Question { std.num.max(after, p.result(id) ?? 0) } else { after }
+    // What was linked after an answer to a question belongs to that answer, so only the last one's counts. What was linked before the first one counts for all.
+    let (first, last) = (p.posts(id).find({ n => p.entry(n).what is .Result }) ?? std.u64.MAX, if id.kind() == .Question { p.result(id) ?? 0 } else { 0 })
     let ids: Vec<Id> = []
     let posts = p.posts(id)
-    for t in p.thread(id).inside { if t.kind() == .Run { posts.append_move(p.posts(t)) } }
+    for t in p.thread(id).inside { if t.kind() == .Run && p.experiment_of(t) == id { posts.append_move(p.posts(t)) } }
     for n in posts {
-        let .Linked { to: .Whole { id: to } | .Post { id: to, .. }, tie: .BuildsOn, source, .. } = p.entry(n).what else { continue }
+        let .Linked { to: .Whole { id: to } | .Post { id: to, .. } | .Line { run: to, .. }, tie: .BuildsOn, source, .. } = p.entry(n).what else { continue }
         let around = p.thread(to).parent
         let on = if source == .Seen && to.kind() == .Run && around != Id.project() { around.clone() } else { to.clone() }
-        if n > since && source != .Guessed && on != id && !ids.contains(on) { ids.push(on) }
+        if n > after && (n < first || n > last) && source != .Guessed && on != id && !ids.contains(on) { ids.push(on) }
     }
     // A result can also name a run of another experiment.
     if p.result(id) is .Some(n) && n > after && p.entry(n).what is .Result { runs, .. } { for r in runs { if !p.path(r).contains(id) && !ids.contains(r) { ids.push(r.clone()) } } }
     ids
+}
+
+/// What the answer of a thread stands on, with its experiment in place of each run: what it builds on, and also the runs inside that it names.
+pub fn Project.stands_on(p: Project, id: Id) -> Vec<Id> {
+    let (named, all): (Vec<Id>, Vec<Id>) = (p.grounds(id), [])
+    if p.result(id) is .Some(n) && p.entry(n).what is .Result { runs, .. } { named.append_move(runs.clone()) }
+    for t in named { let at = p.experiment_of(t); if at != id && !all.contains(at) { all.push(at) } }
+    all
 }
 
 /// Everything that a thread stands on, also through others, the closest first.
@@ -310,8 +320,49 @@ pub fn Project.below(p: Project, id: Id) -> Vec<Id> {
     all
 }
 
+/// Everything that rests on one of these threads, however far, each with those it rests on: what builds on it or on a run of it, and
+/// what is around it. Hidden ones count too, or hiding one would be a way to get rid of its mistake. It ends at an answer of
+/// which somebody else said after the entry beside a thread that it holds. Who only answered after that may not have heard of it.
+fn Project.resting_on(p: Project, these: Vec<(Id, u64)>) -> Map<Id, Vec<Id>> {
+    let (all, users): (Map<Id, Vec<Id>>, Map<Id, Vec<Id>>) = (Map.new(), Map.new())
+    if these.is_empty() { return all }
+    for t in p.threads {
+        if p.is_gone(t.opened) || p.experiment_of(t.id) != t.id { continue }
+        for on in p.stands_on(t.id) { users.push_entry(on.clone(), t.id.clone()) }
+        // An experiment without an answer says nothing yet.
+        if t.id.kind() == .Run || t.id.kind() == .Experiment && p.result(t.id) is .None { continue }
+        for around in p.path(t.id) { if around != t.id { users.push_entry(t.id.clone(), around.clone()) } }
+    }
+    let right = p.found_right()
+    for (id, since) in these {
+        let next: Vec<Id> = [id.clone()]
+        while next.try_pop() is .Some(at) {
+            for user in users.get_cloned(at) ?? [] {
+                if user == id || (all.get_cloned(user) ?? []).contains(id) { continue }
+                if (right.get_cloned(if p.result(user) is .Some(n) { "${p.name(n)}" } else { "$user" }) ?? 0) > since { continue }
+                all.push_entry(user.clone(), id.clone())
+                next.push(user.clone())
+            }
+        }
+    }
+    all
+}
+
 pub fn Project.say_grounds(p: Project, id: Id, after: u64, mut out: Lines) {
-    for row in p.rows(p.grounds(id, after)) { out.add("builds on", row.text()) }
+    for row in p.rows(p.grounds(id, after)) {
+        let then = ""
+        for n in p.posts(id) {
+            let .Linked { to, tie: .BuildsOn, .. } = p.entry(n).what else { continue }
+            if to is .Post { id: on, .. } && on == row.id { then = if p.replaced(to) is .Some(old) { "   ($id was built on $to, which said: $old)" } else { "" } }
+        }
+        out.add("builds on", "${row.text()}$then")
+    }
+}
+
+/// The beginning of an answer to which a link leads, if it isn't the one that counts any more.
+fn Project.replaced(p: Project, to: Place) -> Option<str> {
+    let n = p.post_at(to) ?? return .None
+    if p.entry(n).what is .Result && p.result(p.entry(n).thread) != .Some(n) { .Some(short(p.text(n), 80)) } else { .None }
 }
 
 /// The threads of a list that has a name. Hidden ones are only in the list of their own.
@@ -409,19 +460,24 @@ fn Project.brief(p: Project, n: u64) -> str {
     if cut { "$text hound show ${p.name(n)}" } else { text }
 }
 
-/// Of the owner's message the line that was quoted, because it can be about ten other
-/// things, and of what was understood and what came out more than the first line.
-priv fn Project.shortened(p: Project, n: u64) -> str {
-    let (e, text) = (p.entry(n), in_words(p.text(n)).trim())
-    if e.what is .Asked && e.by.message() is .Some((_, _, said)) {
-        // A message can be named instead of quoted: -w c1:2.
-        let words = if Place.parse(said) is .Step { .. } { "" } else { said.lower() }
-        for line in text.lines() {
-            let at = line.lower().find(words) ?? continue
-            return if at < 100 { short(line, 300) } else { "... ${short(line[line.floor_char_boundary(at)..], 300)}" }
-        }
-        return "\"${short(said, 300)}\""
+/// Of a message of the owner the line that was quoted, because it can be about ten other things.
+pub fn Project.quoted_line(p: Project, n: u64) -> Option<str> {
+    let e = p.entry(n)
+    if !(e.what is .Asked) { return .None }
+    let .Some((_, _, said)) = e.by.message() else { return .None }
+    // A message can be named instead of quoted: -w c1:2.
+    let words = if Place.parse(said) is .Step { .. } { "" } else { said.lower() }
+    for line in in_words(p.text(n)).trim().lines() {
+        let at = line.lower().find(words) ?? continue
+        return .Some(if at < 100 { short(line, 300) } else { "... ${short(line[line.floor_char_boundary(at)..], 300)}" })
     }
+    .Some("\"${short(said, 300)}\"")
+}
+
+/// Of what was understood and what came out more than the first line.
+priv fn Project.shortened(p: Project, n: u64) -> str {
+    if p.quoted_line(n) is .Some(line) { return line }
+    let (e, text) = (p.entry(n), in_words(p.text(n)).trim())
     if !(e.what is .Understood | .Decided | .Result) { return p.spoken(n, if p.asks(n) { 300 } else { 160 }) }
     let lines = text.lines()
     let some = [short(line, 300) for line in lines.slice(0, std.num.min(lines.len(), 6))]
@@ -436,7 +492,10 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     if id != Id.project() { out.text.push("\n${p.where_is(id)}${if p.is_hidden(id) { ", hidden" } else { "" }}") }
     if stands { out.add("now", p.stand(id, call).say) }
     if id.kind() is .Question | .Experiment && p.entry(p.thread(id).opened).from is .Some(step) { out.add("opened in", "$step   hound show $step") }
-    if !row.doubt.is_empty() { out.add("check again", row.doubt) }
+    let needs = row.answered || id.kind() is .Question || id == Id.project() || full
+    let doubts: Map<str, u64> = if needs { p.doubts() } else { Map.new() }
+    let mistakes: (Vec<(Id, u64)>, Map<Id, Vec<Id>>) = if needs { p.shaky(call, doubts) } else { ([], Map.new()) }
+    for (key, text) in below_wrong(row, doubts, mistakes) { out.add(key, text) }
     let tags = ["${p.text(n)}${p.tagged_by(n, call.by)}" for n in p.posts(id) if p.entry(n).what is .Tagged]
     if !tags.is_empty() { out.add("tags", std.text.join(tags, ", ")) }
     for (a, b) in p.disputes(id) {
@@ -484,7 +543,7 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
         p.say_holding(call, id, mut out)
         return out.text
     }
-    let inside = p.stood(call, p.rows(if full { all.clone() } else { all.filter { t => !p.is_hidden(t) } }))
+    let inside = p.stood_on(call, p.rows(if full { all.clone() } else { all.filter { t => !p.is_hidden(t) } }), mistakes)
     let most = if full { inside.len() } else { std.num.min(12, inside.len()) }
     if all.len() > most { out.text.push("\n  ${all.len() - most} more: hound show $id --full") }
     for row in inside.slice(inside.len() - most, inside.len()) { out.text.push("\n  ${row.text()}") }

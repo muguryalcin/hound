@@ -10,7 +10,7 @@ pub enum Step { Begin, GoOn, Check, Repair, Recheck, Over }
 pub struct Stand { pub step: Step, pub say: str, pub brief: Option<str> = .None, pub busy: bool = false, pub at: u64 = 0, pub broke: u64 = 0, pub since: u64 = 0, pub named: Vec<Kept> = [], pub comments: Vec<Comment> = [], pub fell: Vec<u64> = [] }
 
 /// `chain` is the comment itself and all answers to it.
-pub struct Comment { pub root: u64, pub chain: Vec<u64>, pub to_repair: bool }
+pub struct Comment { pub root: u64, pub chain: Vec<u64>, pub turn: Turn }
 
 pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     let (posts, result) = (p.posts(id), p.result(id) ?? 0)
@@ -41,7 +41,7 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
                 if !bad.contains(fell) { bad.push(fell) }
                 s.fell.push(chain[0])
             }
-            s.comments.push(Comment { root: chain[0], chain: chain.clone(), to_repair: turn == .Agent })
+            s.comments.push(Comment { root: chain[0], chain: chain.clone(), turn })
         }
     }
     s.comments.sort_by { a, b => std.Ord.cmp(a.root, b.root) }
@@ -50,7 +50,8 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     let readers = posts.filter { n => n > last && p.entry(n).what is .Read && p.may_check(p.entry(n).by, id, std.u64.MAX) && p.readings(id, p.entry(n).by).any({ r => r.begun == n && r.end == 0 }) }
     let next: Step = if s.since > 0 { .Recheck } else { .Check }
     if result == 0 && end == 0 {
-        let first = p.entry(p.thread(id).opened).by.chat()
+        // Nobody opened the project.
+        let first: Option<Id> = if id == Id.project() { .None } else { p.entry(p.thread(id).opened).by.chat() }
         let busy = p.at_work(id, call.now)
         if !p.worked(id).any({ w => first != .Some(w.1.clone()) }) && p.runs_of(id).is_empty() { s.step = .Begin; s.say = "not begun" }
         else if busy.is_empty() { s.say = "stopped without a result" }
@@ -81,6 +82,48 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     s
 }
 
+/// What others found wrong and nobody has repaired, or only with a program that failed. If two agents can't agree on it, it stays open while it waits
+/// for the owner. What the owner writes is a wish and no mistake, and neither is what an agent asks them.
+pub fn Project.faults(p: Project, s: Stand) -> Vec<u64> {
+    [c.root for c in s.comments if !p.entry(c.root).by.is_owner() && !(p.entry(c.root).what is .Asks)
+        && (c.turn == .Agent || c.turn == .Owner && !(p.entry(c.root).what is .Mark { sign: .Decision, .. }) || s.fell.contains(c.root))]
+}
+
+/// Every open mistake with the thread that has it, and everything that rests on those threads, each with them. An answer that is marked wrong or
+/// has to be checked again counts for that too. Nobody repairs it, so there it is enough that somebody looked again.
+pub fn Project.shaky(p: Project, call: Call, doubts: Map<str, u64>) -> (Vec<(Id, u64)>, Map<Id, Vec<Id>>) {
+    let (faulty, wrong): (Vec<(Id, u64)>, Vec<(Id, u64)>) = ([], [])
+    for id in p.unsettled() {
+        for n in p.faults(p.stand(id, call)) {
+            // A comment on an experiment is none on its question.
+            if id.kind() != .Experiment && !(p.path(p.entry(n).thread).find({ t => t.kind() != .Run }) is .Some(at) && at == id) { continue }
+            faulty.push((id.clone(), n))
+            // Of a program without an experiment only that one is wrong.
+            let is = if id == Id.project() { p.entry(n).thread.clone() } else { id.clone() }
+            if !wrong.any({ w => w.0 == is }) { wrong.push((is, std.u64.MAX)) }
+        }
+    }
+    for t in p.threads { if t.id.kind() != .Run && doubts.get_cloned("${t.id}") is .Some(n) && !wrong.any({ w => w.0 == t.id }) { wrong.push((t.id.clone(), n)) } }
+    (faulty, p.resting_on(wrong))
+}
+
+/// Those of them where nothing has to be repaired, so an answer on them counts again once somebody says that it holds all the same.
+pub fn only_doubted(on: Vec<Id>, doubts: Map<str, u64>, faulty: Vec<(Id, u64)>) -> Vec<Id> {
+    on.filter { t => t.kind() != .Run && doubts.contains("$t") && !faulty.any({ f => f.0 == t }) }
+}
+
+/// What isn't right below the answer of a thread, and what to type if it holds all the same.
+fn below_wrong(row: Row, doubts: Map<str, u64>, open: (Vec<(Id, u64)>, Map<Id, Vec<Id>>)) -> Vec<(str, str)> {
+    let on = if row.answered { open.1.get_cloned(row.id) ?? [] } else { [] }
+    let lines: Vec<(str, str)> = []
+    if !row.doubt.is_empty() { lines.push(("check again", row.doubt.clone())) }
+    if !on.is_empty() { lines.push(("but", "${row.id} ${rests(on)}: hound show ${on[0]}")) }
+    if !row.doubt.is_empty() || !only_doubted(on, doubts, open.0).is_empty() { lines.push(("still right", "somebody who didn't write it can say so: hound note ${row.id} \"...\" --as checked")) }
+    lines
+}
+
+pub fn rests(on: Vec<Id>) -> str { "rests on ${either(["$t" for t in on], 3)}, which ${if on.len() == 1 { "has an open mistake" } else { "have open mistakes" }}" }
+
 /// One line, the same for everybody. Praise from whoever made it would change what a reader finds.
 fn go_on(id: Id) -> str { "Go on with $id: type hound read $id and do what it says." }
 
@@ -104,8 +147,18 @@ pub fn Project.told_stand(mut p: Project, call: Call, id: Id) {
     for n in p.unheard(p.stand(id, call), me) { let _ = p.write(call, call.by, p.entry(n).thread.clone(), .Heard { of: p.name(n) }) ?? 0 }
 }
 
-/// Threads in a list, each experiment with where it stands.
-fn Project.stood(p: Project, call: Call, move rows: Vec<Row>) -> Vec<Row> {
-    for r in mut rows { if r.id.kind() == .Experiment && r.state is .Open | .Done { r.stand = p.stand(r.id, call).say } }
+/// Threads in a list, each experiment with where it stands, and each answer with the open mistakes that it rests on.
+fn Project.stood(p: Project, call: Call, move rows: Vec<Row>) -> Vec<Row> { p.stood_on(call, rows, p.shaky(call, p.doubts())) }
+
+fn Project.stood_on(p: Project, call: Call, move rows: Vec<Row>, open: (Vec<(Id, u64)>, Map<Id, Vec<Id>>)) -> Vec<Row> {
+    let (faulty, shaky) = open
+    for r in mut rows {
+        if !(r.id.kind() is .Question | .Experiment && r.state is .Open | .Done) { continue }
+        let bad = faulty.count { one => one.0 == r.id }
+        let s = if r.id.kind() == .Experiment { p.stand(r.id, call) } else { Stand { step: .Over, say: if bad > 0 { "${some(bad, "comment")} to repair" } else { "" } } }
+        // The row of one that has to be checked again says so already, and one with a mistake of its own names that.
+        let below: Option<Vec<Id>> = if r.answered && r.doubt.is_empty() && bad == 0 && s.step != .Repair { shaky.get_cloned(r.id) } else { .None }
+        r.stand = if below is .Some(on) { rests(on) } else if r.doubt.is_empty() || bad > 0 || s.step != .Over { s.say.clone() } else { "" }
+    }
     rows
 }

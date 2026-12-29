@@ -17,14 +17,12 @@ pub fn Project.fallen(p: Project, doubts: Map<str, u64>) -> Vec<Fallen> {
     all
 }
 
-/// Why the answer of a thread may not hold: who says so, and the reason. Of a question also what no longer holds behind its answer.
+/// Why the answer of a thread may not hold: who says so, and the reason.
 pub fn Project.doubts_in(p: Project, id: Id, doubts: Map<str, u64>) -> Vec<(str, str)> {
     let all: Vec<(str, str)> = []
     for n in p.posts(id) { if p.entry(n).what is .Mark { sign: .Wrong, on, text } && on == (Place.Whole { id: id.clone() }) { all.push(("${p.known_as(p.entry(n).by, p.entry(n).thread)} found it wrong: ", text.clone())) } }
     let fell = doubts.get_cloned("$id") ?? 0
     if fell > 0 { all.push(("Has to be checked again. ", if p.text(fell).is_empty() { "Something it stands on was taken back" } else { short(p.text(fell), 200) })) }
-    if id.kind() != .Question || p.result(id) is .None { return all }
-    for t in p.grounds(id) { if doubts.get_cloned("$t") is .Some(n) && n != fell { all.push(("$t has to be checked again. ", short(p.text(n), 200))) } }
     all
 }
 

@@ -216,13 +216,10 @@ pub fn Project.role(p: Project, by: By, at: Id) -> Role {
 /// The chats that worked or spoke somewhere in a thread, the latest first, each with the last entry that it wrote. They see what
 /// is written there with their next command.
 pub fn Project.last_ones(p: Project, id: Id) -> Vec<u64> {
-    let (places, chats, all): (std.Set<Id>, std.Set<Id>, Vec<u64>) = (std.Set.new(), std.Set.new(), [])
-    let _ = places.insert(id.clone())
-    for t in p.within(id) { let _ = places.insert(t.clone()) }
-    for i in 1..=p.entries.len() {
-        let e = p.entry(p.entries.len() + 1 - i)
-        if e.by is .Agent { chat, .. } && !(e.what is .Heard) && places.contains(e.thread) && chats.insert(chat.clone()) { all.push(e.n) }
-    }
+    let (chats, posts, all): (std.Set<Id>, Vec<u64>, Vec<u64>) = (std.Set.new(), p.thread(id).posts.clone(), [])
+    for t in p.within(id) { posts.append_move(p.thread(t).posts.clone()) }
+    posts.sort()
+    while posts.try_pop() is .Some(n) { if p.entry(n).by is .Agent { chat, .. } && !(p.entry(n).what is .Heard) && chats.insert(chat.clone()) { all.push(n) } }
     all
 }
 
