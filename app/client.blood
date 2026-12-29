@@ -1,7 +1,7 @@
 /// The side of the command: sends it to the server, waits and prints the answer.
 namespace app
 
-priv const LOST: str = "the server of hound stopped while it worked on this, for example because the disk is full. Maybe it was recorded, maybe not. Look with: hound show"
+const LOST: str = "the server of hound stopped while it worked on this, for example because the disk is full. Maybe it was recorded, maybe not. Look with: hound show"
 /// How many seconds a request may lie there before a server takes it. The first save of a big project takes
 /// some. HOUND_PATIENCE is another number.
 priv const PATIENCE: u64 = 60
@@ -20,7 +20,6 @@ pub fn ask(typed: Vec<str>) -> u8 needs { Machine } fails { Refusal, std.sys.IoE
     }
     // The first thing an agent asks for, also in a sandbox and in a fresh clone.
     if command is .Skill { about } { check_on()?; let _ = std.sys.Stdio.write_out_or_broken_pipe("${core.skill(about)}\n")?; return 0 }
-    if command is .Tidy { check_on()?; let _ = std.sys.Stdio.write_out_or_broken_pipe("${tidy()?}\n")?; return 0 }
     let caller = read_caller()
     let answer = try {
         if command is .Run { check_on()? }

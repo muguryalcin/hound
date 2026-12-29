@@ -56,10 +56,11 @@ the program and says that nothing was recorded.
                                and when they last looked at the page
     code.git                   the exact code of every run and every kept file, stored once each. Beside it, in index-*, how the
                                files of a folder looked last. These may be lost
-    runs/r213/                 out, out.idx, end.json, files.json, numbers.json, points.json, fence, and in, a
+    runs/r213/                 out (packed: out.zst, out.json), out.idx, end.json, files.json, numbers.json, points.json, fence, and in, a
                                pipe for messages to the holder
     reads/c7-e48.json          the parts that a reader is reading, until the end of the reading
-    chats/c5.jsonl, c5.json    the steps of a chat, and how far its log is read
+    chats/c5.*                 the steps of a chat in .jsonl, what its tools printed in .out, the packed part of both in .zst.
+                               c5.json says how much of each counts, and how far the log is read
     copies/hound-e48           a copy of the project for an agent, or a link to the one that ovnfs made
 concepts/.hound/               in the project
   project.json                 the name, and the commands that check the project. In git, so that copies know where they belong
@@ -71,7 +72,8 @@ concepts/.hound/               in the project
 The record is written by one process, one line at a time, and flushed before the answer goes out.
 A torn last line is cut off at the start and reported. Nothing in it changes later, except that the owner
 can delete: the entries keep their places, names and links, and lose their texts. The first line is
-`{"format":1}`. A hound that is older than a record leaves it alone and asks for an update.
+`{"format":2}`, since chats and outputs are packed. The server turns a 1 into a 2 when it loads a record, before it writes
+anything else. A hound that is older than a record leaves it alone and asks for an update.
 
 `seen.json` and `reads/` are not part of the record and may be lost. Then nobody hears again what they missed,
 and a reader begins again. `seen.json` also has what each chat asked about, as `c5 e12`, and
@@ -114,7 +116,8 @@ which experiment was last worked on in each copy.
 
 Commands travel as files, because files also work from inside a sandbox, where sockets don't.
 
-1. The command writes `mail/ID.json` with `{args, dir, caller, ...}` and waits for `mail/ID.reply`. It tries
+1. The command writes `mail/ID.json` with `{args, dir, caller, ...}` and waits for `mail/ID.reply`. The server
+   renames it to `mail/ID.taken` until it has answered, so the next server can tell whoever still waits. It tries
    `~/.hound/mail/` first. If it may not write there, it sits in a sandbox and uses `.hound/mail/` of the
    project. So the folder tells the server whether a caller was fenced in, and nobody can lie about it.
 2. The server takes one command after the other. A command waits a minute for its turn, or `HOUND_PATIENCE` seconds. It first writes down which runs have ended, so that a
@@ -311,15 +314,28 @@ needs, all of `reads/`, and the record is written again without the texts. If th
 - Something that was only taken back keeps its text.
 - While the code is put together again, other commands wait.
 
-`hound tidy` loses nothing. It packs `code.git`, and on a Mac outputs and saved chats that nobody has written to for an hour, with the
-compression of the file system, so every program reads them as before. It works beside the server, but a delete waits until it is over: both take `.tidy.lock`.
+**Packing.** The server packs by itself, one file at a time beside its loop: a chat after an hour without a new step or at
+8 MB, and what a finished run printed from 16 KB on. Whole lines go into zstd pieces of 1 MB, so any place is read by
+unpacking one piece. The order makes a stop harmless: write the pieces, flush them, read them back and compare, write the
+lengths into `c5.json` or `out.json`, then remove the plain file. What lies behind the lengths doesn't count, and the next
+write cuts it off. Chats of an older hound, with the outputs in their lines, go the same way once. An output with a line over
+8 MB stays plain. `hound tidy` packs everything now, and `code.git` too. A delete waits until a packing is over: both take `.tidy.lock`.
+
+Of a damaged file only what can't be read is left out. `show` counts the missing steps, `find` the missing parts, and `hound tidy`
+names the chats and whatever it couldn't pack. Nothing is written over them. If `c5.json` itself can't be read, the files get the
+ending `.lost` and the log is read again. What was cut off a plain file is filled with lines `[lost]`.
+
+Without hound: unpack the first `words.packed[last]` bytes of `c5.jsonl.zst` with `zstd -dc` and add the first `words.plain` bytes
+of `c5.jsonl`. The same with `outs` gives the outputs, and `out.at` and `out.len` of a step are bytes in that text. The last line
+with the same `n` counts.
 
 ## A search
 
 `hound find` has no index and keeps nothing in memory. Each time it reads the record, what runs printed, the
-project's text files, `.hound/files`, `.hound/rules` and the saved chats, in pieces and side by side. The server
+project's text files, `.hound/files`, `.hound/rules` and the saved chats, in pieces, six side by side.
+That happens in a process of its own, `hound serve search`, because the server would keep the memory that a search takes. It
 goes on with other commands meanwhile. Only threads are ranked. Long texts stand below them and never change their order.
-Chats are counted until `--chats`. Of other projects only the record is counted until `--all`. The chat that asks
+Chats are counted until `--chats`. What tools printed in them is only searched with `--outputs`, and the answer says so. Of other projects only the record is counted until `--all`. The chat that asks
 is left out, and in chats every command of hound with its answer.
 
 ## The page
@@ -448,7 +464,9 @@ the same moves along, else it says "changed since" with the old line. It looks a
 | `fence` | the rules around a run, and the start for a command in a sandbox |
 | `code` | saved code and what changed between two states of it |
 | `hold` | the holder, and following a run |
-| `search` | the texts for `hound find`, read beside the loop |
+| `search` | the texts for `hound find`, read in a process of its own |
+| `pack` | files in packed pieces: append, pack, read any part |
+| `store` | the files of a saved chat, and what is packed when |
 | `files` | which files a run read and wrote |
 | `numbers` | reads the numbers of a run, and looks for those of a result |
 | `views` | the files of the owner's views and the rows for them |

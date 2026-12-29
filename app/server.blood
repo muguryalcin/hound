@@ -16,6 +16,8 @@ pub enum Job {
 
 pub struct Server {
     home: str
+    /// The file we were started from. Empty in tests.
+    program: str = ""
     projects: Map<str, Loaded>
     folders: Vec<str>
     /// The runs that haven't ended, of all projects, because two of them can watch the same file.
@@ -43,7 +45,7 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
     let was = std.sys.Fs.stat(program)?
     // What we read ourselves is nothing that a run has read.
     let _ = hold.Sys.quiet(1)
-    let s = Server { home: home.clone(), projects: Map.new(), folders: ["$home/mail"] }
+    let s = Server { home: home.clone(), program: program.clone(), projects: Map.new(), folders: ["$home/mail"] }
     for e in std.sys.Fs.list("$home/projects")? {
         try { s.projects.insert(e.name.clone(), s.take(e.name)?) } catch {
             Refusal { why } => std.sys.Stdio.eprintln(why)
@@ -92,6 +94,7 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
         let (heard, ticks) = (0u64, 0u64)
         while is_ours(home, lock) && !(waiting.is_empty() && is_old(program, was)) {
             while heard < s.folders.len() {
+                give_up(s.folders[heard])
                 let _ = bells.try_send(s.folders[heard].clone())
                 ears.push_linear(fork { listen(bells, jobs) })
                 heard += 1
@@ -129,6 +132,7 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
                     s.watch_runs()
                     ticks += 1
                     if ticks % 4 == 1 { s.look_for_chats() }
+                    if ticks % 240 == 2 { s.find_quiet() }
                     s.try_again(mut waiting)
                     for folder in s.folders.clone() { s.deliver(folder, mut waiting) }
                 }

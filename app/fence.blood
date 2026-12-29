@@ -58,15 +58,12 @@ fn begin_for(dir: str, call: Call, command: Vec<str>) needs { hold.Machine } fai
 }
 
 /// Why a run in a fence failed, if what it printed last tells.
-fn why_stopped(dir: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+fn why_stopped(dir: str) -> Option<str> needs { std.sys.Fs } {
     try {
         if !std.sys.Fs.exists("$dir/fence")? { return .None }
-        let fd = std.sys.Fs.open("$dir/out", .Read)?
-        let raw = std.os.into_raw(move fd)
-        defer std.sys.close_raw(raw)
-        let len = (std.sys.Fs.stat("$dir/out")?).len
-        let last = std.bytes.Bytes.new()
-        let _ = last.read_at(raw, if len > 16_384 { len - 16_384 } else { 0 }, 16_384)?
+        let (f, last) = (pack.open("$dir/out")?, std.bytes.Bytes.new())
+        let len = f.lengths.len()
+        let _ = f.read(len - std.num.min(len, 16_384), 16_384, mut last)?
         core.stopped(std.sys.Fs.read_text("$dir/fence") ?? "", std.text.from_utf8_lossy(last.view_of()))
-    } catch { std.sys.IoError { .. } | std.os.Errno { .. } => .None }
+    } catch { std.sys.IoError { .. } => .None }
 }

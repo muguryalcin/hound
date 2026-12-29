@@ -1,0 +1,173 @@
+/// Files of ours that only grow, with the older part packed. `out` is the plain end of one and `out.zst` holds the pieces
+/// before it, one behind the other, so that `zstd -dc` opens them without hound. Lengths that are written down elsewhere
+/// say what counts, so a stop at any moment leaves the state before or the one after.
+namespace app.pack
+
+/// How much is packed at once. Half of it takes a tenth more of the disk, twice as much more memory.
+priv const PIECE: u64 = 1_000_000
+/// Nobody reads a longer line in parts, so a file with one stays plain.
+priv const LINE: u64 = 8_000_000
+
+/// What stands in the files behind these lengths was never finished, or is packed and about to go.
+@derive(Eq, std.Json)
+pub struct Lengths {
+    /// Where each piece ends: in the packed file, and in the whole text. Each ends with a line.
+    pub packed: Vec<u64> = []
+    pub ends: Vec<u64> = []
+    pub plain: u64 = 0
+}
+
+/// Where the plain end begins.
+pub fn Lengths.base(l: Lengths) -> u64 { last(l.ends) }
+pub fn Lengths.len(l: Lengths) -> u64 { l.base() + l.plain }
+priv fn last(all: Vec<u64>) -> u64 { if all.is_empty() { 0 } else { all[all.len() - 1] } }
+
+/// Writes behind what counts.
+pub fn Lengths.append(mut l: Lengths, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if text.is_empty() { return }
+    write_at_end(path, l.plain, text, false)?
+    l.plain += text.len()
+}
+
+priv fn write_at_end(path: str, at: u64, bytes: [u8], for_good: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let there = std.sys.Fs.size(fd)?
+    if there < at {
+        // The end is gone, as after a power cut. Lines in its place keep all others where they belong.
+        let hole = std.text.repeat("[lost]\n", (at - there) / 7 + 1)
+        std.sys.Fs.write_all(fd, hole[hole.len() - (at - there)..])?
+    }
+    std.sys.Fs.truncate(fd, at)?
+    std.sys.Fs.write_all(fd, bytes)?
+    if for_good { std.sys.Fs.sync(fd, .Stable)? }
+}
+
+/// Reads such a file. The last piece stays unpacked, because most go on where they were. With `skips` its lines come
+/// without those that can't be read.
+pub struct File { pub path: str, pub lengths: Lengths, pub skips: bool = false, priv held: Vec<u8> = [], priv at: Option<u64> = .None }
+
+pub fn known(path: str, lengths: Lengths) -> File { File { path: path.clone(), lengths: lengths.clone() } }
+
+/// A file that nobody packs.
+pub fn plain(path: str) -> File needs { std.sys.Fs } fails { std.sys.IoError } {
+    known(path, Lengths { plain: (std.sys.Fs.stat(path)?).len })
+}
+
+/// What a run printed, packed or not.
+pub fn open(path: str) -> File needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (try plain(path)) is .Ok(f) { if !std.sys.Fs.exists("$path.json")? { return f } }
+    let bytes = std.sys.Fs.read("$path.json")?
+    known(path, std.json.decode_bytes<Lengths>(bytes) catch { std.json.Bad { .. } => fail std.sys.IoError { path: "$path.json", kind: .Invalid } })
+}
+
+/// The part of a packed file between two places, unpacked.
+pub fn unpack(path: str, from: u64, to: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open("$path.zst", .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.compress.zstd.decompress(std.sys.Fs.read_exact_at(fd, from, to - from)?, 2 * LINE) catch { _ => fail std.sys.IoError { path: "$path.zst", kind: .Invalid } }
+}
+
+/// Reads so much from here on, or up to the end. Less than that is an error: somebody packed the file in this moment.
+pub fn File.read(mut f: File, from: u64, most: u64, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (at, end) = (from, std.num.min(from + most, f.lengths.len()))
+    while at < end {
+        let base = f.lengths.base()
+        if at >= base {
+            let fd = std.sys.Fs.open(f.path, .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            if std.sys.Fs.read_at(fd, at - base, end - at, mut into)? < end - at { fail std.sys.IoError { path: f.path.clone(), kind: .UnexpectedEof } }
+            at = end
+            break
+        }
+        let i = f.lengths.ends.find_index({ e => at < e }) ?? 0
+        let (start, packed) = if i == 0 { (0u64, 0u64) } else { (f.lengths.ends[i - 1], f.lengths.packed[i - 1]) }
+        if f.at != .Some(start) {
+            f.held = unpack(f.path, packed, f.lengths.packed[i])?
+            f.at = .Some(start)
+        }
+        let to = std.num.min(end - start, f.held.len())
+        into.push_bytes(f.held[at - start..to])
+        at = start + to
+    }
+    if at > from { at - from } else { 0 }
+}
+
+/// Hands out the lines from here on until `take` says false. False if one was too long.
+pub fn File.lines<E>(mut f: File, from: u64, longest: u64, take: |[u8]| -> bool fails E) -> bool needs { std.sys.Fs } fails { std.sys.IoError, E } {
+    let (bytes, at) = (std.bytes.Bytes.new(), from)
+    loop {
+        let old = bytes.len()
+        let got = try f.read(at, PIECE, mut bytes)
+        at += bytes.len() - old
+        if got is .Err(e) {
+            if !f.skips { fail e }
+            at = f.lengths.ends.find({ end => at < end }) ?? f.lengths.len()
+        } else if bytes.len() == old {
+            if old > 0 { let _ = take(bytes.view_of())? }
+            return true
+        }
+        let (start, end) = (0u64, std.bytes.find_byte(bytes, old, bytes.len(), '\n'))
+        while end < bytes.len() {
+            if !take(bytes.view_range(start, end))? { return true }
+            start = end + 1
+            end = std.bytes.find_byte(bytes, start, bytes.len(), '\n')
+        }
+        bytes.consume(start)
+        if bytes.len() > longest { return false }
+    }
+}
+
+/// Puts lines into pieces behind those that a file has already.
+pub struct Packer { pub path: str, pub lengths: Lengths, priv waiting: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+pub fn behind(path: str, lengths: Lengths) -> Packer { Packer { path: path.clone(), lengths: Lengths { packed: lengths.packed.clone(), ends: lengths.ends.clone() } } }
+
+/// Where the next line will stand.
+pub fn Packer.len(p: Packer) -> u64 { p.lengths.base() + p.waiting.len() }
+
+pub fn Packer.line(mut p: Packer, line: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    p.waiting.push_bytes(line)
+    p.waiting.push_byte('\n')
+    if p.waiting.len() >= PIECE { p.end()? }
+}
+
+/// Packs what is left. It is on the disk for good after this, but doesn't count before somebody writes the lengths down.
+pub fn Packer.end(mut p: Packer) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if p.waiting.is_empty() { return }
+    let packed = std.compress.zstd.compress(p.waiting.view_of())
+    let at = last(p.lengths.packed)
+    write_at_end("${p.path}.zst", at, packed, true)?
+    p.lengths.ends.push(p.len())
+    p.lengths.packed.push(at + packed.len())
+    p.waiting.clear()
+}
+
+/// Packs a file that nobody writes to any more. The plain one goes last, also if that is all that is left to do.
+pub fn finish(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let old = open(path)?
+    if !std.sys.Fs.exists("$path.json")? {
+        let p = behind(path, Lengths {})
+        if old.lines<std.sys.IoError>(0, LINE, { line => p.line(line)?; true })? {
+            // The last line can be without an end.
+            if p.len() > old.lengths.len() { p.waiting.truncate(p.waiting.len() - 1) }
+            p.end()?
+            let new = known(path, p.lengths)
+            if old.print()? != new.print()? { fail std.sys.IoError { path: "$path.zst", kind: .Invalid } }
+        } else {
+            // Written down, so that nobody tries it again.
+            p.lengths = old.lengths.clone()
+            std.sys.Fs.remove_tree("$path.zst")?
+        }
+        std.sys.Fs.write_durable("$path.json", std.json.encode(p.lengths), .Stable)?
+        old.lengths = p.lengths.clone()
+    }
+    if old.lengths.plain == 0 { std.sys.Fs.remove(path)? }
+}
+
+/// One number for all of a file.
+priv fn File.print(mut f: File) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let print = f.lengths.len()
+    let _ = f.lines<std.sys.IoError>(0, std.u64.MAX, { line => print = std.hash.wyhash(line, print); true })?
+    print
+}

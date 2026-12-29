@@ -6,31 +6,48 @@ namespace app
 priv const PIECE: u64 = 250_000
 /// A text file with more than this is data and no note.
 priv const NOTE: u64 = 1_000_000
+/// How many pieces are looked at side by side. More are faster but take more memory: 1 MB for each at least.
+priv const SIDE_BY_SIDE: u64 = 6
 
+@derive(std.Json)
 pub struct Search {
-    pub query: core.Query
+    pub question: str
+    pub also: Vec<str> = []
     pub home: str
     pub name: str
     pub top: str
     /// Shows what is in chats, and other projects. Else they are only counted.
     pub chats: bool
+    /// Looks also into what the tools printed in chats.
+    pub outputs: bool = false
     pub all: bool
     pub json: bool = false
     /// Asked from inside a sandbox, which only knows its own project.
     pub fenced: bool
     /// Its chat is left out, in every project that it was seen in.
     pub asker: Option<Caller>
-    pub by: core.Call
+    pub now: core.Time
+    pub zone: i64
 }
 
-/// The lines that begin in this part of a file.
-priv struct Piece { path: str, place: core.Place, at: core.Time, from: u64, to: u64 }
+priv fn Search.query(s: Search) -> core.Query { core.Query.new(s.question, s.also) }
+priv fn Search.call(s: Search) -> core.Call { core.Call { by: .Hound, now: s.now, zone: s.zone, words: [], files: [], heard: 0 } }
+
+/// The lines that begin in this part of a file, or a packed part of it.
+priv struct Piece { path: str, place: core.Place, at: core.Time, from: u64, to: u64, packed: Option<(u64, u64)> = .None }
 
 priv struct Seen { texts: Vec<core.LongText> = [], lines: u64 = 0, unread: u64 = 0, ours: Vec<str> = [], failed: bool = false }
 
+/// Searches in a process of its own that `program` is started as: whatever memory a search takes is free
+/// again right after it. If that doesn't work, we search ourselves.
+fn Search.run_apart(s: Search, program: str) -> str needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, hold.Sys } fails { Refusal, std.sys.IoError } {
+    let said = if program.is_empty() { "" } else { printed(std.sys.argv_command([program.clone(), "serve", "search"]), std.json.encode(s), std.u64.MAX) ?? "" }
+    if said.ends_with("\0") { said[0..said.len() - 1].clone() } else { s.run()? }
+}
+
 pub fn Search.run(s: Search) -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } fails { Refusal, std.sys.IoError } {
     let own = s.look(read_project(s.home, s.name)?, s.name, s.top, (read_options(s.home, s.name)?).top)
-    if s.fenced && !s.json { return own.show(s.by) }
+    if s.fenced && !s.json { return own.show(s.call()) }
     let as_data: Map<str, core.Found> = Map.new()
     let (parts, failed): (Vec<str>, Vec<str>) = ([], [])
     let (others, count, places) = (0u64, 0u64, 0u64)
@@ -40,10 +57,10 @@ pub fn Search.run(s: Search) -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sy
             let top = (read_options(s.home, e.name)?).top
             let p = read_project(s.home, e.name)?
             others += 1
-            let found = if s.all { s.look(p, e.name, top, top) } else { p.find(s.query, p.lines(s.query), [], "", []) }
+            let found = if s.all { s.look(p, e.name, top, top) } else { p.find(s.query(), p.lines(s.query()), [], "", []) }
             let good = found.fits + found.texts.len() + found.more_texts
             if s.json { as_data.insert(e.name.clone(), found.clone()) }
-            if s.all && good + found.chats.len() + found.more_chats > 0 { parts.push("IN ${e.name}, $top\n${found.show(s.by)}") }
+            if s.all && good + found.chats.len() + found.more_chats > 0 { parts.push("IN ${e.name}, $top\n${found.show(s.call())}") }
             if good > 0 { count += 1; places += good }
         } catch { Refusal { .. } | std.sys.IoError { .. } => failed.push(e.name.clone()) }
     }
@@ -53,7 +70,7 @@ pub fn Search.run(s: Search) -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sy
         return std.json.encode(as_data)
     }
     if !s.all && others > 0 { own.left.push("outputs, files and chats of ${core.some(others, "other project")}: add --all") }
-    let first = own.show(s.by)
+    let first = own.show(s.call())
     if !s.all && places > 0 { first.push("\n${core.some(places, "place")} in the records of ${core.some(count, "other project")}: add --all") }
     if !failed.is_empty() { first.push("\ncould not read other projects: ${std.text.join(failed, ", ")}") }
     for part in parts { first.push("\n\n$part") }
@@ -68,44 +85,57 @@ fn read_project(home: str, name: str) -> core.Project needs { std.sys.Fs } fails
 }
 
 /// `top` is where it was asked, maybe a copy, and `own` the project's own folder.
-priv fn Search.look(s: Search, p: core.Project, name: str, top: str, own: str) -> core.Found needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } {
+priv fn Search.look(s: Search, p: core.Project, name: str, top: str, own: str, again: u64 = 2) -> core.Found needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } {
     let dir = "${s.home}/projects/$name"
     let (pieces, missed): (Vec<Piece>, Vec<str>) = ([], [])
     let runs = p.runs().filter { r => !p.is_hidden(r) }
-    let silent = runs.filter { r => !add(mut pieces, "$dir/runs/$r/out", .Whole { id: r.clone() }, .Some(p.entry(p.thread(r).opened).at)) }.len()
+    let silent = runs.filter { r =>
+        let .Ok(f) = try pack.open("$dir/runs/$r/out") else { return true }
+        !add_ours(mut pieces, f, .Whole { id: r.clone() }, p.entry(p.thread(r).opened).at)
+    }.len()
     if silent > 0 { missed.push("read what ${core.some(silent, "run")} printed") }
     let chats = [core.Id.new(.Chat, n) for n in 1..=p.chats.len()].filter { c => !s.is_asker(p, c) }
-    let unread = chats.filter { c => !add(mut pieces, "$dir/chats/$c.jsonl", .Whole { id: c.clone() }, .None) }.len()
+    let short: u64 = 0
+    let unread = chats.filter { c =>
+        let found: Option<(Kept, std.sys.Stat)> = try { (kept("$dir/chats/$c")?, std.sys.Fs.stat("$dir/chats/$c.json")?) }
+        let .Some((k, is)) = found else { return true }
+        let at = core.Time { ms: is.modified.ns / 1_000_000 }
+        if !add_ours(mut pieces, k.words, .Whole { id: c.clone() }, at) { short += 1 }
+        false
+    }.len()
     if unread > 0 { missed.push("read ${core.some(unread, "chat")}. hound options shows whether chats are read") }
     let (notes, closed, links) = notes(p, top, own)
     let big: u64 = 0
     for path in notes {
         let .Ok(is) = try std.sys.Fs.stat(path) else { closed += 1; continue }
         if is.len > NOTE { big += 1; continue }
-        let _ = add(mut pieces, path, .File { path: std.text.strip_prefix(path, "$top/") ?? path.clone(), line: 0, print: "" }, .None)
+        add(mut pieces, path, is.len, .File { path: std.text.strip_prefix(path, "$top/") ?? path.clone(), line: 0, print: "" }, core.Time { ms: is.modified.ns / 1_000_000 })
     }
     if big > 0 { missed.push("read ${core.some(big, "text file")} over 1 MB") }
     if closed > 0 { missed.push("open ${core.some(closed, "file or folder")}") }
     if links > 0 { missed.push("follow ${core.some(links, "link")} out of the project") }
-    let seen = std.tasks.par_map_dynamic(pieces, 1, { x => x.look(s.query) })
-    let (texts, steps): (Vec<core.LongText>, Vec<core.LongText>) = (p.lines(s.query), [])
+    let seen = std.tasks.for_n_bounded(pieces.len(), SIDE_BY_SIDE, { i => pieces[i].look(s) })
+    let (texts, steps): (Vec<core.LongText>, Vec<core.LongText>) = (p.lines(s.query()), [])
     let ours: std.Set<str> = std.Set.new()
-    let (above, torn, failed) = (0u64, 0u64, 0u64)
+    let (above, torn, failed, moved) = (0u64, 0u64, short, short > 0)
     for i in 0..pieces.len() {
         if pieces[i].from == 0 { above = 0 }
         torn += seen[i].unread
         for step in seen[i].ours { let _ = ours.insert(step.clone()) }
-        if seen[i].failed { failed += 1 }
+        if seen[i].failed { failed += 1; moved = moved || pieces[i].place is .Whole }
         for t in seen[i].texts {
             if t.place is .Step { .. } { steps.push(t.clone()) } else if above > 0 { texts[texts.len() - 1].join(t.clone(), above) } else { texts.push(t.clone()) }
         }
         above += seen[i].lines
     }
+    // Something was packed in this moment. Its new lengths are there now.
+    if moved && again > 0 { return s.look(p, name, top, own, again - 1) }
     if torn > 0 { missed.push("understand ${core.some(torn, "line")} of saved chats") }
     if failed > 0 { missed.push("read ${core.some(failed, "part")} of the texts") }
     let looked = "${core.some(runs.len() - silent, "run")} and what they printed, ${core.some(notes.len() - big, "text file")}, ${core.some(chats.len() - unread, "chat")}"
-    let found = p.find(s.query, texts.filter { t => t.counts.any { c => c > 0 } }, latest(steps), looked, missed)
+    let found = p.find(s.query(), texts.filter { t => t.counts.any { c => c > 0 } }, latest(steps), looked, missed)
     if ours.len() > 0 { found.left.push("${core.some(ours.len(), "command")} of hound in chats") }
+    if s.chats && !s.outputs && chats.len() > unread { found.left.push("what the tools printed in chats: add --outputs") }
     if !s.chats { found.more_chats += found.chats.len(); found.chats = [] }
     found
 }
@@ -122,15 +152,26 @@ priv fn latest(steps: Vec<core.LongText>) -> Vec<core.LongText> {
     last.values_view().to_vec()
 }
 
-/// Cuts a file into pieces. False if there is none.
-priv fn add(mut pieces: Vec<Piece>, path: str, place: core.Place, at: Option<core.Time>) -> bool needs { std.sys.Fs } {
-    let .Ok(is) = try std.sys.Fs.stat(path) else { return false }
+/// Cuts a file into pieces.
+priv fn add(mut pieces: Vec<Piece>, path: str, size: u64, place: core.Place, at: core.Time) {
     let from: u64 = 0
-    while from == 0 || from < is.len {
-        pieces.push(Piece { path: path.clone(), place: place.clone(), at: at ?? core.Time { ms: is.modified.ns / 1_000_000 }, from, to: from + PIECE })
+    while from < size {
+        pieces.push(Piece { path: path.clone(), place: place.clone(), at, from, to: std.num.min(from + PIECE, size) })
         from += PIECE
     }
-    true
+}
+
+/// The same for a file that can be packed. False if it is shorter than it has to be.
+priv fn add_ours(mut pieces: Vec<Piece>, f: pack.File, place: core.Place, at: core.Time) -> bool needs { std.sys.Fs } {
+    let (l, from) = (f.lengths.clone(), (0u64, 0u64))
+    for i in 0..l.ends.len() {
+        pieces.push(Piece { path: f.path.clone(), place: place.clone(), at, from: from.1, to: l.ends[i], packed: .Some((from.0, l.packed[i])) })
+        from = (l.packed[i], l.ends[i])
+    }
+    if l.plain == 0 { return true }
+    let there = if (try std.sys.Fs.stat(f.path)) is .Ok(is) { std.num.min(is.len, l.plain) } else { 0 }
+    add(mut pieces, f.path, there, place, at)
+    there == l.plain
 }
 
 /// The Markdown and text files of a project, its rules, and the files of all threads that aren't hidden. Also how
@@ -163,19 +204,21 @@ priv fn leads_out(link: str, top: str, is_text: bool) -> bool needs { std.sys.Fs
     (is_text || is.kind == .Dir) && !to.starts_with("$top/")
 }
 
-priv fn Piece.look(x: Piece, query: core.Query) -> Seen needs { std.sys.Fs, hold.Sys } {
+priv fn Piece.look(x: Piece, s: Search) -> Seen needs { std.sys.Fs, hold.Sys } {
     // A run may be starting, and what we read isn't what it reads.
     hold.Sys.quiet_here()
     let .Ok(bytes) = try x.bytes() else { return Seen { failed: true } }
     let lines = if x.place is .File { .. } { std.bytes.count_byte(bytes, '\n') } else { core.lines_in(bytes) }
-    if x.place is .Whole { id } && id.kind() == .Chat { return steps(id, x.at, bytes, query) }
+    if x.place is .Whole { id } && id.kind() == .Chat { return s.steps(id, x, bytes) }
     // A picture or a table in a folder of files.
     if x.place is .File { .. } && std.bytes.find_byte_opt(bytes, 0) is .Some(_) { return Seen {} }
-    Seen { texts: [core.look(x.place, x.at, bytes.into_str_lossy(), query)], lines }
+    Seen { texts: [core.look(x.place, x.at, bytes.into_str_lossy(), s.query())], lines }
 }
 
-/// The first line of a piece begins after the first newline, because the piece before it has read up to there.
+/// The lines of a piece. The first one begins after the first newline, because the piece before it
+/// has read up to there. Packed pieces begin with a line.
 fn Piece.bytes(x: Piece) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    if x.packed is .Some((from, to)) { return std.bytes.Bytes.from_vec(pack.unpack(x.path, from, to)?) }
     let fd = std.sys.Fs.open(x.path, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
     let out = std.bytes.Bytes.new()
@@ -190,14 +233,17 @@ fn Piece.bytes(x: Piece) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys
             if stop < out.len() { out.truncate(stop + 1); break }
         }
         let want = if out.len() <= end { end + 1 - out.len() } else { 65_536 }
-        if std.sys.Fs.read_at(fd, start + out.len(), want, mut out)? == 0 { break }
+        if std.sys.Fs.read_at(fd, start + out.len(), want, mut out)? == 0 {
+            if out.len() <= end { fail std.sys.IoError { path: x.path.clone(), kind: .UnexpectedEof } }
+            break
+        }
     }
     if x.from > 0 { out.consume(std.num.min(out.len(), std.bytes.find_byte(out, 0, out.len(), '\n') + 1)) }
     out
 }
 
-/// Steps are searched as they are written, and only those with a match are taken apart.
-priv fn steps(id: core.Id, at: core.Time, bytes: std.bytes.Bytes, query: core.Query) -> Seen {
+/// Steps are searched as they are written, and only those with a match are taken apart. All of them if outputs count too.
+priv fn Search.steps(s: Search, id: core.Id, x: Piece, bytes: std.bytes.Bytes) -> Seen needs { std.sys.Fs } {
     let plain = bytes.clone()
     let i = std.bytes.find_byte(plain, 0, plain.len(), '\\')
     while i + 1 < plain.len() {
@@ -208,15 +254,20 @@ priv fn steps(id: core.Id, at: core.Time, bytes: std.bytes.Bytes, query: core.Qu
         if escape { plain.set(to - 1, 0x1b) }
         i = std.bytes.find_byte(plain, to, plain.len(), '\\')
     }
-    let (out, next) = (Seen {}, 0u64)
-    for m in core.scan(plain, query) {
-        if m.at < next { continue }
-        let from = if std.bytes.rfind_byte(bytes.view_range(0, m.at), '\n') is .Some(n) { n + 1 } else { 0 }
-        next = std.bytes.find_byte(bytes, m.at, bytes.len(), '\n') + 1
+    let (out, next, query) = (Seen {}, 0u64, s.query())
+    let none = pack.known("", pack.Lengths {})
+    let k = if s.outputs { kept(x.path[0..x.path.len() - 6].clone()) ?? Kept { words: none.clone(), outs: none.clone() } } else { Kept { words: none.clone(), outs: none } }
+    let hits = if s.outputs { [i for i in 0..bytes.len() if bytes.byte(i) == '\n'] } else { [m.at for m in core.scan(plain, query)] }
+    for at in hits {
+        if at < next { continue }
+        let from = if std.bytes.rfind_byte(bytes.view_range(0, at), '\n') is .Some(n) { n + 1 } else { 0 }
+        next = std.bytes.find_byte(bytes, at, bytes.len(), '\n') + 1
         let step = std.json.decode_bytes<chat.Step>(bytes.view_range(from, next - 1)) catch { std.json.Bad { .. } => { out.unread += 1; continue } }
         if step.kind == .Ran && core.asks_hound(step.text) { out.ours.push("$id:${step.n}"); continue }
-        let text = core.look(.Step { chat: id.clone(), n: step.n }, step.at ?? at, "${step.text}\n${step.output ?? ""}", query)
+        if s.outputs { step = k.whole(step) catch { std.sys.IoError { .. } => { out.unread += 1; step } } }
+        let text = core.look(.Step { chat: id.clone(), n: step.n }, step.at ?? x.at, "${step.text}\n${if s.outputs { step.output ?? "" } else { "" }}", query)
         if text.counts.any({ c => c > 0 }) { out.texts.push(text) }
     }
     out
 }
+

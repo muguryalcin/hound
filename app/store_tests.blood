@@ -1,0 +1,94 @@
+namespace app
+
+priv layer Disk = { std.sys.MemFs, std.sys.Stdio.Null }
+
+/// Made-up steps with outputs of all kinds: none, empty, short, with escapes, long.
+priv fn did(n: u64) -> chat.Step {
+    let output: Option<str> = match n % 5 { 0 => .None, 1 => .Some(""), 2 => .Some("loss ${n * 7919 % 1000}"), 3 => .Some("a \"quote\"\n\x1b[31mred \u{1F989} \\n"), _ => .Some(std.text.repeat("row ${n * 104729} ", 2_000)) }
+    chat.Step { n, key: "k$n", kind: .Ran, who: .Agent, text: "make $n\n\"output\":", output, code: .None, at: .Some(core.Time { ms: n.to_i64() }), source: n }
+}
+priv fn old_line(s: chat.Step) -> str { "${std.json.encode(s)}\n" }
+priv fn all_of(file: str) -> Vec<chat.Step> needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let k = kept(file)?
+    [k.whole(s)? for s in steps_in(file, "")]
+}
+/// Steps come in behind the others, as when a log is read.
+priv fn more(file: str, steps: Vec<chat.Step>) needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let (k, done) = (kept(file)?, read_json<Progress>("$file.json")?)
+    let (words, outs) = (k.words.lengths.clone(), k.outs.lengths.clone())
+    keep_steps(file, steps, mut words, mut outs)?
+    std.sys.Fs.write_atomic("$file.json", std.json.encode(Progress { words, outs, ..done }))?
+}
+
+test "an old chat and what came since are packed without a change, whatever a stop left behind" {
+    provide { Disk } {
+        std.sys.Fs.make_dir_all("/p/chats")?
+        let (file, want) = ("/p/chats/c1", [did(n) for n in 1..=300])
+        saved(file, std.text.join([old_line(s) for s in want], ""))?
+        assert all_of(file)? == want
+        let now = [did(n) for n in 200..=400]
+        more(file, now)?
+        want.append_cloned(now)
+        assert all_of(file)? == want
+        // Stopped while it wrote pieces.
+        std.sys.write_text("$file.jsonl.zst", "half a piece")?
+        std.sys.write_text("$file.out.zst", "half a piece")?
+        assert all_of(file)? == want
+        assert pack_one("/p", "chats/c1").is_empty() && all_of(file)? == want
+        assert kept(file)?.outs.lengths.ends.len() > 1 && !std.sys.Fs.exists("$file.jsonl")? && !std.sys.Fs.exists("$file.out")?
+        // Stopped before the plain files went.
+        std.sys.write_text("$file.jsonl", old_line(did(1)))?
+        std.sys.write_text("$file.out", "old")?
+        assert all_of(file)? == want
+        more(file, [did(401)])?
+        want.push(did(401))
+        assert all_of(file)? == want && pack_one("/p", "chats/c1").is_empty() && all_of(file)? == want
+        std.sys.write_text("$file.jsonl", "left")?
+        assert pack_one("/p", "chats/c1").is_empty() && !std.sys.Fs.exists("$file.jsonl")? && all_of(file)? == want
+    }
+}
+
+test "what a run printed reads the same packed, and stays plain if a line is too long" {
+    provide { Disk } {
+        for (name, text) in [("a", "${std.text.join(["line $n ${n * 7919}" for n in 0..200_000], "\n")}"), ("b", "one\n"), ("c", std.text.repeat("x", 9_000_000))] {
+            std.sys.Fs.make_dir_all("/p/runs/$name")?
+            let file = "/p/runs/$name/out"
+            std.sys.write_text(file, text)?
+            for _ in 0..2 {
+                assert pack_one("/p", "runs/$name/out").is_empty() && std.sys.Fs.exists(file)? == (name == "c")
+                let (f, all, some) = (pack.open(file)?, std.bytes.Bytes.new(), std.bytes.Bytes.new())
+                assert f.read(0, std.u64.MAX / 2, mut all)? == text.len() && all.into_str_lossy() == text
+                let from = text.len() / 2
+                assert f.read(from, 9, mut some)? == std.num.min(9, text.len() - from) && some.into_str_lossy() == text[from..std.num.min(from + 9, text.len())]
+            }
+        }
+    }
+}
+
+test "a damaged piece or a cut end only hides its own steps, and nothing is written over it" {
+    provide { Disk, hold.Sys, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/p/chats")?
+        let (file, want) = ("/p/chats/c1", [did(n) for n in 1..=300])
+        saved(file, std.text.join([old_line(s) for s in want], ""))?
+        assert pack_one("/p", "chats/c1").is_empty() && damaged("/p/chats").is_empty()
+        let first = kept(file)?.words.lengths.packed.len()
+        let more_steps = [did(n) for n in 301..=400]
+        more(file, more_steps)?
+        assert pack_one("/p", "chats/c1").is_empty() && kept(file)?.words.lengths.packed.len() == first + 1
+        more(file, [did(n) for n in 401..=420])?
+        // One byte in the first piece.
+        let packed = std.sys.Fs.read("$file.jsonl.zst")?
+        packed[packed.len() / 3] = packed[packed.len() / 3] ^ 0xff
+        std.sys.Fs.write("$file.jsonl.zst", packed)?
+        assert [s.n for s in steps_in(file, "")] == [n for n in 301..=420] && damaged("/p/chats") == ["c1.json"]
+        // A cut end: what still stands there counts, and what comes later stands on lines of its own.
+        let plain = std.sys.Fs.read("$file.jsonl")?
+        std.sys.Fs.write("$file.jsonl", plain.slice(0, plain.len() - 10))?
+        assert [s.n for s in steps_in(file, "")] == [n for n in 301..=419]
+        let (is, outs) = (std.sys.Fs.read("$file.jsonl")?, std.sys.Fs.read("$file.out")?)
+        assert !pack_one("/p", "chats/c1").is_empty() && std.sys.Fs.read("$file.jsonl")? == is && std.sys.Fs.read("$file.out")? == outs && std.sys.Fs.read("$file.jsonl.zst")? == packed
+        more(file, [did(421)])?
+        assert [s.n for s in steps_in(file, "")] == [n for n in 301..=421 if n != 420]
+        assert pack_one("/p", "chats/c1").is_empty() && std.sys.Fs.read("$file.jsonl.zst")?.slice(0, packed.len()) == packed
+    }
+}

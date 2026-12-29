@@ -45,7 +45,7 @@ fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, e
 priv fn Loaded.packet(mut p: Loaded, call: Call, by: core.Call, id: core.Id, checks: Vec<str>) -> core.Packet needs { Machine } fails { code.GitError, std.sys.IoError } {
     p.know_writers()
     let runs = [p.look_at(call, run)? for run in p.project.runs_of(id)]
-    let missing = p.project.workers(id).filter { chat => !(std.sys.Fs.exists("${p.dir}/chats/$chat.jsonl") ?? false) }
+    let missing = p.project.workers(id).filter { chat => !(std.sys.Fs.exists("${p.dir}/chats/$chat.json") ?? false) }
     let state = if p.code is .Some(git) { git.branch(p.folder_of(id)) } else { "" }
     for line in checks { state = "$state\ncheck: $line".trim().clone() }
     p.project.packet(by, id, runs, p.changed_later(id)?, missing, state)
@@ -108,11 +108,9 @@ priv fn Loaded.changed_later(p: Loaded, id: core.Id) -> Vec<core.Change> needs {
 
 /// What a run printed.
 priv fn Loaded.printed(p: Loaded, run: core.Id) -> Option<str> needs { std.sys.Fs } {
-    let file = "${p.run_dir(run)}/out"
-    let .Ok(is) = try std.sys.Fs.stat(file) else { return .None }
-    if is.len > MOST_OUTPUT { return .None }
-    let .Ok(bytes) = try std.sys.Fs.read(file) else { return .None }
-    .Some(std.text.from_utf8_lossy(bytes))
+    let (f, bytes) = (pack.open("${p.run_dir(run)}/out") ?? return .None, std.bytes.Bytes.new())
+    if f.lengths.len() > MOST_OUTPUT || (try f.read(0, MOST_OUTPUT, mut bytes)).is_err() { return .None }
+    .Some(bytes.into_str_lossy())
 }
 
 fn Loaded.content(p: Loaded, print: str) -> Option<str> needs { std.sys.Process } {

@@ -13,6 +13,8 @@ pub struct Step {
     /// What was said, the command, or the tool with what it was for.
     pub text: str
     @std.Json(omit_empty) pub output: Option<str>
+    /// On the disk the output stands in a file of its own, and only its place in the step.
+    @std.Json(omit_empty) pub out: Option<Spot> = .None
     @std.Json(omit_empty) pub code: Option<i64>
     /// Where the program keeps the whole output, if it put it into a file of its own.
     @std.Json(omit_empty) pub file: str = ""
@@ -20,6 +22,8 @@ pub struct Step {
     /// The byte at which its line begins, or the number of its row.
     pub source: u64
 }
+
+@derive(Copy, Eq, std.Json) pub struct Spot { pub at: u64, pub len: u64 }
 
 @derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "snake_case")
 pub enum Kind {

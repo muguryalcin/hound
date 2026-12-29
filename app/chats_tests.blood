@@ -34,7 +34,7 @@ priv fn Server.say(mut s: Server, box: str, caller: Caller, args: Vec<str>) -> s
 }
 priv fn record(box: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$box/h/projects/birds/record.jsonl") ?? "" }
 priv fn steps_of(box: str, id: str) -> str needs { std.sys.Fs } {
-    std.text.join(["${s.n} ${s.text}" for s in chat.latest(steps_in("$box/h/projects/birds/chats/$id.jsonl", ""))], ", ")
+    std.text.join(["${s.n} ${s.text}" for s in chat.latest(steps_in("$box/h/projects/birds/chats/$id", ""))], ", ")
 }
 
 priv fn main_log(box: str) -> str { "$box/user/.claude/projects/-birds/s1.jsonl" }
@@ -329,5 +329,46 @@ test "who typed a command is only said when the logs of the family are read" {
         s.catch_up(mut p, MAIN)?
         let later = Call { args: ["note", "project", "not yet"], at: core.Time { ms: 60_000 }, ..call }
         assert s.typist(p, later, MAIN) == .Some(("claude ${MAIN.session}", true))
+    }
+}
+
+test "show says how many steps are damaged, a chat nobody can place is kept, and a full disk is tried again" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        std.sys.write_text(main_log(box), "${prompt(box, "u1", "one")}${prompt(box, "u2", "two")}")?
+        s.read_all()
+        let file = "$box/h/projects/birds/chats/c1"
+        let text = std.sys.Fs.read_text("$file.jsonl")?
+        std.sys.write_text("$file.jsonl", text[0..text.len() - 9].clone())?
+        assert s.say(box, MAIN, ["show", "c1"])?.contains("1 step can't be read: the files of c1 are damaged")
+        // The disk was full: the log didn't change since, and it is read all the same.
+        for name in s.chats.parts.keys_view().to_vec() { let _ = s.chats.parts.modify(name, { mut p => { p.failed = .Some((p.log.stamp, p.log.changed)); p.more = true } }) }
+        assert s.next_errand() is .None
+        s.find_quiet()
+        assert s.next_errand() is .Some(_)
+        // Its lengths can't be read any more.
+        std.sys.write_text("$file.json", "{")?
+        s = Server { home: "$box/h", projects: Map.new(), folders: [] }
+        s.projects.insert("birds", s.take("birds")?)
+        s.read_all()
+        assert steps_of(box, "c1") == "1 one, 2 two" && std.sys.Fs.read_text("$file.jsonl.lost")?.contains("one")
+    }
+}
+
+test "whoever waits hears that the server with their request is gone, although the next one lives" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let held = put_mail(box, "1-1.json", "{}")?
+        defer std.sys.Fs.close_quiet(move held)
+        std.sys.Fs.close(put_mail(box, "2-2.json", "{}")?)?
+        for id in ["1-1", "2-2"] { std.sys.Fs.rename("$box/$id.json", "$box/$id.taken")? }
+        give_up(box)
+        assert std.sys.Fs.read_text("$box/1-1.reply")?.contains(LOST) && [e.name.clone() for e in std.sys.Fs.list(box)?] == ["1-1.reply"]
     }
 }

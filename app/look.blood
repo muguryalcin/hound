@@ -65,7 +65,8 @@ priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, 
     if p.project.state(run) == .Running { out.add("files", "are known when it is over") }
     if !did.partly.is_empty() { out.add("not seen", did.partly) }
     let file = "${p.run_dir(run)}/out"
-    if !std.sys.Fs.exists(file)? || std.sys.Fs.stat(file)?.len == 0 {
+    let size: Option<u64> = try { pack.open(file)?.lengths.len() }
+    if (size ?? 0) == 0 {
         out.add("printed", "nothing")
         return Answer { code: 0, out: out.text }
     }
@@ -124,9 +125,9 @@ priv fn Loaded.show_line(mut p: Loaded, run: core.Id, line: u64) -> str needs { 
 
 /// The next piece of what a run printed. It ends with a line, or where a line begins again, so that no
 /// letter is torn. Empty at the end.
-priv fn read_piece(fd: std.os.Fd, at: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn read_piece(mut f: pack.File, at: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
     let bytes = std.bytes.Bytes.new()
-    if std.sys.Fs.read_at(fd, at, BLOCK, mut bytes)? < BLOCK { return bytes }
+    if f.read(at, BLOCK, mut bytes)? < BLOCK { return bytes }
     let end = std.bytes.rfind_byte(bytes, '\n') ?? std.bytes.rfind_byte(bytes, '\r') ?? BLOCK - 1
     bytes.truncate(end + 1)
     bytes
@@ -144,12 +145,11 @@ fn Loaded.lines(mut p: Loaded, run: core.Id, want: u64) -> core.Screen needs { s
 /// Everything before the lines that somebody wants is only counted. `start` is a place to begin at, and then the
 /// one where the lines begin.
 priv fn read_lines(file: str, want: u64, mut start: (u64, core.Spot)) -> core.Screen needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(file, .Read)?
-    defer std.sys.Fs.close_quiet(move fd)
+    let f = pack.open(file)?
     let (at, spot) = start
     let pieces: Vec<(u64, core.Spot)> = [start]
     while want == 0 || spot.line <= want + KEPT + core.HEIGHT {
-        let bytes = read_piece(fd, at)?
+        let bytes = read_piece(mut f, at)?
         if bytes.is_empty() { break }
         at += bytes.len()
         spot = spot.after(bytes)
@@ -162,7 +162,7 @@ priv fn read_lines(file: str, want: u64, mut start: (u64, core.Spot)) -> core.Sc
     let (from, first) = start
     let screen = core.Screen.new(first, 1000)
     while from < at {
-        let bytes = read_piece(fd, from)?
+        let bytes = read_piece(mut f, from)?
         if bytes.is_empty() { break }
         screen.take(bytes)
         from += bytes.len()
@@ -172,11 +172,10 @@ priv fn read_lines(file: str, want: u64, mut start: (u64, core.Spot)) -> core.Sc
 
 /// Prints everything that a run printed, at the side of the command.
 fn print_all(file: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(file, .Read)?
-    defer std.sys.Fs.close_quiet(move fd)
+    let f = pack.open(file)?
     let (screen, at) = (core.Screen.new(core.Spot {}, BLOCK), 0u64)
     loop {
-        let bytes = read_piece(fd, at)?
+        let bytes = read_piece(mut f, at)?
         screen.take(bytes)
         at += bytes.len()
         let lines = if bytes.is_empty() { screen.text(screen.first, screen.last()) } else { screen.settled() }

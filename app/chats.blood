@@ -34,16 +34,18 @@ pub struct Progress {
     session: str
     stamp: u64 = 0
     changed: i64 = 0
-    /// How long the file with the steps is. What stands behind that was never finished.
-    size: u64 = 0
+    /// How much of the files with the steps and their outputs counts.
+    words: pack.Lengths = pack.Lengths {}
+    outs: pack.Lengths = pack.Lengths {}
     /// The last bytes that were read, as a hash. If they changed, the log was written anew.
     mark: u64 = 0
     reader: chat.Reader
 }
 
 /// A log to read on. `file` is where its steps are, without the ending.
-/// `failed` is the log that couldn't be read, by stamp and time.
-pub struct Part { log: Log, id: core.Id, file: str, done: Progress, more: bool = false, failed: Option<(u64, i64)> = .None }
+/// `failed` is the log that couldn't be read, by stamp and time, and `stuck` how long the plain files were that couldn't
+/// be packed.
+pub struct Part { log: Log, id: core.Id, file: str, done: Progress, more: bool = false, failed: Option<(u64, i64)> = .None, stuck: u64 = 0 }
 
 /// Which folders belong to which project, sorted: those of all projects, and those that an owner added.
 @derive(Eq)
@@ -61,7 +63,13 @@ pub struct Chats {
     places: Places = Places {}
     /// Databases to ask for their chats.
     asks: Vec<(chat.Program, str)> = []
-    /// The part that is being read, or the database that is asked.
+    /// What waits to be packed: the folder of its project, and its name in there.
+    packs: Vec<(str, str)> = []
+    /// Since when `hound tidy` waits, with what was on the disk then.
+    tidies: Map<str, str> = Map.new()
+    /// What couldn't be packed since then, by project folder, and why.
+    unpacked: Vec<(str, str)> = []
+    /// The part that is being read, the file that is packed, or the database that is asked.
     busy: str = ""
 }
 
@@ -328,7 +336,8 @@ priv fn Chats.line(c: Chats, key: str) -> Vec<str> {
     line
 }
 
-/// What to do next beside the loop: ask a database, or read on in the chat that changed last. Only one is out at a time.
+/// What to do next beside the loop: ask a database, read on in the chat that changed last, or pack something. Only one
+/// is out at a time, so nobody writes to what is packed.
 fn Server.next_errand(mut s: Server) -> Option<Errand> {
     if !s.chats.busy.is_empty() { return .None }
     if (try s.chats.asks.pop()) is .Ok((program, db)) { s.chats.busy = db.clone(); return .Some(.List { program, db, logs: [] }) }
@@ -338,9 +347,13 @@ fn Server.next_errand(mut s: Server) -> Option<Errand> {
         let .Some(l) = s.chats.logs.get_view(part.log.key()) else { continue }
         if part.is_behind(l) && part.failed != .Some((l.stamp, l.changed)) && l.changed > last { best = name.clone(); last = l.changed }
     }
-    let .Some(part) = s.chats.fresh(best) else { return .None }
-    s.chats.busy = best
-    .Some(.Read { part })
+    if s.chats.fresh(best) is .Some(part) {
+        if part.done.words.plain + part.done.outs.plain < part.stuck + FULL { s.chats.busy = best; return .Some(.Read { part }) }
+        s.chats.packs.push((std.path.parent(std.path.parent(part.file) ?? "") ?? "", "chats/${part.id}"))
+    }
+    let .Ok((dir, name)) = try s.chats.packs.pop() else { return .None }
+    s.chats.busy = "pack $dir/$name"
+    .Some(.Pack { dir, name, trouble: "" })
 }
 
 /// opencode and Antigravity say only in their database who started a chat. A command of a chat that hound doesn't
@@ -357,12 +370,17 @@ priv fn Chats.fresh(c: Chats, name: str) -> Option<Part> {
     .Some(part)
 }
 
-fn Server.took(mut s: Server, move done: Errand) needs { std.sys.Fs } {
+fn Server.took(mut s: Server, move done: Errand) needs { std.sys.Fs, std.sys.Stdio } {
     let name = std.mem.take(mut s.chats.busy)
     match move done {
         // The chat may have been deleted while somebody read it.
-        .Read { part } => if s.chats.parts.contains(name) { s.chats.parts.insert(name, part) } else { for end in ["json", "jsonl"] { std.sys.Fs.remove_tree("${part.file}.$end") ?? () } },
+        .Read { part } => if s.chats.parts.contains(name) { s.chats.parts.insert(name, part) } else { for end in ["json", "jsonl", "out"] { std.sys.Fs.remove_tree("${part.file}.$end") ?? () } },
         .List { logs, .. } => for l in move logs { s.add_log(l) },
+        .Pack { dir, name, trouble } => {
+            if !trouble.is_empty() { std.sys.Stdio.eprintln(trouble); s.chats.unpacked.push((dir.clone(), "$name: $trouble")) }
+            let part = s.chats.parts.keys_view().to_vec().find { k => s.chats.parts.get_view(k) is .Some(p) && p.file == "$dir/$name" }
+            if part is .Some(key) { let _ = s.chats.parts.modify(key, { mut p => p.stuck = if trouble.is_empty() { 0 } else { p.done.words.plain + p.done.outs.plain }; p.done.session = ""; p.load() }) }
+        }
         _ => {}
     }
 }
@@ -387,7 +405,7 @@ fn Server.catch_up(mut s: Server, mut p: Loaded, caller: Caller) needs { Machine
     for i in 0..family.len() {
         let name = family[family.len() - 1 - i].1.clone()
         let .Some(part) = s.chats.fresh(name) else { continue }
-        if name == s.chats.busy || !part.is_file() { continue }
+        if name == s.chats.busy || s.chats.busy == "pack ${part.file}" || !part.is_file() { continue }
         part.load()
         let much = part.log.stamp - std.num.min(part.log.stamp, part.done.reader.at)
         // One long log must not hide the call in another one.
@@ -455,21 +473,21 @@ priv fn Part.read_on(mut p: Part) needs { std.sys.Fs, std.sys.Process } fails { 
     let steps = match p.log.program { .Opencode => p.read_opencode()?, .Antigravity => p.read_antigravity()?, _ => p.read_file()? }
     if !p.more { p.done.stamp = p.log.stamp; p.done.changed = p.log.changed }
     make_private(std.path.parent(p.file) ?? "")?
-    let text = ""
-    for s in steps { text.push("${std.json.encode(s)}\n") }
-    let fd = std.sys.Fs.open("${p.file}.jsonl", .Append)?
-    defer std.sys.Fs.close_quiet(move fd)
-    std.sys.Fs.truncate(fd, p.done.size)?
-    std.sys.Fs.write_all(fd, text)?
-    p.done.size += text.len()
-    std.sys.Fs.write_atomic("${p.file}.json", std.json.encode(p.done))?
+    keep_steps(p.file, steps, mut p.done.words, mut p.done.outs)?
+    std.sys.Fs.write_durable("${p.file}.json", std.json.encode(p.done), .Ordered)?
 }
 /// Finds out how far the log was read before this server started.
 priv fn Part.load(mut p: Part) needs { std.sys.Fs } {
     if !p.done.session.is_empty() { return }
     let old: Option<Progress> = try read_json<Progress>("${p.file}.json")
     // It is of another chat if the record was put back to an older one.
-    if old is .Some(done) && done.session == p.log.session { p.done = done.clone() } else { p.done.session = p.log.session.clone() }
+    let is: Option<Kept> = try kept(p.file)
+    if old is .Some(done) && done.session == p.log.session && is is .Some(k) { p.done = Progress { words: k.words.lengths.clone(), outs: k.outs.lengths.clone(), ..done.clone() } }
+    else {
+        // Whatever stands there under this name isn't ours to write over.
+        if (std.sys.Fs.exists("${p.file}.json") ?? true) || (std.sys.Fs.exists("${p.file}.jsonl.zst") ?? true) { for end in ["json", "jsonl", "jsonl.zst", "out", "out.zst"] { if !(std.sys.Fs.exists("${p.file}.$end.lost") ?? true) { std.sys.Fs.rename("${p.file}.$end", "${p.file}.$end.lost") ?? () } } }
+        p.done = Progress { session: p.log.session.clone(), reader: chat.Reader.new(p.log.program, !p.log.parent.is_empty()) }
+    }
 }
 /// Whether the log, as it is now, has more than what is read.
 priv fn Part.is_behind(p: Part, l: Log) -> bool { p.more || p.done.session.is_empty() || (l.stamp, l.changed) != (p.done.stamp, p.done.changed) }
@@ -482,7 +500,7 @@ priv fn Part.read_file(mut p: Part) -> Vec<chat.Step> needs { std.sys.Fs } fails
         let before = std.num.min(at, 1024)
         let (bytes, len) = if path.ends_with(".zst") { unpacked(path, at - before)? } else { stretch(path, at - before, before + want)? }
         if len < at || std.hash.wyhash(bytes[0..before], 0) != p.done.mark && at > 0 {
-            p.done.reader = p.done.reader.again(chat.latest(steps_in("${p.file}.jsonl", "")))
+            p.done.reader = p.done.reader.again(chat.latest(steps_in(p.file, "")))
             continue
         }
         let end = if std.bytes.rfind_byte(bytes[before..bytes.len()], '\n') is .Some(i) { before + i + 1 } else { before }
@@ -566,23 +584,6 @@ priv fn Part.read_antigravity(mut p: Part) -> Vec<chat.Step> needs { std.sys.Fs,
     steps
 }
 
-/// The steps in a file of ours whose lines hold a text. Texts of others can't look like a field, because their
-/// quotes are escaped.
-priv fn steps_in(file: str, field: str) -> Vec<chat.Step> needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.read(file) ?? return []
-    let (steps, from): (Vec<chat.Step>, u64) = ([], 0)
-    while from < bytes.len() {
-        let hit = std.bytes.find(bytes, from, bytes.len(), field)
-        if hit == bytes.len() { break }
-        let start = if std.bytes.rfind_byte(bytes[from..hit], '\n') is .Some(i) { from + i + 1 } else { from }
-        let end = std.bytes.find_byte(bytes, hit, bytes.len(), '\n')
-        // A line that isn't finished yet is of a part that is being written.
-        if (try std.json.decode_bytes<chat.Step>(bytes[start..end])) is .Ok(step) { steps.push(step) }
-        from = std.num.min(end + 1, bytes.len())
-    }
-    steps
-}
-
 // Asking them
 
 /// Looks up what an agent says the owner said: in its own chat, then in the one that started it, and so on. Nothing
@@ -596,7 +597,7 @@ fn Server.find_words(s: Server, p: Loaded, call: Call, key: str, me: core.Id, c:
         for one in line {
             let .Some(part) = s.chats.parts.get_view("${p.name} $one") else { unread = true; continue }
             behind = behind || s.is_behind(p.name, one)
-            let typed = steps_in("${part.file}.jsonl", "\"kind\":\"typed\"")
+            let typed = steps_in(part.file, "\"kind\":\"typed\"")
             // Only these two mark it, and the first message of a chat may not be there yet.
             late = late || part.log.program is .Claude | .Codex
             // Not every program tells what was typed. Then nobody can say that it wasn't.
@@ -624,18 +625,19 @@ fn Server.find_words(s: Server, p: Loaded, call: Call, key: str, me: core.Id, c:
 }
 
 /// `hound show e48 --steps`, `hound show c5` and `hound show c5:120`.
-fn Loaded.show_steps(p: Loaded, by: core.Call, name: str, full: bool) -> str needs { std.sys.Fs } fails { Refusal, core.Refusal } {
+fn Loaded.show_steps(p: Loaded, by: core.Call, name: str, full: bool) -> str needs { std.sys.Fs } fails { Refusal, core.Refusal, std.sys.IoError } {
     if core.Place.parse(name) is .Step { chat: id, n } {
-        let found = steps_in("${p.steps_of(id)?}.jsonl", "{\"n\":$n,")
+        let found = steps_in(p.steps_of(id)?, "{\"n\":$n,")
         if found.is_empty() { fail Refusal { why: "there is no $name. hound show $id lists the steps" } }
-        return found[found.len() - 1].full(id, by.now, by.zone)
+        return p.with_outputs(id, [found[found.len() - 1].clone()], { _ => true })?[0].full(id, by.now, by.zone)
     }
     if core.Place.parse(name) is .Whole { id } && id.kind() == .Chat {
         let file = p.steps_of(id)?
         let done = read_json<Progress>("$file.json") catch { _ => fail Refusal { why: "$id isn't read. A new chat takes a moment, and one that works in a folder outside of this project is never read" } }
-        let steps = chat.latest(steps_in("$file.jsonl", ""))
+        let steps = chat.latest(steps_in(file, ""))
         let .Met { program, parent, .. } = p.project.entry(p.project.chats[id.number() - 1]).what else { return "" }
         let lines: Vec<str> = ["$id  $program, ${core.some(steps.len(), "step")}${if parent is .Some(other) { ", started by $other" } else { "" }}"]
+        if steps.len() < done.reader.steps { lines.push("${core.some(done.reader.steps - steps.len(), "step")} can't be read: the files of $id are damaged") }
         for kind in done.reader.odd.keys_view() { lines.push("${core.some(done.reader.odd.get_cloned(kind) ?? 0, "line")} that hound doesn't understand: $kind") }
         lines.append_move(chat.listed(steps, id, by.now, by.zone, full, "hound show $name --full"))
         return std.text.join(lines, "\n")
@@ -649,11 +651,18 @@ fn Loaded.show_steps(p: Loaded, by: core.Call, name: str, full: bool) -> str nee
     let since = if id == core.Id.project() { core.Time { ms: 0 } } else { p.project.entry(p.project.thread(id).opened).at }
     let lines: Vec<str> = []
     for c in chats {
-        let steps = chat.work(chat.latest(steps_in("${p.steps_of(c)?}.jsonl", "")), id, since, until)
+        // What a command of hound said tells which thread it opened.
+        let steps = chat.work(p.with_outputs(c, chat.latest(steps_in(p.steps_of(c)?, "")), { s => s.kind == .Ran && s.text.contains("hound") })?, id, since, until)
         lines.append_move(chat.listed(steps, c, by.now, by.zone, full, "hound show $name --steps --full"))
     }
     if lines.is_empty() { fail Refusal { why: "hound has read no chat that worked on $name" } }
     std.text.join(lines, "\n")
+}
+
+/// Reads the outputs of these steps, or of those that somebody wants.
+priv fn Loaded.with_outputs(p: Loaded, id: core.Id, move steps: Vec<chat.Step>, wants: |chat.Step| -> bool) -> Vec<chat.Step> needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let k = kept(p.steps_of(id)?)?
+    [if wants(s) { k.whole(s) ?? chat.Step { output: .Some("[can't be read: ${k.outs.path} is damaged]"), out: .None, ..s.clone() } } else { s.clone() } for s in steps]
 }
 
 /// Where the steps of a chat are, without the ending.

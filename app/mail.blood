@@ -82,20 +82,31 @@ pub fn put_mail(folder: str, name: str, text: str) -> std.os.Fd needs { std.sys.
 
 pub fn send_reply(folder: str, id: str, answer: Answer) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.close(put_mail(folder, "$id.reply", std.json.encode(answer))?)?
+    std.sys.Fs.remove("$folder/$id.taken") ?? ()
+}
+
+/// Answers for a server that ended with requests in its hands. Their senders can't see that, because we live.
+fn give_up(folder: str) needs { std.sys.Fs } {
+    for id in list_mail(folder, ".taken") ?? [] {
+        std.sys.Fs.rename("$folder/$id.taken", "$folder/$id.json") ?? continue
+        let .Ok(l) = try open_letter(folder, id) else { continue }
+        if l.is_waiting() { send_reply(folder, id, Answer { code: 1, err: "hound: $LOST\n" }) ?? () }
+        l.close()
+    }
 }
 
 /// The names of the requests in a folder, the oldest first, because a name begins with the time. None if a
 /// link leads there: the server deletes files here, and it may do more than a sandbox.
-pub fn list_mail(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn list_mail(folder: str, end: str = ".json") -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.sys.Fs.resolve(folder)? != folder { return [] }
-    [e.name[0..e.name.len() - 5].clone() for e in std.sys.Fs.list(folder)? if e.name.ends_with(".json") && !e.name.starts_with(".")]
+    [e.name[0..e.name.len() - end.len()].clone() for e in std.sys.Fs.list(folder)? if e.name.ends_with(end) && !e.name.starts_with(".")]
 }
 
 pub fn open_letter(folder: str, id: str) -> Letter needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = "$folder/$id.json"
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     errdefer std.sys.Fs.close_quiet(move fd)
-    std.sys.Fs.remove(path)?
+    std.sys.Fs.rename(path, "$folder/$id.taken")?
     let text = std.text.from_utf8_lossy((std.sys.Fs.read_regular_bounded_fd(fd, 64_000_000)?).view_of())
     Letter { folder: folder.clone(), id: id.clone(), text, fd }
 }
@@ -107,7 +118,8 @@ pub fn Letter.sent(l: Letter) -> core.Time { core.Time { ms: (std.num.parse_i64(
 pub fn Letter.is_waiting(l: Letter) -> bool needs { std.sys.Fs } { is_held(l.fd) ?? false }
 
 pub fn Letter.close(move l: Letter) needs { std.sys.Fs } {
-    let Letter { fd, .. } = move l
+    let Letter { fd, folder, id, .. } = move l
+    std.sys.Fs.remove("$folder/$id.taken") ?? ()
     std.sys.Fs.close_quiet(move fd)
 }
 

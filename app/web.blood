@@ -147,7 +147,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
     let id = core.Id.parse(leaf) ?? core.Id.new(.Chat, 1)
     // There is no page for a chat yet.
     if id.kind() == .Chat || !p.project.has(id) { return nothing(a.path) }
-    if has(a, "out") && id.kind() == .Run { return http.Reply { file: "${p.run_dir(id)}/out", policy: http.THEIRS } }
+    if has(a, "out") && id.kind() == .Run { return http.Reply { packed: .Some(pack.open("${p.run_dir(id)}/out")?), policy: http.THEIRS } }
     // The page that swaps its parts still marks what was new when it was opened.
     if !a.word("seen").is_empty() { look.seen.insert(id.clone(), std.num.parse_u64(a.word("seen")) ?? 0) }
     if p.checked.get_cloned(id) is .Some(c) { look.checks = c.lines }
@@ -230,7 +230,7 @@ priv fn Server.click(mut s: Server, name: str, body: str) -> http.Reply needs { 
     let top = p.options.top.clone()
     s.projects.insert(name.clone(), p)
     let reply = s.obey(name, Call { at: core.Time { ms: now() }, typed: core.Time { ms: now() }, caller: .None, dir: top.clone(), top, fenced: false }, read_command(words)?)?
-    let .Now(answer) = reply else { return if words[0] == "delete" { http.said("400 Bad Request", "hound tidy is going. Try again when it is over") } else { http.said("200 OK", "") } }
+    let .Now(answer) = reply else { return if words[0] == "delete" { http.said("400 Bad Request", "hound is packing. Try again in a moment") } else { http.said("200 OK", "") } }
     p = s.take(name)?
     p.hears(.Owner, heard)
     s.projects.insert(name.clone(), p)

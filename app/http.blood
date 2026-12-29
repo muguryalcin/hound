@@ -14,6 +14,8 @@ pub struct Reply {
     pub body: Vec<u8> = []
     /// A file that is sent instead of the body, however long it is.
     pub file: str = ""
+    /// The same for a file of ours that can be packed.
+    pub packed: Option<app.pack.File> = .None
     /// What the browser may do with it. A file of the project gets no scripts and an origin of its own.
     pub policy: str = OURS
     pub also: Vec<(str, str)> = []
@@ -110,7 +112,7 @@ priv fn serve_one(line: std.os.Fd, door: Door, answer: |i32, Ask| -> Reply) need
     defer std.sys.Net.close_quiet(move socket)
     let ask = hear(socket)?
     let reply = door.refuses(ask) ?? answer(socket.borrow().raw_fd(), ask)
-    send(socket, reply)?
+    send(socket, move reply)?
 }
 
 priv fn hear(socket: std.os.Fd) -> Ask needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout } { with_timeout(PATIENCE) { hear_all(socket)? } }
@@ -123,16 +125,18 @@ priv fn hear_all(socket: std.os.Fd) -> Ask needs { std.sys.Net } fails { std.sys
     }
 }
 
-priv fn send(socket: std.os.Fd, r: Reply) needs { std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout } {
+priv fn send(socket: std.os.Fd, move r: Reply) needs { std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout } {
     let head = "HTTP/1.1 ${r.status}\r\nContent-Type: ${r.kind}\r\nContent-Security-Policy: ${r.policy}\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n"
     for (name, value) in r.also { head.push("$name: $value\r\n") }
     if r.file.is_empty() {
-        with_timeout(PATIENCE) { std.sys.Net.send(socket, std.bytes.of_str("${head}Content-Length: ${r.body.len()}\r\n\r\n"))? }
-        let at = 0u64
-        while at < r.body.len() {
-            let to = std.num.min(at + LIMIT, r.body.len())
-            with_timeout(PATIENCE) { std.sys.Net.send(socket, r.body[at..to])? }
-            at = to
+        let packed = move r.packed ?? app.pack.known("", app.pack.Lengths {})
+        let (at, size) = (0u64, std.num.max(packed.lengths.len(), r.body.len()))
+        with_timeout(PATIENCE) { std.sys.Net.send(socket, std.bytes.of_str("${head}Content-Length: $size\r\n\r\n"))? }
+        while at < size {
+            let some = std.bytes.Bytes.new()
+            if r.body.is_empty() { let _ = packed.read(at, LIMIT, mut some)? } else { some.push_bytes(r.body[at..std.num.min(at + LIMIT, size)]) }
+            with_timeout(PATIENCE) { std.sys.Net.send(socket, some.view_of())? }
+            at += some.len()
         }
         return
     }

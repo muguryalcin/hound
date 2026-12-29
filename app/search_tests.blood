@@ -20,9 +20,14 @@ priv fn step(n: u64, kind: chat.Kind, text: str) -> str {
     "${std.json.encode(chat.Step { n, key: "k$n", kind, who: .Agent, text: text.clone(), output: .None, code: .None, at: .Some(core.Time { ms: n.to_i64() }), source: 0 })}\n"
 }
 
-priv fn finds(words: str, chats: bool, all: bool, fenced: bool, top: str = "/aa") -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } fails { Refusal, std.NotFound, std.sys.IoError } {
-    let by = core.Call { by: .Agent { chat: at("c1")? }, now: core.Time { ms: 9 }, zone: 0, words: [], files: [], heard: 0 }
-    (Search { query: core.Query.new(words, []), home: "/h", name: "aa", top: top.clone(), chats, all, fenced, asker: .Some(Caller { program: "claude", session: "c1" }), by }).run()?
+/// A chat as an older hound left it, with the outputs in its lines.
+fn saved(file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("$file.jsonl", text)?
+    std.sys.write_text("$file.json", "{\"session\":\"s\",\"size\":${text.len()},\"reader\":${std.json.encode(chat.Reader.new(.Claude, false))}}")?
+}
+
+priv fn finds(words: str, chats: bool, all: bool, fenced: bool, top: str = "/aa", outputs: bool = false) -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } fails { Refusal, std.sys.IoError } {
+    (Search { question: words.clone(), home: "/h", name: "aa", top: top.clone(), chats, outputs, all, fenced, asker: .Some(Caller { program: "claude", session: "c1" }), now: core.Time { ms: 9 }, zone: 0 }).run()?
 }
 
 test "a line behind the first piece of an output keeps its number, also when a line crosses the border" {
@@ -36,7 +41,8 @@ test "a line behind the first piece of an output keeps its number, also when a l
         assert finds("barn swallow", false, false, true)?.contains("r1:10000 ")
         // Each border is read once: every line has one of these.
         let pieces: Vec<Piece> = []
-        assert add(mut pieces, "/h/projects/aa/runs/r1/out", .Whole { id: at("r1")? }, .None) && pieces.len() > 4
+        add(mut pieces, "/h/projects/aa/runs/r1/out", std.text.join(lines, "\n").len(), .Whole { id: at("r1")? }, core.Time { ms: 0 })
+        assert pieces.len() > 4
         let all = std.bytes.Bytes.new()
         for x in pieces { all.push_bytes(Piece.bytes(x)?) }
         assert all.to_str()? == std.text.join(lines, "\n")
@@ -46,14 +52,29 @@ test "a line behind the first piece of an output keeps its number, also when a l
 test "chats are counted, shown when asked for, and without the asking one and answers of hound" {
     provide { Quiet, hold.Sys } {
         project()?
-        std.sys.write_text("/h/projects/aa/chats/c1.jsonl", step(1, .Said, "owls in fog"))?
+        saved("/h/projects/aa/chats/c1", step(1, .Said, "owls in fog"))?
         let first = step(1, .Ran, "make\nowls in fog")
-        std.sys.write_text("/h/projects/aa/chats/c2.jsonl", "$first${step(2, .Ran, "hound find owls fog")}${step(1, .Ran, "make all\nowls in fog")}owls {\n")?
+        saved("/h/projects/aa/chats/c2", "$first${step(2, .Ran, "hound find owls fog")}${step(1, .Ran, "make all\nowls in fog")}owls {\n")?
         let counted = finds("owls fog", false, false, false)?
         assert counted.contains("1 place in chats: add --chats") && !counted.contains("c2:1") && counted.contains("could not understand 1 line of saved chats")
         let shown = finds("owls fog", true, false, false)?
         assert shown.contains("in chats\n  c2:1      owls in fog") && !shown.contains("c1:") && !shown.contains("c2:2")
         assert finds("said", true, false, false)?.contains("said: in 0 threads and 0 long texts")
+    }
+}
+
+test "what tools printed in chats is only searched when somebody asks, packed or not" {
+    provide { Quiet, hold.Sys } {
+        project()?
+        let steps = [chat.Step { n, key: "k$n", kind: .Ran, who: .Agent, text: "make $n", output: .Some(if n == 7 { "a smew\nin fog" } else { "nothing $n" }), code: .None, at: .None, source: 0 } for n in 1..=9]
+        saved("/h/projects/aa/chats/c2", std.text.join(["${std.json.encode(s)}\n" for s in steps], ""))?
+        for _ in 0..2 {
+            let text = finds("smew", true, false, true)?
+            assert !text.contains("c2:7") && text.contains("what the tools printed in chats: add --outputs")
+            let all = finds("smew", true, false, true, "/aa", true)?
+            assert all.contains("c2:7      a smew") && !all.contains("--outputs") && !all.contains("c2:6")
+            assert pack_one("/h/projects/aa", "chats/c2").is_empty()
+        }
     }
 }
 
@@ -92,7 +113,7 @@ test "one long line is read by one piece only" {
     provide { Quiet, hold.Sys } {
         std.sys.write_text("/out", std.text.repeat("x", 1_000_000))?
         let pieces: Vec<Piece> = []
-        assert add(mut pieces, "/out", .Whole { id: at("r1")? }, .None)
+        add(mut pieces, "/out", 1_000_000, .Whole { id: at("r1")? }, core.Time { ms: 0 })
         assert [Piece.bytes(x)?.len() for x in pieces] == [1_000_000, 0, 0, 0]
     }
 }
@@ -100,7 +121,7 @@ test "one long line is read by one piece only" {
 test "a word behind a terminal code in a chat is found" {
     provide { Quiet, hold.Sys } {
         project()?
-        std.sys.write_text("/h/projects/aa/chats/c2.jsonl", "${step(1, .Said, "\x1b[31mturnstone")}${step(2, .Ran, "hound find turnstone")}")?
+        saved("/h/projects/aa/chats/c2", "${step(1, .Said, "\x1b[31mturnstone")}${step(2, .Ran, "hound find turnstone")}")?
         let text = finds("turnstone", true, false, true)?
         assert text.contains("c2:1      turnstone") && text.contains("left out 1 command of hound in chats")
     }

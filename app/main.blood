@@ -5,10 +5,16 @@ pub fn main() -> u8 needs { std.sys.Host } {
         try {
             let args = std.os.args()
             if hold.is_role(args) { return hold.role(args)? }
+            if args == ["serve", "search"] {
+                // The zero says that this is all.
+                std.sys.Stdio.write_out("${std.json.decode<Search>(std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?)?.run()?}\0")?
+                return 0
+            }
             if args.len() == 1 && args[0] == "serve" { serve()?; 0 } else { ask(args)? }
         } catch {
             Refusal { why } => { std.sys.Stdio.eprintln("hound: $why"); 1 }
             std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("hound: ${io_text(path, kind)}"); 1 }
+            std.Malformed { .. } | std.json.Bad { .. } => { std.sys.Stdio.eprintln("hound: no search came in"); 1 }
             std.os.Errno { code } => { std.sys.Stdio.eprintln("hound: the system says no: error $code"); 1 }
         }
     }

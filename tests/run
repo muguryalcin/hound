@@ -6,7 +6,7 @@ mkdir -p build && blood build app.main -o build/hound && blood build app.hold_tr
 hound=$PWD/build/hound
 # Enough for somebody who knows nothing of it. Less than that is refused.
 why="We want to know whether it works, so we try it once and look at what hound says."
-python3 -I tests/hold.py && python3 -I tests/see.py || exit 1
+python3 -I tests/hold.py && python3 -I tests/pack.py 15 && python3 -I tests/see.py || exit 1
 # Each look also checks the words that a state has to show. Pages need a Chrome, commands don't.
 for state in show one; do
   out=$(./see $state 2>&1) || case $out in *"needs Google Chrome"*) echo "$out" ;; *) printf 'FAIL ./see %s\n%s\n' $state "$out"; exit 1 ;; esac
@@ -419,7 +419,7 @@ is "not what came since" "something else would go by now" "$(click "[\"delete\",
 key=$(click '["delete","e3"]' | sed -n 's/.*--seen //p')
 python3 -c 'import fcntl, sys; f = open(sys.argv[1], "w"); fcntl.flock(f, fcntl.LOCK_EX); print(1, flush=True); sys.stdin.read()' "$HOUND_HOME/projects/birds/.tidy.lock" <"$box/hold" >"$box/held" &
 exec 8>"$box/hold"; while ! [ -s "$box/held" ]; do sleep 0.02; done
-is "nor while things are packed" "hound tidy is going" "$(click '["delete","e3","--yes"]')"
+is "nor while things are packed" "hound is packing" "$(click '["delete","e3","--yes"]')"
 exec 8>&-; wait $!
 # What a kill in the middle of another delete leaves: a run without its saved code.
 echo "half" >half.txt; "$hound" run e1 -- true 2>/dev/null; rm half.txt
@@ -433,13 +433,11 @@ is "it stays a name" "e3 was deleted" "$("$hound" show e3 2>&1)"
 "$hound" run e1 -- sh -c 'yes "loss 0.1" | head -100000' >/dev/null 2>&1
 long=$(ls -t "$HOUND_HOME/projects/birds/runs" | head -1); long=$HOUND_HOME/projects/birds/runs/$long
 sum=$(cksum <"$long/out"); size=$(du -k "$long/out" | cut -f1)
-chat=$HOUND_HOME/projects/birds/chats/c9.jsonl; mkdir -p "${chat%/*}"; cp "$long/out" "$chat"
-touch -t 202001010000 "$long/out" "$chat"
 is "tidy" "It was" "$("$hound" tidy)"
-[ "$(uname)" != Darwin ] || is "chats too" "[yes]" "[$([ "$(du -k "$chat" | cut -f1)" -lt $((size / 5)) ] && cmp "$chat" "$long/out" && echo yes)]"
-rm "$chat"
-is "the same output" "[$sum]" "[$(cksum <"$long/out")]"
-[ "$(uname)" != Darwin ] || is "on less of the disk" "[yes]" "[$([ "$(du -k "$long/out" | cut -f1)" -lt $((size / 5)) ] && echo yes)]"
+is "the same output" "[$sum]" "[$(zstd -dcq "$long/out.zst" | cksum)]"
+is "on less of the disk" "[yes]" "[$([ ! -e "$long/out" ] && [ "$(du -k "$long/out.zst" | cut -f1)" -lt $((size / 5)) ] && echo yes)]"
+is "a line of it" "loss 0.1" "$("$hound" show "${long##*/}:99999")"
+is "all of it" "[100000]" "[$("$hound" show "${long##*/}" --full | grep -c '^loss 0.1$')]"
 is "how much hound keeps" "on the disk " "$("$hound" show project)"
 get "${page}changes?since=$(($(wc -l <"$record") - 1))&of=" >"$box/changes" & changes=$!
 "$hound" note project "news" >/dev/null

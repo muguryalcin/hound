@@ -67,8 +67,10 @@ pub enum Command {
         /// Other words for the same: names, settings, error texts
         @cli.Command(delimiter: ",")
         also: Vec<str>
-        /// Also in chats
+        /// Also in chats: what was said and done
         chats: bool
+        /// In chats and in what the tools printed there
+        outputs: bool
         /// In all projects
         all: bool
         /// The same as data, for programs
