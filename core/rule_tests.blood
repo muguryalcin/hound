@@ -54,9 +54,9 @@ test "the outcome counts every run and gives a reason" {
     assert outcome([], []) == "no earlier run to try it on"
 }
 
-test "a rule needs one force, and its guide is short" {
-    assert cli.parse<Command>("rule e1 seeds --ask".split(" "))?.force()? == .Reason
-    for flags in ["", " --ask --stop"] { assert (try cli.parse<Command>("rule e1 seeds$flags".split(" "))?.force()) is .Err(_) }
+test "a rule and a limit take one force, and the guide of rules is short" {
+    assert cli.parse<Command>("rule e1 seeds --ask".split(" "))? is .Rule { force: .Some(.Reason), .. }
+    for line in ["rule e1 seeds", "limit e1 4"] { assert (try cli.parse<Command>("$line --ask --stop".split(" "))) is .Err(_) }
     assert rules_skill().len() < 2560
 }
 

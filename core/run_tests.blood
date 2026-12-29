@@ -29,7 +29,7 @@ test "a limit stops the next experiment and not the ones that are counted" {
     assert d.start("e2", "python train.py") == "NO not started: 1 of 1 experiment used in q1. Only the owner can change this limit"
     assert d.start("q1", "python train.py").starts_with("NO not started: 1 of 1 experiment used")
     d.chat = ""
-    let _ = d.type("limit q1 1 --force reason")
+    let _ = d.type("limit q1 1 --ask")
     d.chat = "c1"
     assert d.start("e2", "python train.py").ends_with("If it has to be, say why: --because \"...\"")
     assert d.start("e2", "python train.py", "", "seeds were missing") == "r4 started for e2\nlimit       1 of 1 experiment used in q1\nlast time   6m"

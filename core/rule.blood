@@ -249,16 +249,6 @@ pub fn outcome(runs: Vec<Id>, said: Vec<Verdict>, what: str = "run") -> str {
     "fine $fine, broken ${broken.len()}$names, can't tell $unsure${reasons[0]}${reasons[1]}"
 }
 
-/// What a rule does when it is broken.
-pub fn Command.force(c: Command) -> Force fails { Refusal } {
-    match c {
-        .Rule { tell: true, ask: false, stop: false, .. } => .Tell
-        .Rule { tell: false, ask: true, stop: false, .. } => .Reason
-        .Rule { tell: false, ask: false, stop: true, .. } => .Stop
-        _ => fail no("say what it does when it is broken: --tell, --ask for a reason, or --stop")
-    }
-}
-
 /// `tried` is what it said about all earlier runs, `print` the content of its file.
 pub fn Project.rule(mut p: Project, call: Call, name: str, rule: str, force: Force, print: str, tried: str) -> str fails { Refusal } {
     let id = p.named(name)?

@@ -836,6 +836,7 @@ ruled=$(sed -n 's/ opened.*//p' "$box/out")
 rule seeds 'if r.settings.contains("seed") { .Fine } else { .Broken("no seed") }'
 CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule project seeds --stop" >"$box/out" 2>&1
 is "a rule is tried on all runs" "seeds for project: fine 2, broken " "$(cat "$box/out")"
+is "a rule has to say what it does" "say what it does when it is broken: --tell" "$("$hound" rule project seeds 2>&1)"
 is "until the owner agrees it holds nobody back" "started for $ruled" "$("$hound" run "$ruled" -- true 2>&1)"
 agrees "$(sed -nE 's/.*hound answer (.*) yes/\1/p' "$box/out")"
 is "then it does" "not started: seeds: no seed. Only the owner" "$("$hound" run "$ruled" -- true 2>&1)"

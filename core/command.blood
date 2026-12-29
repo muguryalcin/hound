@@ -134,9 +134,7 @@ pub enum Command {
         fixed: Option<str>
         /// It stays as it is, and the sentence says why
         no: bool
-        /// For agents: a few words of the owner's message
-        @cli.Command(short: "w")
-        words: Vec<str>
+        said: Said
     }
     /// What a fresh reader needs to check an experiment. Also a whole output, r213, or a file of a run
     Read {
@@ -173,9 +171,8 @@ pub enum Command {
         name: str
         @cli.Command(positional: true)
         to: str
-        /// builds-on, disagrees or see-also
         @cli.Command(default: "builds-on")
-        r#as: str
+        r#as: Tie
     }
     /// Gives a thread a free word to find it by
     Tag {
@@ -204,9 +201,7 @@ pub enum Command {
         post: str
         @cli.Command(positional: true, default: "")
         why: str
-        /// For agents, if it is the owner's: a few words of their message
-        @cli.Command(short: "w")
-        words: Vec<str>
+        said: Said
     }
     /// Makes a copy of the project's folder for an agent that changes code
     Copy {
@@ -222,15 +217,9 @@ pub enum Command {
         name: str
         @cli.Command(positional: true)
         rule: str
-        /// Only say it when a run breaks the rule
-        tell: bool
-        /// Ask for a reason before such a run
-        ask: bool
-        /// Don't start such a run
-        stop: bool
-        /// For agents: a few words of the owner's message
-        @cli.Command(short: "w")
-        words: Vec<str>
+        @cli.Command(exclusive: true)
+        force: Option<Force>
+        said: Said
     }
     /// Shows a page of .hound/views here and in everything inside
     View {
@@ -238,24 +227,20 @@ pub enum Command {
         name: str
         @cli.Command(positional: true)
         view: str
-        /// For agents: a few words of the owner's message
-        @cli.Command(short: "w")
-        words: Vec<str>
+        said: Said
     }
     /// How many experiments or hours a thread may use. Only with the owner's words
     Limit {
         @cli.Command(positional: true)
         name: str
+        /// What goes over it doesn't start, without --tell or --ask
         @cli.Command(positional: true)
         most: u64
         /// Count hours instead of experiments
         hours: bool
-        /// tell, reason or stop
-        @cli.Command(default: "stop")
-        force: str
-        /// For agents: a few words of the owner's message
-        @cli.Command(short: "w")
-        words: Vec<str>
+        @cli.Command(exclusive: true)
+        force: Force = .Stop
+        said: Said
     }
     /// Keeps all runs in a thread away from something. Only with the owner's words
     Fence {
@@ -266,9 +251,7 @@ pub enum Command {
         what: str
         /// Let the runs of this thread at it again
         open: bool
-        /// For agents: a few words of the owner's message
-        @cli.Command(short: "w")
-        words: Vec<str>
+        said: Said
     }
     /// Switches hound on in the project around this folder
     Init
@@ -290,9 +273,7 @@ pub enum Command {
         /// on or off: start runs of agents in a sandbox outside of it, in a fence of hound. Only the owner switches
         /// it on. This fence is not tested against attacks
         from_sandbox: Option<str>
-        /// For agents: a few words of the owner's message
-        @cli.Command(short: "w")
-        words: Vec<str>
+        said: Said
     }
     /// How to work with hound, for agents. hound skill rules: how to write a rule, hound skill views: a page of your own
     Skill {
@@ -371,15 +352,21 @@ pub struct With {
     /// what you do. Then a line each for what you change or keep
     @cli.Command(short: "u")
     understood: Vec<str>
-    /// A few words of the owner's message. Hound finds it and copies it
-    @cli.Command(short: "w")
-    words: Vec<str>
+    said: Said
     /// What the owner left open, and what you chose
     @cli.Command(short: "d")
     decided: Vec<str>
     /// A free word to find it by
     @cli.Command(short: "t")
     tag: Vec<str>
+}
+
+/// How an agent passes on what the owner said.
+@derive(cli.Command)
+pub struct Said {
+    /// For agents: a few words of the owner's message. Hound finds it and copies it
+    @cli.Command(short: "w")
+    words: Vec<str>
 }
 
 /// Who types a command, when, and what was found outside for it.
@@ -430,9 +417,9 @@ pub fn Command.program(c: Command) -> Vec<str> {
 /// What has to be looked up in the chat before the command can run.
 pub fn Command.quotes(c: Command) -> Vec<str> {
     match c {
-        .New(new) => new.with.words.clone(),
-        .Note { with, .. } | .Done { with, .. } => with.words.clone(),
-        .Answer { words, .. } | .Undo { words, .. } | .Limit { words, .. } | .Rule { words, .. } | .Fence { words, .. } | .View { words, .. } | .Options { words, .. } => words.clone(),
+        .New(new) => new.with.said.words.clone(),
+        .Note { with, .. } | .Done { with, .. } => with.said.words.clone(),
+        .Answer { said, .. } | .Undo { said, .. } | .Limit { said, .. } | .Rule { said, .. } | .Fence { said, .. } | .View { said, .. } | .Options { said, .. } => said.words.clone(),
         _ => [],
     }
 }

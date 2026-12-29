@@ -178,8 +178,8 @@ fn Server.end_said(mut s: Server, name: str, run: core.Id, at: core.Time, ruling
 
 /// `hound rule e48 one-thing --ask`. None as long as it is tried.
 fn Server.rule(mut s: Server, mut p: Loaded, call: Call, by: core.Call, c: core.Command) -> Option<str> needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
-    let .Rule { name, rule, .. } = c else { return .None }
-    let force = c.force()?
+    let .Rule { name, rule, force: said, .. } = c else { return .None }
+    let force = said ?? fail Refusal { why: "say what it does when it is broken: --tell, --ask for a reason, or --stop" }
     can_fence()?
     p.open_code() ?? ()
     let t = trial(s.home, rule_text(call.top, rule)?, force != .Tell)

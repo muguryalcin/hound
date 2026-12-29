@@ -326,16 +326,10 @@ pub fn Project.wrong(mut p: Project, call: Call, name: str, why: str) -> str fai
     out.text
 }
 
-pub fn Project.link(mut p: Project, call: Call, name: str, to: str, tie: str) -> str fails { Refusal } {
-    let id = p.named(name)?
-    let ties = [("builds-on", Tie.BuildsOn), ("disagrees", .Disagrees), ("see-also", .SeeAlso)]
-    for (word, tied) in ties {
-        if word != tie { continue }
-        let on = p.place(call, to)?
-        p.write(call, call.by, id, .Linked { to: on.clone(), tie: tied, source: .Said })?
-        return "$id ${tie.replace("-", " ")} $on"
-    }
-    fail no("$tie is no kind of link. There are builds-on, disagrees and see-also")
+pub fn Project.link(mut p: Project, call: Call, name: str, to: str, tie: Tie) -> str fails { Refusal } {
+    let (id, on) = (p.named(name)?, p.place(call, to)?)
+    p.write(call, call.by, id, .Linked { to: on.clone(), tie, source: .Said })?
+    "$id ${match tie { .BuildsOn => "builds on", .Disagrees => "disagrees", .SeeAlso => "see also" }} $on"
 }
 
 pub fn Project.undo(mut p: Project, call: Call, post: str, why: str) -> str fails { Refusal } {
@@ -344,21 +338,11 @@ pub fn Project.undo(mut p: Project, call: Call, post: str, why: str) -> str fail
     "$post is taken back"
 }
 
-pub fn Project.limit(mut p: Project, call: Call, name: str, most: u64, hours: bool, force: str) -> str fails { Refusal } {
+pub fn Project.limit(mut p: Project, call: Call, name: str, most: u64, hours: bool, force: Force) -> str fails { Refusal } {
     let id = p.named(name)?
-    let strong = strength(force)?
-    let n = p.write(call, call.owner() ?? call.by, id, .Limit { of: if hours { .Hours } else { .Experiments }, most, force: strong })?
-    let then = match strong { .Tell => "starts, and hound says that it is over the limit", .Reason => "only starts with a reason: --because", .Stop => "won't start" }
+    let n = p.write(call, call.owner() ?? call.by, id, .Limit { of: if hours { .Hours } else { .Experiments }, most, force })?
+    let then = match force { .Tell => "starts, and hound says that it is over the limit", .Reason => "only starts with a reason: --because", .Stop => "won't start" }
     "$id: ${p.use_of(n, call.now)}. ${if hours { "A run after that" } else { "Experiment number ${most + 1}" }} $then${p.waits(n)}"
-}
-
-priv fn strength(text: str) -> Force fails { Refusal } {
-    match text {
-        "tell" => .Tell
-        "reason" => .Reason
-        "stop" => .Stop
-        _ => fail no("$text is no strength. There are tell, reason and stop")
-    }
 }
 
 fn Project.waits(p: Project, n: u64) -> str { if p.agreed(n) is .None { ". It holds once the owner says yes" } else { "" } }

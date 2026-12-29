@@ -116,5 +116,5 @@ test "tags, limits and an empty list say what somebody asks next" {
     d.chat = ""
     let _ = d.type("tag e1 final")
     assert d.type("show e1").contains("tags        sweep (claude c1), final (owner)")
-    assert d.type("limit e1 4 --hours --force reason") == "e1: 0 of 4 hours used. A run after that only starts with a reason: --because"
+    assert d.type("limit e1 4 --hours --ask") == "e1: 0 of 4 hours used. A run after that only starts with a reason: --because"
 }

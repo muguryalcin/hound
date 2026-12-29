@@ -133,7 +133,7 @@ pub enum Sign {
     Wrong
 }
 
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, cli.Value)
 @std.Json(rename_all: "snake_case")
 pub enum Tie { BuildsOn, Disagrees, SeeAlso }
 
@@ -154,9 +154,16 @@ pub enum Source {
 pub enum Counted { Experiments, Hours }
 
 /// What a limit or a rule does when it is broken.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, cli.Command)
 @std.Json(rename_all: "snake_case")
-pub enum Force { Tell, Reason, Stop }
+pub enum Force {
+    @cli.Command(flag: true, help: "Only say it when it is broken")
+    Tell
+    @cli.Command(flag: true, long: "ask", help: "Ask for a reason before such a run")
+    Reason
+    @cli.Command(flag: true, help: "Don't start such a run")
+    Stop
+}
 
 /// A file as it was at one moment. `print` is the name of its content in the saved code.
 @derive(Eq, Show, std.Json)
