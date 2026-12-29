@@ -24,8 +24,13 @@ pub struct Ran {
 fn Html.ended(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
     if p.state(id) == .Deleted { return }
     let (start, (end, colour), took) = (p.started(id), outcome(p.row(id, k.doubts, k.waiting).end.split(",")[0]), core.lasted(p.took(id, look.now)))
+    let broke = p.posts(id).any { n => p.entry(n).what is .Judged { broken: true, .. } }
     h.el("section", "ended", [("id", "answer")]) { h =>
-        h.el("p", "first", []) { h => h.sign(trust(p, look, k, id)); h.say(if p.instead.get_view(id) is .Some(does) { "It $does, for $took" } else if end == "running" { "Running for $took" } else if end == "ok" { "Went well in $took" } else { "${core.capital(end)} after $took" }) }
+        h.el("p", "first", []) { h =>
+            h.sign(trust(p, look, k, id))
+            h.say(if p.instead.get_view(id) is .Some(does) { "It $does, for $took" } else if end == "running" { "Running for $took" } else if end == "ok" { "Went well in $took" } else { "${core.capital(end)} after $took" })
+            if broke { h.say(", and it broke a rule") }
+        }
         let later: Option<core.Id> = if colour == "bad" { p.alike(start, std.u64.MAX).find({ r => r.number() > id.number() && p.row(r, k.doubts, k.waiting).end.starts_with("ok") }) } else { .None }
         if later is .Some(r) { h.el("p", "s", []) { h => h.names(p, id, "The same command went well later, in $r.") } }
         if !start.because.is_empty() { h.put("p", "s dim", "Because: ${start.because}") }

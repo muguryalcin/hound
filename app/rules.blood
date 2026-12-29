@@ -3,8 +3,8 @@
 namespace app
 
 /// How long a rule may think about one run, and about all earlier ones, in nanoseconds.
-const ONE: u64 = 1_000_000_000
-priv const ALL: u64 = 20_000_000_000
+priv const ONE: u64 = 1_000_000_000
+const ALL: u64 = 20_000_000_000
 
 /// A rule on its way to a program. One that is asked `before` a start and holds runs back sees no end.
 /// Workers can't look at variables, so the server says where the compiler is.

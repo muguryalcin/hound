@@ -37,7 +37,7 @@ fn Desk.configured(mut d: Desk, command: str, text: str, to: u64 = 1) -> Id fail
 
 test "a setting in a file is one like those of the command" {
     let d = Desk.new()?
-    let _ = d.type("new first -u why -u first -w x")
+    d.did("new first -u why -u first -w x")?
     let (a, b) = (d.configured("python t.py", "optim:\n  lr: 0.1\nseed: 1")?, d.configured("python t.py --seed 2", "optim:\n  lr: 0.2\nseed: 1\nnew: 3")?)
     let changed = Change { path: "c.yaml", how: .Edited, added: 1, removed: 1, lines: [Line { n: 2, name: "lr", before: "0.1", after: "0.2" }] }
     let other = Change { path: "c.yaml", how: .Edited, added: 1, removed: 1, lines: [Line { n: 2, name: "lr", before: "0.1", after: "0.3" }] }
@@ -61,7 +61,7 @@ test "no part of a name may look like a key" {
 
 test "a setting has the name of the command in all runs" {
     let d = Desk.new()?
-    let _ = d.type("new first -u why -u first -w x")
+    d.did("new first -u why -u first -w x")?
     let (a, b, c) = (d.configured("python t.py --max-len 3", "")?, d.configured("python t.py --max-len 3", "max_len: 1")?, d.configured("python t.py", "max_len: 1\nseed: 2")?)
     let all = d.project.samples([a.clone(), b.clone(), c.clone()])
     assert [s.setting("--max-len") for s in all] == ["3", "3", "1"]
@@ -73,8 +73,8 @@ test "a setting has the name of the command in all runs" {
 
 test "a changed file is only left out if its settings are told" {
     let d = Desk.new()?
-    let _ = d.type("new first -u why -u first -w x")
-    let _ = d.type("new second -u why -u second -w x")
+    d.did("new first -u why -u first -w x")?
+    d.did("new second -u why -u second -w x")?
     let none = d.configured("python t.py --seed 7", "")?
     let (a, b) = (d.configured("python t.py --seed 7", "lr: 0.2\nseed: 1")?, d.configured("python t.py --seed 7", "lr: 0.9\nseed: 1", 2)?)
     for r in [none, a.clone(), b.clone()] { d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: r.clone(), by: .Hound, what: .Ended { how: .Code(0), ms: 1, files: .All } })? }

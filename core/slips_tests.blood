@@ -71,7 +71,7 @@ test "a remark about the same rows is over once somebody answered it or wrote th
 
 test "a new experiment shows the titles that are in its question, the closest first" {
     let d = day()?
-    for i in 2..11 { let _ = d.type("new 'is number $i a good size' --under q1 -u why -w x") }
+    for i in 2..11 { d.did("new 'is number $i a good size' --under q1 -u why -w x")? }
     let said = d.type("new 'does the side channel need sizes' --under q1 -u why -w x")
     assert said.contains("also in q1  e1   without the side channel\n") && said.contains("\n            2 more: hound show q1\n") && said.split("is number").len() == 8
     assert !d.type("new 'does the side channel need sizes' -u why -w x").contains("also in")

@@ -8,7 +8,7 @@ priv const HEAD: str = "namespace rules\npub fn rule(r: hound.Run) -> hound.Verd
 priv fn says(home: str, body: str, commands: Vec<str>, before: str = "") -> Vec<core.Verdict> needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let end = core.End { code: .Some(0), seconds: 1, read: .Some(["in.csv"]), made: .Some([]) }
     let cases = commands.map { command => core.Case { command: command.clone(), settings: Map.new(), differs: .Some([]), commit: .None, experiment: .None, end: .Some(end.clone()) } }
-    try { verdicts(trial(home, "$HEAD$body\n", !before.is_empty()).make()?, [std.json.encode(c) for c in cases], ONE) } catch {
+    try { verdicts(trial(home, "$HEAD$body\n", !before.is_empty()).make()?, [std.json.encode(c) for c in cases], ALL) } catch {
         Refusal { why } => [.CantTell("REFUSED $why")]
         std.sys.IoError { path, kind } => [.CantTell(io_text(path, kind))]
     }

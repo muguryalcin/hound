@@ -32,8 +32,8 @@ test "two runs: one line with what is the same, then what differs" {
 test "experiments are compared by the runs behind their results" {
     let d = day()?
     d.runs("e1", "r3", "python train.py --drop all --seed 2", 0)?
-    let _ = d.type("done e1 'Mostly' --runs r1,r2,r3")
-    let _ = d.type("new other -u why -u other -w other")
+    d.did("done e1 'Mostly' --runs r1,r2,r3")?
+    d.did("new other -u why -u other -w other")?
     assert d.apart("e1", "e2") == "NO nothing ran in e2"
     d.runs("e2", "r4", "python train.py --drop all --seed 1", 1)?
     assert d.apart("e1", "e2").starts_with("e1 (r1, r2, r3) -> e2 (r4)\n")

@@ -45,10 +45,12 @@ fi
 sandbox() { sh "$box/sandbox" "$@"; }
 failed=0
 # is NAME WANTED FOUND: FOUND has to contain WANTED
-is() { echo "${part:-main}: $1" >>"$box/at" || exit 2; case $3 in *"$2"*) ;; *) failed=1; printf 'FAIL %s\n  wanted: %s\n  found:  %s\n' "$1" "$2" "$3" ;; esac; }
+is() { echo "${part:-main}: $1" >>"$box/at" || exit 2; case $3 in *"$2"*) ;; *) failed=1; printf 'FAIL line %s, %s\n  wanted: %s\n  found:  %s\n' "${BASH_LINENO[0]}" "$1" "$2" "$3" ;; esac; }
 # soon COMMAND: waits until it says yes, ten seconds at most.
 soon() { tries=0; until "$@" || [ $tries -gt 500 ]; do sleep 0.02; tries=$((tries + 1)); done; }
 gone() { ! kill -0 "$1" 2>/dev/null; }
+# taken COMMAND: the server has this request and hasn't answered it yet.
+taken() { grep -qs "\"args\":\[\"$1\"" "$HOUND_HOME"/mail/*.taken; }
 notes() { grep -c '"kind":"note"' "$record"; }
 count() { echo "[$(server | wc -l | tr -d ' ')]"; }
 # owner_says THREAD WHAT: an entry of the owner, as a click would make it. First the server writes what ended meanwhile.
@@ -144,7 +146,8 @@ chats() {
     log=$HOME/.codex/sessions/rollout-$session.jsonl
     echo '{"type":"session_meta","payload":{"id":"'$session'","cwd":"'"$box/chatty"'","originator":"codex-tui"}}' >"$log"
     (cd "$box/chatty" && CODEX_THREAD_ID=$session "$box/codex" "'$hound' new split -u '$why' -w 'the new split'") >"$box/words" & asks=$!
-    sleep 0.3
+    # Requests are looked at one after the other. So with this answer it has looked for the words and found none.
+    soon taken new; (cd "$box/chatty" && "$hound" show project) >/dev/null
     echo '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"m1","content":[{"type":"text","text":"Please use the new split"}]}}}' >>"$log"
     wait $asks
     is "the owner's words" 'asked       Please use the new split   (owner in c1:1)' "$(cat "$box/words")"
@@ -574,8 +577,9 @@ cd "$box/wren" || exit 2
 mkdir -p .hound/files/e1; echo 'echo one' >.hound/files/e1/try.sh
 "$hound" run e1 -- sh .hound/files/e1/try.sh >/dev/null 2>&1
 echo 'echo two' >.hound/files/e1/try.sh
-is "a script there that changed" "try.sh" "$("$hound" run e1 -- sh .hound/files/e1/try.sh 2>&1)"
-is "is not the same again" "[]" "[$("$hound" run e1 -- sh .hound/files/e1/try.sh 2>&1 | grep 'same as r7')]"
+said=$("$hound" run e1 -- sh .hound/files/e1/try.sh 2>&1)
+is "a script there that changed" "try.sh" "$said"
+is "is not the same again" "[]" "[$(echo "$said" | grep already)]"
 # What hound can't know is never "exactly this code". It looks at a run that is over with the next command at the latest.
 fresh() {
     mkdir "$box/$1" && cd "$box/$1" || exit 2
@@ -707,7 +711,7 @@ key=$(click '["delete","e3"]' | sed -n 's/.*--seen //p')
 is "not what came since" "something else would go by now" "$(click "[\"delete\",\"e3\",\"--yes\",\"--seen\",\"$key\"]")"
 key=$(click '["delete","e3"]' | sed -n 's/.*--seen //p')
 python3 -c 'import fcntl, sys; f = open(sys.argv[1], "w"); fcntl.flock(f, fcntl.LOCK_EX); print(1, flush=True); sys.stdin.read()' "$HOUND_HOME/projects/birds/.tidy.lock" <"$box/hold" >"$box/held" &
-exec 8>"$box/hold"; while ! [ -s "$box/held" ]; do sleep 0.02; done
+exec 8>"$box/hold"; soon test -s "$box/held"
 is "nor while things are packed" "hound is packing" "$(click '["delete","e3","--yes"]')"
 exec 8>&-; wait $!
 # What a kill in the middle of another delete leaves: a run without its saved code.
@@ -805,7 +809,7 @@ is "a repair, and what hound saw of it" "fixed in $second: lr is 1 now ($second 
 is "the reader hears it" "answer on $mark: fixed in $second" "$(reader check)"
 is "a mark is typed as a note" "hound note 'try.py:1' 'too big' '--as' 'look'" "$(reader "mark try.py:1 'too big' --as look")"
 author wait >"$box/heard" & waits=$!
-sleep 0.3
+soon taken wait
 click "[\"note\",\"$second:1\",\"--\",\"why not 2?\"]" >"$box/out"
 note=$(sed -nE 's/.*written as ([^ .]+\.[0-9]+).*/\1/p' "$box/out")
 wait $waits
@@ -849,7 +853,8 @@ wait $churn 2>/dev/null
 : >"$box/said"
 (for i in $(seq 1 60); do "$hound" note project "kill $i"; done) >"$box/said" 2>"$box/lost" &
 loop=$!
-while [ "$(wc -l <"$box/said")" -lt 15 ]; do sleep 0.01; done
+some_said() { [ "$(wc -l <"$box/said")" -ge 15 ]; }
+soon some_said
 end_server
 wait $loop
 is "each has an answer or is reported" "[60]" "[$(($(wc -l <"$box/said") + $(grep -c 'maybe not' "$box/lost")))]"
@@ -952,7 +957,7 @@ rm -rf g many.py
 # A program that is told to stop has time to save, and hound waits for that.
 "$hound" run e1 --bg -- sh -c 'trap "echo saved; exit 7" INT; echo ready; while :; do sleep 0.02; done' 2>"$box/err"
 slow=$(sed -n 's/ started for.*//p' "$box/err")
-while ! grep -q ready "$HOUND_HOME/projects/birds/runs/$slow/out"; do sleep 0.02; done
+soon grep -qs ready "$HOUND_HOME/projects/birds/runs/$slow/out"
 "$hound" stop "$slow" >/dev/null 2>&1; "$hound" wait "$slow" >/dev/null 2>&1
 is "it saves before it stops" "[saved] {\"how\":{\"stopped\":{\"0\":7}}" "[$(tail -1 "$HOUND_HOME/projects/birds/runs/$slow/out")] $(cat "$HOUND_HOME/projects/birds/runs/$slow/end.json")"
 
@@ -1013,7 +1018,7 @@ is "a lost file of one run is said when both are searched" "not read    src/seed
 
 # Somebody goes on working on a program and its settings while it runs.
 echo 'lr: 0.1' >held.yaml; echo 'cat held.yaml; touch held; while [ -e held ]; do sleep 0.01; done' >held.sh
-"$hound" run "$twins" -- sh held.sh >/dev/null 2>"$box/a" & until [ -e held ]; do sleep 0.01; done
+"$hound" run "$twins" -- sh held.sh >/dev/null 2>"$box/a" & soon test -e held
 echo 'lr: 0.25' >held.yaml; echo '# more' >>held.sh; rm held; wait $!
 a=$(sed -n 's/ started for.*//p' "$box/a") said=$("$hound" show "$a")
 is "a program that was edited meanwhile isn't what ran" "src/held.sh +1" "$(echo "$said" | grep '^since then')"
@@ -1027,7 +1032,7 @@ echo a >a1.csv; echo b >b1.csv; echo 'print(open(__import__("sys").argv[1]).read
 "$hound" run "$twins" -- sh -c 'echo edited >b1.csv' >/dev/null 2>"$box/a"
 is "changed meanwhile" "changed while $(sed -n 's/ started for.*//p' "$box/a") ran: src/b1.csv" "$("$hound" run "$twins" -- python3 ev.py b1.csv 2>&1)"
 # Nor does a run in another folder change anything here.
-(cd "$box/copy" && "$hound" run "$twins" -- sh -c 'touch going; while [ -e going ]; do sleep 0.01; done') >/dev/null 2>&1 & until [ -e "$box/copy/going" ]; do sleep 0.01; done
+(cd "$box/copy" && "$hound" run "$twins" -- sh -c 'touch going; while [ -e going ]; do sleep 0.01; done') >/dev/null 2>&1 & soon test -e "$box/copy/going"
 echo again >a1.csv
 is "a run elsewhere did nothing here" "1 file, not mentioned: src/a1.csv" "$("$hound" run "$twins" -- python3 ev.py a1.csv 2>&1)"
 rm "$box/copy/going"; wait $!

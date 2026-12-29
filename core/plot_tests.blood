@@ -104,13 +104,13 @@ test "a name that a run has in two files says which one, and the most telling co
 
 test "runs that failed, are hidden or wrong are shown and counted" {
     let d = day()?
-    for i in 3..7 { let _ = d.start("e1", "python train.py --lr $i") }
+    for i in 3..7 { worked(d.start("e1", "python train.py --lr $i"))? }
     d.end("r3")?
     d.end("r4", 1)?
     d.end("r5")?
     d.chat = ""
-    let _ = d.type("wrong r3 twice")
-    let _ = d.type("hide r5 no")
+    d.did("wrong r3 twice")?
+    d.did("hide r5 no")?
     let runs = d.project.inside([Id.new(.Experiment, 1)]).filter { r => r.number() > 2 }
     let all = d.project.samples(runs)
     assert std.text.join([s.says() for s in all], "; ") == "ok, wrong; failed with 1; ok, hidden; running"

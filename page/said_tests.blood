@@ -59,6 +59,17 @@ test "what waits in a queue doesn't run" {
     assert !now(s.p, soon(s)).contains("runs r1, for")
 }
 
+test "a run that broke a rule doesn't only say that it went well" {
+    let s = begun()?
+    s.tell(.Owner, "e1", .Rule { name: "seeds", force: .Tell })?
+    for (r, broken) in [("r1", true), ("r2", false)] {
+        s.go(1, "e1", r)?
+        s.tell(.Hound, r, .Judged { rule: core.Place.parse("e1.3"), broken, why: "the seed" })?
+        s.end(r, .Code(0))?
+        assert thread(s.p, soon(s), Open { id: id(r) }).contains("Went well in 4.0s, and it broke a rule") == broken
+    }
+}
+
 test "a comment whose repair failed isn't green" {
     let s = begun()?
     s.res(1, "e1", "It drops.")?

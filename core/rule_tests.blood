@@ -16,9 +16,9 @@ test "a rule holds once the owner said yes to what it does, and a changed one ne
     let quote = Call { by: .Agent { chat: Id.new(.Chat, 1) }, now: d.now(), zone: 0, words: [Words { by: .Quoted { chat: Id.new(.Chat, 1), said: "yes" }, text: "yes" }], files: [], heard: 0 }
     assert d.project.answer(quote, place, "yes", .None, false)?.contains("It doesn't hold yet")
     assert d.project.rules(e1).is_empty() && d.type("show waiting").contains("rule: committed")
-    let _ = d.type("answer $place yes -w yes")
+    d.did("answer $place yes -w yes")?
     assert d.project.rules(e1).map { r => r.1.clone() } == ["aa"]
-    let _ = d.rule("bb", words)
+    worked(d.rule("bb", words))?
     assert d.project.rules(e1).map { r => r.1.clone() } == ["aa"]
     assert d.type("undo $place").starts_with("NO")
 }
@@ -37,7 +37,7 @@ test "a broken rule is counted, stands in the line of its run and can't be taken
 
 test "a rule sees the settings, the end, and what differs from the run before" {
     let d = day()?
-    let _ = d.start("e1", "python train.py --lr=9")
+    worked(d.start("e1", "python train.py --lr=9"))?
     let (p, line) = (d.project, Change { path: "train.py", how: .Edited, added: 1, removed: 1, lines: [Line { n: 4, name: "k", before: "1", after: "2" }] })
     let c = p.case(Id.new(.Run, 3), .Some(Edits { files: [line] }), .None, .None)
     assert c.settings.get_cloned("lr") == .Some("9") && c.end is .None && c.commit is .None && c.experiment is .Some(e) && !e.understood.is_empty()
@@ -62,11 +62,11 @@ test "a rule and a limit take one force, and the guide of rules is short" {
 
 test "a rule about answers sees every run with its settings and numbers, and the owner's tags apart" {
     let (d, e1) = (day()?, Id.new(.Experiment, 1))
-    let _ = d.type("tag e1 final")
-    let _ = d.type("done e1 'The leak falls to 0.12' --runs r1")
+    d.did("tag e1 final")?
+    d.did("done e1 'The leak falls to 0.12' --runs r1")?
     let n = d.project.result(e1) ?? 0
     d.chat = ""
-    let _ = d.type("tag e1 checked")
+    d.did("tag e1 checked")?
     d.runs("e1", "r3", "python late.py", 0)?
     let numbers: Map<Id, Numbers> = Map.new()
     let series: Vec<Series> = [Series { file: "", name: "loss", lost: .Some(3) }, Series { file: "a.csv", name: "leak", last: Point { at: 9, value: 0.12 } }]

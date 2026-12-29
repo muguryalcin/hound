@@ -126,7 +126,7 @@ priv fn Server.find_logs(mut s: Server) needs { Machine } {
     let dbs: Vec<(chat.Program, str)> = [(.Opencode, "$home/.local/share/opencode/opencode.db")]
     // Each chat of Antigravity has its own database, but only a list of all chats tells the folders.
     for name in ["antigravity-cli", "antigravity", "antigravity-ide"] { dbs.push((.Antigravity, "$home/.gemini/$name/conversation_summaries.db")) }
-    for ask in move dbs { if s.chats.is_new(ask.1) && !s.chats.asks.contains(ask) { s.chats.asks.push(ask) } }
+    for ask in move dbs { if s.chats.take_change(ask.1) && !s.chats.asks.contains(ask) { s.chats.asks.push(ask) } }
 }
 
 /// What is in a folder. One that didn't change is only asked for its time.
@@ -175,7 +175,7 @@ priv fn Server.found(mut s: Server, program: chat.Program, path: str, around: st
     }
     if around.is_empty() {
         // A new file can still be empty. It is looked at again when it changed.
-        if !s.chats.is_new(path) { return }
+        if !s.chats.take_change(path) { return }
         let .Some(head) = head_of(path) ?? .None else { return }
         l.dir = head.dir.clone()
         l.parent = if program is .Pi { session_of(.Pi, head.parent) } else { head.parent.clone() }
@@ -224,8 +224,8 @@ priv fn changed(db: str) -> i64 needs { std.sys.Fs } {
     last
 }
 
-/// Whether a file changed since the last time that somebody asked this.
-priv fn Chats.is_new(mut c: Chats, db: str) -> bool needs { std.sys.Fs } {
+/// Takes note of a change. False if the file is as it was the last time.
+priv fn Chats.take_change(mut c: Chats, db: str) -> bool needs { std.sys.Fs } {
     let now = changed(db)
     if now == 0 || c.folders.get_view(db) is .Some(known) && known.0 == now { return false }
     c.folders.insert(db.clone(), (now, []))

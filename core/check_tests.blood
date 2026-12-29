@@ -34,7 +34,7 @@ test "only the exact command counts, from the top and to its end" {
 
 test "the same code counts from anywhere, everything else only from here" {
     let d = day()?
-    let _ = d.type("new other -u why -w other")
+    d.did("new other -u why -w other")?
     d.ran("r3", "a", .Code(0), "", "/copy", "./check", "e2")?
     d.ran("r4", "b", .Code(0), "", "/copy", "./check", "e2")?
     assert d.tried("a") == "r3" && d.tried("c") == ""
@@ -91,12 +91,12 @@ test "a pull request gets decisions with their authors, the runs and the result 
 
         - e1 has no result yet.
         """.trim_end()
-    let _ = d.type("note e1 -d 'keep the seed'")
-    let _ = d.type("ask e1 'which split?'")
+    d.did("note e1 -d 'keep the seed'")?
+    d.did("ask e1 'which split?'")?
     d.chat = ""
-    let _ = d.type("answer e1 'the new one'")
+    d.did("answer e1 'the new one'")?
     d.chat = "c1"
-    let _ = d.type("done e1 'It works. Nothing is left untested.' --runs r1")
+    d.did("done e1 'It works. Nothing is left untested.' --runs r1")?
     assert d.project.for_pr(Id.new(.Experiment, 1), ["./check passed"]) == """
         ## Decisions
 
@@ -118,12 +118,12 @@ test "what a reader ran after the result is only a look, and what a builder ran 
     for chat in ["c2", "c3"] {
         d.chat = chat.clone()
         d.project.read_part(Call { by: .Agent { chat: Id.parse(chat) ?? Id.project() }, ..d.call() }, e1, 1, Packet { parts: ["x"] })?
-        let _ = d.start("e1", "./check", "a")
+        worked(d.start("e1", "./check", "a"))?
         d.chat = "c1"
-        let _ = d.type("done e1 'It drops'")
+        d.did("done e1 'It drops'")?
     }
     assert d.project.looks(e1) == [Id.new(.Run, 4)]
     d.chat = "c3"
-    let _ = d.type("note e1 -d 'I repaired it'")
+    d.did("note e1 -d 'I repaired it'")?
     assert d.project.looks(e1).is_empty()
 }

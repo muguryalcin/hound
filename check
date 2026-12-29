@@ -19,7 +19,8 @@ step() {
     if said=$("$@" 2>&1); then
         printf 'ok    %-7s %ss\n' "$name" $(($(date +%s) - start))
     else
-        printf 'FAIL  %s\n%.8000s\n' "$name" "$said"
+        mkdir -p tmp && echo "$said" >"tmp/$name.said"
+        printf 'FAIL  %s: all of it is in tmp/%s.said\n%.8000s\n' "$name" "$name" "$said"
         return 1
     fi
 }
@@ -43,6 +44,21 @@ rules() {
     ! awk '/^ +\/\/\// { if (was) print FILENAME ":" FNR ": the help of an option has to stand in one line"; was = 1; next } { was = 0 }' core/command.blood | grep .
 }
 
+style() {
+    # What docs/style.md leaves to a program. Each line prints only what is wrong.
+    found=$(
+        # What odd_tests.blood types may be refused.
+        git grep -nE --untracked '^([^/]|/[^/])*let _ = \(?d\.(type|as|mark|start|checked|ends|rule)\(' -- '*_tests.blood' ':!*/odd_tests.blood' | sed 's/$/   <- nobody sees it if this is refused: worked(d.as("c2", "..."))?/'
+        # Only a wait of our own, in one line. One inside quotes belongs to a program of the test.
+        grep -nE "^[^#'\"]*(while|until) [^'\"]*; do sleep [0-9.]+; done" tests/run | sed 's/^/tests\/run:/; s/$/   <- this never ends if it goes wrong: soon COMMAND/'
+        [ "$(wc -c <docs/style.md)" -le 4000 ] || echo "docs/style.md is over 4000 bytes: cut a rule or turn one into a check"
+        for name in $(grep -oE '\bp\.[a-z_]+' docs/style.md | sort -u | cut -c3-); do
+            git grep -q --untracked "fn Project\.$name(" -- core || echo "docs/style.md names p.$name, which is not in core/: name what decides it now"
+        done
+    )
+    [ -z "$found" ] || { echo "$found"; return 1; }
+}
+
 # Shell functions can't go through ./slot, so the whole check takes one place.
 if [ -z "${HOUND_IN_SLOT:-}" ]; then exec ./slot ./check "$@"; fi
 step types blood check || exit 1 # the rest would only repeat it
@@ -50,14 +66,15 @@ step types blood check || exit 1 # the rest would only repeat it
 along() { set -m; step "$@" </dev/null & set +m; all="$all $!"; }
 trap 'for one in $all; do kill -- "-$one" 2>/dev/null; while kill -0 -- "-$one" 2>/dev/null; do sleep 0.05; done; done' EXIT
 trap 'exit 130' INT TERM HUP
-# Not beside the build: on GitHub that takes all cores, and a test that compiles a rule ran out of its 30 s.
+# Not beside the build: on GitHub that takes all cores, and a test that compiles rules ran out of its 30 s. It did on a busy Mac too.
 step build sh -c 'mkdir -p build && blood build app.main -o build/hound' || exit 1
-along tests blood test
+along tests blood test --timeout 120
 along looks sh -c './see --wrong && tests/clicks.py'
 if [ "${1:-}" != --fast ] && [ -x tests/run ]; then along whole tests/run; fi
 step lint lint || failed=1
 step words words || failed=1
 step rules rules || failed=1
+step style style || failed=1
 for one in $all; do wait "$one" || failed=1; done
 all=
 exit $failed

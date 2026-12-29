@@ -32,6 +32,14 @@ fn Desk.type(mut d: Desk, line: str) -> str {
     d.args(args)
 }
 
+/// The same for a line that prepares a test.
+fn Desk.did(mut d: Desk, line: str) fails { Refusal } { worked(d.type(line))? }
+
+/// Ends the test if what prepares it was refused.
+fn worked(move said: str) fails { Refusal } {
+    if said.starts_with("NO ") || said.starts_with("USAGE ") { fail Refusal { say: dbg(said) } }
+}
+
 fn Desk.args(mut d: Desk, args: Vec<str>) -> str {
     let said: Vec<Words> = []
     let by = if Id.parse(d.chat) is .Some(chat) { By.Agent { chat } } else { By.Owner }
@@ -59,14 +67,14 @@ fn Desk.runs(mut d: Desk, thread: str, run: str, command: str, code: u8) fails {
 }
 
 /// q1 with a limit, and e1 with two good runs and a result that stands on the first.
-fn day() -> Desk fails { Misfit } {
+fn day() -> Desk fails { Misfit, Refusal } {
     let d = Desk.new()?
     d.chat = ""
-    let _ = d.type("new 'is it the side channel?' --question")
-    let _ = d.type("limit q1 5")
-    let _ = d.type("note project 'always use the new split'")
+    d.did("new 'is it the side channel?' --question")?
+    d.did("limit q1 5")?
+    d.did("note project 'always use the new split'")?
     d.chat = "c1"
-    let _ = d.type("new 'without the side channel' --under q1 -u why -w 'what if we drop it'")
+    d.did("new 'without the side channel' --under q1 -u why -w 'what if we drop it'")?
     d.runs("e1", "r1", "python train.py --drop all", 0)?
     d.runs("e1", "r2", "python leak.py --random", 0)?
     d
@@ -124,7 +132,7 @@ test "a result stands on the runs that it names, else on all that ended well sin
     assert d.type("done e1 'still 0.13, the last try crashed'").starts_with("e1 done\nruns        r5\n")
     assert d.type("wrong r5 'wrong split'").contains("check again e1")
     // A question stands on what its answer names now.
-    let _ = d.type("done q1 'r1 says so'")
+    d.did("done q1 'r1 says so'")?
     assert d.type("done q1 'nobody knows'").contains("stands on   nothing yet")
 }
 
@@ -133,13 +141,13 @@ test "a run belongs to the first result after it ended or was moved there" {
         let d = day()?
         let start = Start { command: ["x"], host: "mac", code: "" }
         d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: Id.new(.Experiment, 1), by: .Hound, what: .Started { id: Id.new(.Run, 3), run: start } })?
-        let _ = d.type("done e1 'half way 0.5'")
+        d.did("done e1 'half way 0.5'")?
         d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: Id.new(.Run, 3), by: .Hound, what: .Ended { how: .Code(code), ms: 1, files: .All } })?
         d.runs("project", "r4", "python other.py", code)?
-        let _ = d.type("done e1 'half way 0.6' --runs r1")
+        d.did("done e1 'half way 0.6' --runs r1")?
         let (first, before) = (d.project.result(Id.new(.Experiment, 1)) ?? 0, Lines.new(""))
         d.project.say_checked(first, Checked {}, mut before)
-        let _ = d.type("move r4 e1")
+        d.did("move r4 e1")?
         let said = d.type("done e1 'at the end 0.5'")
         let after = Lines.new("")
         d.project.say_checked(d.project.result(Id.new(.Experiment, 1)) ?? 0, Checked {}, mut after)
@@ -152,7 +160,7 @@ test "names in a text are links, ranges and statistics are not" {
     assert listed(names("like e41, but e41 and (q9) with r213. e1 to e7, e1-e7 are none")) == "e41, q9, r213"
     assert listed(names("It holds (e8).\n\nThey help too: e21\n- e27, e1\n  - to e7")) == "e8, e21, e27"
     let d = day()?
-    let _ = d.type("new x -u why -u 'like e1, not like e99, r2 = 0.93' -w 'x'")
+    d.did("new x -u why -u 'like e1, not like e99, r2 = 0.93' -w 'x'")?
     assert d.type("note e2 -d 'e1 again'") == "written as e2.5"
     let show = d.type("show e2")
     assert show.contains("builds on   e1  without the side channel") && !show.contains("builds on   r2")
@@ -160,8 +168,8 @@ test "names in a text are links, ranges and statistics are not" {
 
 test "what turns out wrong reaches everybody who built on it" {
     let d = day()?
-    let _ = d.type("done e1 'Mostly' --runs r1")
-    let _ = d.type("new y --under q1 -u why -u 'like e1' -w y")
+    d.did("done e1 'Mostly' --runs r1")?
+    d.did("new y --under q1 -u why -u 'like e1' -w y")?
     d.chat = "c2"
     assert d.type("wrong r1 '64 birds are in it twice'") == """
         r1 is marked as wrong. hound undo r1.2 takes it back
@@ -176,7 +184,7 @@ test "what turns out wrong reaches everybody who built on it" {
 
 test "a wrong file reaches the runs that read it" {
     let d = day()?
-    let _ = d.type("done e1 'Mostly' --runs r1")
+    d.did("done e1 'Mostly' --runs r1")?
     let say = d.type("wrong data/split.csv '64 birds are in it twice'")
     assert say.contains("\nread by     r1\ncheck again e1   without the side channel: Mostly")
     assert d.type("undo project.6") == "project.6 is taken back"
@@ -187,9 +195,9 @@ test "a wrong file reaches the runs that read it" {
 
 test "news that didn't fit comes with the next command" {
     let d = day()?
-    let _ = d.type("done e1 'Mostly' --runs r1")
+    d.did("done e1 'Mostly' --runs r1")?
     d.chat = "c2"
-    for text in ["one", "two", "three"] { let _ = d.type("note e1 $text") }
+    for text in ["one", "two", "three"] { d.did("note e1 $text")? }
     d.chat = "c1"
     assert d.type("note q1 x") == """
         written as q1.3
@@ -219,8 +227,8 @@ test "only the owner answers, limits and takes back what they said" {
     assert d.type("answer e1 'the new one'").starts_with("NO only the owner answers")
     assert d.type("answer e1 'the new one' -w 'the new one'") == "e1.6  answer on e1.5: the new one"
     assert d.type("show waiting") == "nothing waits for the owner"
-    let _ = d.type("done e1 'Mostly'")
-    let _ = d.type("ask e1 'and now?'")
+    d.did("done e1 'Mostly'")?
+    d.did("ask e1 'and now?'")?
     assert d.type("answer e1 yes -w yes") == "NO which one?\ne1.8  question: and now?\ne1.7  result: Mostly"
     assert d.type("answer e1.7 yes -w yes") == "e1.9  answer on e1.7: yes: yes, please"
     assert d.type("answer e1 later -w later") == "e1.10  answer on e1.8: later"
@@ -236,12 +244,12 @@ test "only the owner answers, limits and takes back what they said" {
 
 test "the overview starts with news and leaves out nothing without counting it" {
     let d = day()?
-    let _ = d.type("done e1 'Mostly' --runs r1")
-    let _ = d.type("new 'random channels' --under q1 --idea")
-    let _ = d.type("new 'with the wrong split' --under q1 -u why -u z -w z")
+    d.did("done e1 'Mostly' --runs r1")?
+    d.did("new 'random channels' --under q1 --idea")?
+    d.did("new 'with the wrong split' --under q1 -u why -u z -w z")?
     assert d.type("hide e3 'the split was wrong'") == "e3 is hidden, hound show e3 still finds it"
     d.chat = "c2"
-    let _ = d.type("note e1 'the split is old'")
+    d.did("note e1 'the split is old'")?
     d.chat = "c1"
     assert d.type("") == """
         NEWS
@@ -270,7 +278,7 @@ test "a question keeps an answer so far, and hound asks whether it still holds" 
     assert d.type("done e1 'Mostly. The leak drops to 0.12 bits' --runs r1").contains("question    q1, \"is it the side channel?\", has no answer so far. If you know more now: hound done q1 \"...\"")
     assert d.type("done q1 'Mostly'").starts_with("q1 done\nstands on   nothing yet. Name the experiments that say so: hound done q1 \"... (e41, e48)\"\nbegins ")
     assert d.type("done q1 'Mostly, it drops to 0.12 bits (e1)'") == "q1 done\nbuilds on   e1   without the side channel: Mostly. The leak drops to 0.12 bits"
-    let _ = d.type("new 'Only the hard ones?' --under q1 -u why -w hard")
+    d.did("new 'Only the hard ones?' --under q1 -u why -w hard")?
     assert d.type("done e2 'No'").contains("question    q1 says so far: Mostly, it drops to 0.12 bits (e1)\nIf that changes: hound done q1 \"...\"")
     // What it stands on turns out wrong, and the answer to the question has to be checked too.
     let wrong = d.type("wrong e1 'half of the birds were missing'")
@@ -284,7 +292,7 @@ test "a result that begins with eight words or fewer says so to its agent, once 
     assert d.type("done e1 'r2 gives 0.31 bits, see e1.2 and train.py. It was more before'").contains(hint)
     assert !d.type("done e1 'Yes.'").contains("\nbegins")
     d.chat = ""
-    let _ = d.type("new 'Does another seed change it?' -u why")
+    d.did("new 'Does another seed change it?' -u why")?
     assert !d.type("done e2 'Yes.'").contains("\nbegins")
     d.chat = "c1"
     assert d.type("done e2 'Yes.'").contains("\nbegins      \"Yes.\" ")
@@ -292,7 +300,7 @@ test "a result that begins with eight words or fewer says so to its agent, once 
 
 test "the text of a note stands above its decisions" {
     let d = day()?
-    let _ = d.type("note e1 'The rates' -d 'Learning rate 3' -d 'No decay'")
+    d.did("note e1 'The rates' -d 'Learning rate 3' -d 'No decay'")?
     let last = d.project.entries.len()
     assert d.project.entry(last - 2).what is .Note && d.project.entry(last).what is .Decided
     assert d.type("note project 'Use the new split' -d 'By bird'").contains("It holds once the owner says yes")
@@ -301,7 +309,7 @@ test "the text of a note stands above its decisions" {
 test "a title and what it is about can be said better later" {
     let d = day()?
     let first = d.project.about(Id.new(.Experiment, 1))
-    let _ = d.type("note e1 --title 'Does the leak stop without the side channel?' -u why -u 'as before'")
+    d.did("note e1 --title 'Does the leak stop without the side channel?' -u why -u 'as before'")?
     assert d.project.title(Id.new(.Experiment, 1)) == "Does the leak stop without the side channel?"
     assert first is .Some(_) && d.project.about(Id.new(.Experiment, 1)) != first
     assert d.type("note r1 --title x").starts_with("NO only questions and experiments have a title")
@@ -312,14 +320,14 @@ test "a title and what it is about can be said better later" {
 
 test "every answer to a question stands on what it names, not on what older ones named" {
     let d = day()?
-    let _ = d.type("new 'Does it work in the south?' --under q1 -u why --own x")
-    let _ = d.type("new 'Does it work in the north?' --under q1 -u why --own x")
+    d.did("new 'Does it work in the south?' --under q1 -u why --own x")?
+    d.did("new 'Does it work in the north?' --under q1 -u why --own x")?
     d.runs("e2", "r3", "python south.py", 0)?
     d.runs("e3", "r4", "python north.py", 0)?
     d.runs("e3", "r5", "python north.py --slow", 1)?
-    let _ = d.type("done e2 'Yes, south'")
-    let _ = d.type("done q1 'South (e2)'")
-    let _ = d.type("wrong e2 'half of the birds were missing'")
+    d.did("done e2 'Yes, south'")?
+    d.did("done q1 'South (e2)'")?
+    d.did("wrong e2 'half of the birds were missing'")?
     assert d.type("done e3 'Yes, north'").contains("question    q1 says so far: South (e2)\nThat has to be checked again. If that changes: hound done q1 \"...\"")
     assert d.project.doubts().contains("q1")
     // e3 was asked about r5 already.
@@ -331,17 +339,17 @@ test "every answer to a question stands on what it names, not on what older ones
 
 test "a question and an experiment that stood on each other get out of doubt" {
     let d = day()?
-    let _ = d.type("done e1 'The sun'")
-    let _ = d.type("done q1 'The sun (e1)'")
-    let _ = d.type("new 'Does it hold in any weather?' -u why -u 'q1 says the sun' --own x")
+    d.did("done e1 'The sun'")?
+    d.did("done q1 'The sun (e1)'")?
+    d.did("new 'Does it hold in any weather?' -u why -u 'q1 says the sun' --own x")?
     d.runs("e2", "r3", "python rain.py", 0)?
-    let _ = d.type("done e2 'In any weather, says r3'")
-    let _ = d.type("done q1 'Any weather (e2)'")
-    let _ = d.type("wrong r3 'it did not rain'")
+    d.did("done e2 'In any weather, says r3'")?
+    d.did("done q1 'Any weather (e2)'")?
+    d.did("wrong r3 'it did not rain'")?
     assert d.project.doubts().contains("q1") && d.project.doubts().contains("e2")
     d.runs("e2", "r4", "python rain.py --wet", 0)?
-    let _ = d.type("done e2 'Only in the sun' --runs r4")
-    let _ = d.type("done q1 'Only the sun (e1)'")
+    d.did("done e2 'Only in the sun' --runs r4")?
+    d.did("done q1 'Only the sun (e1)'")?
     assert !d.project.doubts().contains("q1") && !d.project.doubts().contains("e2")
 }
 
@@ -362,7 +370,7 @@ test "the page for agents is short, and its commands are understood" {
 test "a project in one line: when, what waits, what runs" {
     let d = Desk.new()?
     assert d.project.stands(d.now(), 180) == "07:27      nothing waits or runs"
-    let _ = d.type("ask project 'which split?'")
+    d.did("ask project 'which split?'")?
     d.runs("project", "r1", "python train.py", 0)?
     let n = d.project.entries.len() + 1
     d.project.add(Entry { n, at: d.now(), thread: Id.project(), by: .Hound, what: .Started { id: Id.new(.Run, 2), run: Start { command: ["x"], host: "mac", code: "" } } })?
@@ -385,7 +393,7 @@ test "of a long message the owner's quoted words are shown, and all of what was 
 test "a thread shows who said what, and what came out" {
     let d = day()?
     d.runs("e1", "r3", "python train.py --lr 9", 1)?
-    let _ = d.type("done e1 'Mostly' --runs r1 -d 'left out r2'")
+    d.did("done e1 'Mostly' --runs r1 -d 'left out r2'")?
     assert d.type("show e1") == """
         e1  without the side channel
         under q1 is it the side channel?
@@ -419,20 +427,20 @@ test "check gives a chat its news and nothing else" {
     let d = day()?
     assert d.type("check") == "nothing new"
     d.chat = ""
-    let _ = d.type("note e1 'use the new split'")
+    d.did("note e1 'use the new split'")?
     d.chat = "c1"
     assert d.type("check").starts_with("YOUR TURN\ne1.") && d.type("check") == "nothing new"
 }
 
 test "a run that is marked wrong says so wherever it stands, until somebody else checked it" {
     let d = day()?
-    let _ = d.type("done e1 'The leak drops to 0.12 bits' --runs r2")
+    d.did("done e1 'The leak drops to 0.12 bits' --runs r2")?
     d.chat = ""
-    let _ = d.type("wrong r1 'the rate was wrong'")
+    d.did("wrong r1 'the rate was wrong'")?
     d.chat = "c2"
     assert d.type("show e1 --full").contains("ok, 6m, marked wrong") && d.type("show e1").contains("2 runs, r1 marked wrong, the last r2") && d.type("show r1").contains("   ok, 6m, marked wrong\n")
     assert d.type("done e1 'The leak drops to 0.12 bits in the first run' --runs r1").contains("\ncheck again r1.")
-    let _ = d.as("", "note r1 'the rate was right' --as checked")
+    worked(d.as("", "note r1 'the rate was right' --as checked"))?
     assert !d.as("c2", "show e1 --full").contains("marked wrong") && !d.type("show e1").contains("marked wrong")
 }
 

@@ -15,7 +15,8 @@ hound keeps track of experiments for one person and their agents. The base never
 | `page/` | the web page: finished HTML from the server, one small script | no build step, no framework |
 | `tests/` | tests that start the whole program | in a temporary home |
 
-It is Blood. Load the skill `blood` first. Trouble with Blood goes into `docs/blood.md`.
+It is Blood. Load the skill `blood` first, and read `docs/style.md` before you write or check code. Trouble
+with Blood goes into `docs/blood.md`.
 
 ## How a change gets in
 
@@ -23,7 +24,7 @@ It is Blood. Load the skill `blood` first. Trouble with Blood goes into `docs/bl
    then `git switch -c NAME`.
 2. Your experiment is the task: `hound read e26`. Start at the places it names.
    Helpers type hound commands in their own checkout, so hound knows which code they mean.
-3. Test what the change promises, by function or command. Try `./prove FILE`.
+3. Test what the change promises, by function or command: `blood test FILE`. Try `./prove FILE` too.
 4. `./check` passes. `./see` shows what it changes.
 5. Push and open a pull request to `dev`. `.github/pull_request_template.md` says how
    title and text look, also of commits.
@@ -36,9 +37,7 @@ Nobody pushes to `dev` or `main`, or force-pushes. `main` is what the owner acce
 ## What good means here
 
 - **The smallest complete change.** First delete or reuse. Two ways to do the same thing are a bug.
-  A cleanup that adds lines is no cleanup.
-- **Wrong states can't be written down.**
-- **Texts from outside are checked once,** where they come in, and refused there.
+  A cleanup that adds lines is no cleanup, and joining two lines saves none.
 - **Say what was seen, never more.** "Changed while r1 was going", not "r1 wrote it". "Not known" is better
   than a wrong name, a false alarm or a false yes.
 - **Nothing holds up or ends the server.** Programs and people write any bytes. Read in parts what can be

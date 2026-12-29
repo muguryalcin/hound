@@ -1,9 +1,9 @@
 namespace core
 
 /// e1 of the usual day, made by claude c1, with a result. codex c2 is about to read it.
-fn read_day() -> Desk fails { Misfit } {
+fn read_day() -> Desk fails { Misfit, Refusal } {
     let d = day()?
-    let _ = d.type("done e1 'The leak drops to 0.12 bits' --runs r1")
+    d.did("done e1 'The leak drops to 0.12 bits' --runs r1")?
     d.chat = "c2"
     d
 }
@@ -154,7 +154,7 @@ test "a reading says what was opened, and never that it is fine" {
     assert d.ends().starts_with("NO you aren't reading e1")
     d.reads()?
     assert d.type("show e1").contains("read by     codex c2: not finished, 1 of 1 part opened")
-    let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
+    worked(d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71"))?
     d.reads()?
     assert d.mark("r1:1", "It chose \"0.71\"", "decision", "0.71").contains("The owner decides")
     assert d.ends() == "read by codex c2: 2 of 2 runs opened, 1 output cut, 2 marks\nAnswers to your marks come with your next hound command. To wait for them: hound wait e1"
@@ -192,18 +192,18 @@ test "a reading with unread parts can't be closed" {
 
 test "the owner says which marks were useful" {
     let d = read_day()?
-    for (text, kind) in [("one \"0.71\"", "mistake"), ("two \"0.71\"", "mistake"), ("\"0.71\"", "look")] { let _ = d.mark("r1:1", text, kind, "0.71") }
+    for (text, kind) in [("one \"0.71\"", "mistake"), ("two \"0.71\"", "mistake"), ("\"0.71\"", "look")] { worked(d.mark("r1:1", text, kind, "0.71"))? }
     d.chat = ""
-    for line in ["answer e1.6 yes", "answer e1.7 yes", "answer e1.7 no", "answer e1.8 no"] { let _ = d.type(line) }
+    for line in ["answer e1.6 yes", "answer e1.7 yes", "answer e1.7 no", "answer e1.8 no"] { d.did(line)? }
     assert d.type("show waiting") == "nothing waits for the owner\n\nmarks so far: mistake 1 useful, 1 not. look 0 useful, 1 not"
 }
 
 test "a result can stand on a run of another experiment, and a reader sees that one too" {
     let d = read_day()?
     d.chat = "c1"
-    let _ = d.type("new other -u why -u x --own x")
+    d.did("new other -u why -u x --own x")?
     d.runs("e2", "r3", "python score.py", 0)?
-    let _ = d.type("done e1 'score 0.93' --runs r1,r3")
+    d.did("done e1 'score 0.93' --runs r1,r3")?
     d.chat = "c2"
     assert listed(d.project.runs_of(Id.new(.Experiment, 1))) == "r1, r2, r3"
     assert d.packet([seen("r3", "score 0.93")]).parts[0].contains("\nr3 of e2  ok")

@@ -9,7 +9,7 @@ priv fn Desk.whose(d: Desk, run: u64, path: str, last: u64 = 5) -> str {
 
 test "a file goes to one run only if its path names a setting with the value that just this run had" {
     let d = day()?
-    for seed in ["1", "2", "3"] { let _ = d.start("e1", "python3 train.py --seed $seed --lr 0.${seed}", "a") }
+    for seed in ["1", "2", "3"] { worked(d.start("e1", "python3 train.py --seed $seed --lr 0.${seed}", "a"))? }
     for r in ["r3", "r4", "r5"] { d.end(r)? }
     assert either_of(d.project.beside(Id.new(.Run, 4))) == "r3 or r5"
     let paths = "seed-1.csv out/seed_1/log.csv out/seed=1.csv seed1.csv out/seed/1/log.csv lr0.1-seed-1.csv"
@@ -22,10 +22,10 @@ test "a file goes to one run only if its path names a setting with the value tha
 
 test "a value that two runs had tells nothing, and a run that was over wrote nothing" {
     let d = day()?
-    for (lr, seed) in [("0.1", 1u64), ("0.3", 1), ("0.3", 2)] { let _ = d.start("e1", "python3 a.py --lr $lr --seed $seed", "a") }
+    for (lr, seed) in [("0.1", 1u64), ("0.3", 1), ("0.3", 2)] { worked(d.start("e1", "python3 a.py --lr $lr --seed $seed", "a"))? }
     assert d.whose(3, "seed-1.csv") == "r3 or r4 or r5" && d.whose(3, "seed-2.csv") == "r5 by name"
     d.end("r3")?
-    let _ = d.start("e1", "python3 b.py", "a")
+    worked(d.start("e1", "python3 b.py", "a"))?
     assert !d.project.beside(Id.new(.Run, 3)).contains(Id.new(.Run, 6)) && d.whose(4, "x.csv", 6) == "r4 or r5 or r6"
 }
 

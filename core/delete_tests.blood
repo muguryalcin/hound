@@ -1,14 +1,15 @@
 namespace core
 
 /// e1 with a secret everywhere that a text can be. e2 builds on it.
-priv fn secrets() -> Desk fails { Misfit } {
+priv fn secrets() -> Desk fails { Misfit, Refusal } {
     let d = day()?
     for line in [
-        "done e1 'SECRET 0.12' --runs r1", "note e1 'SECRET note' -d 'SECRET lr' -t SECRET", "ask e1 'SECRET?'", "note r1:3 'SECRET line'"
+        "done e1 'SECRET 0.12' --runs r1", "note e1 'SECRET note' -d 'SECRET lr' -t SECRET", "note r1:3 'SECRET line'"
         "wrong SECRET.csv 'SECRET too'", "hide r2 'SECRET try'", "new 'another' -u why -u 'like e1' --own 'to see'"
-    ] { assert !d.type(line).starts_with("NO") }
+    ] { d.did(line)? }
+    d.did("ask e1 'SECRET?'")?
     d.chat = ""
-    let _ = d.type("answer e1.10 'SECRET yes'")
+    d.did("answer ${d.project.name(d.project.entries.len())} 'SECRET yes'")?
     d
 }
 
@@ -36,13 +37,13 @@ test "of what was deleted only the places, names and links are left" {
 
 test "one post goes alone, and what was only taken back keeps its text" {
     let d = secrets()?
-    let _ = d.type("undo e1.9")
+    d.did("undo ${d.project.name(d.project.entries.len())}")?
     let me = d.owner()
     let result = d.project.result(Id.new(.Experiment, 1)) ?? 0
     let gone = d.project.delete(me, "${d.project.name(result)}")?
     assert gone.threads.is_empty() && gone.say.text.contains("1 post") && gone.say.text.contains("e2 ")
     let clean = text(d.project.without_deleted()?)
-    assert !clean.contains("SECRET 0.12") && clean.contains("SECRET lr") && clean.contains("SECRET note")
+    assert !clean.contains("SECRET 0.12") && clean.contains("SECRET lr") && clean.contains("SECRET yes")
 }
 
 test "everything hidden goes at once, and nobody but the owner deletes" {
