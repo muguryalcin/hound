@@ -5,7 +5,7 @@ agent understood and decided, what ran, what came out, and what was said. The ba
 **it knows and keeps track of everything by itself, and people and agents can ask it.** Everything
 else is an extra.
 
-Read `docs/how-it-works.md` before you change code. It is the contract.
+Read `docs/how-it-works.md` and the page of the part that you change. They are the contract.
 
 ## The code
 
@@ -74,7 +74,7 @@ If the third round still finds the same kind of problem, stop patching: make it 
 
 A mistake that happened twice becomes a type, else a line in `check`, else a test, only then a line
 here. Delete the line here once something checks it. Plans and task lists stay out of the repository: the
-pull request says why, `docs/how-it-works.md` says what is true now.
+pull request says why, `docs/` says what is true now.
 
 <!-- hound -->
 Record every experiment with hound: `hound new` starts it, `hound run e48 -- COMMAND` runs each program, `hound done` ends it.
