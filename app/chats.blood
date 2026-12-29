@@ -390,7 +390,8 @@ fn Server.catch_up(mut s: Server, mut p: Loaded, caller: Caller) needs { Machine
         if name == s.chats.busy || !part.is_file() { continue }
         part.load()
         let much = part.log.stamp - std.num.min(part.log.stamp, part.done.reader.at)
-        if much > left { break }
+        // One long log must not hide the call in another one.
+        if much > left { continue }
         left -= much
         part.read()
         s.chats.parts.insert(name, part)
@@ -412,17 +413,20 @@ priv fn Server.is_behind(s: Server, project: str, key: str) -> bool {
 }
 
 /// Who of a family typed a command. Claude Code gives its helpers the id of the main chat, but a call is in the log
-/// before it runs. So it is the chat whose call holds the command, the latest if there are several.
-fn Server.typist(s: Server, p: Loaded, caller: Caller, args: Vec<str>) -> str {
+/// before it runs. So it is the chat whose call holds the command, the latest if there are several. Nobody, if no call
+/// holds all of it and one of their logs is being read beside the loop: then the command has to come again.
+fn Server.typist(s: Server, p: Loaded, call: Call, caller: Caller) -> Option<str> {
     let key = "${caller.program} ${caller.session}"
     let (best, fits) = (key.clone(), (0u64, core.Time { ms: 0 }))
-    if !p.options.chats { return key }
-    for name in s.family(p.name, key) {
+    if !p.options.chats { return .Some(key) }
+    let family = s.family(p.name, key)
+    for name in family {
         let .Some(part) = s.chats.parts.get_view(name) else { continue }
-        let now = part.done.reader.typed(args)
+        let now = part.done.reader.typed(call.args)
         if now > fits { best = part.log.key(); fits = now }
     }
-    best
+    if fits.0 < 2 && family.contains(s.chats.busy) && call.at.ms - call.typed.ms < MOMENT { return .None }
+    .Some(best)
 }
 
 // Reading them

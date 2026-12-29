@@ -215,7 +215,8 @@ priv fn Server.facts(mut s: Server, mut p: Loaded, call: Call, c: core.Command) 
     let (by, words) = (core.By.Owner, [core.Words { by: .Owner, text: said.clone() } for said in c.quotes()])
     if call.caller is .Some(caller) {
         if s.is_asking(call, caller) { return .None }
-        let (typist, ids) = (s.typist(p, caller, call.args), p.met())
+        let .Some(typist) = s.typist(p, call, caller) else { return .None }
+        let ids = p.met()
         let id = s.meet(mut p, typist, mut ids)?
         by = .Agent { chat: id.clone() }
         let .Some(found) = s.find_words(p, call, typist, id, c)? else { return .None }

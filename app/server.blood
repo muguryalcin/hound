@@ -115,7 +115,8 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
                         }
                         s.try_again(mut waiting)
                     }
-                    e => s.took(move e),
+                    // A command may wait for what was read.
+                    e => { s.took(move e); s.try_again(mut waiting) }
                 },
                 .Page { desk, socket, ask } => if s.visit(desk, socket, ask) is .Some(reply) { let _ = desks[desk].send(reply) },
                 .Mail { folder } => {

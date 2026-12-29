@@ -288,3 +288,32 @@ test "a chat is found behind a long first message, and pasted text can't be name
         assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("typed no message")
     }
 }
+
+test "who typed a command is only said when the logs of the family are read" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        let (main, ls, other) = (prompt(box, "u1", "hi"), ran("t1", "ls"), std.text.replace(helper_log(box), "b1", "b2"))
+        for (path, text) in [(main_log(box), main.clone()), (helper_log(box), ls.clone()), (other.clone(), ls.clone())] { std.sys.write_text(path, text)? }
+        s.read_all()
+        s.read_all()
+        let call = Call { at: core.Time { ms: 5 }, typed: core.Time { ms: 0 }, caller: .Some(MAIN), dir: "$box/birds", top: "$box/birds", fenced: false, vars: [], made: [], args: ["note", "project", "it is clean"] }
+        std.sys.write_text(helper_log(box), "$ls${ran("t2", "hound note project 'it is clean'")}")?
+        s.look_for_chats()
+        let .Some(reading) = s.next_errand() else { assert false }
+        let p = s.take("birds")?
+        assert s.typist(p, call, MAIN) is .None
+        s.took(reading.run())
+        assert s.typist(p, call, MAIN) == .Some("claude agent-b1")
+        // A main chat that wrote a lot since then doesn't hide the call of another helper.
+        std.sys.write_text(other, "$ls${ran("t3", "hound note project 'not yet'")}")?
+        let long = "x"
+        for _i in 0..21 { long.push(long.clone()) }
+        std.sys.write_text(main_log(box), "$main${prompt(box, "u2", long)}")?
+        s.catch_up(mut p, MAIN)?
+        assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call }, MAIN) == .Some("claude agent-b2")
+    }
+}
