@@ -82,7 +82,7 @@ fn Server.checks(mut s: Server, mut p: Loaded, call: Call, id: core.Id, commit: 
     let all = [(check.clone(), p.project.tried(check, id, copy)) for check in checks]
     // Who only read or measured something has nothing to check. A change is made in a copy, or its check ran.
     if id != core.Id.project() && copy.is_empty() && !all.any({ a => a.1.any { t => t.mine } }) { return .Some([]) }
-    let key = if page.is_empty() { "check ${call.typed.ms} $id $top ${std.text.join(call.args, " ")}" } else { page }
+    let key = if page.is_empty() { "${call.typed.ms} check $id $top ${std.text.join(call.args, " ")}" } else { page }
     // A result is written down also if git has a problem.
     let said: Option<str> = try {
         p.open_code()?

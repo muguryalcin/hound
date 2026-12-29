@@ -1,4 +1,4 @@
-{"format":1}
+{"format":2}
 {"n":1,"at":"2026-12-10T07:02:00Z","in":"project","by":{"who":"hound"},"what":{"kind":"met","id":"c1","program":"claude","session":"1f0c2a77"}}
 {"n":2,"at":"2026-12-10T07:04:00Z","in":"project","by":{"who":"owner"},"what":{"kind":"note","text":"always report the leak in bits, and over at least 3 seeds"}}
 {"n":3,"at":"2026-12-10T07:05:00Z","in":"project","by":{"who":"owner"},"what":{"kind":"opened","id":"q3","title":"does the model need concepts at all?"}}

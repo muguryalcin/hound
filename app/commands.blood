@@ -69,7 +69,7 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             if all && call.fenced { fail Refusal { why: "from inside a sandbox hound only looks into its own project. Leave out --all" } }
             let question = std.text.join(words, " ")
             if core.Query.new(question, also).list.is_empty() { fail Refusal { why: "say what you look for with names, settings or error texts: hound find dropout --also p=0.1,overfit" } }
-            let key = "${by.by.chat() ?? core.Id.project()} ${call.top} ${call.fenced} ${call.typed.ms} $question ${std.text.join(also, " ")} $chats $outputs $all $json"
+            let key = "${call.typed.ms} ${by.by.chat() ?? core.Id.project()} ${call.top} ${call.fenced} $question ${std.text.join(also, " ")} $chats $outputs $all $json"
             let search = Search { question, also: also.clone(), home: s.home.clone(), name: p.name.clone(), top: call.top.clone(), chats: chats || outputs, outputs, all, json, fenced: call.fenced, asker: call.caller.clone(), now: by.now, zone: by.zone }
             let .Some(found) = s.fetched(key, .Search { key: key.clone(), search, program: s.program.clone() })? else { return .Later }
             .Now(Answer { code: 0, out: if json { "$found\n" } else { p.tell_news(by, c, found) } })
@@ -77,7 +77,7 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
         .Why { place } => {
             if !p.options.chats { fail Refusal { why: "hound doesn't read the chats of this project. The owner can allow it: hound options --chats on" } }
             let .File { path, line, print: "" } = core.Place.parse(place) else { fail Refusal { why: "name one line of a file: hound why app/chats.blood:120. For a run or a post: hound show r214" } }
-            let key = "why ${by.by.chat() ?? core.Id.project()} ${call.top} ${call.typed.ms} $place"
+            let key = "${call.typed.ms} why ${by.by.chat() ?? core.Id.project()} ${call.top} $place"
             let search = Search { question: "", home: s.home.clone(), name: p.name.clone(), top: call.top.clone(), chats: true, all: false, fenced: call.fenced, asker: .None, now: by.now, zone: by.zone, why: .Some(Wanted { paths: call.paths(path), line }) }
             let .Some(said) = s.fetched(key, .Search { key: key.clone(), search, program: s.program.clone() })? else { return .Later }
             .Now(Answer { code: 0, out: p.tell_news(by, c, said) })
@@ -110,7 +110,7 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             .Now(Answer { code: 0, out: "$say\n" })
         }
         .Tidy => {
-            let key = "tidy ${p.name} ${call.typed.ms}"
+            let key = "${call.typed.ms} tidy ${p.name}"
             let .Some(before) = s.chats.tidies.get_cloned(key) else {
                 s.chats.tidies.insert(key, size_of(disk([p.dir.clone()])))
                 s.chats.packs.append_move(p.packable(std.i64.MAX))

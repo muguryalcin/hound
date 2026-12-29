@@ -20,10 +20,10 @@ priv fn step(n: u64, kind: chat.Kind, text: str) -> str {
     "${std.json.encode(chat.Step { n, key: "k$n", kind, who: .Agent, text: text.clone(), output: .None, code: .None, at: .Some(core.Time { ms: n.to_i64() }), source: 0 })}\n"
 }
 
-/// A chat as an older hound left it, with the outputs in its lines.
+/// A chat with these lines.
 fn saved(file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text("$file.jsonl", text)?
-    std.sys.write_text("$file.json", "{\"session\":\"s\",\"size\":${text.len()},\"reader\":${std.json.encode(chat.Reader.new(.Claude, false))}}")?
+    std.sys.write_text("$file.json", "{\"session\":\"s\",\"words\":{\"plain\":${text.len()}},\"reader\":${std.json.encode(chat.Reader.new(.Claude, false))}}")?
 }
 
 priv fn finds(words: str, chats: bool, all: bool, fenced: bool, top: str = "/aa", outputs: bool = false) -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } fails { Refusal, std.sys.IoError } {

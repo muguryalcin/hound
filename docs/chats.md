@@ -27,7 +27,7 @@ typed counts as their words.
   then gives all that the command wrote its chat and its step, and whose turn it is, news and pages follow. It counts only for an entry
   that is unsure, in the same family, and if the step (in a script: the script) began before the entry. The starter's log comes
   before that of its helpers, because a fork begins with a copy. hound puts `| ` in front of a shown text that looks like such a line.
-  An answer that was cut away stays unsure. `hound tidy` looks through all saved chats once more.
+  An answer that was cut away stays unsure.
 - **Who wrote a line.** `hound why train.py:41` reads the saved chats when somebody asks, in the process that also searches,
   and keeps nothing. It takes the oldest edit that brought the line into the file with this path, in any copy of the project. A failed
   edit, a deleted file and a line that a patch only moved don't count. "Perhaps" stands before a folder that is gone and where
@@ -90,7 +90,7 @@ needs, all of `reads/`, and the record is written again without the texts. If th
 8 MB, and what a finished run printed from 16 KB on. Whole lines go into zstd pieces of 1 MB, so any place is read by
 unpacking one piece. The order makes a stop harmless: write the pieces, flush them, read them back and compare, write the
 lengths into `c5.json` or `out.json`, then remove the plain file. What lies behind the lengths doesn't count, and the next
-write cuts it off. Chats of an older hound, with the outputs in their lines, go the same way once. An output with a line over
+write cuts it off. A file with a line over
 8 MB stays plain. `hound tidy` packs everything now, and `code.git` too. A delete waits until a packing is over: both take `.tidy.lock`.
 
 Of a damaged file only what can't be read is left out. `show` counts the missing steps, `find` the missing parts, and `hound tidy`

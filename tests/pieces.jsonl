@@ -1,4 +1,4 @@
-{"format":1}
+{"format":2}
 {"n":1,"at":"2026-12-28T09:00:00Z","in":"project","by":{"who":"hound"},"what":{"kind":"met","id":"c1","program":"claude","session":"1f0c2a77"}}
 {"n":2,"at":"2026-12-28T09:01:00Z","in":"project","by":{"who":"agent","chat":"c1"},"what":{"kind":"opened","id":"e1","title":"Which learning rate is best?"}}
 {"n":3,"at":"2026-12-28T09:01:00Z","in":"e1","by":{"who":"agent","chat":"c1"},"what":{"kind":"own","text":"before the long training starts"}}

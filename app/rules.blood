@@ -159,8 +159,7 @@ fn Server.ask_at_end(mut s: Server, mut p: Loaded, run: core.Id, at: core.Time) 
     let held = s.held(p, run)
     if held.is_empty() { return }
     p.open_code() ?? ()
-    s.found.insert("end ${p.run_dir(run)}", .None)
-    s.errands.push(.End { name: p.name.clone(), run: run.clone(), at, held, case: p.case(run, ""), rulings: [] })
+    s.begin("end ${p.run_dir(run)}", .End { name: p.name.clone(), run: run.clone(), at, held, case: p.case(run, ""), rulings: [] })
 }
 
 /// Writes down what they said.
@@ -183,7 +182,7 @@ fn Server.rule(mut s: Server, mut p: Loaded, call: Call, by: core.Call, c: core.
     can_fence()?
     p.open_code() ?? ()
     let t = trial(s.home, rule_text(call.top, rule)?, force != .Tell)
-    let (key, print) = ("rule ${print_of(t.source)} ${t.before} ${p.name}", print_of(t.source))
+    let (key, print) = ("${call.typed.ms} rule ${print_of(t.source)} ${t.before} ${p.name}", print_of(t.source))
     let .Some(tried) = s.fetched(key, .Try { key: key.clone(), trial: t, name: p.name.clone(), code: p.code.clone() })? else { return .None }
     .Some(p.project.rule(by, name, rule, force, print, tried)?)
 }

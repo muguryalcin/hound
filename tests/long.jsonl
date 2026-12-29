@@ -1,4 +1,4 @@
-{"format":1}
+{"format":2}
 {"n":1,"at":"2026-12-20T06:00:00Z","in":"project","by":{"who":"hound"},"what":{"kind":"met","id":"c1","program":"claude","session":"1f0c2a77"}}
 {"n":2,"at":"2026-12-20T06:01:00Z","in":"project","by":{"who":"owner"},"what":{"kind":"opened","id":"q1","title":"is the leak that we saw in the first week still there when the split, the seeds and the size of the side channel are all changed together, or was it an accident?"}}
 {"n":3,"at":"2026-12-20T06:02:00Z","in":"q1","by":{"who":"agent","chat":"c1"},"what":{"kind":"opened","id":"e1","title":"train the concept model again with the new split, five seeds and a side channel of eight bits, and compare it with the plain model of the first week"}}

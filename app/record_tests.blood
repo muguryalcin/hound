@@ -23,22 +23,13 @@ test "a torn last line is cut off and reported" {
     }
 }
 
-test "an older hound finds the new format before it could write over a packed chat" {
-    provide { std.sys.MemFs } {
-        assert loaded("{\"format\":1}\n$MET")? == "1 " && on_disk() == "{\"format\":2}\n$MET"
-        let l = Loaded.load("/h", "birds")?
-        l.tell(core.Time.parse("2026-12-28T17:40:28.209Z")?, .Owner, core.Id.project(), .Note { text: "64 birds", on: .None })?
-        l.flush()?
-        assert loaded(on_disk())? == "2 "
-    }
-}
-
 test "what can't be understood stays as it is" {
     provide { std.sys.MemFs } {
         for c in [
             ("{\"format\":3}\n{\"new\":1}\n{\"to", "newer hound"),
             ("$FORMAT_LINE$MET{\"n\":2}\n$MET", "line 3: it can't be read"),
             ("$FORMAT_LINE$MET$MET", "line 3: expected entry 2"),
+            ("{\"format\":1}\n$MET", "line 1: this is no record"),
             ("", "line 1: this is no record"),
             ("$MET", "line 1: this is no record"),
         ] {

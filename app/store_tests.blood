@@ -7,7 +7,6 @@ priv fn did(n: u64) -> chat.Step {
     let output: Option<str> = match n % 5 { 0 => .None, 1 => .Some(""), 2 => .Some("loss ${n * 7919 % 1000}"), 3 => .Some("a \"quote\"\n\x1b[31mred \u{1F989} \\n"), _ => .Some(std.text.repeat("row ${n * 104729} ", 2_000)) }
     chat.Step { n, key: "k$n", kind: .Ran, who: .Agent, text: "make $n\n\"output\":", output, code: .None, at: .Some(core.Time { ms: n.to_i64() }), source: n }
 }
-priv fn old_line(s: chat.Step) -> str { "${std.json.encode(s)}\n" }
 priv fn all_of(file: str) -> Vec<chat.Step> needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     let k = kept(file)?
     [k.whole(s)? for s in steps_in(file, "")]
@@ -20,11 +19,12 @@ priv fn more(file: str, steps: Vec<chat.Step>) needs { std.sys.Fs } fails { Refu
     std.sys.Fs.write_atomic("$file.json", std.json.encode(Progress { words, outs, ..done }))?
 }
 
-test "an old chat and what came since are packed without a change, whatever a stop left behind" {
+test "a chat and what came since are packed without a change, whatever a stop left behind" {
     provide { Disk } {
         std.sys.Fs.make_dir_all("/p/chats")?
         let (file, want) = ("/p/chats/c1", [did(n) for n in 1..=300])
-        saved(file, std.text.join([old_line(s) for s in want], ""))?
+        saved(file, "")?
+        more(file, want)?
         assert all_of(file)? == want
         let now = [did(n) for n in 200..=400]
         more(file, now)?
@@ -37,7 +37,7 @@ test "an old chat and what came since are packed without a change, whatever a st
         assert pack_one("/p", "chats/c1").is_empty() && all_of(file)? == want
         assert kept(file)?.outs.lengths.ends.len() > 1 && !std.sys.Fs.exists("$file.jsonl")? && !std.sys.Fs.exists("$file.out")?
         // Stopped before the plain files went.
-        std.sys.write_text("$file.jsonl", old_line(did(1)))?
+        std.sys.write_text("$file.jsonl", "left")?
         std.sys.write_text("$file.out", "old")?
         assert all_of(file)? == want
         more(file, [did(401)])?
@@ -69,7 +69,8 @@ test "a damaged piece or a cut end only hides its own steps, and nothing is writ
     provide { Disk, hold.Sys, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/p/chats")?
         let (file, want) = ("/p/chats/c1", [did(n) for n in 1..=300])
-        saved(file, std.text.join([old_line(s) for s in want], ""))?
+        saved(file, "")?
+        more(file, want)?
         assert pack_one("/p", "chats/c1").is_empty() && damaged("/p/chats").is_empty()
         let first = kept(file)?.words.lengths.packed.len()
         let more_steps = [did(n) for n in 301..=400]

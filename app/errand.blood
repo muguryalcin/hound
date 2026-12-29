@@ -23,11 +23,11 @@ pub enum Errand {
     /// Compares the code of a folder with that of runs.
     Compare { key: str, compare: Compare }
     /// Reads the numbers of a run, or looks for those of a result.
-    Look { key: str, look: Look, hits: Option<Hits> }
+    Look { key: str, look: Look }
 }
 
 fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, hold.Sys } {
-    if e is .Search { key, .. } | .Tidy { key, .. } | .Try { key, .. } | .Compare { key, .. } {
+    if e is .Search { key, .. } | .Tidy { key, .. } | .Try { key, .. } | .Compare { key, .. } | .Look { key, .. } {
         let said: std.Result<str, Refusal> = try { .Ok(e.said()?) } catch {
             Refusal { why } => .Err(Refusal { why })
             code.GitError { text } => .Err(Refusal { why: text })
@@ -45,13 +45,12 @@ fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Clock, std.s
             }
             .List { program, db, logs }
         }
-        .Look { key, look, .. } => { let hits = look.run(); .Look { key, look, hits } }
         .End { name, run, at, held, case, .. } => { let rulings = ask_rules(held, [run.clone()], [std.json.encode(case)]); .End { name, run, at, held, case, rulings } }
         .Same { name, left, pairs } => { for x in mut pairs { x.count(left) }; .Same { name, left, pairs } }
         done => done
     }
 }
 
-priv fn Errand.said(e: Errand) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, std.os.Libc, hold.Sys } fails { Refusal, code.GitError, std.sys.IoError } {
-    match e { .Search { search, program, .. } => search.run_apart(program)?, .Tidy { dir, before, code, .. } => tidy(dir, before, code)?, .Try { trial, name, code, .. } => trial.run(name, code)?, .Compare { compare, .. } => compare.run()?, _ => "" }
+priv fn Errand.said(e: Errand) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, hold.Sys } fails { Refusal, code.GitError, std.sys.IoError } {
+    match e { .Search { search, program, .. } => search.run_apart(program)?, .Tidy { dir, before, code, .. } => tidy(dir, before, code)?, .Try { trial, name, code, .. } => trial.run(name, code)?, .Compare { compare, .. } => compare.run()?, .Look { look, .. } => look.run(), _ => "" }
 }

@@ -395,8 +395,7 @@ fn Server.took(mut s: Server, move done: Errand) needs { std.sys.Fs, std.sys.Std
         .List { logs, .. } => for l in move logs { s.add_log(l) },
         .Pack { dir, name, trouble } => {
             if !trouble.is_empty() { std.sys.Stdio.eprintln(trouble); s.chats.unpacked.push((dir.clone(), "$name: $trouble")) }
-            let file = std.text.strip_suffix("$dir/$name", ".json") ?? "$dir/$name"
-            let part = s.chats.parts.keys_view().to_vec().find { k => s.chats.parts.get_view(k) is .Some(p) && p.file == file }
+            let part = s.chats.parts.keys_view().to_vec().find { k => s.chats.parts.get_view(k) is .Some(p) && p.file == "$dir/$name" }
             if part is .Some(key) { let _ = s.chats.parts.modify(key, { mut p => p.stuck = if trouble.is_empty() { 0 } else { p.done.words.plain + p.done.outs.plain }; p.done.session = ""; p.load() }) }
         }
         _ => {}
@@ -549,7 +548,7 @@ priv fn Part.read_file(mut p: Part) -> Vec<chat.Step> needs { std.sys.Fs } fails
 
 /// So much of a file from here on, and how long all of it is.
 fn stretch(path: str, at: u64, most: u64) -> (Vec<u8>, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(path, .Read)?
+    let fd = std.sys.Fs.open(path, .ReadNonBlock)?
     defer std.sys.Fs.close_quiet(move fd)
     let len = std.sys.Fs.size(fd)?
     (if at < len { std.sys.Fs.read_exact_at(fd, at, std.num.min(most, len - at))? } else { [] }, len)

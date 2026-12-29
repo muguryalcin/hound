@@ -13,9 +13,7 @@ pub struct Reply {
     pub kind: str = "text/plain; charset=utf-8"
     pub body: Vec<u8> = []
     /// A file that is sent instead of the body, however long it is.
-    pub file: str = ""
-    /// The same for a file of ours that can be packed.
-    pub packed: Option<app.pack.File> = .None
+    pub file: Option<app.pack.File> = .None
     /// What the browser may do with it. A file of the project gets no scripts and an origin of its own.
     pub policy: str = OURS
     pub also: Vec<(str, str)> = []
@@ -130,26 +128,13 @@ priv fn hear_all(socket: std.os.Fd) -> Ask needs { std.sys.Net } fails { std.sys
 priv fn send(socket: std.os.Fd, move r: Reply) needs { std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout } {
     let head = "HTTP/1.1 ${r.status}\r\nContent-Type: ${r.kind}\r\nContent-Security-Policy: ${r.policy}\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n"
     for (name, value) in r.also { head.push("$name: $value\r\n") }
-    if r.file.is_empty() {
-        let packed = move r.packed ?? app.pack.known("", app.pack.Lengths {})
-        let (at, size) = (0u64, std.num.max(packed.lengths.len(), r.body.len()))
-        with_timeout(PATIENCE) { std.sys.Net.send(socket, std.bytes.of_str("${head}Content-Length: $size\r\n\r\n"))? }
-        while at < size {
-            let some = std.bytes.Bytes.new()
-            if r.body.is_empty() { let _ = packed.read(at, LIMIT, mut some)? } else { some.push_bytes(r.body[at..std.num.min(at + LIMIT, size)]) }
-            with_timeout(PATIENCE) { std.sys.Net.send(socket, some.view_of())? }
-            at += some.len()
-        }
-        return
-    }
-    let file = std.sys.Fs.open(r.file, .ReadNonBlockNoFollow)?
-    defer std.sys.Fs.close_quiet(move file)
-    let size = std.sys.Fs.size(file)?
+    let file = move r.file ?? app.pack.known("", app.pack.Lengths {})
+    let (at, size) = (0u64, std.num.max(file.lengths.len(), r.body.len()))
     with_timeout(PATIENCE) { std.sys.Net.send(socket, std.bytes.of_str("${head}Content-Length: $size\r\n\r\n"))? }
-    let at: u64 = 0
     while at < size {
-        let went = with_timeout(PATIENCE) { std.sys.Net.sendfile(socket, file, at, std.num.min(size - at, LIMIT))? }
-        if went == 0 { return }
-        at += went
+        let some = std.bytes.Bytes.new()
+        if r.body.is_empty() { let _ = file.read(at, LIMIT, mut some)? } else { some.push_bytes(r.body[at..std.num.min(at + LIMIT, size)]) }
+        with_timeout(PATIENCE) { std.sys.Net.send(socket, some.view_of())? }
+        at += some.len()
     }
 }

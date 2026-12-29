@@ -56,8 +56,7 @@ fn Server.same_rows(mut s: Server, p: Loaded, run: core.Id) -> Option<Vec<str>> 
     let ((said, open), key) = (p.same_rows(run), "same ${p.run_dir(run)}")
     if open.is_empty() { return .Some(said) }
     if !s.found.contains(key) {
-        s.found.insert(key, .None)
-        s.errands.push(.Same { name: p.name.clone(), left: s.left(p, run), pairs: open })
+        s.begin(key, .Same { name: p.name.clone(), left: s.left(p, run), pairs: open })
     }
     .None
 }

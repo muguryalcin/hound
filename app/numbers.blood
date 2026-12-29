@@ -20,11 +20,13 @@ pub struct Left { run: core.Id, dir: str, top: str, over: bool, files: Vec<files
 pub struct Look { left: Vec<Left>, wanted: Vec<core.Wanted> }
 
 /// Which numbers were found, and what wasn't searched.
+@derive(std.Json)
 pub struct Hits { pub found: Vec<bool> = [], pub maybe: Vec<str> = [], pub missed: Vec<str> = [] }
 
-pub fn Look.run(e: Look) -> Option<Hits> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc } {
+/// Says what it found, as json, or nothing if it only read.
+pub fn Look.run(e: Look) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc } {
     let now = Look { left: [l.looked() for l in e.left], wanted: e.wanted.clone() }
-    if !now.wanted.is_empty() { return .Some(now.search()) }
+    if !now.wanted.is_empty() { return std.json.encode(now.search()) }
     for l in now.left {
         let (numbers, curves) = l.read()
         try {
@@ -35,7 +37,7 @@ pub fn Look.run(e: Look) -> Option<Hits> needs { std.sys.Fs, std.sys.Clock, std.
             std.sys.Fs.write_atomic("${l.dir}/numbers.json", std.json.encode(numbers))?
         } catch { std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind)) }
     }
-    .None
+    ""
 }
 
 priv fn Left.looked(l: Left) -> Left needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
@@ -100,16 +102,11 @@ fn Server.left(s: Server, p: Loaded, run: core.Id) -> Left needs { Machine } {
 /// Has the numbers of a run read, if nobody does it already.
 fn Server.read_numbers(mut s: Server, p: Loaded, run: core.Id) needs { Machine } {
     let key = p.run_dir(run)
-    if s.hits.contains(key) { return }
+    if s.found.contains(key) { return }
     let left = s.left(p, run)
     // Those of others don't count for the limit. What a run that still goes has left isn't known here yet.
     p.share(mut left, [run.clone()])
-    s.send(key, Look { left: [left], wanted: [] })
-}
-
-priv fn Server.send(mut s: Server, key: str, move look: Look) {
-    s.hits.insert(key.clone(), .None)
-    s.errands.push(.Look { key: key.clone(), look, hits: .None })
+    s.begin(key, .Look { key: key.clone(), look: Look { left: [left], wanted: [] } })
 }
 
 /// Says at each number out of a file whose it is, and leaves out those of other runs.
@@ -174,10 +171,10 @@ fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, 
     }
     if !c.known().all({ x => x }) && !runs.is_empty() {
         // Only ends and extremes are kept of a column, and other files can hold numbers too.
-        let key = "$id ${call.typed.ms} ${std.text.join([w.text.clone() for w in c.wanted], " ")}"
-        let state = s.hits.get_cloned(key)
-        if state is .Some(.Some(more)) {
-            let _ = s.hits.remove(key)
+        let key = "${call.typed.ms} $id ${std.text.join([w.text.clone() for w in c.wanted], " ")}"
+        let state = s.found.get_cloned(key)
+        if state is .Some(.Some(.Ok(said))) {
+            let more = std.json.decode<Hits>(said) ?? Hits { found: c.found.clone() }
             for i in 0..c.found.len() { c.found[i] = c.found[i] || more.found[i] }
             c.maybe = more.maybe.clone()
             c.missed = more.missed.clone()
@@ -185,7 +182,7 @@ fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, 
             if state is .None {
                 let left = [s.left(p, run) for run in runs]
                 for l in mut left { p.share(mut l, runs); l.files.append_move(p.did(l.run).read.filter { f => core.is_settings(f.path) }) }
-                s.send(key, Look { left, wanted: c.wanted.clone() })
+                s.begin(key, .Look { key: key.clone(), look: Look { left, wanted: c.wanted.clone() } })
             }
             if call.at.ms - call.typed.ms < 4 * READING { return .None }
             c.missed.push("all files, that takes longer than ${4 * READING / 1000}s")

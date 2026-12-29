@@ -12,21 +12,13 @@ fn look_around(command: Vec<str>, dir: str, vars: Vec<str>) -> (core.Around, Map
         exe = if own { "" } else { above(dir, ".venv/bin/python") }
     }
     // As with pyenv, where it picks one of many.
-    if first_bytes(exe).starts_with("#!") { exe = "" }
+    if std.bytes.starts_with((stretch(exe, 0, 2) ?? ([], 0)).0, "#!") { exe = "" }
     look_again(core.Around { exe, paths: variable(vars, "PYTHONPATH"), dir: dir.clone(), home: std.sys.home_dir() ?? "" })
 }
 
 priv fn variable(vars: Vec<str>, name: str) -> str {
     for v in vars { if v.starts_with("$name=") { return v[name.len() + 1..].clone() } }
     ""
-}
-
-priv fn first_bytes(file: str) -> str needs { std.sys.Fs } {
-    let bytes = std.bytes.Bytes.new()
-    let fd = std.sys.Fs.open(file, .ReadNonBlock) ?? { return "" }
-    defer std.sys.Fs.close_quiet(move fd)
-    let _ = std.sys.Fs.read_at(fd, 0, 200, mut bytes) ?? 0
-    std.text.from_utf8_lossy(bytes.view_of())
 }
 
 /// The same at the same place now.

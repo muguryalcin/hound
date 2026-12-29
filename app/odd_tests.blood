@@ -82,7 +82,7 @@ test "no odd file ends the server" (seed: u64) {
             std.sys.Fs.write("/odd", o.bytes("{\"name\":\"aa\",\"top\":\"/aa\"}"))?
             let options: Option<Options> = try read_json<Options>("/odd")
             let there: Option<ProjectFile> = try read_json<ProjectFile>("/odd")
-            let record: Option<core.Project> = try read_record("/odd", o.bytes("{\"format\":1}\n{\"n\":1,\"at\":\"2026-12-28T17:40:28.209Z\",\"in\":\"project\",\"by\":{\"who\":\"owner\"},\"what\":{\"kind\":\"note\",\"text\":\"x\"}}\n"))
+            let record: Option<core.Project> = try read_record("/odd", o.bytes("{\"format\":2}\n{\"n\":1,\"at\":\"2026-12-28T17:40:28.209Z\",\"in\":\"project\",\"by\":{\"who\":\"owner\"},\"what\":{\"kind\":\"note\",\"text\":\"x\"}}\n"))
             let _ = (options, there, record)
         }
     }

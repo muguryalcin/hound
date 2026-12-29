@@ -17,7 +17,7 @@ def env(home):
 def new_home(home):
     os.makedirs(home + "/projects/birds")
     json.dump({"top": top, "chats": True}, open(home + "/projects/birds/options.json", "w"))
-    open(home + "/projects/birds/record.jsonl", "w").write('{"format":1}\n')
+    open(home + "/projects/birds/record.jsonl", "w").write('{"format":2}\n')
 
 
 def hound(home, *words):
@@ -85,19 +85,6 @@ def read_all(home, count):
     raise AssertionError("the server didn't read everything")
 
 
-def to_old(home):
-    """As a hound before this one kept chats: outputs in the lines, one length."""
-    chats = home + "/projects/birds/chats/"
-    for name, all in steps(home).values():
-        text = "".join(json.dumps(s, ensure_ascii=False, separators=(",", ":")) + "\n" for s in all.values())
-        done = json.load(open(chats + name + ".json"))
-        del done["words"], done["outs"]
-        open(chats + name + ".jsonl", "w").write(text)
-        json.dump({**done, "size": len(text.encode())}, open(chats + name + ".json", "w"))
-        if os.path.exists(chats + name + ".out"):
-            os.remove(chats + name + ".out")
-
-
 try:
     os.makedirs(logs), os.makedirs(top + "/.hound")
     json.dump({"name": "birds"}, open(top + "/.hound/project.json", "w"))
@@ -107,7 +94,6 @@ try:
     new_home(ours)
     read_all(ours, sum(count.values()) // 2)
     kill(server(ours))
-    to_old(ours)
     asked = wrong = packed = again = hits = 0
     span = 0.3
     for i in range(KILLS):

@@ -436,31 +436,6 @@ test "hound's own answer in the log of a script tells who typed it, once the scr
     }
 }
 
-test "tidy names what older chats typed, also when they are packed" {
-    provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        std.sys.write_text(main_log(box), "${prompt(box, "u1", "hi")}${script("t1")}")?
-        std.sys.write_text(helper_log(box), script("t2"))?
-        s.read_all()
-        let said = s.hears(box, ["note", "project", "same"])?
-        std.sys.write_text(helper_log(box), "${script("t2")}${over("t2", [("hound note", said)])}")?
-        // As an older hound left it: read and packed, and nobody looked for answers.
-        s.look_for_chats()
-        while s.next_errand() is .Some(e) { s.took(e.run()) }
-        let _ = s.chats.parts.modify("birds claude agent-b1", { mut x => x.done.answers.told = [] })
-        assert pack_one("$box/h/projects/birds", "chats/c2").is_empty()
-        s.read_all()
-        assert typists(box)? == ["project.3 c1?"]
-        s.chats.packs = (s.projects.get_cloned("birds") ?? Loaded.load("$box/h", "birds")?).packable(std.i64.MAX)
-        s.read_all()
-        assert typists(box)?[0].starts_with("project.3 c2 c2:")
-    }
-}
-
 /// Whose words an agent of this log quotes, so long after it typed the command.
 priv fn Server.whose(mut s: Server, box: str, key: str, said: str, ms: i64) -> str needs { Machine } fails { Refusal, std.sys.IoError } {
     let call = Call { at: core.Time { ms }, typed: core.Time { ms: 0 }, caller: .Some(MAIN), dir: "$box/birds", top: "$box/birds", fenced: false, vars: [], made: [], args: [] }

@@ -28,8 +28,6 @@ pub struct Server {
     /// What has to be done beside the loop, and what those said that a command waits for: nothing as long as they run.
     errands: Vec<Errand> = []
     found: Map<str, Option<std.Result<str, Refusal>>> = Map.new()
-    /// Which numbers of a result were found. None as long as the search goes on.
-    hits: Map<str, Option<Hits>> = Map.new()
     /// None if no port was free.
     door: Option<http.Door> = .None
     watchers: Vec<Watcher> = []
@@ -100,35 +98,14 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
                 heard += 1
             }
             match jobs.recv() ?? .Tick {
-                .Done { errand } => match move errand {
-                    .Found { key, said } => {
-                        s.checked(key, said)
-                        s.found.insert(key.clone(), .Some(said))
-                        s.try_again(mut waiting)
-                        // Its command may be gone.
-                        let _ = s.found.remove(key)
+                .Done { errand } => {
+                    s.back(move errand) catch {
+                        Refusal { why } | core.Misfit { why, .. } => std.sys.Stdio.eprintln(why)
+                        std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
                     }
-                    .Look { key, hits, .. } => {
-                        if hits is .Some(_) { s.hits.insert(key, hits) } else { let _ = s.hits.remove(key) }
-                        s.try_again(mut waiting)
-                    }
-                    .End { name, run, at, rulings, .. } => {
-                        s.end_said(name, run, at, rulings) catch {
-                            Refusal { why } | core.Misfit { why, .. } => std.sys.Stdio.eprintln(why)
-                            std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
-                        }
-                        s.try_again(mut waiting)
-                    }
-                    .Same { name, left, pairs } => {
-                        s.same_said(name, left.run, pairs) catch {
-                            Refusal { why } | core.Misfit { why, .. } => std.sys.Stdio.eprintln(why)
-                            std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
-                        }
-                        s.try_again(mut waiting)
-                    }
-                    // A command may wait for what was read.
-                    e => { s.took(move e); s.try_again(mut waiting) }
-                },
+                    // A command may wait for it.
+                    s.try_again(mut waiting)
+                }
                 .Page { desk, socket, ask } => if s.visit(desk, socket, ask) is .Some(reply) { let _ = desks[desk].send(reply) },
                 .Mail { folder } => {
                     s.deliver(folder, mut waiting)
@@ -154,7 +131,7 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
     }
 }
 
-priv fn Server.try_again(mut s: Server, mut waiting: Vec<Letter>) needs { Machine } {
+fn Server.try_again(mut s: Server, mut waiting: Vec<Letter>) needs { Machine } {
     let again = std.mem.replace(mut waiting, Vec.new_linear())
     for l in move again { s.handle(l, mut waiting) }
 }
@@ -164,9 +141,30 @@ fn Server.fetched(mut s: Server, key: str, move errand: Errand) -> Option<str> f
     if s.found.get_cloned(key) is .Some(state) {
         return match state { .Some(.Ok(said)) => .Some(said), .Some(.Err(e)) => fail e, .None => .None }
     }
+    s.begin(key, move errand)
+    .None
+}
+
+fn Server.begin(mut s: Server, key: str, move errand: Errand) {
     s.found.insert(key.clone(), .None)
     s.errands.push(errand)
-    .None
+}
+
+/// What was said to a command stays until it has its answer or is gone, because it can wait for more than one errand.
+priv fn Server.forget(mut s: Server, l: Letter) { s.found.retain { key, _ => !key.starts_with("${l.sent().ms} ") } }
+
+/// Keeps what an errand brought.
+fn Server.back(mut s: Server, move done: Errand) needs { Machine } fails { Refusal, core.Misfit, std.sys.IoError } {
+    match move done {
+        .Found { key, said } => {
+            s.checked(key, said)
+            // Keys of commands begin with the time. If this one is gone, nobody wants it any more.
+            if s.found.remove(key).is_some() && std.text.is_ascii_digit(key.byte(0)) { s.found.insert(key, .Some(said)) }
+        }
+        .End { name, run, at, rulings, .. } => s.end_said(name, run, at, rulings)?
+        .Same { name, left, pairs } => s.same_said(name, left.run, pairs)?
+        e => s.took(move e)
+    }
 }
 
 /// A command that looks whether a server lives holds the lock for a moment, so one try isn't enough.
@@ -261,7 +259,7 @@ priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) n
         if l.is_over() { l.close() } else { waiting.push_linear(l) }
         return
     }
-    if !l.is_waiting() { l.close(); return }
+    if !l.is_waiting() { s.forget(l); l.close(); return }
     let reply = try { s.answer(l)? } catch {
         Refusal { why } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
         std.sys.IoError { path, kind } => Reply.Now(Answer { code: 1, err: "hound: ${io_text(path, kind)}\n" })
@@ -273,6 +271,7 @@ priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) n
                 // Whoever waits only notices if we are gone. Everything that counts is on the disk.
                 e => { std.sys.Stdio.eprintln(io_text(e.path, e.kind)); std.sys.Process.exit(1) }
             }
+            s.forget(l)
             l.close()
         }
         .Begun(answer) => {

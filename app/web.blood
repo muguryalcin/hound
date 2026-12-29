@@ -162,7 +162,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
     let id = core.Id.parse(leaf) ?? core.Id.new(.Chat, 1)
     if core.Id.parse(leaf) is .Some(c) && c.kind() == .Chat { return p.saved(mut look, c, a)? }
     if id.kind() == .Chat || !p.project.has(id) { return nothing(a.path) }
-    if has(a, "out") && id.kind() == .Run { return http.Reply { packed: .Some(pack.open("${p.run_dir(id)}/out")?), policy: http.THEIRS } }
+    if has(a, "out") && id.kind() == .Run { return http.Reply { file: .Some(pack.open("${p.run_dir(id)}/out")?), policy: http.THEIRS } }
     look.mark = p.mark("$id")
     let open = p.beside(id, mut look, a)
     http.whole("text/html", page.thread(p.project, look, open))
@@ -217,7 +217,7 @@ priv fn Loaded.file(mut p: Loaded, look: page.Look, a: http.Ask) -> http.Reply n
         if !real.starts_with("$top/") { fail Refusal { why: "$path is outside of the project" } }
         let is = std.sys.Fs.stat(real)?
         if !(is.kind is .File) { fail Refusal { why: "$path is no file" } }
-        if is.len <= TEXT { reply.body = std.sys.Fs.read(real)? } else { reply.file = real }
+        if is.len <= TEXT { reply.body = std.sys.Fs.read(real)? } else { reply.file = .Some(pack.plain(real)?) }
     } else {
         p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
         try {
@@ -228,7 +228,7 @@ priv fn Loaded.file(mut p: Loaded, look: page.Look, a: http.Ask) -> http.Reply n
         } catch { code.GitError { .. } => fail Refusal { why: "hound didn't keep this content of $path" }, e => fail e }
     }
     if !picture.is_empty() { return http.Reply { kind: picture, ..reply } }
-    if reply.file.is_empty() && reply.body.len() <= TEXT && !reply.body.contains(0) && (try std.text.from_utf8_slice(reply.body)) is .Ok(text) {
+    if reply.file is .None && reply.body.len() <= TEXT && !reply.body.contains(0) && (try std.text.from_utf8_slice(reply.body)) is .Ok(text) {
         let of = core.Id.parse(a.word("of")) ?? core.Id.project()
         if of == core.Id.project() { for run in p.project.runs() { if p.did(run).read.any({ f => f.path == path }) { of = run.clone() } } }
         let about = p.project.thread(of).parent

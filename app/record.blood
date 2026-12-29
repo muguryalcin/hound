@@ -3,7 +3,6 @@ namespace app
 
 /// Since 2 chats and outputs are packed. An older hound would begin such a chat anew and write over it.
 priv const FORMAT: u64 = 2
-priv const FIRST_FORMAT: str = "{\"format\":1}\n"
 pub const FORMAT_LINE: str = "{\"format\":2}\n"
 
 pub struct Loaded {
@@ -54,18 +53,13 @@ pub fn Loaded.load(home: str, name: str) -> Loaded needs { std.sys.Fs } fails { 
     let project = read_record(file, bytes[0..whole])?
     project.name = name.clone()
     let news = ""
-    let old = std.bytes.starts_with(bytes, FIRST_FORMAT)
-    if old || whole < bytes.len() {
+    if whole < bytes.len() {
         // Only after everything else was read: a record of a newer hound stays as it is.
         let fd = std.sys.Fs.open(file, .ReadWrite)?
         defer std.sys.Fs.close_quiet(move fd)
-        if old {
-            let _ = std.sys.write_at_non_append_fd(fd, 0, FORMAT_LINE)?
-            std.sys.Fs.sync(fd, .Stable)?
-        }
         std.sys.Fs.truncate(fd, whole)?
         changed = (std.sys.Fs.stat_fd(fd)?).modified
-        if whole < bytes.len() { news = "the last line of $file was torn and is cut off. It was never answered" }
+        news = "the last line of $file was torn and is cut off. It was never answered"
     }
     let heard: Map<str, u64> = read_json("$home/projects/$name/seen.json") ?? Map.new()
     Loaded { name: name.clone(), options, news, dir: "$home/projects/$name", heard, file, saved: project.entries.len(), project, size: whole, changed }
@@ -91,7 +85,7 @@ pub fn read_record(file: str, bytes: [u8]) -> core.Project fails { Refusal } {
         if line == 1 {
             let found = try { std.json.Cursor.new(text).field("format")?.as_u64()? } catch { std.json.Bad { .. } => 0 }
             if found > FORMAT { fail Refusal { why: "$file was written by a newer hound. Update hound to use it" } }
-            if found == 0 { fail Refusal { why: "$file, line 1: this is no record of hound. Nothing was changed" } }
+            if found < FORMAT { fail Refusal { why: "$file, line 1: this is no record that hound still reads. Nothing was changed" } }
             continue
         }
         try { project.add(std.json.decode_bytes<core.Entry>(text)?)? } catch {

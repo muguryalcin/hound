@@ -44,11 +44,11 @@ echo made-up >"$HOME/.ssh/key"
 echo '{"name":"birds"}' | tee "$box/birds/.hound/project.json" >"$box/copy/.hound/project.json"
 echo '{"name":"new"}' >"$box/new/.hound/project.json"
 printf '{"top":"%s","chats":false}' "$box/birds" >"$HOUND_HOME/projects/birds/options.json"
-echo '{"format":1}' >"$record"
+echo '{"format":2}' >"$record"
 mkdir -p "$HOUND_HOME/projects/chatty" "$box/chatty/.hound" "$HOME/.codex/sessions"
 echo '{"name":"chatty"}' >"$box/chatty/.hound/project.json"
 printf '{"top":"%s","chats":true}' "$box/chatty" >"$HOUND_HOME/projects/chatty/options.json"
-echo '{"format":1}' >"$HOUND_HOME/projects/chatty/record.jsonl"
+echo '{"format":2}' >"$HOUND_HOME/projects/chatty/record.jsonl"
 cd "$box/birds/src" || exit 2
 # Copies are made with git here, so that no test leaves something in the ovnfs of this Mac.
 mkdir "$box/bin" && printf '#!/bin/sh\nexit 1\n' >"$box/bin/ovnfs" && chmod +x "$box/bin/ovnfs"

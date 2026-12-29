@@ -81,8 +81,7 @@ concepts/.hound/               in the project
 The record is written by one process, one line at a time, and flushed before the answer goes out.
 A torn last line is cut off at the start and reported. Nothing in it changes later, except that the owner
 can delete: the entries keep their places, names and links, and lose their texts. The first line is
-`{"format":2}`, since chats and outputs are packed. The server turns a 1 into a 2 when it loads a record, before it writes
-anything else. A hound that is older than a record leaves it alone and asks for an update.
+`{"format":2}`, since chats and outputs are packed. hound leaves a record with any other number alone and says so.
 
 `seen.json` and `reads/` are not part of the record and may be lost. Then nobody hears again what they missed,
 and a reader begins again. `seen.json` also has what each chat asked about, as `c5 e12`, and
