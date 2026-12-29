@@ -1,0 +1,173 @@
+/// Finds out what the checks of the project say about a folder or a commit. The sentence itself is made in `core`.
+namespace app
+
+/// Work beside the loop. `checks` has all runs of each check. Without a `commit` it is about the folder as it is now.
+pub struct Compare { git: code.Code, dir: str, top: str, copy: str, commit: str, data: Vec<str>, checks: Vec<(str, Vec<core.Tried>)> }
+
+/// A line for each check.
+pub fn Compare.run(e: Compare) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.os.Libc } fails { code.GitError, std.sys.IoError } {
+    // A delete waits for this too: it takes out code that we may just count on.
+    let lock = std.sys.Fs.lock_path("${e.dir}/compare")?
+    defer std.sys.Fs.Lock.release(move lock)
+    let now = code.Saved { tree: "" }
+    if e.commit.is_empty() { now = e.git.save_beside(e.top)? } else {
+        // With "./" only this folder counts, if the project is a part of its repository.
+        now.tree = (e.git.theirs(e.top, ["rev-parse", "--verify", "-q", "${e.commit}:./"]) ?? return "").trim().clone()
+        now.files = e.git.files(now.tree) ?? []
+    }
+    let lines: Vec<str> = []
+    for (check, tried) in e.checks {
+        let some = core.relevant(tried, now.tree)
+        // Only a check that failed tells how many lines are different.
+        let counts = some.any { t => !t.passed }
+        // Each run asks git several things, so all of them do it at the same time.
+        let runs = std.tasks.par_map_dynamic(some, 1, { was =>
+            let t = was.clone()
+            if t.code.is_empty() { return t }
+            let did: Option<files.Files> = try { read_json<files.Files>("${e.dir}/runs/${t.run}/files.json")? }
+            // Files of a thread are no code. Whoever works there meanwhile reads them, not the check.
+            did = did.map { move d => files.Files { read: d.read.filter { f => !f.path.starts_with(".hound/files/") }, ..d } }
+            let here = e.commit.is_empty() && t.copy == e.copy
+            let changes = try { if counts { e.git.changes(t.code, now.tree, false)? } else { e.git.touched(t.code, now.tree)? } } catch { code.GitError { .. } | std.sys.IoError { .. } => { t.code = ""; return t } }
+            let tests = [c.path.clone() for c in changes if t.passed && core.is_test(check, c.path)]
+            let head = if e.commit.is_empty() { "HEAD" } else { e.commit.clone() }
+            let (found, merged) = all {
+                drift(e.git, did, changes.clone(), t.end, e.top, here, now, e.data)
+                e.git.merged(e.top, t.commit, core.Start { command: [], host: "", code: now.tree.clone(), commit: head.clone() }, tests)
+            }
+            t.drift = core.Drift { merged, packages: ["${l.name} ${l.before} -> ${l.after}" for l in core.other_packages(packages_of(e.dir, t.run), look_again(around_of(e.dir, t.run)).1)], ..found }
+            t
+        })
+        lines.push(core.say_check(check, runs, if e.commit.is_empty() { "" } else { " on exactly this code" }))
+    }
+    std.text.join(lines, "\n")
+}
+
+/// What is different between a folder as a run found it and a later state of it, or of another one. What hound can't
+/// know is in `unseen`, so that nobody takes it for the same. git found the `changes`, and the run was over at `end`.
+fn drift(git: code.Code, saw: Option<files.Files>, move changes: Vec<core.Change>, end: core.Time, top: str, here: bool, now: code.Saved, data: Vec<str>) -> core.Drift needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let out = core.Drift { files: changes }
+    let .Some(did) = saw else { out.unseen.push("what it did with files is lost"); return out }
+    for part in did.partly.split("; ") { if part.starts_with(files.BLIND) { out.blind = true } else if !part.is_empty() { out.unseen.push(part.clone()) } }
+    for path in now.changed { out.unseen.push("$path changed while hound looked") }
+    core.add_big(did.big, now.big, mut out.files)
+    let (known, made, dirs) = (set_of(now.files), set_of(paths(did.made())), Set.new<str>())
+    for c in out.files { let _ = known.insert(c.path.clone()) }
+    for k in now.big {
+        let _ = known.insert(k.path.clone())
+        if k.path.ends_with("/") { out.unseen.push("${k.path} is a repository of its own") }
+    }
+    // What git ignores or lies elsewhere has no saved content, only a size and a time.
+    out.ignored = out.blind
+    for f in did.read {
+        if known.contains(f.path) || made.contains(f.path) { continue }
+        if !f.path.starts_with("/") { out.ignored = true }
+        if !here && !f.path.starts_with("/") { out.unseen.push("${f.path} is not a part of the code"); continue }
+        if files.stamp_of(top, f.path) != .Some(f.clone()) { out.others.push(f.path.clone()) }
+        let dir = std.path.parent(f.path) ?? ""
+        while !dir.is_empty() && dir != "/" && dirs.insert(dir.clone()) { dir = if data.contains(dir) { "" } else { std.path.parent(dir) ?? "" } }
+    }
+    // Such a folder has another time if something came or went in it, as for `cat data/*.csv`.
+    for dir in dirs.items() { if (std.sys.Fs.stat(std.path.join(top, dir)) catch { std.sys.IoError { .. } => continue }).modified.ns / 1_000_000 > end.ms { out.others.push("$dir/") } }
+    let touched = paths(did.made())
+    touched.append_cloned(did.gone)
+    touched.append_cloned(did.touched)
+    // Of what a build leaves git sees nothing.
+    let inside = touched.filter { path => !path.starts_with("/") }
+    let ignored = set_of(git.ignored(top, inside.filter { path => !known.contains(path) }))
+    out.during = inside.filter { path => !ignored.contains(path) }
+    out
+}
+
+/// The commands that count as a check of the project, as the folder names them.
+fn checks_of(top: str) -> Vec<str> needs { std.sys.Fs } { (read_json<ProjectFile>("$top/.hound/project.json") ?? ProjectFile { name: "" }).check }
+
+/// A line for every check, about a commit or the folder where a thread is worked on. None: ask again when they are there.
+fn Server.checks(mut s: Server, mut p: Loaded, call: Call, id: core.Id, commit: str = "", page: str = "") -> Option<Vec<str>> needs { Machine } {
+    let top = if id == core.Id.project() || p.home_of(call.top) == id { call.top.clone() } else { p.folder_of(id) }
+    let checks = checks_of(top)
+    // A question has no code of its own.
+    if checks.is_empty() || id.kind() == .Question { return .Some([]) }
+    let copy = p.copy_at(top)
+    let all = [(check.clone(), p.project.tried(check, id, copy)) for check in checks]
+    // Who only read or measured something has nothing to check. A change is made in a copy, or its check ran.
+    if id != core.Id.project() && copy.is_empty() && !all.any({ a => a.1.any { t => t.mine } }) { return .Some([]) }
+    let key = if page.is_empty() { "${call.typed.ms} check $id $top ${std.text.join(call.args, " ")}" } else { page }
+    // A result is written down also if git has a problem.
+    let said: Option<str> = try {
+        p.open_code()?
+        let .Some(git) = p.code.clone() else { assert false }
+        s.fetched(key, .Compare { key: key.clone(), compare: Compare { git, dir: p.dir.clone(), top: top.clone(), copy, commit: commit.clone(), data: p.options.data.clone(), checks: all } })?
+    } catch {
+        Refusal { why } | code.GitError { text: why } => .Some("hound can't compare the code: $why")
+        std.sys.IoError { path, kind } => .Some("hound can't compare the code: ${io_text(path, kind)}")
+    }
+    let place = if top == call.top { "" } else { "in $top: " }
+    said.map { move text => ["$place$line" for line in text.lines()] }
+}
+
+/// What a page says about the checks of an experiment. `at` is how many entries there were, and `news` how often it changed.
+pub struct Checked { pub lines: Vec<str> = [], at: u64 = 0, pub news: u64 = 0 }
+
+/// Has the checks looked at for a page that was opened, and after every new entry. Only for an answer, and if one ran.
+fn Server.check_for_page(mut s: Server, mut p: Loaded, id: core.Id, opened: bool) needs { Machine } {
+    let (known, at, top) = (p.checked.get_cloned(id) ?? Checked {}, p.project.entries.len(), p.folder_of(id))
+    if p.project.result(id) is .None || !opened && known.at == at { return }
+    p.checked.insert(id.clone(), Checked { at, ..known })
+    if !checks_of(top).any({ check => !p.project.tried(check, id, p.copy_at(top)).is_empty() }) { return }
+    let t = core.Time { ms: 0 }
+    let _ = s.checks(mut p, Call { at: t, typed: t, caller: .None, dir: top.clone(), top, fenced: false }, id, "", "page ${p.name} $id")
+}
+
+/// Keeps what an errand found out for a page. The page hears of it if it is something else than before.
+fn Server.checked(mut s: Server, key: str, said: std.Result<str, Refusal>) {
+    let words = key.split(" ")
+    if words[0] != "page" || words.len() != 3 { return }
+    let (.Ok(text), .Some(id)) = (said.clone(), core.Id.parse(words[2])) else { return }
+    if move s.projects.remove(words[1]) is .Some(p) {
+        let known = p.checked.get_cloned(id) ?? Checked {}
+        if known.lines != text.lines() { p.checked.insert(id, Checked { lines: text.lines(), news: known.news + 1, ..known }) }
+        s.projects.insert(words[1].clone(), p)
+    }
+}
+
+/// Where somebody works on an experiment: where it ran last, or in its copy.
+fn Loaded.folder_of(p: Loaded, id: core.Id) -> str needs { std.sys.Fs } {
+    let copies: Vec<str> = [std.sys.Fs.resolve("${p.dir}/copies/hound-$id") ?? ""]
+    let looks = p.project.looks(id)
+    for r in p.project.within(id) {
+        if r.kind() != .Run || looks.contains(r) { continue }
+        let copy = p.project.started(r).copy
+        if copy.is_empty() { copies = copies.slice(0, 1) } else { copies.push(copy.clone()) }
+    }
+    while (try copies.pop()) is .Ok(copy) { if !copy.is_empty() && (std.sys.Fs.exists("$copy/.hound/project.json") ?? false) { return copy } }
+    p.options.top.clone()
+}
+
+/// The experiment that this folder is the copy of, or that somebody worked on last there, or the project. An idea holds no runs yet.
+fn Loaded.home_of(p: Loaded, top: str) -> core.Id needs { std.sys.Fs } {
+    for e in std.sys.Fs.list("${p.dir}/copies") ?? [] {
+        let .Some(id) = core.Id.parse(std.text.strip_prefix(e.name, "hound-") ?? "") else { continue }
+        if !p.project.has(id) || p.project.state(id) is .Idea | .Deleted { continue }
+        if "$top/".starts_with("${std.sys.Fs.resolve("${p.dir}/copies/${e.name}") ?? ""}/") { return id }
+    }
+    if p.worked_in(top) is .Some(id) && p.project.has(id) && !(p.project.state(id) is .Idea | .Deleted) { return id }
+    core.Id.project()
+}
+
+/// Where a file is that somebody named in a copy: what isn't there of `.hound/files` is in the project's own folder.
+fn Loaded.home_for(p: Loaded, top: str, path: str) -> str needs { std.sys.Fs } {
+    if path.starts_with(".hound/files/") && !(std.sys.Fs.exists("$top/$path") ?? false) { p.options.top.clone() } else { top.clone() }
+}
+
+/// The text for a pull request. Nobody else can open the paths of this machine.
+fn Loaded.for_pr(mut p: Loaded, name: str, checks: Vec<str>) -> str needs { Machine } fails { Refusal, core.Refusal } {
+    let id = p.project.named(name)?
+    if id.kind() != .Experiment { fail Refusal { why: "--pr is for an experiment: hound show e48 --pr" } }
+    let text = p.project.for_pr(id, checks)
+    if p.project.result(id) is .Some(n) && p.project.entry(n).what is .Result { file: .Some(f), .. } && p.code is .Some(git) {
+        text.push("\n\n${std.text.from_utf8_lossy(git.read(f.print, "", 65_536) ?? [])}")
+    }
+    for top in [p.folder_of(id), p.options.top.clone()] { text = text.replace("in $top: ", "").replace("$top/", "") }
+    text.replace(std.sys.home_dir() ?? "\0", "~")
+}

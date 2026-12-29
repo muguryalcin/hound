@@ -1,0 +1,121 @@
+/// `hound why`: finds who wrote a line in the saved chats, in the moment when somebody asks. Like a search it runs beside
+/// the server and leaves nothing in its memory.
+namespace app
+
+/// A line of a file, which can be meant from two folders.
+@derive(std.Json)
+pub struct Wanted { pub paths: Vec<str>, pub line: u64 }
+
+/// A step that wrote the line, for sure or perhaps. `tops` are the folders in front of the path, as an edit names them.
+priv struct Hit { chat: core.Id, step: chat.Step, tops: Vec<(str, bool)>, sure: bool = false }
+
+fn Search.who_wrote(s: Search, w: Wanted) -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } fails { Refusal, std.sys.IoError } {
+    let (l, dir) = (s.line_of(w)?, "${s.home}/projects/${s.name}")
+    let (p, name) = (read_project(s.home, s.name)?, "${l.path}:${w.line}")
+    let out = core.Lines.new("$name  ${core.short(l.text, 160)}")
+    if std.text.find_byte_from(l.text, 0, { b => std.text.is_ascii_alnum(b) || b >= 0x80 }) is .None { out.add("written in", "unknown. A line without words was written many times. Ask about one beside it"); return out.text }
+    let (pieces, unread): (Vec<Piece>, u64) = ([], 0)
+    for n in 1..=p.chats.len() {
+        let id = core.Id.new(.Chat, n)
+        let k: Option<Kept> = try { kept("$dir/chats/$id")? }
+        if !(k is .Some(there) && add_ours(mut pieces, there.words, .Whole { id: id.clone() }, s.now)) && !p.is_deleted(p.chats[n - 1]) { unread += 1 }
+    }
+    let hits: Vec<Hit> = []
+    for found in std.tasks.for_n_bounded(pieces.len(), SIDE_BY_SIDE, { i => pieces[i].wrote(l) }) { hits.append_cloned(found) }
+    hits.sort_by { a, b => std.Ord.cmp((when(a.step), a.chat.number(), a.step.n), (when(b.step), b.chat.number(), b.step.n)) }
+    let (steps, scripts, keys, copies): (Vec<Hit>, Vec<Hit>, Set<str>, Vec<str>) = ([], [], Set.new(), [p.started(r).copy.clone() for r in p.runs()])
+    for h in hits {
+        // A chat that goes on from another one begins with a copy of its steps.
+        if !keys.insert(h.step.key.clone()) { continue }
+        if h.step.kind == .Ran { scripts.push(h.clone()); continue }
+        let known = [(s.is_top(top, copies), sure) for (top, sure) in h.tops]
+        if known.any({ k => k.0 != .Some(false) }) { steps.push(Hit { sure: known.any({ k => k.0 == .Some(true) && k.1 }), ..h.clone() }) }
+    }
+    if steps.is_empty() { steps = scripts }
+    if unread > 0 { out.add("not read", core.some(unread, "chat")) }
+    if steps.is_empty() { out.add("written in", "unknown. No edit in ${core.some(p.chats.len() - unread, "chat")} brought this line, and no script that writes files holds it"); return out.text }
+    let (chat, step, sure) = (steps[0].chat.clone(), steps[0].step.clone(), steps[0].sure)
+    let at = when(step)
+    out.add(if sure { "written in" } else { "perhaps in" }, "$chat:${step.n}${s.said(step)}: ${core.short(step.text, 120)}   hound show $chat:${step.n}")
+    if !sure { out.add("", "It holds the line and writes files. hound can't tell whether it brought the line into this file${if steps.find({ h => h.sure }) is .Some(h) { ". ${h.chat}:${h.step.n} surely did" } else { "" }}") }
+    if steps.len() > 1 { out.add("", "It is the oldest of ${steps.len()} that fit. The next: ${core.either(["${h.chat}:${h.step.n}" for h in steps.slice(1, steps.len())], 3)}") }
+    let (open, here): (Vec<core.Id>, Vec<core.Id>) = (if step.at is .None { [] } else { p.worked_on(chat, at) }, [])
+    // A copy is mostly made for one experiment, so its runs say most.
+    for r in p.runs() {
+        let (copy, around) = (p.started(r).copy.clone(), p.thread(r).parent.clone())
+        if !copy.is_empty() && steps[0].tops.any({ t => t.0 == copy }) && around.kind() == .Experiment && !here.contains(around) { here.push(around) }
+    }
+    if here.len() != 1 && open.len() == 1 && (here.is_empty() || here.contains(open[0])) { here = open.clone() }
+    out.add("experiment", if here.len() == 1 { p.rows(here)[0].text() } else if step.at is .None { "unknown, because $chat doesn't say when that was" } else if here.is_empty() && open.is_empty() { "none was open in $chat" } else { "unknown, it can be of several" })
+    if here.len() == 1 {
+        let said = p.posts(here[0]).filter { n => p.entry(n).what is .Asked && p.entry(n).at <= at }
+        if said.try_pop() is .Some(n) { out.add("owner", "${p.name(n)}${if p.entry(n).by is .Passed { chat: c, step: m, .. } { ", $c:$m" } else { "" }}: \"${core.short(p.text(n), 300)}\""); return out.text }
+    }
+    let above: Vec<core.Id> = [chat.clone()]
+    above.append_move(p.starters(chat))
+    for c in above {
+        let typed = steps_in("$dir/chats/$c", "\"kind\":\"typed\"").filter { t => t.is_own() && (if c == chat { t.n < step.n } else { step.at is .Some(_) && when(t) <= at }) }
+        if typed.try_pop() is .Some(t) { out.add("owner", "$c:${t.n}${s.said(t)}: \"${core.short(t.text, 300)}\""); break }
+    }
+    out.text
+}
+
+/// Steps without a time come last.
+priv fn when(s: chat.Step) -> core.Time { s.at ?? core.Time { ms: 9_000_000_000_000 } }
+
+priv fn Search.said(s: Search, step: chat.Step) -> str { if step.at is .Some(at) { ", ${at.said(s.now, s.zone)}" } else { "" } }
+
+/// Whether a folder is the top of this project or of a copy of it. None if it is gone and no run was ever in it.
+priv fn Search.is_top(s: Search, dir: str, copies: Vec<str>) -> Option<bool> needs { std.sys.Fs } {
+    if copies.contains(dir) && !dir.is_empty() { return .Some(true) }
+    if !dir.starts_with("/") || !(std.sys.Fs.exists(dir) ?? false) { return .None }
+    let found = find_project(dir) ?? return .Some(false)
+    .Some(found.name == s.name && found.top == (std.sys.Fs.resolve(dir) ?? dir.clone()))
+}
+
+priv fn Search.line_of(s: Search, w: Wanted) -> chat.Line needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    for path in w.paths {
+        let there = std.path.join(s.top, path)
+        let .Ok(is) = try std.sys.Fs.stat(there) else { continue }
+        if is.kind != .File || is.len > 8 * NOTE { fail Refusal { why: "$path is no text file, or too big" } }
+        let lines = std.text.from_utf8_lossy(std.sys.Fs.read(there)?).lines()
+        if w.line == 0 || w.line > lines.len() { fail Refusal { why: "$path has only ${core.some(lines.len(), "line")}" } }
+        return chat.Line { path: path.clone(), text: lines[w.line - 1].trim().clone() }
+    }
+    fail Refusal { why: "there is no ${w.paths[0]} here" }
+}
+
+/// The steps of a piece that wrote a line, or may have. An edit names its file in its line, a script holds the text.
+priv fn Piece.wrote(x: Piece, l: chat.Line) -> Vec<Hit> needs { std.sys.Fs, hold.Sys } {
+    hold.Sys.quiet_here()
+    let hits: Vec<Hit> = []
+    let .Whole { id } = x.place else { return hits }
+    let .Ok(bytes) = try x.bytes() else { return hits }
+    let k = kept(x.path[0..x.path.len() - 6].clone()) ?? return hits
+    for (sign, kind) in [(l.path.clone(), "\"kind\":\"edited\""), (l.core(), "\"kind\":\"ran\"")] {
+        let at = std.bytes.find(bytes, 0, bytes.len(), sign)
+        while at < bytes.len() {
+            let from = if std.bytes.rfind_byte(bytes.view_range(0, at), '\n') is .Some(n) { n + 1 } else { 0 }
+            let to = std.bytes.find_byte(bytes, at, bytes.len(), '\n')
+            if std.bytes.find(bytes, from, to, kind) < to && (try std.json.decode_bytes<chat.Step>(bytes.view_range(from, to))) is .Ok(step) {
+                // The same step came before without its output.
+                let tops = if step.kind == .Edited { (k.whole(step) ?? step).wrote(l) } else { [] }
+                if !tops.is_empty() || step.may_have_written(l) { hits.push(Hit { chat: id.clone(), step, tops }) }
+            }
+            at = std.bytes.find(bytes, to, bytes.len(), sign)
+        }
+    }
+    hits
+}
+
+/// The page of a chat, or the whole text of one step.
+fn Loaded.saved(p: Loaded, mut look: page.Look, id: core.Id, a: http.Ask) -> http.Reply needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let (file, all) = (p.steps_of(id)?, p.progress(id)?.reader.steps)
+    let (out, at) = (http.number(a.word("out")), http.number(a.word("at")))
+    let first = if out > 0 { out } else { page.first_step(if at > 0 { at } else { all }, all) }
+    let steps = p.with_outputs(id, chat.latest(steps_in(file, "")).filter { s => s.n >= first && s.n < first + (if out > 0 { 1 } else { page.STEPS }) }, { _ => true })?
+    if out > 0 && steps.is_empty() { fail Refusal { why: "there is no step $out in $id" } }
+    if out > 0 { return http.said("200 OK", "${steps[0].text}\n\n${steps[0].output ?? ""}") }
+    look.mark = p.mark("$id")
+    http.whole("text/html", page.saved(p.project, look, page.Saved { id: id.clone(), steps, first, all, at }))
+}

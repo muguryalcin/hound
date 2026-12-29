@@ -1,0 +1,223 @@
+/// Brings `core` the numbers in the files that changed while a run was going, and in what it printed. Files are
+/// read beside the server's loop and in parts, because one can have a gigabyte.
+namespace app
+
+/// A longer line can't be read in parts.
+priv const LINE: u64 = 64_000_000
+priv const BIG: u64 = 2_000_000_000
+/// How many files of a run are read.
+priv const FILES: u64 = 100
+/// How long a command waits for the numbers, in milliseconds.
+priv const READING: i64 = 5_000
+/// After so many failures in a row to write down numbers, a page that stays open only has them read again after a
+/// pause, in milliseconds.
+const TRIES: u64 = 3
+const PAUSE: i64 = 60_000
+
+/// What a run left: its folder in hound, the top of its project, and the files as it left them. Those of a run
+/// that is `going` are found out beside the loop too, there can be very many.
+pub struct Left { run: core.Id, dir: str, top: str, over: bool, files: Vec<files.Stamp>, going: Option<files.Before> = .None
+    /// The files that another run can have written too: "r7 or r8".
+    shared: Map<str, str> = Map.new() }
+
+/// Work beside the loop: read the numbers of one run, or look for `wanted` in everything that several runs left.
+pub struct Look { left: Vec<Left>, wanted: Vec<core.Wanted> }
+
+/// Which numbers were found, and what wasn't searched.
+@derive(std.Json)
+pub struct Hits { pub found: Vec<bool> = [], pub maybe: Vec<str> = [], pub missed: Vec<str> = [] }
+
+/// Says what it found, as json, or nothing if it only read.
+pub fn Look.run(e: Look) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } fails { std.sys.IoError } {
+    let now = Look { left: [l.looked() for l in e.left], wanted: e.wanted.clone() }
+    if !now.wanted.is_empty() { return std.json.encode(now.search()) }
+    for l in now.left {
+        let (numbers, curves) = l.read()
+        // Only a page needs the points, and they are many. It looks at the time of the file to see news.
+        let (file, points, known) = ("${l.dir}/points.json", std.json.encode(core.telling(curves)), read_json<core.Numbers>("${l.dir}/numbers.json") ?? core.Numbers {})
+        if known.series != numbers.series || (std.sys.Fs.read_text(file) ?? "") != points { std.sys.Fs.write_atomic(file, points)? }
+        // Last, because a chart takes the points as soon as the numbers are there.
+        std.sys.Fs.write_atomic("${l.dir}/numbers.json", std.json.encode(numbers))?
+    }
+    ""
+}
+
+priv fn Left.looked(l: Left) -> Left needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    Left { files: if l.going is .Some(b) { files.look(b).made() } else { l.files.clone() }, going: .None, ..l.clone() }
+}
+
+priv fn Left.read(l: Left) -> (core.Numbers, Vec<core.Curve>) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let (n, curves): (core.Numbers, Vec<core.Curve>) = (core.Numbers { at: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 } }, [])
+    let known = l.files.filter { f => core.has_numbers(f.path) }
+    for f in known.slice(0, std.num.min(FILES, known.len())) {
+        let t = core.Table.new(f.path)
+        if l.lines(f, mut n.missed, { line => t.take(line) }) { t.end(l.over, mut n, mut curves) }
+    }
+    if known.len() > FILES { n.missed.push("${known.len() - FILES} more files") }
+    let t = core.Table.new("")
+    if l.printed({ line => t.take(line) }) { t.end(l.over, mut n, mut curves) } else { n.missed.push("what it printed") }
+    (n, curves)
+}
+
+priv fn Look.search(e: Look) -> Hits needs { std.sys.Fs, std.os.Libc } {
+    let (found, missed, maybe): (Vec<bool>, Vec<str>, Vec<str>) = (Vec.filled(e.wanted.len(), false), [], Vec.filled(e.wanted.len(), ""))
+    for l in e.left {
+        if !l.printed({ line => core.seek(line, e.wanted, mut found); true }) { missed.push("what ${l.run} printed") }
+        for f in l.files {
+            if core.is_by_hand(f.path) && !core.is_settings(f.path) || found.all({ x => x }) { continue }
+            let (there, text) = (found.clone(), true)
+            let same = l.lines(f, mut missed, { line =>
+                text = std.bytes.find_byte_opt(line, 0) is .None
+                if text { core.seek(line, e.wanted, mut there) }
+                text
+            })
+            if same && text && l.shared.get_cloned(f.path) is .Some(whose) { for i in 0..there.len() { if there[i] && !found[i] { maybe[i] = whose.clone() } } }
+            else if same && text { found = there } else if same { missed.push("${f.path}, it is no text") }
+        }
+    }
+    Hits { found, maybe, missed }
+}
+
+/// Reads a file that is still as the run left it. Else it says why not, and what it took doesn't count.
+fn Left.lines(l: Left, f: files.Stamp, mut missed: Vec<str>, take: |[u8]| -> bool) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let why = if f.size > BIG { "it has more than 2 GB" } else {
+        let whole = try { let file = pack.plain(std.path.join(l.top, f.path))?; file.lines<std.sys.IoError>(0, LINE, take)? } catch { std.sys.IoError { kind, .. } => { missed.push("${f.path}, ${kind.message()}"); return false } }
+        // Looked at afterwards, so that a change in the middle counts too.
+        if l.over && files.stamp_of(l.top, f.path) != .Some(f.clone()) { "it changed since ${l.run}" } else if !whole { "it has a line of more than 64 MB" } else { return true }
+    }
+    missed.push("${f.path}, $why")
+    false
+}
+
+/// Hands out what a run printed, line by line. False if not all of it could be read.
+priv fn Left.printed(l: Left, take: |[u8]| -> bool) -> bool needs { std.sys.Fs } {
+    try { let file = pack.open("${l.dir}/out")?; file.lines<std.sys.IoError>(0, LINE, take)? } catch { std.sys.IoError { .. } => false }
+}
+
+/// What a run left so far, or in the end.
+fn Server.left(s: Server, p: Loaded, run: core.Id) -> Left needs { Machine } {
+    let (dir, start) = (p.run_dir(run), p.project.started(run))
+    let going: Option<files.Before> = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { .Some(s.running[i].clone()) } else { .None }
+    Left { run: run.clone(), top: if start.copy.is_empty() { p.options.top.clone() } else { start.copy }, over: p.project.state(run) != .Running, files: if going is .None { p.did(run).made() } else { [] }, going, dir }
+}
+
+/// Has the numbers of a run read, if nobody does it already.
+fn Server.read_numbers(mut s: Server, p: Loaded, run: core.Id) needs { Machine } {
+    let key = p.run_dir(run)
+    if s.found.contains(key) { return }
+    let left = s.left(p, run)
+    // Those of others don't count for the limit. What a run that still goes has left isn't known here yet.
+    let beside = p.project.beside(run)
+    if !beside.is_empty() { left.files.retain { f => p.project.owners(run, beside, f.path, f.changed / 1_000_000).0.contains(run) } }
+    s.begin(key, .Look { key: key.clone(), look: Look { left: [left], wanted: [] } })
+}
+
+/// Counts how often that failed, on a full disk for example. A page that stays open would try it at every tick.
+fn Server.wrote(mut s: Server, dir: str, said: std.Result<str, Refusal>) needs { std.sys.Stdio, std.sys.Clock } {
+    let .Err(e) = said else { let _ = s.failed.remove(dir); return }
+    let times = (s.failed.get_cloned(dir) ?? (0, 0)).0 + 1
+    s.failed.insert(dir.clone(), (times, now()))
+    if times == TRIES { std.sys.Stdio.eprintln("${e.why}. That was try $TRIES, so open pages now try it only once a minute") }
+}
+
+/// Says at each number out of a file whose it is, and leaves out those of other runs.
+fn Loaded.sort_out(p: Loaded, run: core.Id, move n: core.Numbers) -> core.Numbers needs { std.sys.Fs } {
+    let beside = p.project.beside(run)
+    if beside.is_empty() || n.series.all({ s => s.file.is_empty() }) { return n }
+    let (known, all): (Map<str, (Vec<core.Id>, bool)>, Vec<core.Series>) = (Map.new(), [])
+    let left = p.did(run).made()
+    for s in n.series {
+        if !s.file.is_empty() && !known.contains(s.file) {
+            let at = if left.find({ f => f.path == s.file }) is .Some(f) { f.changed / 1_000_000 } else { 0 }
+            known.insert(s.file.clone(), p.project.owners(run, beside, s.file, at))
+        }
+        let (who, by_name) = known.get_cloned(s.file) ?? ([run.clone()], false)
+        if who.contains(run) { all.push(core.Series { among: if who.len() > 1 || by_name { who } else { [] }, ..s.clone() }) }
+    }
+    n.series = all
+    n
+}
+
+/// Notes which files of a run can be of one that isn't among `runs`. A name is a guess, so what it gives to another run
+/// can still be of this one. It is left out only if that other run is searched too, and has it as this one left it.
+priv fn Loaded.share(p: Loaded, mut l: Left, runs: Vec<core.Id>) needs { std.os.Libc } {
+    let (beside, all) = (p.project.beside(l.run), l.files.clone())
+    if beside.is_empty() { return }
+    l.files = []
+    for f in all {
+        let who = p.project.owners(l.run, beside, f.path, f.changed / 1_000_000).0
+        if !who.contains(l.run) { if runs.contains(who[0]) && files.stamp_of(l.top, f.path) == .Some(f.clone()) { continue }; who.push(l.run.clone()) }
+        if !who.all({ r => runs.contains(r) }) { l.shared.insert(f.path.clone(), "${core.either_of(who)}: they were going when ${f.path} changed") }
+        l.files.push(f.clone())
+    }
+}
+
+/// The numbers of a run, as new as the question if it is still going. None: ask again when they are read.
+fn Server.numbers(mut s: Server, p: Loaded, call: Call, run: core.Id) -> Option<core.Numbers> needs { Machine } {
+    let since = p.project.over(run) ?? call.typed
+    let known: Option<core.Numbers> = try read_json<core.Numbers>("${p.run_dir(run)}/numbers.json")
+    if known is .Some(n) { if n.at.ms >= since.ms { return .Some(p.sort_out(run, n)) } }
+    // Nobody could keep what is read there, and it would be read again and again.
+    if !(std.sys.Fs.exists(p.run_dir(run)) ?? true) { return .Some(core.Numbers { missed: ["the numbers of $run, its folder is gone"] }) }
+    s.read_numbers(p, run)
+    if call.at.ms - std.num.max(since.ms, call.typed.ms) < READING { .None } else { .Some(core.Numbers { missed: ["the numbers of $run yet, that takes longer. Ask again"] }) }
+}
+
+/// Finds out what a result leaves open. None: ask again when everything is read.
+fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, result: u64) -> Option<core.Checked> needs { Machine } {
+    let .Result { text, runs, file } = p.project.entry(result).what.clone() else { return .Some(core.Checked {}) }
+    let id = p.project.entry(result).thread.clone()
+    if file is .Some(f) { text.push("\n${read_note("${p.home_for(call.top, f.path)}/${f.path}")}") }
+    let c = core.Checked { wanted: core.wanted(text), looked: p.looked(by.by) }
+    c.found = Vec.filled(c.wanted.len(), false)
+    if !c.wanted.is_empty() {
+        let all: Vec<core.Numbers> = []
+        for run in runs {
+            let .Some(n) = s.numbers(p, call, run) else { return .None }
+            n.series.retain { s => s.among.all { r => runs.contains(r) } }
+            all.push(n)
+        }
+        c.seek(all, p.project.given(runs), text)
+        p.project.seek(p.project.below(id), c.wanted, mut c.found)
+        for run in runs { core.seek(p.project.title(run), c.wanted, mut c.found) }
+    }
+    if !c.known().all({ x => x }) && !runs.is_empty() {
+        // Only ends and extremes are kept of a column, and other files can hold numbers too.
+        let key = "${call.typed.ms} $id ${std.text.join([w.text.clone() for w in c.wanted], " ")}"
+        let state = s.found.get_cloned(key)
+        if state is .Some(.Some(.Ok(said))) {
+            let more = std.json.decode<Hits>(said) ?? Hits { found: c.found.clone() }
+            for i in 0..c.found.len() { c.found[i] = c.found[i] || more.found[i] }
+            c.maybe = more.maybe.clone()
+            c.missed = more.missed.clone()
+        } else {
+            if state is .None {
+                let left = [s.left(p, run) for run in runs]
+                for l in mut left { p.share(mut l, runs); l.files.append_move(p.did(l.run).read.filter { f => core.is_settings(f.path) }) }
+                s.begin(key, .Look { key: key.clone(), look: Look { left, wanted: c.wanted.clone() } })
+            }
+            if call.at.ms - call.typed.ms < 4 * READING { return .None }
+            c.missed.push("all files, that takes longer than ${4 * READING / 1000}s")
+        }
+    }
+    if p.project.step(id, runs) is .Some((old, new)) {
+        for (name, change, _) in p.project.told(id, new, old, p.edits(new, old, call.top) ?? core.Edits {}) { core.seek("$name $change", c.wanted, mut c.found) }
+    }
+    let rows: Vec<str> = []
+    for run in runs {
+        // What takes too long is told with the next result.
+        let said = s.same_rows(p, run) ?? { if call.at.ms - call.typed.ms < 4 * READING { return .None }; continue }
+        for line in said { if !rows.contains(line) { rows.push(line.clone()) } }
+    }
+    if !rows.is_empty() { c.slips.push(("same rows", core.either(rows, 3))) }
+    if !runs.is_empty() && !c.wanted.is_empty() {
+        let seeds = s.seeds(mut p, call, runs[0], p.project.inside([p.project.thread(runs[0]).parent.clone()]))?
+        if core.one_seed(runs, seeds, c.wanted, text) is .Some(line) { c.slips.push(("seeds", line)) }
+    }
+    .Some(c)
+}
+
+/// The text of a file that is a result. Nobody looks for numbers in a picture.
+fn read_note(path: str) -> str needs { std.sys.Fs } {
+    if [".md", ".txt", ".typ", ".tex", ".html"].any({ end => path.lower().ends_with(end) }) { std.sys.Fs.read_text(path) ?? "" } else { "" }
+}

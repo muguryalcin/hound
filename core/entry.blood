@@ -1,0 +1,216 @@
+/// The record of a project is a list of entries, one JSON line each. Nothing in it is ever changed:
+/// a later entry can take an earlier one back. Everything else hound knows follows from this list.
+namespace core
+
+@derive(Eq, std.Json)
+pub struct Entry {
+    /// Its place in the record, counted from 1.
+    pub n: u64
+    pub at: Time
+    /// The thread it belongs to.
+    @std.Json(rename: "in") pub thread: Id
+    pub by: By
+    pub what: What
+    /// The step of a chat whose command wrote it. Not there if hound can't tell.
+    @std.Json(omit_empty) pub from: Option<Place> = .None
+}
+
+/// Who wrote an entry.
+@derive(Eq, std.Json)
+@std.Json(tag: "who", rename_all: "snake_case")
+pub enum By {
+    /// Typed or clicked by the owner.
+    Owner
+    /// An agent passed on what the owner said, and hound found the message. `said` is empty when the
+    /// text of the post is their words.
+    Passed { chat: Id, step: u64, @std.Json(omit_empty) said: str = "" }
+    /// An agent passed on what the owner wrote into hound itself, in the post `at`.
+    Posted { at: Place, chat: Id, @std.Json(omit_empty) said: str = "" }
+    /// An agent says that the owner said it, in a chat that hound can't read. With a `step` hound found it there, but in
+    /// something that the owner pasted.
+    Quoted { chat: Id, said: str, @std.Json(omit_empty) step: Option<u64> = .None }
+    /// `unsure`: a helper of this chat can have typed it too, and nothing tells which.
+    Agent { chat: Id, unsure: bool = false }
+    Hound
+}
+
+/// Whether the owner stands behind it. A quote doesn't count, or an agent could loosen a limit for itself.
+pub fn By.is_owner(by: By) -> bool { by is .Owner | .Passed { .. } | .Posted { .. } }
+
+/// Whether it can have been any of a family, until a log says who.
+pub fn By.is_unsure(by: By) -> bool { by is .Agent { unsure: true, .. } }
+
+/// The message of the owner that hound found: its chat, its step and the words that were quoted.
+pub fn By.message(by: By) -> Option<(Id, u64, str)> {
+    match by {
+        .Passed { chat, step, said } => .Some((chat.clone(), step, said.clone())),
+        .Quoted { chat, step: .Some(step), said } => .Some((chat.clone(), step, said.clone())),
+        _ => .None,
+    }
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum What {
+    /// hound sees a chat for the first time and gives it a name.
+    Met { id: Id, program: str, session: str, @std.Json(omit_empty) parent: Option<Id> }
+
+    /// A question or an experiment begins inside this thread. As long as nobody wrote what they
+    /// understood and nothing ran, an experiment is only an idea.
+    Opened { id: Id, title: str }
+    /// This thread has another title from now on. What is understood next says anew what it is about.
+    Titled { title: str }
+    /// A program starts inside this thread.
+    /// `config` is what stands in the config files that it most likely reads.
+    Started { id: Id, run: Start, @std.Json(omit_empty) config: Map<str, str> = Map.new() }
+    /// The program of this run is over. `config` is there if it read other settings than its start says.
+    Ended { how: Exit, ms: u64, files: Watched, @std.Json(omit_empty) config: Option<Map<str, str>> = .None }
+    Moved { to: Id }
+    Hidden { why: str }
+
+    /// The owner's words, copied from the chat.
+    Asked { text: str }
+    /// An agent says that these are the owner's words, but they aren't in the chat. So they are the agent's, and nothing may count them as asked.
+    Unfound { text: str }
+    /// Nobody asked. The agent says why it wants to try this.
+    Own { text: str }
+    Understood { text: str }
+    Decided { text: str }
+    Note { text: str, @std.Json(omit_empty) on: Option<Place> }
+    /// A result stands on the runs it names, and on everything its thread builds on.
+    Result { text: str, runs: Vec<Id>, @std.Json(omit_empty) file: Option<Kept> }
+    File { file: Kept }
+    /// A question to the owner, with answers to choose from.
+    Asks { text: str, @std.Json(omit_empty) choices: Vec<str> = [] }
+    /// An answer to a question, a comment, a proposal, a result or an idea in the same thread.
+    /// `fixed` is what repaired it, and `saw` what hound could see of that. An agent's no is a reason, never a verdict.
+    Answered { on: Place, @std.Json(omit_empty) yes: Option<bool>, @std.Json(omit_empty) text: str = "", @std.Json(omit_empty) fixed: Option<Place> = .None, @std.Json(omit_empty) saw: str = "" }
+    Tagged { word: str }
+    Mark { sign: Sign, on: Place, text: str }
+    /// `through` names the files if hound saw it.
+    Linked { to: Place, tie: Tie, source: Source, @std.Json(omit_empty) through: str = "" }
+
+    /// A fresh agent shall read this experiment.
+    Check
+    /// Whose step typed these entries, by their numbers in the record. Before, it could have been any of a family.
+    Typed { of: Vec<u64>, chat: Id, step: u64 }
+    /// This chat got to see what the owner wrote there. Of the project itself: from here on hound writes that down.
+    Heard { of: Place }
+    /// Somebody opened a part of what `hound read` shows, here an experiment or a run. Part 1 names the runs
+    /// whose output was cut, and counts the changed files that were. `named` are changed files that
+    /// were not shown at all, or in part 0 the one of them that was opened: `of` is then a part of it, or 0 with the last one. `code` and `commit` are what the reader got to see, as in a run.
+    Read { part: u64, of: u64, @std.Json(omit_empty) cut: Vec<Id> = [], cut_files: u64 = 0, @std.Json(omit_empty) named: Vec<Kept> = [], @std.Json(omit_empty) code: str = "", @std.Json(omit_empty) commit: str = "" }
+    /// The reader is done.
+    ReadEnd
+
+    /// These four hold for everything inside the thread.
+    Limit { of: Counted, most: u64, force: Force }
+    /// `print` is the content of its file, and `tried` what it said about the runs before.
+    Rule { name: str, force: Force, @std.Json(omit_empty) print: str = "", @std.Json(omit_empty) tried: str = "" }
+    /// Keeps runs away from something, or lets them at it again.
+    Fence { off: Barrier, open: bool }
+    /// Shows the page `.hound/views/NAME.html` here.
+    View { name: str }
+
+    /// What a rule said about this run, if that wasn't "fine". Not `broken` means that it couldn't tell.
+    Judged { rule: Place, broken: bool, why: str }
+
+    /// Takes back the post with this number in the same thread.
+    TakenBack { post: u64, @std.Json(omit_empty) why: str = "" }
+    /// The owner deleted a post, or a thread with everything in it. The old entries stay in their places
+    /// without their texts.
+    Deleted { on: Place }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Sign {
+    /// Something here may be wrong.
+    Mistake
+    /// A choice the owner may disagree with.
+    Decision
+    /// Not what was asked.
+    Request
+    /// Worth a look.
+    Look
+    /// Somebody looked, and it is fine.
+    Checked
+    /// It is wrong. Whatever stands on it has to be checked again.
+    Wrong
+}
+
+@derive(Copy, Eq, Show, std.Json, cli.Value)
+@std.Json(rename_all: "snake_case")
+pub enum Tie { BuildsOn, Disagrees, SeeAlso }
+
+/// How hound knows of a link.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Source {
+    Said
+    /// A file changed while an earlier run was going and was read while this one was, or it is marked wrong.
+    Seen
+    /// The same, but it can well have been another run or program, or a model suggests it. It counts for nothing
+    /// until somebody says so.
+    Guessed
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Counted { Experiments, Hours }
+
+/// What a limit or a rule does when it is broken.
+@derive(Copy, Eq, Show, std.Json, cli.Command)
+@std.Json(rename_all: "snake_case")
+pub enum Force {
+    @cli.Command(flag: true, help: "Only say it when it is broken")
+    Tell
+    @cli.Command(flag: true, long: "ask", help: "Ask for a reason before such a run")
+    Reason
+    @cli.Command(flag: true, help: "Don't start such a run")
+    Stop
+}
+
+/// A file as it was at one moment. `print` is the name of its content in the saved code.
+@derive(Eq, Show, std.Json)
+pub struct Kept { pub path: str, pub print: str, @std.Json(omit_empty) pub head: str = "" }
+
+@derive(Eq, std.Json)
+pub struct Start {
+    pub command: Vec<str>
+    /// Where it runs, from the top of the project or of the copy it runs in.
+    @std.Json(omit_empty) pub dir: str = ""
+    /// The top folder of that copy, if it isn't the project's own.
+    @std.Json(omit_empty) pub copy: str = ""
+    pub host: str
+    /// The exact code of that folder, as a tree in the saved code.
+    pub code: str
+    @std.Json(omit_empty) pub because: str = ""
+    /// The commit that the folder stood on, and whether something in it wasn't committed.
+    @std.Json(omit_empty) pub commit: str = ""
+    pub uncommitted: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Exit {
+    Code(u8)
+    Signal(u8)
+    /// hound ended it, because somebody asked for that or the agent gave its command up. With the code that a
+    /// shell gives it.
+    Stopped(u8)
+    /// Nobody was there to see it, for example because the Mac restarted.
+    Lost
+}
+
+/// Not if somebody ended it.
+pub fn Exit.failed(e: Exit) -> bool { !(e is .Code(0) | .Stopped(_)) }
+
+pub fn Exit.text(e: Exit) -> str {
+    match e { .Code(0) => "ok", .Code(code) => "failed with $code", .Signal(s) => "killed with $s", .Stopped(_) => "stopped", .Lost => "lost" }
+}
+
+/// How much of what a run read and wrote hound could see.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Watched { All, Partly, No }

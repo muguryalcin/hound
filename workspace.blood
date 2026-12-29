@@ -1,0 +1,4 @@
+Workspace {
+    members: ["core", "chat", "page", "app"]
+    toolchain: "0.0.26"
+}

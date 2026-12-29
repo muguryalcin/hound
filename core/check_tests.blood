@@ -1,0 +1,129 @@
+namespace core
+
+priv fn Desk.ran(mut d: Desk, run: str, code: str, how: Exit, dir: str = "", copy: str = "", command: str = "./check", to: str = "e1") fails { Misfit } {
+    let id = Id.parse(run) ?? Id.project()
+    for what in [What.Started { id: id.clone(), run: Start { command: command.split(" "), host: "mac", code: code.clone(), dir: dir.clone(), copy: copy.clone() } }, .Ended { how, ms: 1_000, files: .All }] {
+        let n = d.project.entries.len() + 1
+        d.project.add(Entry { n, at: d.now(), thread: if what is .Started { Id.parse(to) ?? Id.project() } else { id.clone() }, by: .Hound, what: what.clone() })?
+    }
+}
+
+/// The runs that count for e1 in the project's own folder.
+priv fn Desk.tried(d: Desk, code: str, id: str = "e1") -> str { listed([t.run.clone() for t in relevant(d.project.tried("./check", Id.parse(id) ?? Id.project(), ""), code)]) }
+
+priv fn edited(path: str, how: How = .Edited) -> Change { Change { path: path.clone(), how, added: 3, removed: 1 } }
+priv fn tried(run: u64, passed: bool, since: Vec<Change> = [], during: Vec<str> = [], code: str = "a", unseen: Vec<str> = []) -> Tried { Tried { run: Id.new(.Run, run), passed, code: code.clone(), drift: Drift { files: since.clone(), during: during.clone(), unseen: unseen.clone() } } }
+
+test "the same code is the same code, also where nobody sees what was read" {
+    let blind = Tried { drift: Drift { blind: true, ignored: true }, ..tried(2, true) }
+    assert say_check("./check", [tried(3, true, [edited("a.py")]), blind]) == "./check passed on exactly this code, r2 (files that git ignores aside)"
+    let merged = Tried { drift: Drift { files: [edited("a_test.py"), edited("b_test.py")], merged: ["a_test.py"] }, ..tried(1, true) }
+    assert say_check("./check", [tried(2, true), merged]).ends_with(" is not as in r1: b_test.py")
+}
+
+test "only the exact command counts, from the top and to its end" {
+    let d = day()?
+    d.ran("r3", "a", .Code(0), "", "", "./check --fast")?
+    d.ran("r4", "a", .Code(0), "src")?
+    d.ran("r5", "a", .Stopped(130))?
+    d.ran("r6", "a", .Lost)?
+    assert d.tried("a") == ""
+    d.ran("r7", "a", .Signal(9))?
+    assert d.tried("a") == "r7"
+}
+
+test "the same code counts from anywhere, everything else only from here" {
+    let d = day()?
+    d.did("new other -u why -w other")?
+    d.ran("r3", "a", .Code(0), "", "/copy", "./check", "e2")?
+    d.ran("r4", "b", .Code(0), "", "/copy", "./check", "e2")?
+    assert d.tried("a") == "r3" && d.tried("c") == ""
+    d.ran("r5", "c", .Code(0))?
+    d.ran("r6", "d", .Code(0))?
+    d.ran("r7", "e", .Code(1))?
+    d.ran("r8", "e", .Code(1))?
+    // The first good one of e1 stays.
+    assert d.tried("a") == "r8, r6, r5, r3"
+    assert d.tried("d") == "r8, r6, r5"
+    assert d.tried("x", "e2") == "r8, r6, r3"
+}
+
+test "the line says what hound saw and nothing more" {
+    let two: Vec<Change> = [edited("app/runs.blood"), edited("docs/blood.md")]
+    assert say_check("./check", []) == "hound saw no run of ./check"
+    assert say_check("./check", [tried(31, true)]) == "./check passed on exactly this code, r31"
+    assert say_check("./check", [tried(33, false), tried(31, true, [edited("a.c")])]) == "./check failed on exactly this code, r33. It passed in r31, since then: a.c +3 -1"
+    assert say_check("./check", [tried(31, true, two)]) == "./check passed in r31, then 2 files changed: app/runs.blood and docs/blood.md"
+    assert say_check("./check", [tried(33, false, two), tried(31, true, two)]).ends_with(". It passed in r31, since then: app/runs.blood +3 -1 and docs/blood.md +3 -1")
+    assert say_check("./check", [tried(33, false, two), tried(31, true)]) == "./check passed on exactly this code, r31"
+    assert say_check("./check", [tried(33, false), tried(31, true)]) == "./check failed on exactly this code, r33. r31 passed, and it began with the same code"
+    assert say_check("./check", [tried(31, true, [], ["a.c"])]) == "./check passed in r31, but 1 file changed while it ran: a.c"
+    assert say_check("./check", [tried(31, true, [], [], "a", ["sub/ is a repository of its own"])]) == "./check passed in r31, but hound didn't see all of it: sub/ is a repository of its own"
+    assert say_check("./check", [tried(33, false, [], [], "a", ["x"]), tried(31, true)]).starts_with("./check failed in r33, but hound didn't see all of it: x.")
+    assert say_check("./check", [tried(31, true, [], [], "")]) == "./check passed in r31, but hound doesn't have its code"
+}
+
+test "a test or a check that changed or went is named, a new one isn't" {
+    let since: Vec<Change> = [edited("tests/run", .Gone), edited("app/code_tests.blood"), edited("check"), edited("app/latest.blood"), edited("new_test.py", .New)]
+    let end = ". A test or the check itself is not as in r30: tests/run (gone), app/code_tests.blood and check"
+    assert say_check("./check", [tried(31, true), tried(30, true, since)]) == "./check passed on exactly this code, r31$end"
+    assert say_check("./check", [tried(30, true, since)]).ends_with(end)
+    // One more edit doesn't make a weaker check a good one.
+    assert say_check("./check", [tried(32, true), tried(31, true, [edited("more")]), tried(30, true, since)]).ends_with(end)
+}
+
+priv fn kept(path: str, print: str) -> Kept { Kept { path: path.clone(), print: print.clone() } }
+
+test "a big file counts by its content, or as new or gone" {
+    let changes: Vec<Change> = [edited("in.bin")]
+    add_big([kept("a", "1"), kept("b", "1"), kept("c", "1"), kept("in.bin", "1")], [kept("a", "1"), kept("b", "2"), kept("d", "1")], mut changes)
+    assert std.text.join(["${c.path} ${c.how}" for c in changes], ", ") == "in.bin How.Edited, b How.Edited, d How.New, c How.Gone"
+}
+
+test "a pull request gets decisions with their authors, the runs and the result as it is" {
+    let d = day()?
+    assert d.project.for_pr(Id.new(.Experiment, 1), []) == """
+        ## Decisions
+
+        None in the record of e1.
+
+        ## Verification
+
+        - e1 has no result yet.
+        """.trim_end()
+    d.did("note e1 -d 'keep the seed'")?
+    d.did("ask e1 'which split?'")?
+    d.chat = ""
+    d.did("answer e1 'the new one'")?
+    d.chat = "c1"
+    d.did("done e1 'It works. Nothing is left untested.' --runs r1")?
+    assert d.project.for_pr(Id.new(.Experiment, 1), ["./check passed"]) == """
+        ## Decisions
+
+        - keep the seed (claude c1)
+        - which split?: the new one (owner)
+
+        ## Verification
+
+        - ./check passed
+        - r1 `python train.py --drop all`: ok, 6m
+
+        It works. Nothing is left untested.
+        """.trim_end()
+}
+
+test "what a reader ran after the result is only a look, and what a builder ran who read first is work" {
+    let (d, e1) = (day()?, Id.new(.Experiment, 1))
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "claude", session: "s3", parent: .None })?
+    for chat in ["c2", "c3"] {
+        d.chat = chat.clone()
+        d.project.read_part(Call { by: .Agent { chat: Id.parse(chat) ?? Id.project() }, ..d.call() }, e1, 1, Packet { parts: ["x"] })?
+        worked(d.start("e1", "./check", "a"))?
+        d.chat = "c1"
+        d.did("done e1 'It drops'")?
+    }
+    assert d.project.looks(e1) == [Id.new(.Run, 4)]
+    d.chat = "c3"
+    d.did("note e1 -d 'I repaired it'")?
+    assert d.project.looks(e1).is_empty()
+}

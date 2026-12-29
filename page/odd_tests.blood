@@ -1,0 +1,46 @@
+namespace page
+
+priv const TEXT: str = "**Mostly.** The leak in e1 is [0.26](https://x.y/z) bits, see r1:4 and `train.py:41`\n\n| a | b |\n|---|---|\n| 1 | x \\| y |\n\n- one\n  1. two\n\n```python\nx = 1\n```\n> \"why\" <b>![x](y.png)</b>\n"
+priv const README: str = "<p align=\"center\"><img src=\"a.png\"></p>\n\n# Birds\n\n[![CI](a.svg)](b) ![x](y)\n\nWhich [bird](z) is &amp; it? `x`\n\n## Then\n"
+
+test "no odd text ends the server: on every page" (seed: u64) {
+    let o = core.Odd.new(seed)
+    for _ in 0..2 {
+        let s = Story.new()?
+        s.open("project", "q1", "Is it?")?
+        s.open("q1", "e1", "first")?
+        s.runs("e1", "r1", 1)?
+        for _ in 0..12 {
+            let (thread, text) = (["project", "q1", "e1", "r1"][o.below(4)].clone(), if o.below(3) == 0 { o.text() } else { o.near(TEXT) })
+            let on = core.Place.parse(["e1.1", "r1:4", "r1", o.near("train.py:4")][o.below(4)])
+            let by: core.By = if o.below(2) == 0 { .Owner } else { agent() }
+            // An entry that doesn't fit isn't written.
+            s.tell(by, thread, [core.What.Note { text: text.clone(), on: .Some(on.clone()) }, .Titled { title: text.clone() }, .Understood { text: text.clone() }, .Result { text: text.clone(), runs: [id("r1")], file: .None }, .Asks { text: text.clone() }, .Mark { sign: .Mistake, on: on.clone(), text }][o.below(6)].clone()) ?? ()
+        }
+        let look = look()
+        look.name = o.text()
+        look.intro = opening(o.near(README))
+        look.looked = .Some(core.Time { ms: 0 })
+        let words = o.text()
+        let query = core.Query.new(words, ["leak"])
+        let ran = Ran { read: [o.text()], late: [o.text()], changed: [o.text()], partly: o.text(), printed: [o.text(), o.text()], first: o.below(3), line: o.below(4) }
+        let framed: Vec<Framed> = [Framed { name: o.text(), at: .Some(1), runs: o.text() }]
+        let changed = Changed { since: id("r1"), run: id("r1"), rows: [(o.text(), "${o.text()} -> ${o.text()}", false)] }
+        let _ = (now(s.p, look, framed), found(s.p, look, words, s.p.find(query, s.p.lines(query), [], words, [words.clone()])), file(s.p, look, o.text(), o.below(4), o.near(TEXT), "now", core.Id.project(), o.text()))
+        for t in ["q1", "e1", "project"] { let _ = thread(s.p, look, Open { id: id(t), views: framed.clone(), changed: .Some(changed.clone()) }) }
+        let _ = thread(s.p, look, Open { id: id("r1"), ran: .Some(ran), views: framed, changed: .Some(changed) })
+        let _ = (view(o.near("<html><head></head>")), address(core.Place.parse(words)))
+        let home = Home.new(look)
+        home.add(s.p, look)
+        let _ = home.done()
+    }
+}
+
+test "no odd number ends the server: in a plot" {
+    let all: Vec<f64> = [0.0, 1.0, -1.0, 5e-324, 1e308, -1e308, std.f64.INFINITY, std.f64.NAN]
+    for a in all { for b in all {
+        let _ = drawing(shown(2, [a, b, 0.5]))?
+        let _ = drawing(shown(3, [a, b], true))?
+        let _ = drawing(shown(2, [a]))?
+    } }
+}

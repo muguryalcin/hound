@@ -1,0 +1,617 @@
+/// Every command as it is typed. The texts here are also the help.
+namespace core
+
+@derive(cli.Command)
+@cli.Command(name: "hound", about: "Knows what was asked, what ran and what came out.")
+pub enum Command {
+    /// Where the project stands, news first
+    @cli.Command(root: true)
+    Overview
+    /// Opens an experiment, or starts an idea from the list
+    New(New)
+    /// Starts a program and keeps everything about it: hound run e48 -- python train.py
+    Run {
+        /// What it is for. Then -- and the program with all its words
+        @cli.Command(positional: true, value_name: "NAME -- PROGRAM")
+        words: Vec<cli.RawOperand>
+        /// Return at once. The run goes on
+        bg: bool
+        /// Why it has to run although a limit or a rule is against it
+        because: Option<str>
+        /// Runs it on another machine, such as lab. An agent writes once how to get there, into ~/.hound/machines/lab.json: {"ssh": "lab", "dir": "hound", "start": ["sbatch", "--gres=gpu:1", "--time=4:00:00"], "data": {"data/birds": "/data/birds"}}. ssh is the name that works behind ssh without a password, and dir a folder there for hound. start is how the queue Slurm gets a job. Without it the program starts at once. data has the folders that lie there already, each by its place in the project. The code goes there by itself, but not what git ignores, new files over 1 MB, and what looks like a key or a password by its name. The program gets no input and none of your variables, and hound doesn't delete anything there
+        on: Option<str>
+    }
+    /// Writes into a thread, or a comment on a post, a run or a line: hound note train.py:41 "..." --on e48. "@c7" in it calls that chat
+    Note {
+        @cli.Command(positional: true)
+        place: str
+        /// A comment says what goes wrong and for whom, how to see it, the smallest fix. Markdown, with - from the standard input. It can show charts, pictures and tables: hound skill
+        @cli.Command(positional: true)
+        text: Option<str>
+        /// The experiment that a comment on a file belongs to, or that you read
+        on: Option<str>
+        /// What a comment of a reader says: mistake, decision, request, look or checked
+        r#as: Option<str>
+        /// A better title. The first -u then says anew what it is about
+        title: Option<str>
+        with: With
+    }
+    /// Writes the result and closes the experiment
+    Done {
+        @cli.Command(positional: true)
+        name: str
+        /// What came out. The first sentence works without the title: "Yes, the model reads the file names: 61 of 100 birds right instead of 83". With - from the standard input
+        @cli.Command(positional: true)
+        text: Option<str>
+        /// A file that is the result, or belongs to it
+        file: Option<str>
+        /// The runs behind it. Without this: those that the text names, else all that ended well since the last result
+        @cli.Command(delimiter: ",")
+        runs: Vec<str>
+        /// Why it is an answer although a rule is against it
+        because: Option<str>
+        with: With
+    }
+    /// A thread, a run, a post, a file or a commit. Also: questions, experiments, ideas, runs, loose, hidden, waiting, graph
+    Show {
+        @cli.Command(positional: true)
+        name: str
+        /// Every post in full
+        full: bool
+        /// What the record has for a pull request: decisions, checks, runs and the result
+        pr: bool
+        /// What the chats did that worked on it. One in full: hound show c5:120
+        steps: bool
+        /// The same as data, for programs
+        json: bool
+    }
+    /// News for this chat, and nothing else
+    Check
+    /// Searches everything: threads first, then commands, outputs and files
+    Find {
+        @cli.Command(positional: true)
+        words: Vec<str>
+        /// Other words for the same: names, settings, error texts
+        @cli.Command(delimiter: ",")
+        also: Vec<str>
+        /// Also in chats: what was said and done
+        chats: bool
+        /// In chats and in what the tools printed there
+        outputs: bool
+        /// In all projects
+        all: bool
+        /// The same as data, for programs
+        json: bool
+    }
+    /// Which step of a chat wrote a line, and what the owner had said before that: hound why train.py:41
+    Why {
+        @cli.Command(positional: true)
+        place: str
+    }
+    /// What is different between two runs or experiments
+    Diff {
+        @cli.Command(positional: true)
+        a: str
+        @cli.Command(positional: true)
+        b: str
+        /// Shows how this file changed
+        @cli.Command(positional: true)
+        file: Option<str>
+    }
+    /// Looks into a running program and types into it
+    Attach {
+        @cli.Command(positional: true)
+        run: str
+    }
+    /// Waits until a run is over, or it is your turn in a thread. Without a name: until the owner or a checker writes
+    Wait {
+        /// For a run it also ends when the owner writes. Then its exit code is 1, and the run goes on
+        @cli.Command(positional: true)
+        name: Option<str>
+    }
+    /// Stops a run
+    Stop {
+        @cli.Command(positional: true)
+        run: str
+    }
+    /// A question to the owner. Say what a yes does, what it costs, what you would do, and what you do meanwhile
+    Ask {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        question: Option<str>
+        /// An answer that the owner can click, two to four of them: --option "Yes, run it" --option "No, leave it"
+        option: Vec<str>
+    }
+    /// Answers a comment. That ends it, but what a checker answers without --no opens it again. Questions and proposals are for the owner
+    Answer {
+        @cli.Command(positional: true)
+        place: str
+        /// A sentence, or the number of a choice. The owner also says just yes or no. For a comment: yes if it matters, no if not
+        @cli.Command(positional: true)
+        answer: Option<str>
+        /// What repaired it, a run or a new result. last is the last run of the experiment in this folder since the comment. hound says what it saw of that
+        fixed: Option<str>
+        /// It stays as it is, and the sentence says why
+        no: bool
+        said: Said
+    }
+    /// What a fresh reader needs to check an experiment. Also a whole output, r213, or a file of a run
+    Read {
+        @cli.Command(positional: true)
+        name: str
+        /// Long ones come in parts
+        @cli.Command(default: "1")
+        part: u64
+        /// You are done reading
+        end: bool
+    }
+    /// Marks something as wrong and shows what stands on it
+    Wrong {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        why: str
+    }
+    /// A builds on B
+    Link {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        to: str
+        @cli.Command(default: "builds-on")
+        r#as: Tie
+    }
+    /// Gives a thread a free word to find it by
+    Tag {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        word: str
+    }
+    /// Puts a thread into another one
+    Move {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        to: str
+    }
+    /// Takes a thread out of all lists. It stays in the record
+    Hide {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        why: str
+    }
+    /// Takes back a post, a mark or a link: hound undo e48.7
+    Undo {
+        @cli.Command(positional: true)
+        post: str
+        @cli.Command(positional: true, default: "")
+        why: str
+        said: Said
+    }
+    /// Makes a copy of the project's folder for an agent that changes code
+    Copy {
+        /// What it is for
+        @cli.Command(positional: true)
+        name: str
+        /// Takes the copy away. Not while something is only there, or a run is going in it
+        remove: bool
+    }
+    /// Tries a rule of .hound/rules on all runs and proposes it for a thread
+    Rule {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        rule: str
+        @cli.Command(exclusive: true)
+        force: Option<Force>
+        said: Said
+    }
+    /// Shows a page of .hound/views here and in everything inside
+    View {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        view: str
+        said: Said
+    }
+    /// How many experiments or hours a thread may use. Only with the owner's words
+    Limit {
+        @cli.Command(positional: true)
+        name: str
+        /// What goes over it doesn't start, without --tell or --ask
+        @cli.Command(positional: true)
+        most: u64
+        /// Count hours instead of experiments
+        hours: bool
+        @cli.Command(exclusive: true)
+        force: Force = .Stop
+        said: Said
+    }
+    /// Keeps all runs in a thread away from something. Only with the owner's words
+    Fence {
+        @cli.Command(positional: true)
+        name: str
+        /// network, writes (all writing outside the project), or a folder that nobody may read
+        @cli.Command(positional: true)
+        what: str
+        /// Let the runs of this thread at it again
+        open: bool
+        said: Said
+    }
+    /// Switches hound on in the project around this folder
+    Init
+    /// What is switched on in this project
+    Options {
+        /// on or off: read the chats about this project. Only with the owner's words
+        chats: Option<str>
+        /// Chats that work in this other folder belong to the project too. Only with the owner's words
+        chats_from: Vec<str>
+        /// Don't read the chats of this folder any more
+        no_chats_from: Vec<str>
+        /// A folder outside of the project whose files are watched too
+        data: Vec<str>
+        /// A command that checks the whole project, such as "./check". hound then says whether it passed on exactly this code. All of them at once, and "" for none
+        check: Vec<str>
+        /// Don't watch this folder any more
+        no_data: Vec<str>
+        /// on or off: start runs of agents in a sandbox outside of it, in a fence of hound. Only the owner switches it on. This fence is not tested against attacks
+        from_sandbox: Option<str>
+        said: Said
+    }
+    /// How to work with hound, for agents. hound skill rules: how to write a rule, hound skill views: a page of your own
+    Skill {
+        @cli.Command(positional: true)
+        about: Option<str>
+    }
+    /// Opens the page. Several experiments or runs come side by side: hound open e2 e3
+    Open {
+        @cli.Command(positional: true)
+        names: Vec<str>
+    }
+    /// Deletes a thread with everything in it, a post, a chat or everything hidden. Only the owner can
+    Delete {
+        /// e48, r213, e48.7, c5 or hidden. It first says what that means
+        @cli.Command(positional: true)
+        name: str
+        /// Does it. Nobody can take that back
+        yes: bool
+        /// The key of the first answer. If something else would go by now, hound refuses
+        seen: Option<str>
+    }
+    /// Packs old outputs, saved chats and the saved code. Nothing is lost, and everything reads as before
+    Tidy
+    /// Switches hound off in this project. Only the owner can. Nothing is deleted
+    Off
+}
+
+/// The commands in the order in which somebody needs them. A test finds the one that is missing.
+priv const GROUPS: [(str, str); 7] = [
+    ("Every day", "new run note done"), ("Looking something up", "find show why diff check"), ("While something runs", "attach wait stop"), ("Pointing at things", "ask answer wrong link tag read")
+    ("Keeping order", "move hide undo copy limit rule fence view tidy"), ("Once", "init options skill open"), ("Only the owner", "delete off")
+]
+
+/// What models type for our words. The help shows only ours.
+priv const GUESSES: [(str, str); 10] = [
+    ("search", "find"), ("comment", "note"), ("result", "done"), ("resolve", "answer"), ("retract", "undo"),
+    ("review", "read"), ("blame", "why"), ("get", "show"), ("status", "show"), ("list", "show")
+]
+
+/// What the commands that hound shows have where somebody's own words belong. Typed as they stand, they mean nothing.
+pub const OWNERS_WORDS: str = "a few words of the owner's message"
+pub const TROUBLE: str = "The trouble. What you do. What you count, and what would mean yes"
+priv const STAND_INS: [str; 3] = ["...", OWNERS_WORDS, TROUBLE]
+
+/// What somebody typed in our words: `hound help new` is `hound new --help`, and `hound search` is `hound find`. A guess that could
+/// write something else than was meant is refused. What stands behind `--` stays as it is.
+pub fn in_our_words(typed: Vec<str>) -> Vec<str> fails { Refusal } {
+    let end = typed.find_index({ a => a == "--" }) ?? typed.len()
+    let args = typed.slice(0, end)
+    if args.get_cloned(0) == .Some("help") { args = [if i + 1 < args.len() { args[i + 1].clone() } else { "--help" } for i in 0..args.len()] }
+    let .Some(word) = args.get_cloned(0) else { return typed.clone() }
+    for (guess, ours) in GUESSES { if guess == word { args[0] = ours.clone() } }
+    if args == ["show"] && end == typed.len() { return [] }
+    if !args.contains("--help") {
+        for a in args { for text in STAND_INS { if a == text || a.starts_with("--") && a.ends_with("=$text") { fail no("\"$text\" stands for your own words. Type them there") } } }
+        if word == "resolve" { rename(mut args, "--run", "--fixed"); check_repair(args)? }
+        match args[0] {
+            "done" => rename(mut args, "--run", "--runs"),
+            "link" => if args.len() == 4 && args[2] == "--depends-on" { args = ["link", args[1].clone(), args[3].clone()] },
+            "note" => point_at_line(mut args),
+            "attach" => show_file(mut args),
+            _ => {}
+        }
+    }
+    if word == "result" { check_result(args)? }
+    args.append_cloned(typed.slice(end, typed.len()))
+    args
+}
+
+/// A command that can be typed as it stands there.
+fn as_command(args: Vec<str>) -> str { "hound ${in_shell(args)}" }
+
+/// `--run r7` or `--run=r7` by another name.
+priv fn rename(mut args: Vec<str>, from: str, to: str) {
+    for i in 0..args.len() { if args[i] == from || args[i].starts_with("$from=") { args[i] = "$to${args[i][from.len()..]}" } }
+}
+
+/// `result e48 r7` rather asks for one than writes one.
+priv fn check_result(args: Vec<str>) fails { Refusal } {
+    let typed: Option<Command> = try cli.parse<Command>(args)
+    if typed is .Some(.Done { name, text: .Some(text), .. }) && text != "-" && !text.contains(" ") { fail no("to write a result, say what came out in a sentence: hound done $name \"...\". To look at it: hound show $name") }
+}
+
+/// Without a repair an answer can open the comment again.
+priv fn check_repair(args: Vec<str>) fails { Refusal } {
+    if args.any({ a => a == "--no" || a == "--fixed" || a.starts_with("--fixed=") }) { return }
+    let so_far = "${as_command(args)}${if args.len() < 3 { " \"...\"" } else { "" }}"
+    fail no("say what repaired it, a run or a new result: $so_far --fixed RUN. If it stays as it is, the sentence says why: $so_far --no")
+}
+
+/// `comment e48 "..." --file train.py:41` is a note on that line.
+priv fn point_at_line(mut args: Vec<str>) {
+    let .Some(i) = args.find_index({ a => a == "--file" }) else { return }
+    if i < 2 || i + 1 == args.len() || !(Place.parse(args[i + 1]) is .File { line, .. } && line > 0) { return }
+    let note: Vec<str> = ["note", args[i + 1].clone(), "--on", args[1].clone()]
+    note.append_cloned(args.slice(2, i))
+    note.append_cloned(args.slice(i + 2, args.len()))
+    args = note
+}
+
+/// `attach e48 loss.png` is a note that shows the file.
+priv fn show_file(mut args: Vec<str>) {
+    if args.len() != 3 { return }
+    let shown = "![${args[2]}](${args[2]})"
+    if pieces(shown).len() == 1 { args = ["note", args[1].clone(), shown] }
+}
+
+/// Why a line isn't understood, and how its command is typed. The library's own tip is about `--`, and nobody meant that.
+pub fn refused(why: str, args: Vec<str>) -> str {
+    let word = args.get_cloned(0) ?? "--help"
+    let own = help_of([word.clone(), "--help"])
+    if own is .None && !word.starts_with("-") { return "error: hound has no command '${short(word, 60)}'.${nearest(word)} All of them: hound --help\n" }
+    let page = own ?? help_of(["--help"]) ?? ""
+    "${why.split("\n\n")[0]}\n\n${grouped(page)}"
+}
+
+/// Our word for what was meant by a typing mistake. Of short words too many are alike.
+priv fn nearest(word: str) -> str {
+    let (best, left) = ("", if word.len() < 5 { 1u64 } else { 2 })
+    let known = [(guess.clone(), ours.clone()) for (guess, ours) in GUESSES]
+    for (_, names) in GROUPS { for name in names.split(" ") { known.push((name.clone(), name.clone())) } }
+    for (name, ours) in known {
+        let .Some(far) = std.text.damerau_levenshtein(word, name, left) else { continue }
+        if best.is_empty() || far < left { best = ours.clone(); left = far }
+    }
+    if best.is_empty() { "" } else { " The nearest: hound $best." }
+}
+
+priv fn help_of(line: Vec<str>) -> Option<str> {
+    try { let _ = cli.parse<Command>(line)?; .None } catch { u => if u.code == 0 { .Some(cli.show(move u)) } else { .None } }
+}
+
+/// Puts the list of commands in a help page into groups. Other pages stay as they are.
+pub fn grouped(page: str) -> str {
+    let .Ok(from) = try page.find("Commands:\n") else { return page.clone() }
+    let to = page.find("\nOptions:\n") ?? page.len()
+    let (rows, name): (Map<str, str>, str) = (Map.new(), "")
+    for line in page[from + 10..to].clone().lines() {
+        if !line.starts_with("   ") { name = line.trim().split(" ")[0].clone() }
+        rows.insert(name.clone(), "${rows.get_cloned(name) ?? ""}$line\n")
+    }
+    let groups = ["\n$title:\n${std.text.join([rows.get_cloned(name) ?? "" for name in names.split(" ")], "")}" for (title, names) in GROUPS]
+    "${page[0..from]}Without a command: where the project stands, news first.\n${std.text.join(groups, "")}${page[to..]}"
+}
+
+@derive(cli.Command)
+pub struct New {
+    /// A title that says it alone, best as a question. Or the name of an idea
+    @cli.Command(positional: true)
+    title: str
+    /// Nobody asked for it: why you want to try it
+    own: Option<str>
+    /// The question it belongs to
+    under: Option<str>
+    /// What it builds on
+    @cli.Command(delimiter: ",")
+    from: Vec<str>
+    /// Only puts it on the list
+    idea: bool
+    /// Opens a question, which holds experiments
+    question: bool
+    with: With
+}
+
+/// What can come with a new thread, a note and a result.
+@derive(cli.Command)
+pub struct With {
+    /// For somebody who knows nothing of it: the trouble, what you do, what you count, what would mean yes. Then a line each for what you change or keep
+    @cli.Command(short: "u")
+    understood: Vec<str>
+    said: Said
+    /// What the owner left open, and what you chose
+    @cli.Command(short: "d")
+    decided: Vec<str>
+    /// A free word to find it by
+    @cli.Command(short: "t")
+    tag: Vec<str>
+}
+
+/// How an agent passes on what the owner said.
+@derive(cli.Command)
+pub struct Said {
+    /// For agents: a few words of the owner's message. Hound finds it and copies it
+    @cli.Command(short: "w")
+    words: Vec<str>
+}
+
+/// Who types a command, when, and what was found outside for it.
+pub struct Call {
+    pub by: By
+    pub now: Time
+    /// The words of the command.
+    pub typed: Vec<str> = []
+    /// Minutes east of Greenwich, to show times.
+    pub zone: i64
+    /// The messages of the owner behind every `-w`.
+    pub words: Vec<Words>
+    /// What an agent says the owner typed, but the chat doesn't have it. It is never the owner's word.
+    pub unfound: Vec<str> = []
+    /// The files that the command names.
+    pub files: Vec<Looked>
+    /// What stands at the place of a comment with a kind, as the latest run had it first.
+    pub held: Vec<Held> = []
+    /// What stands in the line of a file or an output that a comment without a kind is on.
+    pub line: Option<str> = .None
+    /// For something that is wrong: the runs that can have used what came out of it.
+    pub used: Vec<Used> = []
+    /// What hound could see of a repair.
+    pub saw: str = ""
+    /// Lines of files that somebody commented on, and what became of them since: ` (now line 44)`.
+    pub moved: Vec<(str, str)> = []
+    /// The project's own folder with a "/", if somebody types in a copy. What git ignores goes away with a copy.
+    pub home: str = ""
+    /// What "claude c1 or a helper" wrote from the copy that this is typed in. Most likely it was the same one.
+    pub own: Vec<u64> = []
+    /// The last entry that this chat has heard of. A new chat has heard of everything.
+    pub heard: u64
+}
+
+pub struct Words { pub by: By, pub text: str }
+
+/// A file with the content that was named, or the one it has now, and the runs that read just this.
+pub struct Looked { pub named: str, pub path: str, pub print: str, pub runs: Vec<Id> }
+
+/// Files changed while the run `from` was going, and were read while `by` was.
+pub struct Used { pub by: Id, pub from: Id, pub through: str }
+
+/// What a command says, and the last entry that the chat has heard of with it.
+pub struct Answer { pub say: str, pub heard: u64 }
+
+/// Why a command did nothing, and what to type instead.
+@derive(Eq, Show)
+pub struct Refusal { pub say: str }
+
+/// The program in `hound run e48 -- python train.py`, or nothing.
+pub fn Command.program(c: Command) -> Vec<str> {
+    let .Run { words, .. } = c else { return [] }
+    [std.text.from_utf8_lossy(w.path.view_of()) for w in words if w.after_double_dash]
+}
+
+/// What has to be looked up in the chat before the command can run.
+pub fn Command.quotes(c: Command) -> Vec<str> {
+    match c {
+        .New(new) => new.with.said.words.clone(),
+        .Note { with, .. } | .Done { with, .. } => with.said.words.clone(),
+        .Answer { said, .. } | .Undo { said, .. } | .Limit { said, .. } | .Rule { said, .. } | .Fence { said, .. } | .View { said, .. } | .Options { said, .. } => said.words.clone(),
+        _ => [],
+    }
+}
+
+/// The threads that somebody looks at with this command.
+pub fn Command.looks(c: Command) -> Vec<str> {
+    match c { .Show { name, .. } => [name.clone()], .Diff { a, b, .. } => [a.clone(), b.clone()], _ => [] }
+}
+
+/// Whether `-` stands for a text from the input.
+pub fn Command.takes_text(c: Command) -> bool { c is .New | .Note | .Done | .Ask | .Answer | .Wrong }
+
+/// The thread that a folder is about, if somebody types this there.
+pub fn Command.works_on(c: Command) -> str {
+    match c { .Note { place, with, .. } if !with.understood.is_empty() || !with.decided.is_empty() => place.clone(), .Done { name, .. } => name.clone(), .Run { words, .. } if !words.is_empty() && !words[0].after_double_dash => words[0].path.display_safe(), _ => "" }
+}
+
+/// Files whose content has to be looked up before the command can run.
+pub fn Command.files(c: Command) -> Vec<Kept> {
+    if c is .Done { file: .Some(path), .. } { return [Kept { path: path.clone(), print: "" }] }
+    let place = match c { .Wrong { name, .. } => name.clone(), .Link { to, .. } => to.clone(), .Note { place, .. } => place.clone(), _ => return [] }
+    if Place.parse(place) is .File { path, print, .. } { [Kept { path: path.clone(), print: print.clone() }] } else { [] }
+}
+
+/// Runs a command. What it wants to keep is added to the project, and the caller has to write down
+/// everything that was added. A refused command adds nothing. What needs more than facts, such as starting
+/// a program, is in `app`.
+pub fn Project.run(mut p: Project, call: Call, c: Command) -> Answer fails { Refusal } {
+    let before = p.entries.len()
+    let say = p.answer_to(call, c) catch {
+        Refusal { say } => {
+            p.rewind(before)
+            fail Refusal { say }
+        }
+    }
+    p.with_news(call, c, say)
+}
+
+/// So long an agent isn't told again what it has to answer.
+priv const TEN_MINUTES: i64 = 600_000
+
+/// Puts what this chat has to answer and what is new for it next to an answer.
+pub fn Project.with_news(mut p: Project, call: Call, c: Command, move say: str) -> Answer {
+    // What stands in the answer already isn't said twice.
+    // Who reads a step is told all of it there.
+    let turns = if c is .Read { .. } { [] } else { p.turns(call.by).filter { n => !say.contains("${p.name(n)}  ") } }
+    let news = p.news(call).filter { one => !say.contains("${p.name(one.0)}  ") && !say.contains(" on ${p.name(one.0)}: ") && !turns.contains(p.chain_of(one.0)[0]) && (p.entry(one.0).by != .Hound || !say.contains(p.text(one.0))) }
+    // Who is called hears it now, however much else is new.
+    let calls = if call.by.chat() is .Some(me) { news.filter { one => p.called(one.0).contains(me) } } else { [] }
+    news.retain { one => !calls.any({ c => c.0 == one.0 }) }
+    let first = if c is .Check { turns.len() } else { std.num.min(2, turns.len()) }
+    let points = ["${p.point(call, n)}${p.next_step(n)}" for n in turns.slice(0, first)]
+    let shown = std.text.join(points, "\n")
+    if turns.len() > first { shown.push("\n${turns.len() - first} more: hound check") }
+    let most = match c { .Check => news.len(), .Overview => 10, _ => 2 }
+    let (heard, last) = (p.entries.len(), p.entries.len())
+    let (lines, far): (Vec<str>, Vec<Id>) = ([line.clone() for (_, line, _) in calls], [])
+    for (n, line, is_mine) in news {
+        if !is_mine { far.push(p.experiment_of(p.entry(n).thread)); continue }
+        if lines.len() == most + calls.len() { lines.push("${news.count({ one => one.2 }) - most} more: hound check"); heard = n - 1; break }
+        lines.push(line.clone())
+    }
+    if !far.is_empty() {
+        let count = far.len()
+        far.sort_by { a, b => std.Ord.cmp(a.number(), b.number()) }
+        far.dedup()
+        lines.push("${some(count, "post")} elsewhere, in ${either(["$id" for id in far])}: hound show ${far[0]}")
+    }
+    let all = if turns.is_empty() { "" } else { "YOUR TURN\n$shown" }
+    // A helper that hound can't tell from the others may not have been the one who was shown it.
+    if call.by is .Agent { chat, unsure: false } && !turns.is_empty() {
+        let is_told = p.told.get_cloned(chat) is .Some((lines, at)) && call.now.ms - at.ms < TEN_MINUTES && points.all({ line => lines.contains(line) })
+        if is_told && !(c is .Check | .Overview) { all = "YOUR TURN: ${some(turns.len(), "comment")}, see hound check" } else { p.told.insert(chat.clone(), (points, call.now)) }
+    }
+    if !lines.is_empty() { all.push("${if all.is_empty() { "" } else { "\n\n" }}NEWS\n${std.text.join(lines, "\n")}") }
+    if !all.is_empty() { say = match c { .Check => all, .Overview => "$all\n\n$say", _ => "$say\n\n$all" } }
+    p.note_seen(call, say)
+    Answer { say, heard: if heard == last { p.entries.len() } else { heard } }
+}
+
+priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails { Refusal } {
+    match c {
+        .Overview => p.overview(call),
+        .New(new) => p.open(call, new)?,
+        .Note { place, text, on, r#as: kind, title, with } => p.note(call, place, (text ?? "").trim(), on, kind, title, with)?,
+        .Done { name, text, file, runs, with, .. } => p.done(call, name, text ?? "", file, runs, with)?,
+        .Show { name, full, .. } => p.show(call, name, full)?,
+        .Check => "nothing new",
+        .Ask { name, question, option } => p.ask(call, name, question, option)?,
+        .Answer { place, answer: .Some(answer), fixed, no: declines, .. } => {
+            let say = p.answer(call, place, answer, fixed, declines)?
+            "$say${p.hand_on(call, p.experiment_of(p.entry(p.entries.len()).thread), .Some(.Repair))}"
+        }
+        .Answer => fail no("say it in a sentence too: ${as_command(call.typed)} \"...\""),
+        .Wrong { name, why } => p.wrong(call, name, why)?,
+        .Link { name, to, r#as: tie } => p.link(call, name, to, tie)?,
+        .Tag { name, word } => p.simple(call, name, .Tagged { word: word.clone() }, "tagged with $word")?,
+        .Move { name, to } => p.move_to(call, name, to)?,
+        .Hide { name, why } => p.simple(call, name, .Hidden { why: why.clone() }, "is hidden, hound show $name still finds it")?,
+        .Undo { post, why, .. } => p.undo(call, post, why)?,
+        .Limit { name, most, hours, force, .. } => p.limit(call, name, most, hours, force)?,
+        .Fence { name, what, open, .. } => p.fence(call, name, what, open)?,
+        .Skill { about } => skill(about),
+        .View { name, view, .. } => p.show_view(call, name, view)?,
+        .Run | .Find | .Why | .Diff | .Attach | .Wait | .Stop | .Read | .Copy | .Init | .Options | .Open | .Delete | .Tidy | .Off | .Rule => {
+            fail no("hound can't do this yet")
+        }
+    }
+}

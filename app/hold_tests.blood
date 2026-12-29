@@ -1,0 +1,66 @@
+namespace app.hold
+
+fn bytes(text: str) -> std.bytes.Bytes { std.bytes.Bytes.from_vec(std.bytes.of_str(text)) }
+
+test "questions are taken out and answered in their order" {
+    let told = bytes("a\x1b[1mb\x1b[6n\x1b[cç\x1b]11;?\x07\x1b[?2026$$pd")
+    let answers = bytes("")
+    assert questions(mut told, mut answers).to_str()? == "a\x1b[1mbçd"
+    assert answers.to_str()? == "\x1b[1;1R\x1b[?62;22c\x1b]11;rgb:0000/0000/0000\x1b\\\x1b[?2026;0$$y"
+    assert told.is_empty()
+}
+
+test "a question that arrives in pieces is one question" {
+    let told = bytes("a\x1b")
+    let answers = bytes("")
+    assert questions(mut told, mut answers).to_str()? == "a"
+    told.push_str("[")
+    assert questions(mut told, mut answers).is_empty()
+    told.push_str("5nb")
+    assert questions(mut told, mut answers).to_str()? == "b"
+    assert answers.to_str()? == "\x1b[0n"
+}
+
+test "a long picture passes, and is not kept back" {
+    let told = bytes("\x1bP")
+    for _ in 0..5000 { told.push_byte('x') }
+    let answers = bytes("")
+    assert questions(mut told, mut answers).len() == 5002
+    assert answers.is_empty()
+}
+
+test "typing travels in messages of eight bytes" {
+    let all = message('k', std.bytes.of_str("1234567"))
+    assert all.len() == 16
+    assert all.view_of()[0..8] == [107, 6, 49, 50, 51, 52, 53, 54]
+    assert all.view_of()[8..11] == [107, 1, 55]
+    assert message('q', []).len() == 8
+}
+
+test "ctrl-backslash leaves, however the keyboard writes it" {
+    assert leaves(std.bytes.of_str("a\x1c"))
+    assert leaves(std.bytes.of_str("\x1b[92;5u"))
+    assert !leaves(std.bytes.of_str("\\"))
+}
+
+test "an end is written as a code or a signal" {
+    let end = End { how: .Signal(9), ms: 12 }
+    assert std.json.decode<End>(std.json.encode(end))? == end
+}
+
+test "a message that hound didn't write ends no run" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let r = Run { pid: 0, from: [-1, -1, 9, -1], screen: 2, bell: -1, out: -1, idx: -1 }
+        for m in [[107u8, 255, 49, 50, 51, 52, 53, 54], [99, 1, 0, 0, 0, 0, 0, 0], [99, 1, 255, 0, 0, 0, 0, 0]] { r.obey(m) }
+        assert r.typed.to_str()? == "123456"
+    }
+}
+
+test "no odd output ends a terminal that looks at it" (seed: u64) {
+    let (o, told, answers) = (core.Odd.new(seed), bytes(""), bytes(""))
+    for _ in 0..40 {
+        told.push_bytes(o.bytes("a\x1b[6n\x1b[c\x1b]11;?\x07"))
+        let _ = questions(mut told, mut answers)
+        assert told.len() <= 4096
+    }
+}

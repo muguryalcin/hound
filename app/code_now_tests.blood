@@ -1,0 +1,83 @@
+namespace app.code
+
+priv fn now(c: Code, top: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { GitError, std.sys.IoError } { c.save_beside(top)?.tree }
+
+test "what changes while the code is saved is named, and is no mix without a word" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("hound mix")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (top, git) = ("${t.path()}/top", "${t.path()}/git")
+        std.sys.Fs.make_dir_all(top)?
+        sh(top, "git init -q .; echo '*.log' >.gitignore; echo 1 >a; echo 1 >b; echo 1 >c")?
+        let c = Code.open("${t.path()}/code.git")?
+        // Somebody works in the moment after hound looked and before git reads, or right after that.
+        let slow = Code { git: git.clone(), ..c.clone() }
+        let _ = c.save(top)?
+        for (before, after, changed) in [
+            (":", "echo 2 >a; echo 2 >b", "a b"), ("echo 3 >b", ":", "b"), ("echo 4 >b", "echo 4 >a", "a b"), (":", "echo 5 >new; echo 5 >c", "c new"), ("rm new", ":", "new")
+            (":", "echo 6 >a; touch -t 202601010000 a", "a"), (":", "echo 7 >x.log", ""), (":", ":", "")
+        ] {
+            std.sys.write_text(git, "#!/bin/sh\ncase \"$*\" in *'--add --remove --replace --add'*) (cd '$top'; $before); '${c.git}' \"$@\"; code=$?; (cd '$top'; $after); exit $$code ;; esac\nexec '${c.git}' \"$@\"\n")?
+            sh(top, "chmod +x '$git'")?
+            let saved = slow.save(top)?
+            saved.changed.sort()
+            assert "$before | $after: ${std.text.join(saved.changed, " ")}" == "$before | $after: $changed"
+            // Nothing is remembered of such a moment, and the next look finds what is there now.
+            sh(top, "sleep 0.03")?
+            let _ = slow.save_beside(top)?
+            assert now(c, top)? == c.save(top)?.tree
+        }
+    }
+}
+
+test "what changes between the save and the moment when the files are watched is named" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound gap")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (top, c) = ("${t.path()}/top", Code.open("${t.path()}/code.git")?)
+        for dir in ["$top/node_modules", "$top/.hound/files", "${t.path()}/main"] { std.sys.Fs.make_dir_all(dir)? }
+        sh(top, "git init -q .; echo 1 >a; echo 1 >b; echo 1 >node_modules/x; ln -s a link; git add -A; echo 2 >old; touch -t 202601010000 old; printf '.hound\n*.log\n' >.gitignore; echo 1 >.hound/files/s; echo 1 >../main/far
+            git init -q ../lib; cd ../lib; echo 1 >code; printf '*.log\n' >.gitignore; git add -A; git commit -qm 1; cd ../top; git clone -q ../lib other; git -c protocol.file.allow=always submodule --quiet add ../lib sub")?
+        // git ignores these. In a copy they are in the folder of the project.
+        let more: Vec<(str, str)> = [(".hound/files/s", "$top/.hound/files/s"), (".hound/files/far", "${t.path()}/main/far")]
+        for (change, changed) in [(":", ""), ("echo 3 >a", "a"), ("echo 4 >a; echo 4 >b; touch -t 202601010000 b", "a b"), ("cp -p b was; mv was b", "b"), ("rm b", "b"), ("ln -sf old link", "link"), ("echo 2 >node_modules/x", "node_modules/x"), ("cat a b link .hound/files/s ../main/far >/dev/null", ""), ("echo 2 >.hound/files/s; echo 2 >../main/far", ".hound/files/far .hound/files/s"), ("echo 5 >new; echo 5 >x.log", "new"), ("echo 1 >x.log; echo 1 >sub/x.log; echo 1 >other/new", ""), ("echo 1 >x.log; echo 1 >sub/x.log; echo 1 >sub/young", "sub/young"), ("rm .hound/files/s", ".hound/files/s")] {
+            sh(top, "echo 1 >b")?
+            let began = std.sys.Clock.wall().ns
+            let saved = c.save(top, more)?
+            sh(top, change)?
+            let disks: Map<u64, bool> = Map.new()
+            let found = c.changed_until(saved, top, app.files.arm([top.clone()], std.sys.Clock.wall().ns, std.i64.MAX, mut [], mut disks).files, began)
+            found.sort()
+            assert "$change: ${std.text.join(found, " ")}" == "$change: $changed"
+        }
+    }
+}
+
+test "a folder is known by its times until something in it changes that git would see" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("hound now")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = "${t.path()}/top"
+        std.sys.Fs.make_dir_all(top)?
+        sh(top, "git init -q .; mkdir -p src empty logs build/deep; echo 1 >src/a; echo 1 >b; printf 'build/\n*.log\n' >.gitignore; echo 1 >logs/x.log; git add b; touch -t 202601010000 src/a; sleep 0.03")?
+        let c = Code.open("${t.path()}/code.git")?
+        // Without git nothing can be compared, so whoever answers then remembered it.
+        let blind = Code { git: "/usr/bin/false", ..c.clone() }
+        let was = now(c, top)?
+        assert was == c.save(top)?.tree && now(blind, top)? == was
+        sh(top, "echo 2 >build/deep/x; echo 2 >>logs/x.log")?
+        assert now(blind, top)? == was
+        for change in ["echo 2 >src/a", "echo 3 >src/a; touch -t 202601010000 src/a", "chmod +x src/a", "echo 1 >empty/new", "echo 1 >logs/new", "rm b", "mkdir -p far/away; echo 1 >far/away/x", "echo src >.git/info/exclude", "git add -f logs/x.log", "git add -f build/deep/x", "echo 3 >build/deep/x"] {
+            sh(top, change)?
+            let seen: Option<str> = try { now(blind, top)? }
+            assert seen is .None
+            let is = now(c, top)?
+            assert "$change: ${is != was} $is" == "$change: true ${c.save(top)?.tree}"
+            was = is
+            // A change in this moment is looked at again.
+            sh(top, "sleep 0.03")?
+            let _ = now(c, top)?
+            assert now(blind, top)? == was
+        }
+    }
+}

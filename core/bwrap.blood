@@ -1,0 +1,115 @@
+/// The same fences on Linux, as words for `bwrap`. It shows a program another file system: what is closed has something
+/// empty over it, and what may not be written is mounted read-only.
+namespace core
+
+pub const BWRAP: str = "/usr/bin/bwrap"
+
+/// Here programs ask others to look up names, although they have no network themselves.
+priv const NAMES: [str; 3] = ["/run/systemd/resolve/io.systemd.Resolve", "/run/nscd/socket", "/run/avahi-daemon/socket"]
+
+fn lies_in(path: str, folder: str) -> bool { path == folder || path.starts_with("$folder/") }
+/// The mounts so far, and what each lies over: the last one over a path counts. True if it closes that. Nobody writes in `guarded`.
+priv struct Mounts { words: Vec<str>, over: Vec<(str, bool)> = [], guarded: Vec<str> = [] }
+priv fn Mounts.add(mut m: Mounts, words: Vec<str>, closes: bool = false) {
+    m.over.push((words[words.len() - 1].clone(), closes))
+    m.words.append_cloned(words)
+}
+/// Opens a folder to be written, but nothing guarded.
+priv fn Mounts.bind(mut m: Mounts, path: str) {
+    m.add([if m.guarded.any({ g => lies_in(path, g) }) { "--ro-bind" } else { "--bind" }, path.clone(), path.clone()])
+    for g in m.guarded.clone() { if g != path && lies_in(g, path) { m.add(["--ro-bind", g.clone(), g.clone()]) } }
+}
+priv fn Mounts.shuts(m: Mounts, path: str) -> bool {
+    let shut = false
+    for (at, closes) in m.over { if lies_in(path, at) { shut = closes } }
+    shut
+}
+priv fn Mounts.closed(m: Mounts) -> Vec<str> {
+    let all: Vec<str> = []
+    for (at, closes) in m.over { all.retain { c => !lies_in(c, at) }; if closes { all.push(at.clone()) } }
+    all
+}
+
+/// `empty` is a file that nobody may read. Under `open` are places that stay open, so there the way has to be free.
+priv fn Mounts.close(mut m: Mounts, move at: Option<(str, bool)>, empty: str, open: Vec<str>) {
+    let .Some((path, folder)) = move at else { return }
+    if !folder { return m.add(["--ro-bind", empty.clone(), path], true) }
+    m.add(["--perms", if open.any({ o => o != path && lies_in(o, path) }) { "0111" } else { "0000" }, "--tmpfs", path], true)
+}
+
+/// What `rules` says for a Mac, or nothing if no fence is there. Folders come in full. `place` finds a path without its links and whether it is a
+/// folder. What isn't there can't be closed, because `bwrap` would have to make it. The run begins in `dir`.
+pub fn mounts(fences: Vec<(Barrier, bool)>, ground: Ground, sandboxed: bool, dir: str, empty: str, place: |str| -> Option<(str, bool)>) -> Vec<str> fails { Refusal } {
+    if !sandboxed && !fences.any({ f => !f.1 }) { return [] }
+    let kept = sandboxed || fences.contains((.Writes, false))
+    let offline = if sandboxed { !fences.contains((.Network, true)) } else { fences.contains((.Network, false)) }
+    let m = Mounts { words: if kept { ["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev"] } else { ["--dev-bind", "/", "/"] } }
+    if offline { m.words.push("--unshare-net") }
+    // What runs outside later on. Every folder that is opened guards it again, so a fence that comes after it still closes it.
+    if sandboxed { for top in ground.tops { for name in [".git", ".codex", ".agents"] { if place("$top/$name") is .Some((path, _)) { m.guarded.push(path.clone()) } } } }
+    let ours = ground.tops.clone()
+    ours.append_cloned(ground.temp)
+    // A file can't be renamed from one mount into another, so there are as few as possible.
+    ours.sort()
+    let roots: Vec<str> = []
+    if kept { for path in ours { if !roots.any({ r => lies_in(path, r) }) { roots.push(path.clone()); m.bind(path) } } }
+    let open = ground.tops.clone()
+    for (off, is_open) in fences { if is_open && off is .Folder { path } { open.push(path.clone()) } }
+    if sandboxed {
+        // Services listen in /run, and other programs can be seen in /proc.
+        m.words.append_move(["--unshare-ipc", "--unshare-pid", "--proc", "/proc"])
+        if !offline { open.push("/run/systemd/resolve") }
+        m.close(place("/run"), empty, open)
+        if !offline && place("/run/systemd/resolve") is .Some((path, _)) { m.add(["--ro-bind", path.clone(), path]) }
+        for s in SECRETS { m.close(place("${ground.home}/$s"), empty, open) }
+        m.close(place(ground.hound), empty, open)
+        for top in ground.tops { if m.shuts(top) { m.bind(top) } }
+    } else if offline { for name in NAMES { m.close(place(name), empty, []) } }
+    for i in 0..fences.len() {
+        let (.Folder { path }, is_open) = fences[i] else { continue }
+        let (at, ours) = (place(path), ground.tops.any { top => lies_in(path, top) })
+        if !is_open {
+            let later = fences.slice(i + 1, fences.len()).any { f => f.1 && f.0 is .Folder { path: p } && lies_in(path, p) }
+            if at is .None && !later && !m.shuts(path) { fail no("not started: there is no $path, and on Linux a fence can only close what is there. Put it there, then try again") }
+            m.close(at, empty, open)
+            continue
+        }
+        if at is .None || sandboxed && !ours && lies_in(path, ground.hound) || !m.closed().any({ c => lies_in(path, c) || lies_in(c, path) }) { continue }
+        if !kept || ours { m.bind(path) } else { m.add(["--ro-bind", path.clone(), path.clone()]) }
+        if sandboxed && lies_in(ground.hound, path) { m.close(place(ground.hound), empty, open) }
+        // What was opened to be read can hold the project, and that stays open to be written.
+        if kept && !ours { for top in ground.tops { if lies_in(top, path) { m.bind(top) } } }
+    }
+    if m.shuts(dir) { fail no("not started: it would begin in $dir, and a fence closes that folder. Start it from another one") }
+    // Without this `bwrap` goes to the home folder if it can't enter the right one.
+    m.words.append_move(["--chdir", dir.clone()])
+    // Root could still write there, and it would be lost.
+    for path in m.closed() { if place(path) is .Some((_, true)) { m.words.append_move(["--remount-ro", path.clone()]) } }
+    m.words
+}
+
+/// The command inside of these mounts. `bwrap` stays around it and has to outlive the signals that a program may take its
+/// time for. `also` are variables that come back, as NAME=value.
+pub fn mounted(mounts: Vec<str>, also: Vec<str>, command: Vec<str>) -> Vec<str> {
+    let words: Vec<str> = ["/bin/sh", "-c", "trap '' HUP INT QUIT TERM USR1 USR2; exec \"$$@\"", "sh", BWRAP]
+    words.append_cloned(mounts)
+    words.append_move(["--", "/usr/bin/env", "--default-signal=HUP,INT,QUIT,TERM,USR1,USR2", "--"])
+    words.append_cloned(also)
+    words.append_cloned(command)
+    words
+}
+
+/// Why no fence can be made here, and what the administrator does about it. `said` is what `bwrap` said, None if it isn't
+/// there. `setting` reads one of the kernel.
+pub fn no_fence(said: Option<str>, setting: |str| -> str) -> str {
+    let .Some(words) = said else { return "a fence on Linux needs bubblewrap, and there is no $BWRAP. The administrator types: sudo apt install bubblewrap (or dnf)" }
+    // The setting stays 1 when the profile is there, so only the words tell.
+    let next = if setting("kernel/apparmor_restrict_unprivileged_userns") == "1" && ["uid map", "RTM_NEWADDR"].any({ s => words.contains(s) }) {
+        "Ubuntu allows it with a profile. The administrator types: sudo apt install apparmor-profiles && sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict"
+    } else if setting("user/max_user_namespaces") == "0" {
+        "The administrator types: sudo sysctl -w user.max_user_namespaces=15000"
+    } else if words.contains("Can't ") && !words.contains("Can't mount proc") {
+        "bwrap could not enter, close or open that folder. Look at who may read it and on which disk it is"
+    } else { "It needs bubblewrap 0.5, coreutils 8.31 and a kernel or container that allows user namespaces" }
+    "no fence can be made here: ${short(words.trim(), 160)}. $next"
+}

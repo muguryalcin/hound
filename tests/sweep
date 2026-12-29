@@ -1,0 +1,13 @@
+#!/bin/sh
+# tests/sweep FOLDER: ends the servers, runs and jobs that tests left going in their temporary folder, and removes it.
+case ${1##*/} in hound-test.* | hound-hold-*) ;; *) echo "tests/sweep: $1 is no folder of a test" >&2; exit 2 ;; esac
+# Only a server and a holder have these files open. What a holder started is a group of its own.
+for pid in $(find "$1" \( -name server.lock -o -path '*/r[0-9]*/out' \) -exec lsof -t {} + 2>/dev/null); do
+    for program in $(pgrep -P "$pid"); do kill -9 -- "-$program" 2>/dev/null; done
+    kill -9 "$pid" 2>/dev/null
+done
+# A job "on another machine" has neither, but it works in the folder.
+lsof -d cwd -Fpn 2>/dev/null | while read -r line; do
+    case $line in p*) pid=${line#p} ;; "n$1"/*) kill -9 "$pid" 2>/dev/null ;; esac
+done
+rm -rf "$1"

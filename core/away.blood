@@ -1,0 +1,161 @@
+/// A run on another machine: what is sent there over ssh, and what its answers mean.
+namespace core
+
+/// ~/.hound/machines/NAME.json: the name behind ssh, a folder there that hound may fill, the words of "sbatch" with its
+/// options or nothing, and folders of data by their place in the project, each with its place there.
+@derive(Eq, std.Json)
+pub struct Machine { pub ssh: str, @std.Json(omit_empty) pub dir: str = "hound", @std.Json(omit_empty) pub start: Vec<str> = [], @std.Json(omit_empty) pub data: Map<str, str> = Map.new() }
+
+/// What is wrong with it, or nothing.
+pub fn Machine.fault(m: Machine) -> str {
+    if m.ssh.is_empty() || m.ssh.starts_with("-") { return "ssh has to be the name that you type behind ssh" }
+    if m.dir.is_empty() || m.dir.starts_with("~") { return "dir is a folder, from the home folder there or with a / in front" }
+    if !m.start.is_empty() && m.start[0] != "sbatch" { return "start is sbatch and its options, or nothing. hound knows no other queue" }
+    if m.data.entries().all({ x => is_within(x.0) && x.1.starts_with("/") }) { "" } else { "data has places in the project, each with a full path there" }
+}
+
+/// Whether a path stays in the folder that it is named from.
+pub fn is_within(path: str) -> bool { !path.is_empty() && !path.starts_with("/") && !path.split("/").contains("..") }
+
+/// Whether a file looks like a key or a password by its name. Such a file never leaves this machine.
+pub fn is_secret(path: str) -> bool {
+    let name = (std.path.file_name(path) ?? "").lower()
+    [".env", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials.json", ".netrc", ".git-credentials", ".npmrc", ".pypirc"].any({ s => name == s }) || name.starts_with(".env.") || [".pem", ".key", ".p12", ".pfx"].any({ end => name.ends_with(end) })
+}
+
+/// What the side of the holder needs, in away.json of the run. "home" is the project's folder there, "folder" that of the
+/// run, "dir" where the program starts in it, and "files" where its small files go here.
+@derive(std.Json)
+pub struct Trip { pub name: str, pub machine: Machine, pub run: str, pub home: str, pub folder: str, pub git: str, pub tree: str, pub dir: str, pub command: Vec<str>, pub files: str }
+
+/// What the server needs, in job.json of the run: the number of the job, what it does instead of running, whether nobody
+/// knows how it ended, its end if that came before a stop, why it may still go on there, and what it left there.
+@derive(Eq, std.Json)
+pub struct Job { pub id: str = "", pub now: str = "", pub lost: bool = false, pub over: Option<u8> = .None, pub trouble: str = "", pub left: Vec<str> = [] }
+
+/// Follow it to its end, stop it first, or only fetch what a lost one left.
+@derive(Copy, Eq, Show)
+pub enum Aim { Follow, Stop, Rest }
+
+/// The first word of a line, and the rest.
+pub fn halves(line: str) -> (str, str) {
+    let at = line.find(" ") ?? return (line.clone(), "")
+    (line[0..at].clone(), line[at + 1..].clone())
+}
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Waits, Runs, Gone, Unknown }
+
+/// What a word of squeue means. A queue that doesn't answer says nothing about the job.
+pub fn phase(word: str) -> Phase {
+    match word {
+        "PENDING" | "CONFIGURING" | "REQUEUED" | "REQUEUE_HOLD" | "REQUEUE_FED" | "SPECIAL_EXIT" | "RESV_DEL_HOLD" => .Waits
+        "RUNNING" | "COMPLETING" | "SUSPENDED" | "STOPPED" | "SIGNALING" | "STAGE_OUT" | "RESIZING" => .Runs
+        "" | "COMPLETED" | "FAILED" | "CANCELLED" | "TIMEOUT" | "NODE_FAIL" | "OUT_OF_MEMORY" | "PREEMPTED" | "BOOT_FAIL" | "DEADLINE" | "REVOKED" | "LAUNCH_FAILED" => .Gone
+        _ => if word.contains("Invalid job id") { .Gone } else { .Unknown }
+    }
+}
+
+/// ssh never asks for anything, and notices within a minute that the line is gone, or in seconds.
+pub fn Trip.ssh(t: Trip, hurry: bool) -> str { "ssh -T -o BatchMode=yes ${if hurry { "-o ConnectTimeout=3 -o ServerAliveInterval=3 -o ServerAliveCountMax=1" } else { "-o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3" }}" }
+
+/// A command to type about the job. Before its number is known, the one that finds it.
+priv fn Trip.by_hand(t: Trip, job: str, queue: str, direct: str) -> str { "ssh ${t.machine.ssh} ${if job.is_empty() { "cat ${t.folder}/job" } else if t.machine.start.is_empty() { "$direct$job" } else { "$queue$job" }}" }
+
+/// What a run says whose job couldn't be stopped, and one whose holder is gone.
+pub fn Trip.unstopped(t: Trip, job: str) -> str { "${t.name} couldn't be reached to stop ${if job.is_empty() { "the job, so it may still start there. Its number is then here" } else { "job $job, so it may go on there. To end it" }}: ${t.by_hand(job, "scancel ", "kill -- -")}" }
+pub fn Trip.unheld(t: Trip, job: str) -> str { "nobody follows it here any more, but its job may still run on ${t.name}. To look${if job.is_empty() { " for its number" } else { "" }}: ${t.by_hand(job, "squeue -j ", "ps -p ")}" }
+
+/// What git starts there for a push. It makes the repository first, where the attributes keep git from changing a byte.
+pub fn Trip.receive(t: Trip, attributes: str) -> str {
+    let place = std.os.shell_quote("${t.home}/code.git")
+    "mkdir -p $place/info && git init -q --bare $place && printf %s ${std.os.shell_quote(attributes)} >$place/info/attributes && git-receive-pack"
+}
+
+/// Starts the job if nobody did, and tells what it printed from the byte "at" on, its end and its files. It can be
+/// sent again at any time, also while an earlier one still runs there.
+pub fn Trip.script(t: Trip, aim: Aim, at: u64) -> str {
+    let queue = !t.machine.start.is_empty()
+    let job = "cd \"$$run\"/${std.os.shell_quote("work/${t.dir}")} || exit\nexport HOUND_RUN=${std.os.shell_quote("${t.run} ${t.command[0]}")}\n(exec -- ${in_shell(t.command)})"
+    let vars = [("run", t.folder.clone()), ("tree", t.tree.clone()), ("dir", t.dir.clone()), ("job", job), ("aim", "$aim".replace("Aim.", "")), ("queue", if queue { "ssh ${t.machine.ssh} squeue --name=hound-${t.run}" } else { "" }), ("at", "$at")]
+    let set = std.text.join(["$name=${std.os.shell_quote(value)}\n" for (name, value) in vars], "")
+    let links = std.text.join(["link ${std.os.shell_quote(here)} ${std.os.shell_quote(there)}\n" for (here, there) in t.machine.data.entries()], "")
+    let submit = if queue { "${in_shell(t.machine.start)} --parsable --job-name=hound-${t.run} --output=\"$$PWD/out\" --open-mode=append job.sh" } else { ":" }
+    "{\n${set}links() {\n:\n$links}\nsubmit() {\n$submit\n}\n$THERE} >&3 3>&-\n"
+}
+
+fn in_shell(words: Vec<str>) -> str { std.text.join([std.os.shell_quote(w) for w in words], " ") }
+
+// Bash runs it there and answers on channel 3, because login files print what they like on the usual one. Only one can make the folder begun, so the job is started once.
+priv const THERE: str = r#"
+say() { printf '%s\n' "$*" || exit; }
+no() { say "no $(printf %s "$*" | tr '\n' ' ')"; exit; }
+link() {
+    [ -e "$2" ] || no "$2 isn't there"
+    [ ! -e "$new/$1" ] || no "$1 is in the code already, so $2 can't be linked there"
+    mkdir -p "$(dirname "$new/$1")" && ln -s "$2" "$new/$1" || no "can't link $1"
+}
+cd && mkdir -p "$run" && cd "$run" || no "can't make the folder $run"
+# A stop before the start takes its place.
+[ $aim = Follow ] || ! mkdir begun 2>/dev/null || touch never
+[ ! -e never ] || { say stopped; say "done"; exit; }
+if [ ! -d work ]; then
+    new=$PWD/new.$$
+    mkdir "$new" && GIT_INDEX_FILE=$new.index git --git-dir=../code.git --work-tree="$new" read-tree -m -u "$tree" 2>err || no "$(cat err)"
+    links
+    mkdir -p "$new/$dir" && { [ -d work ] || mv "$new" work; }
+fi
+if [ $aim = Follow ] && mkdir begun 2>/dev/null; then
+    touch started
+    printf '#!/bin/bash\nrun=%q\nrm -f "$run/end"\n%s\nend=$?\necho "$end $(($(wc -c <"$run/out")))" >"$run/end.new"; mv "$run/end.new" "$run/end"; exit $end\n' "$PWD" "$job" >job.sh
+    if [ "$queue" ]; then id=$(submit 2>err) || { echo "The job may be in the queue all the same. Look with: $queue" >>err; no "$(cat err)"; }
+    else set -m; nohup bash "$PWD/job.sh" >>out 2>&1 </dev/null & id=$!; fi
+    echo "${id%%;*}" >job.new && mv job.new job
+fi
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -s job ] || sleep 1; done
+[ -s job ] || no "nobody knows whether the job began, and hound doesn't start it twice. $(cat err 2>/dev/null)"
+id=$(cat job)
+say "job $id"
+now() {
+    if [ "$queue" ]; then squeue -h -t all -j "$id" -o %T 2>&1 | tr '\n' ' ' | sed 's/ *$//'
+    else case $(ps -ww -o args= -p "$id") in *"$PWD/job.sh"*) echo RUNNING ;; esac; fi
+}
+if [ $aim = Stop ] && [ -s end ]; then say "over $(cat end)"
+elif [ $aim = Stop ]; then
+    if [ "$queue" ]; then scancel "$id" 2>err || no "$(cat err)"
+    elif [ "$(now)" ]; then
+        kill -TERM -- "-$id"
+        for i in 1 2 3; do kill -0 -- "-$id" 2>/dev/null && sleep 1; done
+        kill -KILL -- "-$id" 2>/dev/null
+    fi
+    say stopped
+fi
+tick=0
+while :; do
+    ls >/dev/null # makes a network disk look again
+    end=$(cat end 2>/dev/null)
+    size=$(($({ wc -c <out; } 2>/dev/null)))
+    while [ $at -lt $size ]; do
+        n=$((size - at)); [ $n -le 1048576 ] || n=1048576
+        say "out $n"
+        tail -c +$((at + 1)) out | head -c $n || exit
+        at=$((at + n))
+    done
+    if [ "$end" ] && [ $at -ge "${end#* }" ]; then say "end ${end% *}"; break; fi
+    [ $aim = Follow ] || break
+    # A queue is asked four times a minute. Writing also tells whether somebody still listens.
+    if [ ! "$queue" ] || [ $((tick % 15)) = 0 ]; then say "now $(now)"; fi
+    tick=$((tick + 1)); sleep 1
+done
+cd work || exit
+find . \( -name .git -o -name .venv -o -name node_modules -o -name __pycache__ \) -prune -o -type f -cnewer ../started -print >../new
+n=0
+{ grep -E '\.(json|jsonl|csv|tsv)$' ../new; grep -vE '\.(json|jsonl|csv|tsv)$' ../new; } | head -n 1000 | while IFS= read -r f; do
+    [ -r "$f" ] || continue
+    s=$(($(wc -c <"$f")))
+    if [ $s -lt 1048576 ] && [ $n -lt 50 ]; then n=$((n + 1)); say "file $s ${f#./}"; head -c $s "$f"
+    else say "left $s $PWD/${f#./}"; fi
+done
+say "done"
+exit
+"#

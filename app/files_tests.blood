@@ -1,0 +1,255 @@
+namespace app.files
+
+/// The disk stamps the files with the real time. A run that began in 1970 needs no clock to be before it.
+priv const NOW: i64 = 1_000_000_000
+
+/// Writes these files, each holding its own name.
+priv fn fill(top: str, names: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in names {
+        std.sys.Fs.make_dir_all(std.path.parent("$top/$name") ?? top)?
+        std.sys.write_text("$top/$name", name)?
+    }
+}
+
+priv fn names(files: Vec<Stamp>) -> Vec<str> {
+    let all = files.map { f => f.path.clone() }
+    all.sort()
+    all
+}
+
+priv fn start(top: str, mut running: Vec<Before>) -> Before needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let disks: Map<u64, bool> = Map.new()
+    arm([top.clone()], NOW, std.i64.MAX, mut running, mut disks)
+}
+
+test "says what was read, written, new and gone" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["read", "sub/read", "same", "longer", "replaced", "gone", ".git/x", "a/node_modules/x"])?
+        let b = start(t.path(), mut [])
+        for name in ["read", "sub/read", ".git/x"] { let _ = std.sys.Fs.read(t.join(name)?)? }
+        std.sys.write_text(t.join("new")?, "n")?
+        std.sys.Fs.write_atomic(t.join("replaced")?, "REPLACED")?
+        let fd = std.sys.Fs.open(t.join("longer")?, .Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, "!")?
+        std.sys.Fs.remove(t.join("gone")?)?
+        let f = look(b)
+        assert names(f.read) == ["read", "sub/read"] && names(f.wrote) == ["longer", "replaced"]
+        assert names(f.new) == ["new"] && f.gone == ["gone"] && f.partly == ""
+        assert stamp_of(t.path(), "new") == .Some(f.new[0].clone())
+    }
+}
+
+test "leaves the time of the last change alone and doesn't follow links" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["a", "in/b"])?
+        let before = std.sys.Fs.stat(t.join("a")?)?
+        std.sys.Fs.symlink(t.join("a")?, t.join("in/link")?)?
+        let b = start(t.join("in")?, mut [])
+        assert std.sys.Fs.stat(t.join("a")?)? == before
+        let inside = std.sys.Fs.stat(t.join("in/b")?)?
+        assert look(b).partly.starts_with("1 links in ")
+        assert b.files.len() == 1 && b.files.get(t.join("in/b")?)?.changed == inside.modified.ns
+    }
+}
+
+test "only a link to a place that isn't watched is a hole" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["p/AGENTS.md", "p/node_modules/x", "data/set", "database/set"])?
+        let disks: Map<u64, bool> = Map.new()
+        let tops = [t.join("p")?, t.join("data")?].to_vec()
+        std.sys.Fs.symlink("AGENTS.md", t.join("p/CLAUDE.md")?)?
+        std.sys.Fs.symlink("../data", t.join("p/data")?)?
+        assert look(arm(tops, NOW, std.i64.MAX, mut [], mut disks)).partly == ""
+        std.sys.Fs.symlink("../database", t.join("p/database")?)?
+        std.sys.Fs.symlink("node_modules/x", t.join("p/x")?)?
+        assert look(arm(tops, NOW, std.i64.MAX, mut [], mut disks)).partly == "2 links in ${tops[0]} lead to places that aren't watched"
+    }
+}
+
+test "a second run keeps what the first has read, and sees its own reads of the same file" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["early", "both", "late"])?
+        let running = [start(t.path(), mut [])].to_vec()
+        for name in ["early", "both"] { let _ = std.sys.Fs.read(t.join(name)?)? }
+        let second = start(t.path(), mut running)
+        for name in ["both", "late"] { let _ = std.sys.Fs.read(t.join(name)?)? }
+        assert names(look(running[0]).read) == ["both", "early", "late"]
+        assert names(look(second).read) == ["both", "late"]
+    }
+}
+
+test "a file that was put back is named, but not what hound did with it itself" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["broken", "moved", "read", "same"])?
+        let running = [start(t.path(), mut [])].to_vec()
+        let _ = std.sys.Fs.read(t.join("read")?)?
+        // The clock of Linux ticks every few milliseconds.
+        app.code.sh(t.path(), "sleep 0.03; cp -p broken .git; echo no >broken; cp -p .git broken; mv moved .git; mv .git moved")?
+        let second = start(t.path(), mut running)
+        let (f, later) = (look(running[0]), look(second))
+        f.touched.sort()
+        assert f.touched == ["broken", "moved"] && names(f.read) == ["read"] && f.changed() == f.touched && f.made().is_empty()
+        assert later == Files {}
+    }
+}
+
+test "what happened after the run isn't taken for its own" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["edited", "read", "same"])?
+        for name in ["edited", "read", "same"] { date(t.join(name)?, 5_000_000_000)? }
+        let b = start(t.path(), mut [])
+        app.code.sh(t.path(), "sleep 0.03")?
+        let end = std.sys.Clock.wall().ns - SLACK
+        std.sys.write_text(t.join("new")?, "later")?
+        let after = std.time.Timestamp { ns: end + SECOND + 1 }
+        for name in ["edited", "new"] { std.sys.Fs.set_times(t.join(name)?, .Omit, .At { value: after })? }
+        std.sys.Fs.set_times(t.join("read")?, .At { value: after }, .Omit)?
+        std.sys.Fs.set_times(t.join("same")?, .Omit, .At { value: std.time.Timestamp { ns: 5_000_000_000 } })?
+        assert look(b, end) == Files { partly: "4 files used after the run, before hound could look" }
+    }
+}
+
+test "a data folder is named with its full path, and a restart loses nothing" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["project/code", "data/set"])?
+        let disks: Map<u64, bool> = Map.new()
+        save(Before { dir: t.path().clone(), ..arm([t.join("project")?, t.join("data")?], NOW, std.i64.MAX, mut [], mut disks) })?
+        for name in ["project/code", "data/set"] { let _ = std.sys.Fs.read(t.join(name)?)? }
+        assert names(look(load(t.join("files.json")?)?).read) == [t.join("data/set")?, "code"]
+        assert disks.len() == 1
+    }
+}
+
+test "on a disk without access times it says so and doesn't take a write for a read" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["a"])?
+        let disks: Map<u64, bool> = Map.new()
+        disks.insert(std.sys.Fs.stat(t.join("a")?)?.dev, false)
+        let b = arm([t.path().clone()], NOW, std.i64.MAX, mut [], mut disks)
+        let _ = std.sys.Fs.read(t.join("a")?)?
+        let f = look(b)
+        assert f.read.is_empty() && f.partly.contains("no access times could be seen")
+    }
+}
+
+test "a folder that is missing is told" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        assert look(start(t.join("none")?, mut [])).partly.contains("can't be opened")
+    }
+}
+
+priv const WAS: Seen = Seen { accessed: 0, size: 1, changed: 50, inode: 7, disk: 1 }
+priv const IS: Seen = Seen { size: 1, changed: 50, inode: 7, accessed: 100, disk: 1 }
+
+/// Whether a run that watches /p/a since then takes a note of this.
+priv fn noted(since: i64, path: str, is: Seen, blind: Vec<u64>) -> bool {
+    let b = Before { since, tops: ["/p"], whole: [], files: Map.new(), blind: blind.clone(), partly: [] }
+    b.files.insert("/p/a", WAS)
+    let running: Vec<Before> = [b]
+    note(mut running, path, is)
+    (running[0].files.get_cloned("/p/a") ?? WAS).read > 0
+}
+
+test "a file that was first read after a minute may have been read by somebody else" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["early", "late"])?
+        let disks: Map<u64, bool> = Map.new()
+        let b = arm([t.path().clone()], std.sys.Clock.wall().ns, std.i64.MAX, mut [], mut disks)
+        let _ = std.sys.Fs.read(t.join("early")?)?
+        std.sys.Fs.set_times(t.join("late")?, .At { value: std.time.Timestamp { ns: b.since + EARLY + 1 } }, .Omit)?
+        let f = look(b, b.since + 2 * EARLY)
+        assert names(f.read) == ["early", "late"] && f.late == ["late"]
+    }
+}
+
+test "a run notes a read only of a file it watches, that wasn't replaced, since it began, on a disk that tells" {
+    assert noted(100, "/p/a", IS, [])
+    assert !noted(101, "/p/a", IS, [])
+    assert !noted(100, "/p/b", IS, [])
+    assert !noted(100, "/p/a", Seen { inode: 8, ..IS }, [])
+    assert !noted(100, "/p/a", IS, [1])
+}
+
+priv fn date(path: str, ns: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.set_times(path, .Now, .At { value: std.time.Timestamp { ns } })?
+}
+
+test "a file from 1970 doesn't speak for its disk" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["a_first", "train.py"])?
+        date(t.join("a_first")?, 0)?
+        let b = start(t.path(), mut [])
+        let _ = std.sys.Fs.read(t.join("train.py")?)?
+        let f = look(b)
+        assert names(f.read) == ["train.py"] && f.partly.starts_with("reads of 1 files can be missing")
+    }
+}
+
+test "says so when nothing in a folder can show whether its disk keeps access times" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        std.sys.write_text(t.join("empty")?, "")?
+        assert look(start(t.path(), mut [])).partly.starts_with("no access times could be seen")
+    }
+}
+
+test "a file replaced by one of the same size and date is written" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["m", "n"])?
+        for name in ["m", "n"] { date(t.join(name)?, 5_000_000_000)? }
+        let b = start(t.path(), mut [])
+        std.sys.Fs.rename(t.join("n")?, t.join("m")?)?
+        assert names(look(b).wrote) == ["m"]
+    }
+}
+
+test "a data folder inside the project names a new file once" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["data/set"])?
+        let disks: Map<u64, bool> = Map.new()
+        let b = arm([t.path().clone(), t.join("data")?], NOW, std.i64.MAX, mut [], mut disks)
+        std.sys.write_text(t.join("data/new")?, "n")?
+        assert names(look(b).new) == ["data/new"]
+    }
+}
+
+test "files with dates of another age end nothing" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-files")?
+        defer t.close()?
+        fill(t.path(), ["first", "last"])?
+        for (name, ns) in [("first", std.i64.MIN), ("last", std.i64.MAX)] {
+            let at = std.sys.FileTime.At { value: std.time.Timestamp { ns } }
+            std.sys.Fs.set_times_nofollow(t.join(name)?, at, at)?
+        }
+        assert look(start(t.path(), mut [])).wrote.is_empty()
+    }
+}

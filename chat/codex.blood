@@ -1,0 +1,79 @@
+/// Codex. Finished items tell more than the calls: the real command, its whole output and its exit code. But
+/// older files have calls without an item, so a call counts until its item or its output comes.
+namespace chat
+
+priv fn codex(mut r: Reader, row: std.json.DocNode, mut out: Vec<Step>) {
+    let .Some(p) = row.get("payload") else { return miss(mut r, "a line without payload") }
+    let (kind, at, id) = (string(row, "type"), time(row), string(p, "call_id"))
+    if kind != "session_meta" && row.get("ordinal").is_some() && count(row, "ordinal") < r.start { return }
+    if kind == "event_msg" || kind == "response_item" { kind = string(p, "type") }
+    match kind {
+        // A file can also hold the head of the chat it was copied from. Going on with a chat can bring its own head again.
+        "session_meta" => {
+            if r.at == 0 { r.session = string(p, "id"); r.start = count(p, "subagent_history_start_ordinal") }
+            if string(p, "id") != r.session { return }
+            // In these three a person types. `codex exec` and others can be driven by a script.
+            r.asker = match string(p, "originator") { "codex-tui" | "codex_cli_rs" | "Codex Desktop" => .Owner, _ => .Unsure }
+            if r.helper || p.get("source") is .Some(source) && source.get("subagent").is_some() { r.asker = .Agent }
+        }
+        "task_started" => match string(p, "turn_attribution.turn_trigger") { "" | "user" => r.scripted = false, _ => r.scripted = true }, // Older files don't say it.
+        "item_completed" => if p.get("item") is .Some(item) { codex_item(mut r, item, at, mut out) },
+        "function_call" => try { call(mut r, id, string(p, "name"), std.json.Doc.parse(string(p, "arguments"))?.root(), at, mut out) }
+            catch { std.json.Bad { .. } => miss(mut r, "a call with broken arguments") },
+        "custom_tool_call" => if p.get("input") is .Some(input) { call(mut r, id, string(p, "name"), input, at, mut out) },
+        // Without an open call its item came before, and that one says more.
+        "function_call_output" | "custom_tool_call_output" => if r.open.get_cloned(id) is .Some(step) {
+            let said = string(p, "output")
+            // Only the head is Codex's own. Behind it a program could print the same words.
+            let head = said[0..said.find("\nOutput:") ?? said.floor_char_boundary(200)].clone()
+            step.code = number_after(head, if head.contains("Exit code: ") { "Exit code: " } else { "Process exited with code " })
+            // The item can still come, at the latest when the turn ends. It only needs the number.
+            r.open.insert(id.clone(), Step { text: "", ..step.clone() })
+            out.push(Step { output: .Some(cut(said, OUTPUT)), ..step })
+        },
+        "task_complete" | "turn_aborted" => r.open.retain { _, step => !step.text.is_empty() },
+        "agent_message" => add(mut r, blank(r, string(p, "id"), .Told, .Agent, string(p, "content"), at), mut out),
+        // Kept a second time as items, or nothing of the conversation.
+        "message" | "reasoning" | "web_search_call" | "tool_search_call" | "tool_search_output" | "additional_tools" | "configuration_update" | "token_count"
+            | "thread_settings_applied" | "thread_goal_updated" | "compacted" | "turn_context" | "world_state" | "token_usage_record" | "inter_agent_communication_metadata" => {}
+        _ => miss(mut r, kind),
+    }
+}
+
+priv fn codex_item(mut r: Reader, item: std.json.DocNode, at: Option<core.Time>, mut out: Vec<Step>) {
+    let (kind, said) = (string(item, "type"), first(item, ["content", "text"]))
+    let step = blank(r, string(item, "id"), .Other, .Agent, said, at)
+    match kind {
+        "UserMessage" => return prompt(mut r, step.key, if r.scripted && r.asker == .Owner { .Unsure } else { r.asker }, said, at, mut out),
+        "AgentMessage" | "Plan" => step.kind = .Said,
+        "CommandExecution" => {
+            // The shell and its options come first.
+            step = Step { kind: .Ran, text: "exec", ..step }
+            if item.get("command") is .Some(words) && words.len() > 0 && words.at(words.len() - 1) is .Some(last) { step.text = cut(flat(last)) }
+            if item.get("aggregated_output").is_some() { step.output = .Some(cut(string(item, "aggregated_output"), OUTPUT)) }
+            if item.get("exit_code") is .Some(code) { step.code = code.as_i64() }
+        }
+        "FileChange" => if item.get("changes") is .Some(changes) {
+            step = Step { kind: .Edited, text: "apply_patch", ..step }
+            let (diffs, fields) = ("", changes.fields())
+            while fields.next(changes) is .Some(change) {
+                step.text.push(" ${change.key_str()}")
+                let (diff, content) = (string(change.value, "unified_diff"), string(change.value, "content"))
+                if diff.is_empty() { diff = marked(if string(change.value, "type") == "delete" { "-" } else { "+" }, content) }
+                diffs.push("*** ${change.key_str()}\n$diff\n")
+            }
+            step.output = .Some(cut(diffs, OUTPUT))
+        },
+        "ImageView" | "WebSearch" | "Extension" => {
+            step = Step { kind: .Looked, text: "$kind ${first(item, ["path", "query"])}", ..step }
+            if item.get("results") is .Some(results) { step.output = .Some(cut(results.encode(), OUTPUT)) }
+        }
+        "McpToolCall" | "DynamicToolCall" => {
+            if item.get("arguments") is .Some(input) { step.text = cut("${string(item, "tool")} ${input.encode()}") }
+            step.output = .Some(cut(first(item, ["result.content", "content_items"]), OUTPUT))
+        }
+        "Reasoning" | "ContextCompaction" | "SubAgentActivity" => return,
+        _ => return miss(mut r, "item $kind"),
+    }
+    if r.open.remove(step.key) is .Some(call) { step.n = call.n; step.source = call.source; out.push(step) } else { add(mut r, step, mut out) }
+}

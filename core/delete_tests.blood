@@ -1,0 +1,83 @@
+namespace core
+
+/// e1 with a secret everywhere that a text can be. e2 builds on it.
+priv fn secrets() -> Desk fails { Misfit, Refusal } {
+    let d = day()?
+    for line in [
+        "done e1 'SECRET 0.12' --runs r1", "note e1 'SECRET note' -d 'SECRET lr' -t SECRET", "note r1:3 'SECRET line'"
+        "wrong SECRET.csv 'SECRET too'", "hide r2 'SECRET try'", "new 'another' -u why -u 'like e1' --own 'to see'"
+    ] { d.did(line)? }
+    d.did("ask e1 'SECRET?'")?
+    d.chat = ""
+    d.did("answer ${d.project.name(d.project.entries.len())} 'SECRET yes'")?
+    d
+}
+
+priv fn Desk.owner(d: Desk) -> Call { Call { by: .Owner, now: d.now(), zone: 180, words: [], files: [], heard: 0 } }
+
+priv fn text(p: Project) -> str { std.text.join([std.json.encode(e) for e in p.entries], "\n") }
+
+test "of what was deleted only the places, names and links are left" {
+    let d = secrets()?
+    let me = d.owner()
+    let gone = d.project.delete(me, "e1")?
+    assert gone.say.text.starts_with("e1: 1 experiment, 2 runs, ")
+    assert gone.say.text.contains("stands on it") && gone.say.text.contains("e2 ")
+    assert listed(gone.threads) == "e1, r1, r2"
+    let clean = d.project.without_deleted()?
+    // The file is marked in the project and not in e1, so that stays.
+    let left = [l.clone() for l in text(clean).lines() if l.contains("SECRET")]
+    assert left.len() == 1 && left[0].contains("SECRET.csv")
+    assert !text(clean).contains("train.py") && !text(clean).contains("what if we drop it")
+    assert clean.entries.len() == d.project.entries.len()
+    assert "${clean.next(.Experiment)} ${clean.next(.Run)}" == "e3 r3"
+    assert clean.doubts().keys() == d.project.doubts().keys()
+    assert text(clean.without_deleted()?) == text(clean)
+}
+
+test "one post goes alone, and what was only taken back keeps its text" {
+    let d = secrets()?
+    d.did("undo ${d.project.name(d.project.entries.len())}")?
+    let me = d.owner()
+    let result = d.project.result(Id.new(.Experiment, 1)) ?? 0
+    let gone = d.project.delete(me, "${d.project.name(result)}")?
+    assert gone.threads.is_empty() && gone.say.text.contains("1 post") && gone.say.text.contains("e2 ")
+    let clean = text(d.project.without_deleted()?)
+    assert !clean.contains("SECRET 0.12") && clean.contains("SECRET lr") && clean.contains("SECRET yes")
+}
+
+test "everything hidden goes at once, and nobody but the owner deletes" {
+    let d = secrets()?
+    let me = d.owner()
+    let agent = Call { by: .Agent { chat: Id.new(.Chat, 1) }, ..me.clone() }
+    for name in ["e1", "e1.2", "c1", "hidden"] { assert (try d.project.delete(agent, name)) is .Err(no) && no.say.contains("they type hound delete $name") }
+    for name in ["project", "q1.2", "e9", "c9", "x.csv"] { assert (try d.project.delete(me, name)).is_err() }
+    let before = d.project.entries.len()
+    assert listed(d.project.delete(me, "hidden")?.threads) == "r2"
+    assert (try d.project.delete(me, "hidden")).is_err()
+    d.project.rewind(before)
+    assert d.project.state(Id.new(.Run, 2)) == .Ended
+    assert d.project.delete(me, "c1")?.chat == .Some(Id.new(.Chat, 1))
+}
+
+test "what still runs isn't deleted" {
+    let d = day()?
+    d.project.write(d.owner(), .Owner, Id.new(.Experiment, 1), .Started { id: Id.new(.Run, 3), run: Start { command: ["sleep"], host: "", code: "" } })?
+    let me = d.owner()
+    assert (try d.project.delete(me, "e1")) is .Err(no) && no.say.contains("r3 is still running")
+}
+
+test "what a deleted thing needed of the saved code isn't needed any more" {
+    let p = Project.new()
+    let (at, tree) = (Time { ms: 0 }, std.text.repeat("a", 40))
+    for n in 1..=2 { p.add(Entry { n, at, thread: Id.project(), by: .Owner, what: .Started { id: Id.new(.Run, n), run: Start { command: ["x"], host: "", code: if n == 1 { tree.clone() } else { std.text.repeat("b", 40) } } } })? }
+    p.add(Entry { n: 3, at, thread: Id.project(), by: .Owner, what: .Deleted { on: Place.parse("r2") } })?
+    assert p.prints().items() == [tree]
+}
+
+test "the code that a reader saw is kept for the next check" {
+    let d = read_day()?
+    let (e1, tree) = (Id.new(.Experiment, 1), std.text.repeat("c", 40))
+    d.project.read_part(d.call(), e1, 1, Packet { parts: ["x"], code: tree.clone(), commit: "abc" })?
+    assert d.project.prints().contains(tree) && d.project.checked_code(d.project.entries.len()) is .Some(seen) && seen.commit == "abc"
+}

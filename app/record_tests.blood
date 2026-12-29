@@ -1,0 +1,109 @@
+namespace app
+
+priv const MET: str = "{\"n\":1,\"at\":\"2026-12-28T17:40:28.209Z\",\"in\":\"project\",\"by\":{\"who\":\"owner\"},\"what\":{\"kind\":\"note\",\"text\":\"64 birds\"}}\n"
+
+/// Loads a record with this text: how many entries it has, or why it was refused.
+priv fn loaded(text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/h/projects/birds")?
+    std.sys.write_text("/h/projects/birds/options.json", "{\"top\":\"/birds\",\"chats\":false}")?
+    std.sys.write_text("/h/projects/birds/record.jsonl", text)?
+    try { let l = Loaded.load("/h", "birds")?; "${l.project.entries.len()} ${l.news}" } catch {
+        Refusal { why } => why
+        std.sys.IoError { path, kind } => io_text(path, kind)
+    }
+}
+
+priv fn on_disk() -> str needs { std.sys.Fs } { std.sys.Fs.read_text("/h/projects/birds/record.jsonl") ?? "" }
+
+test "a torn last line is cut off and reported" {
+    provide { std.sys.MemFs } {
+        assert loaded("$FORMAT_LINE$MET{\"n\":2,\"at")?.starts_with("1 the last line of")
+        assert on_disk() == "$FORMAT_LINE$MET"
+        assert loaded(on_disk())? == "1 "
+    }
+}
+
+test "a whole last line without its line break stays and gets one" {
+    provide { std.sys.MemFs } {
+        for text in ["$FORMAT_LINE$MET", FORMAT_LINE] {
+            let (all, bare) = ("${text.lines().len() - 1} ", text[0..text.len() - 1].clone())
+            assert loaded(bare)? == all
+            assert on_disk() == text
+            std.sys.write_text("/h/projects/birds/record.jsonl", bare)?
+            assert "${(read_project("/h", "birds")?).entries.len()} " == all
+        }
+    }
+}
+
+test "what can't be understood stays as it is" {
+    provide { std.sys.MemFs } {
+        for c in [
+            ("{\"format\":3}\n{\"new\":1}\n{\"to", "newer hound"),
+            ("$FORMAT_LINE$MET{\"n\":2}\n$MET", "line 3: it can't be read"),
+            ("$FORMAT_LINE$MET$MET", "line 3: expected entry 2"),
+            ("$FORMAT_LINE$MET{\"n\":2}", "line 3: it can't be read"),
+            ("{\"format\":1}\n$MET", "line 1: this is no record"),
+            ("", "line 1: this is no record"),
+            ("$MET", "line 1: this is no record"),
+        ] {
+            assert loaded(c.0)?.contains(c.1)
+            assert on_disk() == c.0
+        }
+    }
+}
+
+test "entries are on the disk after a flush" {
+    provide { std.sys.MemFs } {
+        let _ = loaded(FORMAT_LINE)?
+        let l = Loaded.load("/h", "birds")?
+        l.tell(core.Time.parse("2026-12-28T17:40:28.209Z")?, .Owner, core.Id.project(), .Note { text: "64 birds", on: .None })?
+        assert on_disk() == FORMAT_LINE
+        l.flush()?
+        l.flush()?
+        assert on_disk() == "$FORMAT_LINE$MET"
+        l.tell(core.Time.parse("2026-12-28T17:40:28.209Z")?, .Owner, core.Id.project(), .Note { text: "65 birds", on: .None })?
+        std.sys.write_text("/h/projects/birds/record.jsonl", "somebody else")?
+        assert (try { l.flush()?; "" } catch { Refusal { why } => why, std.sys.IoError { path, .. } => path }).contains("changed by another program")
+        assert on_disk() == "somebody else"
+    }
+}
+
+test "what an unknown helper wrote in a copy is noted until a log tells who it was or the copy is gone" {
+    provide { std.sys.MemFs } {
+        let _ = loaded("$FORMAT_LINE$MET")?
+        let l = Loaded.load("/h", "birds")?
+        for top in ["/a", "/b"] { std.sys.Fs.make_dir_all(top)? }
+        let (at, main, helper) = (core.Time { ms: 0 }, core.Id.new(.Chat, 1), core.Id.new(.Chat, 2))
+        l.tell(at, .Hound, core.Id.project(), .Met { id: main.clone(), program: "claude", session: "s1", parent: .None })?
+        l.tell(at, .Hound, core.Id.project(), .Met { id: helper.clone(), program: "claude", session: "s2", parent: .Some(main.clone()) })?
+        l.works("/a", "e1")
+        for top in ["/a", "/b", "/a", "/birds"] {
+            let n = l.project.entries.len()
+            l.tell(at, .Agent { chat: main.clone(), unsure: true }, core.Id.project(), .Note { text: "one", on: .None })?
+            l.tell(at, .Agent { chat: main.clone(), unsure: true }, core.Id.project(), .Started { id: l.project.next(.Run), run: core.Start { command: ["x"], host: "mac", code: "" } })?
+            l.typed(top, n)
+        }
+        l.looks(.Agent { chat: main.clone() }, core.Id.project())
+        assert l.typed_in("/a") == [4, 8] && l.typed_in("/b") == [6] && l.typed_in("/birds").is_empty()
+        l.tell(at, .Hound, core.Id.project(), .Typed { of: [4], chat: helper.clone(), step: 1 })?
+        std.sys.Fs.remove_tree("/b")?
+        let n = l.project.entries.len()
+        l.tell(at, .Agent { chat: main.clone(), unsure: true }, core.Id.project(), .Note { text: "two", on: .None })?
+        l.typed("/a", n)
+        assert std.sys.Fs.read_text("/h/projects/birds/seen.json")? == "{\"/a 8\":8,\"c1 project\":11,\"/a 13\":13}"
+    }
+}
+
+priv fn minute(m: i64) -> core.Time { core.Time { ms: 1_700_000_000_000 + m * 60_000 } }
+
+test "what is new stays new during a visit, and half an hour without a look ends it" {
+    provide { std.sys.MemFs } {
+        let _ = loaded(FORMAT_LINE)?
+        let l = Loaded.load("/h", "birds")?
+        for m in [0i64, 10, 35] { l.sees([], 0, minute(m)) }
+        assert l.last_visit(minute(36)) is .None
+        assert l.last_visit(minute(90)) == .Some(minute(35))
+        for m in [90i64, 100] { l.sees([], 0, minute(m)) }
+        assert l.last_visit(minute(101)) == .Some(minute(35))
+    }
+}

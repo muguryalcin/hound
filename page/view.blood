@@ -1,0 +1,42 @@
+/// The frame of a view. Around it stands what hound says, in it the file of the owner.
+namespace page
+
+/// `at` is when the file last changed. `runs` is what hound says about the runs, or that there is no file.
+pub struct Framed { pub name: str, pub at: Option<i64>, pub runs: str }
+
+fn Html.views(mut h: Html, p: core.Project, id: core.Id, views: Vec<Framed>) {
+    if views.is_empty() { return }
+    h.el("section", "", [("id", "views")]) { h =>
+        for v in views {
+            h.el("figure", "plot", [("id", "view-${v.name}")]) { h =>
+                h.el("figcaption", "", [("id", "view-${v.name}-runs")]) { h =>
+                    h.put("b", "", v.name)
+                    h.put("small", "", v.runs)
+                    if p.holding(id).find({ n => p.entry(n).what is .View { name } && name == v.name }) is .Some(n) { h.more(p, n) }
+                }
+                if v.at is .Some(at) { h.put("iframe", "", "", [("id", "view-${v.name}-frame"), ("title", v.name.clone()), ("sandbox", "allow-scripts"), ("src", "view?name=${v.name}&at=$at"), ("data-rows", "rows?view=${v.name}&of=$id")]) }
+            }
+        }
+    }
+}
+
+/// The file of a view with what it needs in front of it: our colours, and the way in for the rows. All of that is one
+/// line, so that the numbers of the lines in an error are those of the file.
+pub fn view(file: str) -> str {
+    let colours = CSS[0..CSS.find("* {") ?? 0]
+    "${"<!doctype html><meta charset=\"utf-8\"><style>${colours}body { display: flow-root; margin: 0; color: var(--ink); font: 14px/20px var(--sans); }</style><script>$START</script>".replace("\n", " ")}$file"
+}
+
+/// Tells the page how high the view is, and shows what went wrong first. The page sends the rows once all is loaded:
+/// before that the view may have no `draw` yet, and an error no body to stand in.
+priv const START: str = r##"addEventListener('error', e => {
+  const show = () => {
+    if (!document.getElementById('went-wrong')) Object.assign(document.body.appendChild(document.createElement('pre')), { id: 'went-wrong', textContent: e.message + ', line ' + e.lineno });
+  };
+  document.body ? show() : addEventListener('load', show);
+});
+addEventListener('load', () => {
+  addEventListener('message', e => { if (e.source === parent) draw(e.data) });
+  new ResizeObserver(() => parent.postMessage(document.body.offsetHeight, '*')).observe(document.body);
+});
+"##

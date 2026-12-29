@@ -1,0 +1,103 @@
+/// What happened in a chat, in the same shape for every agent program.
+namespace chat
+
+/// When its result comes later, the whole step comes again with the same number, and the last one counts.
+/// An absent `output`, `code` or `at` means that the log doesn't say. That is no success.
+@derive(Eq, std.Json)
+pub struct Step {
+    pub n: u64
+    /// The program's own name for it. The same key in another chat is a copy of the same step.
+    pub key: str
+    pub kind: Kind
+    pub who: Who
+    /// What was said, the command, or the tool with what it was for.
+    pub text: str
+    @std.Json(omit_empty) pub output: Option<str>
+    /// On the disk the output stands in a file of its own, and only its place in the step.
+    @std.Json(omit_empty) pub out: Option<Spot> = .None
+    @std.Json(omit_empty) pub code: Option<i64>
+    /// Where the program keeps the whole output, if it put it into a file of its own.
+    @std.Json(omit_empty) pub file: str = ""
+    @std.Json(omit_empty) pub at: Option<core.Time>
+    /// The byte at which its line begins, or the number of its row.
+    pub source: u64
+}
+
+@derive(Copy, Eq, std.Json) pub struct Spot { pub at: u64, pub len: u64 }
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "snake_case")
+pub enum Kind {
+    /// The owner typed it. Nothing else has this kind, because these words count.
+    Typed
+    /// `Told` is put in front of the agent by anybody else, `Helper` is something given to another agent.
+    Told, Said, Ran, Edited, Looked, Helper, Other
+}
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "snake_case")
+pub enum Who {
+    /// `Program` is the agent program itself. `Unsure` came in where the owner types, but a script could have sent it.
+    Owner, Unsure, Agent, Program
+}
+
+/// How much is kept of what somebody said or typed, and of what a tool printed. With 5 MB the server needs over 20 MB more.
+pub const LONGEST: u64 = 200_000
+pub const OUTPUT: u64 = 4_000_000
+/// Keeps the beginning of a long text and says how much is missing.
+priv fn cut(text: str, most: u64 = LONGEST) -> str {
+    let end = text.floor_char_boundary(std.num.min(most, text.len()))
+    if end == text.len() { text.clone() } else { "${text[0..end]}\n[hound left out ${text.len() - end} bytes]" }
+}
+/// What a tool does, by the names that the five programs use.
+priv fn kind_of(tool: str) -> Kind {
+    match std.text.ascii_lower_str(tool) {
+        "bash" | "repl" | "exec" | "exec_command" | "shell" | "shell_command" | "execute" | "run_command" => .Ran,
+        "edit" | "write" | "multiedit" | "notebookedit" | "apply_patch" | "patch" | "edit_file" | "write_file" => .Edited,
+        "read" | "grep" | "glob" | "ls" | "list" | "find" | "webfetch" | "websearch" | "ffgrep" | "fffind" | "view_image" | "web_search_exa"
+            | "web_fetch_exa" | "deep_search_exa" | "codesearch" | "read_file" | "view_file" | "grep_search" | "search_web" => .Looked,
+        "agent" | "task" | "sendmessage" | "workflow" | "spawn_agent" | "send_message" | "send_input" | "followup_task" | "steer_subagent"
+            | "invoke_subagent" | "subagent" | "advisor" => .Helper,
+        _ => .Other,
+    }
+}
+/// A command stands for itself. Other tools are named with what they were for, and an unknown one with its whole input.
+priv fn call_text(tool: str, input: std.json.DocNode) -> str {
+    let telling = ["command", "cmd", "code", "script", "file_path", "filePath", "path", "notebook_path", "pattern", "query", "url", "prompt",
+        "message", "CommandLine", "TargetFile", "AbsolutePath", "Query"]
+    let said = input.as_str() ?? (if kind_of(tool) == .Other { "" } else { first(input, telling) })
+    if said.is_empty() { "$tool ${input.encode()}" } else if kind_of(tool) == .Ran { said } else { "$tool $said" }
+}
+
+/// A text, or the texts in a list of blocks. A picture is only named.
+priv fn flat(node: std.json.DocNode) -> str {
+    if node.as_str() is .Some(text) { return text }
+    let parts: Vec<str> = []
+    let blocks = node.elems()
+    while blocks.next(node) is .Some(block) {
+        let kind = string(block, "type")
+        if kind.contains("image") { parts.push("[image]") } else if block.as_str() is .Some(text) { parts.push(text) }
+        else if block.get("text").is_some() || block.get("lines").is_some() { parts.push(first(block, ["text", "lines"])) }
+        else if kind != "tool_result" { parts.push("[$kind]") }
+    }
+    std.text.join(parts, "\n")
+}
+/// The text at a place like "error.message", or nothing.
+priv fn string(node: std.json.DocNode, path: str) -> str {
+    let dot = path.find(".") ?? path.len()
+    let .Some(next) = node.get(path[0..dot]) else { return "" }
+    if dot == path.len() { flat(next) } else { string(next, path[dot + 1..path.len()]) }
+}
+/// The first of these places that has a text.
+priv fn first(node: std.json.DocNode, paths: [str]) -> str {
+    for path in paths { let text = string(node, path); if !text.is_empty() { return text } }
+    ""
+}
+priv fn count(node: std.json.DocNode, name: str) -> u64 { if node.get(name) is .Some(it) { it.as_u64() ?? 0 } else { 0 } }
+priv fn yes(node: std.json.DocNode, name: str) -> bool { if node.get(name) is .Some(it) { it.as_bool() ?? false } else { false } }
+priv fn time(row: std.json.DocNode) -> Option<core.Time> { .Some(core.Time.parse(string(row, "timestamp")) ?? return .None) }
+/// A broken row can hold any number, and a time after 2262 can't be written down.
+priv fn moment(ms: u64) -> Option<core.Time> { if ms > 0 && ms < 9_000_000_000_000 { .Some(core.Time { ms: ms.to_i64() }) } else { .None } }
+/// The number right behind `mark`, the way programs write an exit code into their texts.
+priv fn number_after(text: str, mark: str) -> Option<i64> {
+    let start = (text.find(mark) ?? return .None) + mark.len()
+    .Some(std.text.parse_i64(text[start..std.text.skip_bytes(text, start, { b => b == '-' || (b >= '0' && b <= '9') })]) ?? return .None)
+}

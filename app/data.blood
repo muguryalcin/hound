@@ -1,0 +1,22 @@
+/// The answers of hound show as data, for programs.
+namespace app
+
+@derive(std.Json) priv struct ShownRun { shown: core.Shown, started: core.Entry, files: files.Files, numbers: core.Numbers }
+/// Lines and files are text for programs too.
+@derive(std.Json) priv struct Text { text: str }
+
+fn as_text(text: str) -> str { std.json.encode(Text { text: text.trim_end().clone() }) }
+
+fn Loaded.show_data(mut p: Loaded, call: Call, by: core.Call, name: str, numbers: core.Numbers) -> str needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    if name == "waiting" { return std.json.encode([p.project.entry(n).to_owned() for n in p.project.waiting()]) }
+    if p.project.list(name) is .Some(ids) { return std.json.encode(p.project.rows(ids)) }
+    let at = p.project.at_commit(name)
+    if !at.is_empty() { return std.json.encode(p.project.rows(at)) }
+    if core.Place.parse(name) is .Whole { .. } {
+        let shown = p.project.shown(p.project.named(name)?)
+        if shown.thread.id.kind() != .Run { return std.json.encode(shown) }
+        let started = p.project.entry(p.project.thread(shown.thread.id).opened).to_owned()
+        return std.json.encode(ShownRun { started, files: p.did(shown.thread.id), shown, numbers: numbers.clone() })
+    }
+    as_text(p.show(call, by, name, true)?.out)
+}

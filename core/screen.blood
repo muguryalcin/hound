@@ -1,0 +1,197 @@
+/// What a program printed, as a terminal would show it in the end: a progress bar that wrote the same line again
+/// and again is one line. The numbers of the lines count the same way, so `r213:41` stays true.
+namespace core
+
+/// How far above its last line a program can go to change something, as if it had a terminal of so many lines.
+pub const HEIGHT: u64 = 100
+
+/// Where a move to the right ends at the latest.
+priv const EDGE: u64 = 500
+
+/// The line that a program writes on, and the last one it has reached, counted from 1.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub line: u64 = 1, pub last: u64 = 1 }
+
+/// The highest line that the program can still reach.
+priv fn Spot.top(s: Spot) -> u64 { std.num.max(s.last, HEIGHT) - HEIGHT + 1 }
+
+priv fn Spot.go(mut s: Spot, down: i64) {
+    s.line = std.num.max(s.line.to_i64() + down, s.top().to_i64()).to_u64()
+    s.last = std.num.max(s.last, s.line)
+}
+
+/// Where a code of a terminal ends. One without an end stops before the next line, or it would swallow the rest.
+priv fn code_end(bytes: [u8], at: u64) -> u64 { std.num.min(ansi.sequence_end(bytes, at), std.bytes.find_byte(bytes, at, bytes.len(), '\n')) }
+
+/// A text without the codes of a terminal.
+fn uncolored(bytes: [u8]) -> std.bytes.Bytes {
+    let (clean, at) = (std.bytes.Bytes.new(), 0u64)
+    while at < bytes.len() {
+        let next = std.bytes.find_byte(bytes, at, bytes.len(), 27)
+        clean.push_bytes(bytes[at..next])
+        at = if next < bytes.len() { code_end(bytes, next) } else { next }
+    }
+    clean
+}
+
+/// How many lines further down a program is after it printed this in the middle of its output.
+pub fn lines_in(bytes: [u8]) -> u64 {
+    let middle = Spot { line: 1_000_000_000, last: 1_000_000_000 }
+    std.num.max(middle.after(bytes).line, middle.line) - middle.line
+}
+
+/// Where the program is after it printed this. It only counts, so a gigabyte is no problem.
+pub fn Spot.after(s: Spot, bytes: [u8]) -> Spot {
+    let (spot, at) = (s, 0u64)
+    loop {
+        let next = std.bytes.find_byte(bytes, at, bytes.len(), 27)
+        spot.go(std.bytes.count_byte(bytes[at..next], '\n').to_i64())
+        if next == bytes.len() { return spot }
+        at = code_end(bytes, next)
+        spot.go(lines_down(bytes[next..at], spot))
+    }
+}
+
+/// How far this sequence goes down, or up if it is less than 0. Nothing goes below the last line.
+priv fn lines_down(sequence: [u8], spot: Spot) -> i64 {
+    if sequence.len() < 3 || sequence[1] != '[' { return 0 }
+    match sequence[sequence.len() - 1] {
+        'A' | 'F' => 0 - first_number(sequence, 1).to_i64(),
+        'B' | 'E' => std.num.min(first_number(sequence, 1), spot.last - spot.line).to_i64(),
+        _ => 0,
+    }
+}
+
+/// The first number of a sequence such as "ESC [ 12 A".
+priv fn first_number(sequence: [u8], otherwise: u64) -> u64 {
+    std.num.min(std.num.parse_u64(std.text.from_utf8_lossy(sequence[2..sequence.len() - 1])) ?? otherwise, 10_000)
+}
+
+/// `more` counts the letters that were too many to keep.
+priv struct Printed { letters: Vec<u32> = [], more: u64 = 0 }
+
+pub struct Screen {
+    /// The number of the first line that is still here.
+    pub first: u64
+    priv lines: Vec<Printed>
+    priv spot: Spot
+    priv column: u64 = 0
+    /// How many letters of a line are kept.
+    priv most: u64
+}
+
+pub fn Screen.new(from: Spot, most: u64) -> Screen {
+    Screen { first: from.top(), lines: [Printed {} for _ in from.top()..=from.last], spot: from, most }
+}
+
+pub fn Screen.take(mut s: Screen, bytes: [u8]) {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let b = bytes[at]
+        if b == 27 {
+            let end = code_end(bytes, at)
+            s.obey(bytes[at..end])
+            at = end
+            continue
+        }
+        if b >= 32 && b != 127 || b == '\t' {
+            let letter = std.bytes.decode_utf8_at(bytes, at) catch { std.Malformed { .. } => std.text.Decoded { c: std.text.Char(0xfffd), len: 1 } }
+            s.put(letter.c)
+            at += letter.len
+            continue
+        }
+        match b {
+            '\n' => { s.go(1); s.column = 0 }
+            '\r' => s.column = 0
+            8 => s.column = std.num.max(s.column, 1) - 1
+            _ => {}
+        }
+        at += 1
+    }
+}
+
+priv fn Screen.go(mut s: Screen, down: i64) {
+    s.spot.go(down)
+    for _ in s.lines.len()..s.spot.line - s.first + 1 { s.lines.push(Printed {}) }
+}
+
+priv fn Screen.put(mut s: Screen, letter: u32) {
+    let i = s.spot.line - s.first
+    if s.column >= s.most { s.lines[i].more = std.num.max(s.lines[i].more, s.column - s.most + 1) } else {
+        while s.lines[i].letters.len() < s.column { s.lines[i].letters.push(32) }
+        if s.column == s.lines[i].letters.len() { s.lines[i].letters.push(letter) } else { s.lines[i].letters[s.column] = letter }
+    }
+    s.column += 1
+}
+
+/// Moves and wipes. Colours and the rest of what a terminal can do don't change the text.
+priv fn Screen.obey(mut s: Screen, sequence: [u8]) {
+    if sequence.len() < 3 || sequence[1] != '[' { return }
+    s.go(lines_down(sequence, s.spot))
+    let i = s.spot.line - s.first
+    match sequence[sequence.len() - 1] {
+        'E' | 'F' => s.column = 0
+        'G' => s.column = std.num.clamp(first_number(sequence, 1), 1, EDGE) - 1
+        'C' => s.column = std.num.max(s.column, std.num.min(s.column + first_number(sequence, 1), EDGE - 1))
+        'D' => s.column -= std.num.min(first_number(sequence, 1), s.column)
+        'K' if first_number(sequence, 0) == 2 => s.lines[i] = Printed {}
+        'K' | 'J' if first_number(sequence, 0) == 0 => {
+            s.lines[i].letters.truncate(s.column)
+            if s.column < s.most { s.lines[i].more = 0 }
+            if sequence[sequence.len() - 1] == 'J' { for below in i + 1..s.lines.len() { s.lines[below] = Printed {} } }
+        }
+        _ => {}
+    }
+}
+
+/// The number of the last line that has something in it.
+pub fn Screen.last(s: Screen) -> u64 {
+    let n = s.lines.len()
+    while n > 0 && s.lines[n - 1].letters.is_empty() { n -= 1 }
+    s.first + n - 1
+}
+
+/// The text of some lines, as far as they are here.
+pub fn Screen.text(s: Screen, from: u64, to: u64) -> Vec<str> {
+    [s.lines[n - s.first].text() for n in std.num.max(from, s.first)..std.num.min(to, s.last()) + 1]
+}
+
+priv fn Printed.text(l: Printed) -> str {
+    let text = ""
+    for c in l.letters { std.text.push_scalar(mut text, c) }
+    if l.more == 0 { text.trim_end() } else { "$text ... ${l.more} more letters" }
+}
+
+/// Takes out the lines that can't change any more.
+pub fn Screen.settled(mut s: Screen) -> Vec<str> {
+    let n = std.num.min(std.num.max(s.lines.len(), HEIGHT) - HEIGHT, s.spot.line - s.first)
+    let text = [s.lines[i].text() for i in 0..n]
+    s.lines.drop_front(n)
+    s.first += n
+    text
+}
+
+/// All lines of what a program printed.
+pub fn printed_lines(raw: str) -> Vec<str> {
+    let bytes = std.bytes.of_str(raw)
+    let (screen, lines, at): (Screen, Vec<str>, u64) = (Screen.new(Spot {}, bytes.len() + EDGE), [], 0)
+    while at < bytes.len() {
+        let to = std.num.min(std.bytes.find_byte(bytes, std.num.min(at + 65_536, bytes.len()), bytes.len(), '\n') + 1, bytes.len())
+        screen.take(bytes[at..to])
+        lines.append_move(screen.settled())
+        at = to
+    }
+    lines.append_move(screen.text(screen.first, screen.last()))
+    lines
+}
+
+/// Lines with their numbers. `mark` is the one that was asked for, or 0.
+pub fn with_numbers(lines: Vec<str>, first: u64, mark: u64 = 0) -> str {
+    let (text, width) = ("", "${first + lines.len()}".len())
+    for i in 0..lines.len() {
+        text.push(if first + i == mark { "\n> " } else { "\n  " })
+        std.text.push_pad_start(mut text, "${first + i}", width, std.text.Char(32))
+        text.push("  ${lines[i]}".trim_end())
+    }
+    text
+}

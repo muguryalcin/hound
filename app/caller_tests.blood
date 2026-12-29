@@ -1,0 +1,40 @@
+namespace app
+
+priv fn told(vars: Vec<(str, str)>, parents: Vec<str>) -> str {
+    let map: Map<str, str> = Map.new()
+    for v in vars { map.insert(v.0.clone(), v.1.clone()) }
+    match find_caller(map, parents) { .Some(c) => "${c.program} ${c.session}", .None => "the owner" }
+}
+
+test "no agent anywhere means the owner" {
+    assert told([], ["zsh", "login", "tern"]) == "the owner"
+}
+
+test "an agent is known by its variable or by its program" {
+    assert told([("CLAUDE_CODE_SESSION_ID", "a1")], ["zsh", "claude"]) == "claude a1"
+    assert told([("PI_SESSION_ID", "p1")], ["zsh", "node"]) == "pi p1"
+    assert told([], ["zsh", "codex"]) == "codex "
+}
+
+test "of two agents the closest counts" {
+    let both: Vec<(str, str)> = [("CLAUDE_CODE_SESSION_ID", "a1"), ("CODEX_SESSION_ID", "b2")]
+    assert told(both, ["zsh", "codex", "zsh", "claude"]) == "codex b2"
+    assert told(both, ["zsh", "claude", "codex"]) == "claude a1"
+    assert told([("CLAUDE_CODE_SESSION_ID", "a1")], ["agy", "claude"]) == "agy "
+}
+
+test "two agents and no trace of them is never the owner" {
+    assert told([("CLAUDE_CODE_SESSION_ID", "a1"), ("CODEX_SESSION_ID", "b2")], ["zsh"]) == "unsure claude:a1 codex:b2"
+}
+
+test "a program's name can hold anything" {
+    let .Some(p) = parse_stat("812 (a) b (c) S 811 812 0") else { assert false; return }
+    assert p.name == "a) b (c"
+    assert p.parent == 811
+    assert parse_stat("") is .None
+}
+
+test "the lock on a request tells who sent it from a sandbox" {
+    let locks = "1: POSIX  ADVISORY  WRITE 7 08:01:55 0 EOF\n2: FLOCK  ADVISORY  WRITE 812 08:01:155 0 EOF\n3: FLOCK  ADVISORY  WRITE 4100 08:01:55 0 EOF\n"
+    assert lock_holder(locks, 55) == .Some(4100) && lock_holder(locks, 5) == .None && lock_holder("", 55) == .None
+}

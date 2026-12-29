@@ -1,0 +1,167 @@
+/// Commands and their answers travel as files, because files also work from inside a sandbox.
+///
+/// A sender holds a lock on its request for as long as it waits. So a request that nobody holds is a
+/// leftover, or came with somebody's repository, and is thrown away.
+namespace app
+
+@derive(std.Json)
+pub struct Request {
+    pub args: Vec<str>
+    pub dir: str
+    pub caller: Option<Caller>
+    /// What the words of a post were if they came from the standard input.
+    @std.Json(omit_empty) pub text: str = ""
+    /// NAME=value. From a sandbox all of them, because there the server starts the program. Else those that tell which Python it is.
+    @std.Json(omit_empty) pub vars: Vec<str> = []
+}
+
+/// What a command knows about where it comes from.
+pub struct Call {
+    pub at: core.Time
+    /// When it was typed. A command that has to wait is tried again and again.
+    pub typed: core.Time
+    pub caller: Option<Caller>
+    /// The folder it was typed in, and the top of the project or of the copy around it.
+    pub dir: str
+    pub top: str
+    /// It came from inside a sandbox.
+    pub fenced: bool
+    pub vars: Vec<str> = []
+    /// What `hound init` made before the project was there.
+    pub made: Vec<str> = []
+    /// The words of the command, and what stands for a - in them.
+    pub args: Vec<str> = []
+    pub text: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct Answer {
+    pub code: u8
+    @std.Json(omit_empty) pub out: str = ""
+    @std.Json(omit_empty) pub err: str = ""
+    /// The folder of a run. The command starts or attaches to it itself, because only there a program gets
+    /// the caller's own variables, folder, input and terminal.
+    @std.Json(omit_empty) pub run: str = ""
+    /// This is no refusal: hound itself failed, for example because the disk is full. A program runs without it then.
+    pub alone: bool = false
+    /// This run goes on already. The command only follows it.
+    pub begun: bool = false
+    /// The file with what a run printed. It can have gigabytes, so the command reads it itself.
+    @std.Json(omit_empty) pub printed: str = ""
+    /// What the command opens in the browser: the address with the key of the page.
+    @std.Json(omit_empty) pub open: str = ""
+}
+
+pub fn failed(path: str, kind: std.sys.IoKind, what: str = "") -> Answer { Answer { code: 1, alone: true, err: "hound: $what${io_text(path, kind)}\n" } }
+
+/// What a command told is only kept if its answer has the code 0.
+pub enum Reply {
+    Now(Answer)
+    /// As `Now`, and the sender follows a run that the server started for it. If it is gone before the end,
+    /// somebody stopped the command and meant the program.
+    Begun(Answer)
+    /// Not yet. The command runs again at every tick until it has an answer or its sender is gone.
+    Later
+}
+
+pub linear struct Letter {
+    pub folder: str
+    pub id: str
+    pub text: str
+    /// The folder of the run that the sender follows.
+    pub run: str = ""
+    /// Its agent, 0 if nobody can tell, and when we saw first that the sender is gone.
+    pub agent: u32 = 0
+    pub gone: i64 = 0
+    priv fd: std.os.Fd
+}
+
+/// Writes a file that nobody ever sees half of. It stays locked until the caller closes it.
+pub fn put_mail(folder: str, name: str, text: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let hidden = "$folder/.$name"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(hidden), .CreateNew, 0o600)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+    std.sys.Fs.write_all(fd, text)?
+    std.sys.Fs.rename(hidden, "$folder/$name")?
+    fd
+}
+
+pub fn send_reply(folder: str, id: str, answer: Answer) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.close(put_mail(folder, "$id.reply", std.json.encode(answer))?)?
+    std.sys.Fs.remove("$folder/$id.taken") ?? ()
+}
+
+/// Answers for a server that ended with requests in its hands. Their senders can't see that, because we live.
+fn give_up(folder: str) needs { std.sys.Fs } {
+    for id in list_mail(folder, ".taken") ?? [] {
+        std.sys.Fs.rename("$folder/$id.taken", "$folder/$id.json") ?? continue
+        let .Ok(l) = try open_letter(folder, id) else { continue }
+        if l.is_waiting() { send_reply(folder, id, Answer { code: 1, alone: true, err: "hound: $LOST\n" }) ?? () }
+        l.close()
+    }
+}
+
+/// The names of the requests in a folder, the oldest first, because a name begins with the time. None if a
+/// link leads there: the server deletes files here, and it may do more than a sandbox.
+pub fn list_mail(folder: str, end: str = ".json") -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.resolve(folder)? != folder { return [] }
+    [e.name[0..e.name.len() - end.len()].clone() for e in std.sys.Fs.list(folder)? if e.name.ends_with(end) && !e.name.starts_with(".")]
+}
+
+pub fn open_letter(folder: str, id: str) -> Letter needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$folder/$id.json"
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.rename(path, "$folder/$id.taken")?
+    let text = std.text.from_utf8_lossy((std.sys.Fs.read_regular_bounded_fd(fd, 64_000_000)?).view_of())
+    Letter { folder: folder.clone(), id: id.clone(), text, fd }
+}
+
+/// When it was sent: the name begins with it.
+pub fn Letter.sent(l: Letter) -> core.Time { core.Time { ms: (std.num.parse_i64(l.id[0..l.id.find("-") ?? 0].clone()) ?? 0) / 1_000_000 } }
+
+/// Whether somebody still waits for the answer.
+pub fn Letter.is_waiting(l: Letter) -> bool needs { std.sys.Fs } { is_held(l.fd) ?? false }
+
+/// The process that sent it. Its name has the number that the sender knows.
+fn Letter.sender(l: Letter) -> u32 needs { std.sys.Fs, std.os.Libc } {
+    let inode = try { std.sys.stat_meta(l.fd.fstat()?).inode } catch { std.os.Errno { .. } => 0 }
+    lock_holder(std.sys.Fs.read_text("/proc/locks") ?? "", inode) ?? (std.num.parse_u64(l.id.split("-").get_cloned(1) ?? "") ?? 0).to_u32()
+}
+
+pub fn Letter.close(move l: Letter) needs { std.sys.Fs } {
+    let Letter { fd, folder, id, .. } = move l
+    std.sys.Fs.remove("$folder/$id.taken") ?? ()
+    std.sys.Fs.close_quiet(move fd)
+}
+
+/// Whether another program holds the lock on this file.
+pub fn is_held(fd: std.os.Fd) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.lock(fd, .SharedNonBlocking)? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return true
+        e => fail e
+    }
+    std.sys.Fs.lock(fd, .Unlock)?
+    false
+}
+
+priv shareable extern service Pipes { fn make(path: std.ffi.CStr, mode: u32) -> i32 = "mkfifo" }
+
+/// The bell is a named pipe in the mail folder: one byte wakes the server at once. Without it, for
+/// example on a disk that has no pipes, the server still looks at every tick.
+pub fn hang_bell(folder: str) -> std.os.Fd needs { std.sys.Fs, Pipes } fails { std.sys.IoError } {
+    let path = "$folder/bell"
+    if !std.sys.Fs.exists(path)? {
+        provide { std.mem.Arena } { let _ = Pipes.make(std.ffi.CStr.from_str(path) ?? c"", 0o600) }
+    }
+    // Opened for both sides, or it would report its end after the first command.
+    std.sys.Fs.open(path, .ReadWrite)?
+}
+
+pub fn ring_bell(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Opened for both sides, or this would wait for a server that isn't there.
+    let fd = std.sys.Fs.open("$folder/bell", .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "!")?
+}

@@ -1,0 +1,266 @@
+/// Loads and appends the record of a project.
+namespace app
+
+/// Since 2 chats and outputs are packed. An older hound would begin such a chat anew and write over it.
+priv const FORMAT: u64 = 2
+pub const FORMAT_LINE: str = "{\"format\":2}\n"
+
+pub struct Loaded {
+    pub name: str
+    pub options: Options
+    pub project: core.Project
+    /// What went wrong while loading. The next answer says it once.
+    pub news: str
+    /// Where hound keeps its things about this project.
+    pub dir: str
+    /// Opened when it is needed for the first time.
+    pub code: Option<code.Code> = .None
+    /// The runs that left a file as it is, by its stamp. More than one if they were going at the same time.
+    pub writers: Map<str, Vec<core.Id>> = Map.new()
+    /// What people write by hand and the runs of a program were seen to read, and whether one of them was seen in full.
+    pub reads: Map<str, (Set<str>, bool)> = Map.new()
+    /// The files that were new after a run, without those that people write by hand.
+    pub made: Set<str> = Set.new()
+    /// Whether these three are filled.
+    pub knows_writers: bool = false
+    /// What the page has compared: the files that differ between the code of two runs, and how many a merge brought.
+    pub changes: Map<str, (Vec<core.Change>, u64)> = Map.new()
+    /// What the page says about the checks of an experiment.
+    pub checked: Map<core.Id, Checked> = Map.new()
+    /// What stood in the lines that somebody points at, by their places. Empty if nobody knows.
+    pub lines: Map<str, str> = Map.new()
+    /// The last kept files that comments asked for, by their prints. A command that waits asks again for the same ones.
+    pub texts: Option<(Vec<str>, Map<str, str>)> = .None
+    /// Where the last lines of an output begin: the byte and the line.
+    pub counted: Map<core.Id, (u64, core.Spot)> = Map.new()
+    /// Runs whose numbers a page wanted to show and that nobody has read yet.
+    pub lacks: Vec<core.Id> = []
+    /// The step of a chat that typed the command which runs now, if hound could tell.
+    pub step: Option<core.Place> = .None
+    /// The last entry that the owner and each chat have heard of.
+    priv heard: Map<str, u64>
+    priv file: str
+    /// How many entries are on the disk.
+    priv saved: u64
+    /// The file as we know it.
+    priv size: u64
+    priv changed: std.time.Timestamp
+}
+
+pub fn Loaded.load(home: str, name: str) -> Loaded needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let options = read_options(home, name)?
+    let file = "$home/projects/$name/record.jsonl"
+    // Before reading, so that a change in between is seen as one.
+    let changed = (std.sys.Fs.stat(file)?).modified
+    let bytes = std.sys.Fs.read(file)?
+    let size = whole(bytes)
+    let project = read_record(file, bytes[0..size])?
+    project.name = name.clone()
+    let news = ""
+    if size < bytes.len() || bytes[size - 1] != '\n' {
+        // Only after everything else was read: a record of a newer hound stays as it is.
+        let fd = std.sys.Fs.open(file, .Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        if size < bytes.len() {
+            std.sys.Fs.truncate(fd, size)?
+            news = "the last line of $file was torn and is cut off. It was never answered"
+        } else {
+            std.sys.Fs.write_all(fd, "\n")?
+            size += 1
+        }
+        changed = (std.sys.Fs.stat_fd(fd)?).modified
+    }
+    let heard: Map<str, u64> = read_json("$home/projects/$name/seen.json") ?? Map.new()
+    Loaded { name: name.clone(), options, news, dir: "$home/projects/$name", heard, file, saved: project.entries.len(), project, size, changed }
+}
+
+/// The project as it is on the disk, only to look at. Workers can't open the code themselves.
+fn Loaded.glance(home: str, name: str, code: Option<code.Code>) -> Loaded needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    Loaded {
+        name: name.clone(), options: read_options(home, name)?, project: read_project(home, name)?, news: "", dir: "$home/projects/$name", code: code.clone()
+        heard: read_json("$home/projects/$name/seen.json") ?? Map.new(), file: "", saved: 0, size: 0, changed: std.time.Timestamp { ns: 0 }
+    }
+}
+
+/// How much of a record is there to read. An editor can leave out the last line break, so only a last line that broke
+/// off in the middle doesn't count.
+fn whole(bytes: [u8]) -> u64 {
+    let last = if std.bytes.rfind_byte(bytes, '\n') is .Some(at) { at + 1 } else { 0 }
+    let end = last
+    try { std.json.skip_value(bytes, mut end)?; bytes.len() } catch { std.json.Bad { .. } => last }
+}
+
+pub fn read_record(file: str, bytes: [u8]) -> core.Project fails { Refusal } {
+    let project = core.Project.new()
+    let from: u64 = 0
+    let line: u64 = 0
+    while from < bytes.len() || line == 0 {
+        let to = std.bytes.find_byte(bytes, from, bytes.len(), '\n')
+        let text = bytes[from..to]
+        line += 1
+        from = to + 1
+        if line == 1 {
+            let found = try { std.json.Cursor.new(text).field("format")?.as_u64()? } catch { std.json.Bad { .. } => 0 }
+            if found > FORMAT { fail Refusal { why: "$file was written by a newer hound. Update hound to use it" } }
+            if found < FORMAT { fail Refusal { why: "$file, line 1: this is no record that hound still reads. Nothing was changed" } }
+            continue
+        }
+        try { project.add(std.json.decode_bytes<core.Entry>(text)?)? } catch {
+            std.json.Bad { .. } => fail broken(file, line, "it can't be read")
+            core.Misfit { why, .. } => fail broken(file, line, why)
+        }
+    }
+    project
+}
+
+priv fn broken(file: str, line: u64, why: str) -> Refusal {
+    Refusal { why: "$file, line $line: $why. Nothing was changed. Repair this line, then try again" }
+}
+
+/// Adds an entry. It is on the disk after `flush`, which the server calls before the answer goes out.
+pub fn Loaded.tell(mut l: Loaded, at: core.Time, move by: core.By, move thread: core.Id, move what: core.What) fails { core.Misfit } {
+    l.project.add(core.Entry { n: l.project.entries.len() + 1, at, thread, by, what })?
+}
+
+/// Up to where this chat, or the owner, knows everything. A new chat has nothing to catch up with.
+pub fn Loaded.heard(l: Loaded, by: core.By) -> u64 { l.heard.get_cloned(name_of(by)) ?? l.project.entries.len() }
+
+pub fn Loaded.hears(mut l: Loaded, by: core.By, all: u64) needs { std.sys.Fs } {
+    l.hear(name_of(by), all)
+}
+
+priv fn Loaded.hear(mut l: Loaded, move who: str, all: u64) needs { std.sys.Fs } {
+    if l.heard.get_cloned(who) == .Some(all) { return }
+    l.heard.insert(who, all)
+    l.keep_heard()
+}
+
+/// If this is lost, nobody hears again what they missed. It stays in the record. So nobody waits until the disk has it, as with
+/// `write_text`: that takes 10 ms on a Mac.
+priv fn Loaded.keep_heard(l: Loaded) needs { std.sys.Fs } { std.sys.Fs.write_atomic("${l.dir}/seen.json", std.json.encode(l.heard)) ?? () }
+
+/// What the owner has seen of each thread on the page. It stands next to the chats, under the name of the thread.
+pub fn Loaded.seen(l: Loaded) -> Map<core.Id, u64> {
+    let seen: Map<core.Id, u64> = Map.new()
+    for t in l.project.threads { if l.heard.get_cloned("${t.id}") is .Some(n) { seen.insert(t.id.clone(), n) } }
+    seen
+}
+
+/// They saw these threads up to the entry `n`, or only the page of what is new. A page that is older than another one takes nothing
+/// back. A page that stays open looks again and again, and a minute is exact enough.
+pub fn Loaded.sees(mut l: Loaded, ids: Vec<core.Id>, n: u64, at: core.Time) needs { std.sys.Fs } {
+    if n > l.project.entries.len() { return }
+    let (now, before) = (at.ms.to_u64(), l.heard.get_cloned("looked") ?? 0)
+    let news = [("$id", n) for id in ids if n > (l.heard.get_cloned("$id") ?? 0)]
+    if now > before + 60_000 {
+        if now > before + A_BREAK { news.push(("visit", before)) }
+        news.push(("looked", now))
+    }
+    if news.is_empty() { return }
+    for (key, value) in news { l.heard.insert(key.clone(), value) }
+    l.keep_heard()
+}
+
+/// After so long without a look the next one is another visit.
+priv const A_BREAK: u64 = 1_800_000
+
+/// When the owner looked at the project the last time before this visit. So what is new stays new while they read it.
+pub fn Loaded.last_visit(l: Loaded, now: core.Time) -> Option<core.Time> {
+    let looked = l.heard.get_cloned("looked")?
+    let end = if now.ms.to_u64() > looked + A_BREAK { looked } else { l.heard.get_cloned("visit") ?? 0 }
+    if end == 0 { .None } else { .Some(core.Time { ms: end.to_i64() }) }
+}
+
+/// Notes that a chat asked about a thread, next to what it has heard: "c5 e12".
+pub fn Loaded.looks(mut l: Loaded, by: core.By, id: core.Id) needs { std.sys.Fs } {
+    if by.chat() is .Some(chat) { l.hear("$chat $id", l.project.entries.len()) }
+}
+
+/// Notes which experiment somebody works on in a copy of the project: "/checkouts/birds-split 12".
+pub fn Loaded.works(mut l: Loaded, top: str, name: str) needs { std.sys.Fs } {
+    let .Some(id) = core.Id.parse(name) else { return }
+    if top != l.options.top && id.kind() == .Experiment && l.project.has(id) { l.hear(top.clone(), id.number()) }
+}
+
+/// Notes what somebody wrote from a copy while hound couldn't tell who it was: "/checkouts/birds-split 97". Only `news` asks for it.
+/// So it is forgotten once a log told who it was, or nobody can type in that copy any more.
+fn Loaded.typed(mut l: Loaded, top: str, after: u64) needs { std.sys.Fs } {
+    let news = [n for n in after + 1..=l.project.entries.len() if l.is_unclear(n)]
+    if top == l.options.top || news.is_empty() { return }
+    let gone: Map<str, bool> = Map.new()
+    for (key, n) in l.heard.entries() {
+        let .Ok(dir) = try std.text.strip_suffix(key, " $n") else { continue }
+        if !dir.starts_with("/") { continue }
+        if !gone.contains(dir) { gone.insert(dir.clone(), !(std.sys.Fs.exists(dir) ?? true)) }
+        let known = n > l.project.entries.len() || !l.is_unclear(n)
+        if known || gone.get_cloned(dir) == .Some(true) { let _ = l.heard.shift_remove(key) }
+    }
+    for n in news { l.heard.insert("$top $n", n) }
+    l.keep_heard()
+}
+/// Whether nobody knows who wrote it and a chat could be told of it.
+priv fn Loaded.is_unclear(l: Loaded, n: u64) -> bool {
+    let e = l.project.entry(n)
+    e.by.is_unsure() && !(e.what is .Heard | .Read | .Started)
+}
+fn Loaded.typed_in(l: Loaded, top: str) -> Vec<u64> { [n for (key, n) in l.heard.entries() if key == "$top $n"] }
+
+pub fn Loaded.worked_in(l: Loaded, top: str) -> Option<core.Id> { l.heard.get_cloned(top).map { move n => core.Id.new(.Experiment, n) } }
+
+/// The threads that a chat asked about, and how many entries there were.
+pub fn Loaded.looked(l: Loaded, by: core.By) -> Vec<(core.Id, u64)> {
+    let found: Vec<(core.Id, u64)> = []
+    for (key, n) in l.heard.entries() {
+        if (try std.text.strip_prefix(key, "${name_of(by)} ")) is .Ok(name) { if core.Id.parse(name) is .Some(id) { found.push((id, n)) } }
+    }
+    found
+}
+
+priv fn name_of(by: core.By) -> str { if by.chat() is .Some(chat) { "$chat" } else { "owner" } }
+
+pub fn Loaded.open_code(mut l: Loaded) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { code.GitError, std.sys.IoError } {
+    if l.code is .None { l.code = .Some(code.Code.open("${l.dir}/code.git")?) }
+}
+
+/// Whether the file is still as we left it. Somebody can repair or restore it while the server runs.
+pub fn Loaded.is_current(l: Loaded) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let now = std.sys.Fs.stat(l.file)?
+    now.len == l.size && now.modified.ns == l.changed.ns
+}
+
+/// All entries of one command get to the disk together or not at all. After a failure the project in
+/// memory knows more than the record, so it has to be loaded again.
+pub fn Loaded.flush(mut l: Loaded) needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let text = ""
+    for i in l.saved..l.project.entries.len() { text.push("${std.json.encode(l.project.entries[i])}\n") }
+    if text.is_empty() { return }
+    if !l.is_current()? { fail Refusal { why: "${l.file} was changed by another program in this moment. Try again" } }
+    let fd = std.sys.Fs.open(l.file, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    try {
+        std.sys.Fs.write_all(fd, text)?
+        std.sys.Fs.sync(fd, .Ordered)?
+    } catch {
+        e => {
+            // If this fails too, the next load finds a torn line or whole entries, both are fine.
+            std.sys.Fs.truncate(fd, l.size) ?? ()
+            fail e
+        }
+    }
+    l.size += text.len()
+    l.changed = (std.sys.Fs.stat_fd(fd)?).modified
+    l.saved = l.project.entries.len()
+}
+
+/// Writes the whole record again, without the texts that the owner deleted. Everything else only adds to it.
+pub fn Loaded.rewrite(mut l: Loaded) needs { std.sys.Fs } fails { Refusal, core.Misfit, std.sys.IoError } {
+    if !l.is_current()? { fail Refusal { why: "${l.file} was changed by another program in this moment. Try again" } }
+    let clean = l.project.without_deleted()?
+    let text = FORMAT_LINE.clone()
+    for e in clean.entries { text.push("${std.json.encode(e)}\n") }
+    std.sys.Fs.write_durable(l.file, text, .Ordered)?
+    l.project = clean
+    l.size = text.len()
+    l.changed = (std.sys.Fs.stat(l.file)?).modified
+    l.saved = l.project.entries.len()
+}

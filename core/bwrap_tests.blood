@@ -1,0 +1,123 @@
+namespace core
+
+priv fn land() -> Ground { Ground { tops: ["/w/birds"], temp: ["/tmp"], home: "/h", hound: "/h/.hound" } }
+
+/// A disk where files have a dot in their name, and nothing is called "gone".
+priv fn walls(fences: Vec<(Barrier, bool)>, sandboxed: bool = false, g: Ground = land(), dir: str = "/w/birds") -> str {
+    try { std.text.join(mounts(fences, g, sandboxed, dir, "/empty", { path => if path.contains("gone") { .None } else { .Some((path.clone(), !path.contains(".csv") && !path.contains("socket") && !path.contains(".Resolve"))) } })?, " ") } catch { Refusal { say } => say }
+}
+
+test "without a fence there are no mounts" {
+    assert walls([]) == "" && walls([(.Network, true)]) == ""
+}
+
+test "each fence closes its own thing and nothing else" {
+    let network = walls([(.Network, false)])
+    assert network.starts_with("--dev-bind / / --unshare-net --ro-bind /empty /run/systemd/resolve/io.systemd.Resolve") && !network.contains("--tmpfs")
+    assert walls([(.Writes, false)]) == "--ro-bind / / --dev-bind /dev /dev --bind /tmp /tmp --bind /w/birds /w/birds --chdir /w/birds"
+    assert walls([(.Folder { path: "/w/birds/locked" }, false)]) == "--dev-bind / / --perms 0000 --tmpfs /w/birds/locked --chdir /w/birds --remount-ro /w/birds/locked"
+    assert walls([(.Folder { path: "/w/birds/a.csv" }, false)]) == "--dev-bind / / --ro-bind /empty /w/birds/a.csv --chdir /w/birds"
+}
+
+test "a project in the temporary folder is no mount of its own, so files can be moved out of it" {
+    assert walls([(.Writes, false)], false, Ground { tops: ["/tmp/birds", "/tmp-2"], ..land() }) == "--ro-bind / / --dev-bind /dev /dev --bind /tmp /tmp --bind /tmp-2 /tmp-2 --chdir /w/birds"
+}
+
+test "on Linux a closer fence opens a part of a folder, or all of it" {
+    let part = walls([(.Folder { path: "/w/birds/data" }, false), (.Folder { path: "/w/birds/data/a" }, true)])
+    assert part == "--dev-bind / / --perms 0111 --tmpfs /w/birds/data --bind /w/birds/data/a /w/birds/data/a --chdir /w/birds --remount-ro /w/birds/data"
+    let all = walls([(.Folder { path: "/w/birds/data/a" }, false), (.Folder { path: "/w/birds/data" }, true)])
+    assert all.ends_with("--bind /w/birds/data /w/birds/data --chdir /w/birds")
+    let one = walls([(.Folder { path: "/w/birds/a.csv" }, false), (.Folder { path: "/w/birds/a.csv" }, true)])
+    assert one.ends_with("--bind /w/birds/a.csv /w/birds/a.csv --chdir /w/birds")
+    assert walls([(.Folder { path: "/w/birds/data" }, true), (.Network, false)]) == walls([(.Network, false)])
+}
+
+test "on Linux out of a sandbox nothing opens what is around the project" {
+    let r = walls([(.Writes, true), (.Folder { path: "/h/.ssh/known" }, true)], true)
+    assert r.starts_with("--ro-bind / / --dev-bind /dev /dev --unshare-net ") && r.contains("--unshare-pid --proc /proc --perms 0000 --tmpfs /run ")
+    assert r.contains("--perms 0111 --tmpfs /h/.ssh ") && r.contains("--ro-bind /h/.ssh/known /h/.ssh/known")
+    assert r.find("--bind /w/birds /w/birds")? < r.find("--ro-bind /w/birds/.git /w/birds/.git")?
+    assert r.contains("--perms 0000 --tmpfs /h/.hound")
+    let open = walls([(.Network, true)], true)
+    assert !open.contains("--unshare-net") && open.contains("--perms 0111 --tmpfs /run --ro-bind /run/systemd/resolve /run/systemd/resolve")
+    let codex = walls([], true, Ground { tops: ["/h/.codex/worktrees/1/birds"], ..land() })
+    assert codex.find("--perms 0111 --tmpfs /h/.codex ")? < codex.find_from("--bind /h/.codex/worktrees/1/birds", codex.find("--tmpfs /h/.codex ")?)?
+}
+
+priv fn off(path: str) -> (Barrier, bool) { (.Folder { path: path.clone() }, false) }
+/// Whether the first of these words come last, so that they count.
+priv fn wins(all: str, first: str, second: str) -> bool { all.contains(second) && (std.text.rfind(all, first) ?? 0) > (std.text.rfind(all, second) ?? 0) }
+
+test "a run from a sandbox can't write what runs outside later, and can't read there what is closed" {
+    assert wins(walls([off("/w/birds/.git")], true), "--tmpfs /w/birds/.git ", "--ro-bind /w/birds/.git ")
+    assert wins(walls([off("/w/birds/.codex/keys")], true), "--tmpfs /w/birds/.codex/keys ", "--ro-bind /w/birds/.codex ")
+    let part = walls([off("/w/birds/.codex/keys"), (.Folder { path: "/w/birds/.codex/keys/a" }, true)], true)
+    assert wins(part, "--ro-bind /w/birds/.codex/keys/a ", "--tmpfs /w/birds/.codex/keys ") && !part.contains("--bind /w/birds/.codex")
+    // Opening what is around the project opens its files to be read, and no more.
+    let around = walls([off("/w/birds/.git"), (.Folder { path: "/w" }, true)], true)
+    assert wins(around, "--ro-bind /w/birds/.git ", "--bind /w/birds ") && wins(around, "--ro-bind /w/birds/.git ", "--tmpfs /w/birds/.git ")
+    // A copy in a closed folder, and a project that is the home folder.
+    assert wins(walls([off("/copies")], true, Ground { tops: ["/w/birds", "/copies/x"], ..land() }), "--tmpfs /copies ", "--ro-bind /copies/x/.git ")
+    assert wins(walls([], true, Ground { tops: ["/h"], ..land() }, "/h"), "--tmpfs /h/.codex ", "--ro-bind /h/.codex ")
+}
+
+test "a run that would begin in a closed folder doesn't start" {
+    let off: Vec<(Barrier, bool)> = [(.Folder { path: "/w/birds/data" }, false)]
+    assert walls(off, false, land(), "/w/birds/data/x").starts_with("not started: it would begin in /w/birds/data/x, and a fence closes")
+    assert walls(off, false, land(), "/w/birds/database").contains("--chdir /w/birds/database")
+    off.push((.Folder { path: "/w/birds/data/x" }, true))
+    assert walls(off, false, land(), "/w/birds/data/x").contains("--chdir /w/birds/data/x") && walls(off, false, land(), "/w/birds/data").starts_with("not started")
+    // The same for a copy below a closed folder.
+    assert walls([(.Folder { path: "/copies" }, false)], false, Ground { tops: ["/w/birds", "/copies/x"], ..land() }, "/copies/x").starts_with("not started")
+}
+
+test "a folder that isn't there can't be closed, so the run doesn't start" {
+    let off: (Barrier, bool) = (.Folder { path: "/w/birds/gone" }, false)
+    assert walls([off.clone()]) == "not started: there is no /w/birds/gone, and on Linux a fence can only close what is there. Put it there, then try again"
+    // Unless it is closed with the folder around it, or a closer fence opens it.
+    assert walls([(.Folder { path: "/w/birds" }, false), off.clone()], false, land(), "/w").contains("--chdir")
+    assert walls([off, (.Folder { path: "/w/birds/gone" }, true)]).contains("--chdir")
+}
+
+test "a project stays open to its own run, wherever it lies" {
+    let mine = Ground { tops: ["/w/birds", "/h/.hound/copies/x"], ..land() }
+    let own = walls([], true, mine, "/h/.hound/copies/x")
+    assert own.find("--perms 0111 --tmpfs /h/.hound ")? < own.find_from("--bind /h/.hound/copies/x", own.find("--tmpfs /h/.hound ")?)?
+    // Opening what is around hound's things doesn't open those.
+    let around = walls([(.Folder { path: "/h" }, true)], true, mine, "/h/.hound/copies/x")
+    let from = around.find("--ro-bind /h /h")?
+    assert around.find_from("--tmpfs /h/.hound ", from)? < around.find_from("--bind /h/.hound/copies/x", from)?
+    assert !walls([(.Folder { path: "/h/.hound/projects" }, true)], true).contains("/h/.hound/projects")
+    // What the owner opens to be read doesn't lie over the project.
+    let codex = walls([(.Folder { path: "/h/.codex" }, true)], true, Ground { tops: ["/h/.codex/worktrees/1/birds"], ..land() })
+    assert codex.find("--ro-bind /h/.codex /h/.codex")? < codex.find_from("--bind /h/.codex/worktrees/1/birds", codex.find("--ro-bind /h/.codex /h/.codex")?)?
+}
+
+test "the program keeps its signals and variables" {
+    let all = std.text.join(mounted(["--x"], ["LD_LIBRARY_PATH=/y"], ["python", "a b"]), "|")
+    assert all.contains("trap '' HUP INT QUIT TERM USR1 USR2; exec \"$$@\"|sh|/usr/bin/bwrap|--x|--|/usr/bin/env|--default-signal=")
+    assert all.ends_with("|--|LD_LIBRARY_PATH=/y|python|a b")
+}
+
+test "whoever can't have a fence hears what the administrator types" {
+    assert no_fence(.None, { _ => "" }).contains("sudo apt install bubblewrap")
+    let ubuntu = no_fence(.Some("bwrap: setting up uid map: Permission denied\n"), { name => if name.starts_with("kernel/apparmor") { "1" } else { "" } })
+    assert ubuntu.contains("setting up uid map: Permission denied. Ubuntu") && ubuntu.contains("sudo apparmor_parser -r")
+    let folder = no_fence(.Some("bwrap: Can't mkdir /mnt/share/data: Permission denied\n"), { _ => "1" })
+    assert folder.contains("Look at who may read it") && !folder.contains("apparmor")
+    assert no_fence(.Some("bwrap: Can't mount proc on /newroot/proc: Operation not permitted\n"), { _ => "1" }).contains("container that allows user namespaces")
+    assert no_fence(.Some("x"), { name => if name == "user/max_user_namespaces" { "0" } else { "" } }).contains("user.max_user_namespaces=15000")
+    assert no_fence(.Some("bwrap: Unknown option --perms"), { _ => "" }).contains("bubblewrap 0.5")
+}
+
+test "what a program says on Linux when a fence stopped it" {
+    let folder = "; e2\n[\"--dev-bind\",\"/\",\"/\",\"--perms\"]"
+    assert (stopped(folder, "cat: locked/a: Permission denied") ?? "").contains("hound show e2 lists what is closed")
+    assert stopped("; e2\n[\"--unshare-net\"]", "cat: a: Permission denied") == .None
+    // A closed file, but not the sockets that hound closes with the network.
+    assert (stopped("; e2\n[\"--ro-bind\",\"/h/.hound/closed\",\"/w/birds/a.csv\"]", "cat: a.csv: Permission denied") ?? "").contains("the fence may have stopped it")
+    assert stopped("; e2\n[\"--ro-bind\",\"/h/.hound/closed\",\"/run/nscd/socket\"]", "cat: a.csv: Permission denied") == .None
+    assert (stopped("; e2\n[\"--unshare-net\"]", "connect: Network is unreachable") ?? "").ends_with("hound fence e2 network --open")
+    assert (stopped("; e2\n[\"--unshare-pid\"]", "sh: x: Read-only file system") ?? "").contains("Write in the project")
+}

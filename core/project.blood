@@ -1,0 +1,325 @@
+/// Everything hound knows about one project. It follows from the record and from nothing else, so it
+/// can be thrown away and worked out again at any time.
+namespace core
+
+pub struct Project {
+    pub name: str = "the project"
+    pub entries: Vec<Entry>
+    pub threads: Vec<Thread>
+    /// The entries with which chats were met: `c5` is the fifth.
+    pub chats: Vec<u64>
+    /// The first entry of every chat that wrote one.
+    pub first: Map<Id, u64>
+    priv index: Map<Id, u64>
+    /// Entries that were taken back or deleted, each with the entry that did it.
+    priv gone: Map<u64, u64>
+    /// The entries that took a thread out of the lists.
+    priv hides: Vec<u64> = []
+    /// What runs on other machines do instead of running, as "waits in the queue of lab, job 4711". Not in the record.
+    pub instead: Map<Id, str> = Map.new()
+    /// The lines under YOUR TURN that each chat was shown last, and when. Not in the record.
+    priv told: Map<Id, (Vec<str>, Time)> = Map.new()
+}
+
+pub struct Thread {
+    pub id: Id
+    pub parent: Id
+    /// The entry with which it began. The project was there before the first one: 0.
+    pub opened: u64
+    /// The entry that put it where it is: the opening or the last move.
+    pub placed: u64
+    /// Its entries, as numbers in the record. `e48.7` is the seventh.
+    pub posts: Vec<u64>
+    pub inside: Vec<Id>
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum State { Idea, Open, Done, Running, Ended, Deleted }
+
+/// An entry that doesn't fit the ones before it.
+@derive(Eq, Show)
+pub struct Misfit { pub n: u64, pub why: str }
+
+pub fn Project.new() -> Project {
+    let p = Project { entries: [], threads: [], chats: [], first: Map.new(), index: Map.new(), gone: Map.new() }
+    p.begin(0, Id.project(), Id.project())
+    p
+}
+
+/// Adds the next entry of the record. What speaks of something that isn't there is refused, so nothing
+/// after this has to ask whether a name exists.
+pub fn Project.add(mut p: Project, move e: Entry) fails { Misfit } {
+    if p.misfit(e) is .Some(why) { fail Misfit { n: e.n, why } }
+    let at = p.at(e.thread)
+    match e.what {
+        .Met { .. } => p.chats.push(e.n),
+        .Typed { of, chat, step } => for n in of {
+            p.entries[n - 1].by = .Agent { chat: chat.clone() }
+            p.entries[n - 1].from = .Some(.Step { chat: chat.clone(), n: step })
+            p.first.insert(chat.clone(), std.num.min(n, p.first.get_cloned(chat) ?? n))
+        },
+        .Opened { id, .. } | .Started { id, .. } => {
+            p.threads[at].inside.push(id.clone())
+            p.begin(e.n, id.clone(), e.thread.clone())
+        }
+        .Hidden => p.hides.push(e.n),
+        .Moved { to } => {
+            let from = p.at(p.threads[at].parent)
+            let there = p.at(to)
+            p.threads[from].inside.retain { id => id != e.thread }
+            p.threads[there].inside.push(e.thread.clone())
+            p.threads[at].parent = to.clone()
+            p.threads[at].placed = e.n
+        }
+        .TakenBack { post, .. } => p.take_out(p.threads[at].posts[post - 1], e.n),
+        .Deleted { on: .Post { id, n } } => p.take_out(p.thread(id).posts[n - 1], e.n),
+        .Deleted { on: .Whole { id } } if p.has(id) => {
+            let ids = p.within(id)
+            ids.push(id.clone())
+            for id in ids {
+                p.gone.insert(p.thread(id).opened, e.n)
+                for n in p.thread(id).posts.clone() { p.gone.insert(n, e.n) }
+            }
+        }
+        .Deleted { on: .Whole { id } } if id.kind() == .Chat => p.gone.insert(p.chats[id.number() - 1], e.n),
+        _ => {}
+    }
+    p.threads[at].posts.push(e.n)
+    if e.by.chat() is .Some(chat) && !p.first.contains(chat) { p.first.insert(chat.clone(), e.n) }
+    p.entries.push(move e)
+}
+
+/// A result that goes takes along the links that hound made from its words, in the same moment and right behind it. An experiment has each link
+/// only once, so they stay if a later result can need them.
+priv fn Project.take_out(mut p: Project, n: u64, by: u64) {
+    let (at, home) = (p.entry(n).at, p.entry(n).thread.clone())
+    let links = if p.entry(n).what is .Result && (home.kind() == .Question || (p.result(home) ?? 0) <= n) { p.thread(home).posts.filter { m => m > n && p.entry(m).at == at && p.entry(m).what is .Linked { source: .Said, .. } } } else { [] }
+    p.gone.insert(n, by)
+    for m in links { p.gone.insert(m, by) }
+}
+
+/// Why an entry can't be the next one. People and agents read this.
+priv fn Project.misfit(p: Project, e: Entry) -> Option<str> {
+    let here = e.thread
+    if e.n != p.entries.len() + 1 { return .Some("expected entry ${p.entries.len() + 1}") }
+    if !p.has(here) { return .Some("there is no $here") }
+    let places = e.what.places()
+    if e.by.chat() is .Some(chat) { places.push(.Whole { id: chat }) }
+    if e.from is .Some(step) { if step is .Step { places.push(step.clone()) } else { return .Some("only a step of a chat can write an entry") } }
+    for place in places { if !p.there(place) { return .Some("there is no $place") } }
+    if e.what is .Typed { of, .. } { if e.by != .Hound || of.any({ n => n == 0 || n >= e.n || !(p.entry(n).by is .Agent) }) { return .Some("only hound says who typed, and only of what agents wrote") } }
+    if e.what.words() is .Some(text) { if text.trim().is_empty() { return .Some("the text is empty") } }
+    match e.what {
+        .Met { id, .. } if id != Id.new(.Chat, p.chats.len() + 1) => .Some("chats are numbered one after the other"),
+        .Opened { title, .. } | .Titled { title } if title.len() > 200 || title.contains("\n") => .Some("a title is one short line. The rest goes into -u"),
+        .Opened { id, .. } if p.has(id) || !(id.kind() is .Question | .Experiment) || !p.holds(here) => .Some("$id can't begin in $here"),
+        .Started { id, .. } if p.has(id) || id.kind() != .Run || !p.holds(here) => .Some("$id can't start in $here"),
+        .Ended { .. } if here.kind() != .Run || p.state(here) == .Ended => .Some("$here can't end now"),
+        .Moved { to } if !p.holds(to) || p.path(to).contains(here) => .Some("$here can't be inside $to"),
+        .Result { runs, .. } if !are_runs(runs) => .Some("a result stands on runs"),
+        .Mark { sign: .Wrong, on, .. } | .Linked { to: on, tie: .BuildsOn, .. } if p.ground(on) is .None => {
+            .Some("$on can't be wrong or built on. That works for runs, results, files and experiments")
+        }
+        .Mark { sign: .Wrong, on, .. } | .Linked { to: on, tie: .BuildsOn, .. } if p.exact(on) != on => .Some("name the result, ${p.exact(on)}"),
+        .Linked { to: .Whole { id } | .Post { id, .. }, .. } if id == here => .Some("$here can't be linked to itself"),
+        .Answered { on, .. } if !(on is .Whole { id } | .Post { id, .. } && id == here) => .Some("$on isn't in $here"),
+        .TakenBack { post, .. } if !p.can_go(here, post) => {
+            .Some("$here.$post can't be taken back. That works for notes, results, marks, links and the like")
+        }
+        .TakenBack { post, .. } if !e.by.is_owner() && p.agreed(p.thread(here).posts[post - 1]) is .Some(_) => {
+            .Some("$here.$post is the owner's. If they want it gone, pass on their words: hound undo $here.$post -w \"$OWNERS_WORDS\"")
+        }
+        .Deleted { .. } if e.by != .Owner => .Some("only the owner deletes"),
+        .Deleted { on } if !(on is .Whole { id } && id != Id.project() || on is .Post { id, n } && p.can_go(id, n)) => .Some("$on can't be deleted"),
+        _ => .None,
+    }
+}
+
+/// Whether a post can be taken back or deleted alone. What began, ended or moved can't.
+pub fn Project.can_go(p: Project, id: Id, n: u64) -> bool {
+    let posts = p.thread(id).posts
+    n > 0 && n <= posts.len()
+        && !(p.entry(posts[n - 1]).what is .Met | .Typed | .Opened | .Started | .Ended | .Moved | .Read | .ReadEnd | .Heard | .Judged | .TakenBack | .Deleted)
+}
+
+/// Since which entry the owner stands behind this one. What an agent proposed counts from their yes on. So does a rule
+/// that an agent wrote from their words, because they haven't seen yet what it does.
+pub fn Project.agreed(p: Project, n: u64) -> Option<u64> {
+    let e = p.entry(n)
+    if e.by == .Owner || e.by.is_owner() && !(e.what is .Rule) { return .Some(n) }
+    let since: Option<u64> = .None
+    for m in p.posts(p.entry(n).thread) {
+        if p.entry(m).what is .Answered { on, yes: .Some(yes), .. } {
+            if on == p.name(n) && p.entry(m).by.is_owner() { since = if yes { .Some(m) } else { .None } }
+        }
+    }
+    since
+}
+
+/// Forgets everything after an entry, as if it had never been added.
+pub fn Project.rewind(mut p: Project, to: u64) {
+    if p.entries.len() == to { return }
+    let kept = p.entries.slice(0, to)
+    p = Project { name: p.name.clone(), ..Project.new() }
+    // They fitted before, so they fit again.
+    for e in kept { p.add(e.clone()) catch { Misfit { .. } => { assert false } } }
+}
+
+/// Whether a thread was taken out of the lists, or sits in one that was.
+pub fn Project.is_hidden(p: Project, id: Id) -> bool { p.hidden_by(id) is .Some(_) }
+
+/// The entry that says who took it out of the lists, and why.
+pub fn Project.hidden_by(p: Project, id: Id) -> Option<u64> {
+    for t in p.path(id) { if p.hides.find({ n => p.entry(n).thread == t && !p.gone.contains(n) }) is .Some(n) { return .Some(n) } }
+    .None
+}
+
+/// Whether a thread can hold others. A run can't.
+priv fn Project.holds(p: Project, id: Id) -> bool { p.has(id) && id.kind() != .Run && !p.is_gone(p.thread(id).opened) }
+
+/// Whether a place exists. For a file nobody here can know, but its content has to be named in full.
+pub fn Project.there(p: Project, place: Place) -> bool {
+    match place {
+        .Whole { id } | .Step { chat: id, .. } if id.kind() == .Chat => id.number() <= p.chats.len(),
+        .Whole { id } | .Line { run: id, .. } => p.has(id),
+        .Post { id, n } => p.has(id) && n <= p.thread(id).posts.len(),
+        .Step { .. } => false,
+        .File { print, .. } => print.is_empty() || print.len() == 40,
+    }
+}
+
+priv fn Project.begin(mut p: Project, opened: u64, move id: Id, move parent: Id) {
+    p.index.insert(id.clone(), p.threads.len())
+    p.threads.push(Thread { id, parent, opened, placed: opened, posts: [], inside: [] })
+}
+
+pub fn Project.has(p: Project, id: Id) -> bool { p.index.contains(id) }
+
+priv fn Project.at(p: Project, id: Id) -> u64 { p.index.get(id) ?? p.threads.len() }
+
+/// Traps for a name that isn't there. One that came from outside goes through `has` first.
+pub fn Project.thread(p: Project, id: Id) -> view Thread from { p } { p.threads[p.at(id)] }
+
+pub fn Project.entry(p: Project, n: u64) -> view Entry from { p } { p.entries[n - 1] }
+
+pub fn Project.is_gone(p: Project, n: u64) -> bool { p.gone.contains(n) }
+
+/// What the owner wrote into hound itself, by the numbers of the entries. A yes without words is none.
+pub fn Project.owners_texts(p: Project) -> Vec<(u64, str)> {
+    let texts: Vec<(u64, str)> = []
+    for e in p.entries {
+        if e.by != .Owner || p.is_gone(e.n) { continue }
+        if e.what is .Answered { text, .. } | .Note { text, .. } | .Asks { text, .. } | .Mark { text, .. } | .Asked { text } | .Own { text } | .Understood { text } | .Decided { text } | .Result { text, .. } { texts.push((e.n, text.clone())) }
+    }
+    texts
+}
+
+/// Whether the owner deleted it, or what it is in. What was only taken back keeps its text.
+pub fn Project.is_deleted(p: Project, n: u64) -> bool { if p.gone.get_cloned(n) is .Some(by) { p.entry(by).what is .Deleted } else { false } }
+
+/// The posts of a thread that nobody took back or deleted.
+pub fn Project.posts(p: Project, id: Id) -> Vec<u64> { [n for n in p.thread(id).posts if !p.gone.contains(n)] }
+
+/// `e48.7` for an entry of the record.
+pub fn Project.name(p: Project, n: u64) -> Place {
+    let id = p.entry(n).thread
+    .Post { id: id.clone(), n: 1 + (p.thread(id).posts.find_index { post => post == n } ?? 0) }
+}
+
+/// The thread and everything around it, the closest first. The project comes last.
+pub fn Project.path(p: Project, id: Id) -> Vec<Id> {
+    let path: Vec<Id> = [id.clone()]
+    while path[path.len() - 1] != Id.project() { path.push(p.thread(path[path.len() - 1]).parent.clone()) }
+    path
+}
+
+/// Every thread inside this one that wasn't deleted, at any depth, without itself.
+pub fn Project.within(p: Project, id: Id) -> Vec<Id> {
+    let all: Vec<Id> = [id.clone()]
+    let i: u64 = 0
+    while i < all.len() {
+        for t in p.thread(all[i]).inside.clone() { if !p.gone.contains(p.thread(t).opened) { all.push(t.clone()) } }
+        i += 1
+    }
+    all.slice(1, all.len())
+}
+
+/// The name that the next question, experiment, run or chat gets.
+pub fn Project.next(p: Project, kind: Kind) -> Id {
+    let last: u64 = if kind == .Chat { p.chats.len() } else { 0 }
+    for t in p.threads { if t.id.kind() == kind { last = std.num.max(last, t.id.number()) } }
+    Id.new(kind, last + 1)
+}
+
+/// The last result of a thread that still counts, or that did before an entry.
+pub fn Project.result(p: Project, id: Id, before: u64 = std.u64.MAX) -> Option<u64> {
+    let all = p.posts(id).filter { n => n < before && p.entry(n).what is .Result }
+    all.try_pop()
+}
+
+/// The result that counted at an entry, also if somebody took it back since.
+fn Project.counted(p: Project, id: Id, at: u64) -> Option<u64> {
+    let all = p.thread(id).posts.filter { n => n < at && p.entry(n).what is .Result && (p.gone.get_cloned(n) ?? at) >= at }
+    all.try_pop()
+}
+
+/// The entry with which a run ended.
+fn Project.end_of(p: Project, run: Id) -> Option<u64> { p.posts(run).find { n => p.entry(n).what is .Ended } }
+
+/// How a run ended, or None as long as it goes on.
+pub fn Project.how(p: Project, run: Id) -> Option<Exit> { if p.end_of(run) is .Some(n) && p.entry(n).what is .Ended { how, .. } { .Some(how) } else { .None } }
+
+/// Whether it broke a rule. That can be known before its end.
+pub fn Project.breaks(p: Project, run: Id) -> bool { p.posts(run).any { n => p.entry(n).what is .Judged { rule, broken: true, .. } && p.post_at(rule) is .Some(_) } }
+
+/// The entry since which a run counts in its thread for a result: its end, or its move to there after that. Until it ends, its start.
+pub fn Project.arrived(p: Project, run: Id) -> u64 { std.num.max(p.end_of(run) ?? 0, p.thread(run).placed) }
+
+/// A thread is done when its last result came after the last thing that began in it or moved into it.
+pub fn Project.state(p: Project, id: Id) -> State {
+    if p.gone.contains(p.thread(id).opened) { return .Deleted }
+    if id.kind() == .Run { return if p.end_of(id) is .Some(_) { .Ended } else { .Running } }
+    let begun: u64 = 0
+    for t in p.thread(id).inside { begun = std.num.max(begun, p.thread(t).placed) }
+    if p.result(id) is .Some(result) { return if result > begun { .Done } else { .Open } }
+    if id.kind() == .Experiment && begun == 0 && !p.posts(id).any({ n => p.entry(n).what is .Understood }) { .Idea } else { .Open }
+}
+
+/// The chat behind an entry.
+pub fn By.chat(by: By) -> Option<Id> {
+    match by {
+        .Passed { chat, .. } | .Posted { chat, .. } | .Quoted { chat, .. } | .Agent { chat, .. } => .Some(chat.clone()),
+        .Owner | .Hound => .None,
+    }
+}
+
+/// Whether it only says that somebody ended a run.
+fn What.is_stop(what: What) -> bool { what is .Note { text: "stopped", .. } }
+
+/// The text that an entry can't do without.
+fn What.words(what: What) -> Option<str> {
+    match what {
+        .Opened { title: text, .. } | .Titled { title: text } | .Asked { text } | .Unfound { text } | .Own { text } | .Understood { text } | .Decided { text } => .Some(text.clone()),
+        .Note { text, .. } | .Result { text, .. } | .Asks { text, .. } | .Tagged { word: text } | .Mark { text, .. } => .Some(text.clone()),
+        _ => .None,
+    }
+}
+
+priv fn are_runs(ids: Vec<Id>) -> bool {
+    for id in ids { if id.kind() != .Run { return false } }
+    true
+}
+
+/// Every place that an entry speaks of.
+pub fn What.places(what: What) -> Vec<Place> {
+    match what {
+        .Met { parent: .Some(chat), .. } | .Typed { chat, .. } => [.Whole { id: chat.clone() }],
+        .Moved { to } => [.Whole { id: to.clone() }],
+        .Note { on: .Some(on), .. } | .Answered { on, .. } | .Mark { on, .. } | .Linked { to: on, .. } | .Deleted { on } => [on.clone()],
+        .Result { runs, .. } => [Place.Whole { id: run.clone() } for run in runs],
+        .Judged { rule, .. } => [rule.clone()],
+        .Heard { of } => [of.clone()],
+        _ => [],
+    }
+}

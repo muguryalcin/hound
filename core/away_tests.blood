@@ -1,0 +1,40 @@
+namespace core
+
+priv fn trip(start: Vec<str>) -> Trip {
+    let machine = Machine { ssh: "lab", start: start.clone() }
+    machine.data.insert("data/birds", "/data/birds")
+    Trip { name: "lab", machine, run: "r4", home: "hound/birds", folder: "hound/birds/r4-1", git: "/g", tree: "abc", dir: "src", command: ["echo", "it's"], files: "/f" }
+}
+
+test "words of the program and of the machine's file stay words" {
+    let script = trip(["sbatch", "--comment=two words"]).script(.Stop, 7)
+    assert script.contains("'\\''it'\\''\\'\\'''\\''s'\\''")
+    assert script.contains("\naim='Stop'\nqueue='ssh lab squeue --name=hound-r4'\nat='7'\n") && script.contains("\nlink 'data/birds' '/data/birds'\n")
+    assert script.contains("\n${std.os.shell_quote("sbatch")} ${std.os.shell_quote("--comment=two words")} --parsable --job-name=hound-r4 --output=\"$$PWD/out\"")
+    assert !trip([]).script(.Follow, 0).contains("--parsable")
+}
+
+priv fn fault(text: str) -> str { (std.json.decode<Machine>(text) ?? Machine { ssh: "" }).fault() }
+
+test "a machine's file that can't work is refused with the reason" {
+    assert fault("{\"ssh\": \"lab\"}") == "" && fault("{\"ssh\": \"me@lab\", \"start\": [\"sbatch\", \"--gres=gpu:1\"], \"data\": {\"data\": \"/data\"}}") == ""
+    assert fault("{\"ssh\": \"-oProxyCommand=x\"}").starts_with("ssh has")
+    assert fault("{\"ssh\": \"lab\", \"start\": [\"qsub\"]}").starts_with("start is sbatch")
+    assert fault("{\"ssh\": \"lab\", \"dir\": \"~/hound\"}").starts_with("dir is")
+    for data in ["{\"../x\": \"/x\"}", "{\"/x\": \"/x\"}", "{\"x\": \"x\"}"] { assert fault("{\"ssh\": \"lab\", \"data\": $data}").starts_with("data has") }
+}
+
+test "a queue that doesn't answer doesn't end a job" {
+    assert phase("PENDING") == .Waits && phase("COMPLETING") == .Runs && phase("TIMEOUT") == .Gone && phase("") == .Gone
+    assert phase("slurm_load_jobs error: Invalid job id specified") == .Gone
+    assert phase("slurm_load_jobs error: Unable to contact slurm controller") == .Unknown
+}
+
+test "a file from there can't land outside" {
+    assert is_within("out/a..b.csv") && !is_within("out/../../x") && !is_within("/x") && !is_within("")
+}
+
+test "a file that looks like a key stays here" {
+    for path in [".env", "a/.env.local", "x/server.PEM", "id_ed25519", "gcp/credentials.json", ".netrc", "tls.key"] { assert is_secret(path) }
+    for path in ["env.py", ".envrc.md", "keys.csv", "monkey", "id_rsa.pub", "a.pem/b.txt"] { assert !is_secret(path) }
+}

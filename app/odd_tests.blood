@@ -1,0 +1,89 @@
+namespace app
+
+priv const QUERY: [str; 14] = ["q=", "at=", "of=", "plot=", "line=N", "looked=N", "seen=N", "name=", "view=", "since=", "all", "out", "at=train.py%3AN", "of=e1,r1&of="]
+priv const LEAVES: [str; 14] = ["", "find", "file", "seen", "view", "rows", "compare", "e1", "r1", "q1", "project", "e1", "r1", "c1"]
+priv const REQUEST: str = "{\"args\":[\"note\",\"e1\",\"look\"],\"dir\":\"/aa\",\"caller\":{\"program\":\"claude\",\"session\":\"1\"}}"
+
+/// The project aa with e1 and its run r1, that printed odd things.
+priv fn odd_project(mut s: Server, mut o: core.Odd) needs { Machine } fails { Refusal, core.Misfit, std.sys.IoError } {
+    let p = s.take("aa")?
+    let (e1, r1) = (core.Id.new(.Experiment, 1), core.Id.new(.Run, 1))
+    p.tell(core.Time { ms: 1000 }, .Owner, core.Id.project(), .Opened { id: e1.clone(), title: "first" })?
+    p.tell(core.Time { ms: 1000 }, .Hound, e1, .Started { id: r1.clone(), run: core.Start { command: ["fit", o.text()], host: "mac", code: "" } })?
+    p.tell(core.Time { ms: 2000 }, .Hound, r1, .Ended { how: .Code(0), ms: 1000, files: .All })?
+    p.flush()?
+    s.projects.insert("aa", p)
+    std.sys.Fs.make_dir_all("/h/projects/aa/runs/r1")?
+    std.sys.Fs.write("/h/projects/aa/runs/r1/out", o.bytes("step 1 loss 0.3\nstep 2 loss 0.2\r\x1b[2Aacc 71%\n"))?
+    std.sys.Fs.write("/aa/README.md", o.bytes("# Birds\n\nWhich [bird](z) is it?\n"))?
+    std.sys.Fs.write("/aa/train.py", o.bytes("x = 1\ny = 2\n"))?
+    std.sys.Fs.make_dir_all("/aa/.hound/views")?
+    std.sys.Fs.write("/aa/.hound/views/last.html", o.bytes("<!-- curves: loss --><p>mine"))?
+}
+
+test "no odd request ends the server: from a browser" (seed: u64) {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let (o, s) = (core.Odd.new(seed), two_projects()?)
+        odd_project(mut s, mut o)?
+        for _ in 0..40 {
+            let query = ""
+            for _ in 0..o.below(4) {
+                let word = QUERY[o.below(QUERY.len())]
+                query.push("&${word.replace("N", o.number())}")
+                if o.below(3) > 0 && !word.contains("N") { std.url.encode_component(mut query, o.text()) }
+            }
+            let click: Vec<str> = [["note", "find", "undo", "limit", "new", "title", "options"][o.below(7)].clone(), "e1", o.text(), "--", o.text()]
+            let body = if o.below(2) == 0 { o.near(std.json.encode(click)) } else { std.json.encode(click) }
+            let first = if o.below(4) == 0 { "POST /aa/do" } else { "${["GET", "GET", "GET", "POST"][o.below(4)]} /aa/${LEAVES[o.below(LEAVES.len())]}?$query" }
+            let heard = http.Heard {}
+            heard.bytes.push_bytes(o.bytes(first))
+            heard.bytes.push_str(" HTTP/1.1\r\nHost: ${o.text()}\r\nCookie: ${o.text()}\r\nContent-Length: ${body.len()}\r\n\r\n$body")
+            let .Some(a) = heard.all() else { continue }
+            let _ = DOOR.refuses(a)
+            let _ = s.visit(0, -1, a)
+            let _ = s.told()
+        }
+        while s.next_errand() is .Some(e) { s.took(e.run()) }
+        let _ = s.visit(0, -1, typed("GET /aa/e1", []))
+    }
+}
+
+test "no odd request ends the server: from a command" (seed: u64) {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let (o, s) = (core.Odd.new(seed), two_projects()?)
+        odd_project(mut s, mut o)?
+        for i in 0..25 {
+            let args: Vec<str> = [["note", "show", "read", "undo", "find", "limit", "done", "link", "view", "diff"][o.below(10)].clone(), ["e1", "r1", "r1:2", "train.py:1", o.text()][o.below(5)].clone(), o.text()]
+            for more in ["--part", "--on", "--full", "--json"] { if o.below(4) == 0 { args.push(more.clone()); if more == "--part" { args.push(o.number()) } else if more == "--on" { args.push(o.text()) } } }
+            std.sys.Fs.write("/h/mail/$i-1.json", if i % 2 == 0 { o.bytes(REQUEST) } else { std.bytes.of_str(std.json.encode(Request { args, dir: "/aa", caller: .None })) })?
+            let waiting: Vec<Letter> = Vec.new_linear()
+            defer waiting.drain_with { move l => l.close() }
+            s.deliver("/h/mail", mut waiting)
+        }
+    }
+}
+
+test "no odd file ends the server" (seed: u64) {
+    provide { Quiet, hold.Sys } {
+        let o = core.Odd.new(seed)
+        project()?
+        // Two that ended it: a letter where the name of a chat is cut, and bytes that grow when they become text.
+        assert session_of(.Codex, "/x/🔥🔥🔥🔥🔥🔥🔥🔥🔥a.jsonl").len() == 37
+        let broken = Vec.filled<u8>(400, 255)
+        broken.push_bytes("\n${step(1, .Said, "owls in fog")}")
+        std.sys.Fs.write("/h/projects/aa/chats/c2.jsonl", broken)?
+        assert finds("owls", true, true, false)?.contains("owls")
+        for _ in 0..2 {
+            for program in [chat.Program.Claude, .Codex, .Pi] { let _ = session_of(program, "/x/${o.near("rollout-2026-12-28T17-40-28-01a00000-0000-0000-0000-000000000001")}.jsonl") }
+            let _ = (parse_stat(o.near("12 (fit) S 1 2 3")), has_order(o.text()), title_of(o.text(), o.text()))
+            std.sys.Fs.write("/h/projects/aa/chats/c2.jsonl", o.bytes("${step(1, .Said, "owls\nin fog")}${step(2, .Ran, "owls in fog")}"))?
+            std.sys.Fs.write("/h/projects/aa/runs/r1/out", o.bytes("owls\nin \x1b[31mfog"))?
+            let _ = finds("owls fog ${o.text()}", true, true, false) ?? ""
+            std.sys.Fs.write("/odd", o.bytes("{\"name\":\"aa\",\"top\":\"/aa\"}"))?
+            let options: Option<Options> = try read_json<Options>("/odd")
+            let there: Option<ProjectFile> = try read_json<ProjectFile>("/odd")
+            let record: Option<core.Project> = try read_record("/odd", o.bytes("{\"format\":2}\n{\"n\":1,\"at\":\"2026-12-28T17:40:28.209Z\",\"in\":\"project\",\"by\":{\"who\":\"owner\"},\"what\":{\"kind\":\"note\",\"text\":\"x\"}}\n"))
+            let _ = (options, there, record)
+        }
+    }
+}

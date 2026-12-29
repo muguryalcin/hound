@@ -1,0 +1,54 @@
+namespace core
+
+priv fn ground() -> Ground { Ground { tops: ["/w/birds"], temp: ["/private/tmp"], home: "/h", hound: "/h/.hound" } }
+
+/// Where a text begins among the rules. The last rule that fits counts, so the order is what they mean.
+priv fn at(rules: str, text: str) -> u64 fails { NotFound } { rules.find(text)? }
+
+test "a fence holds inside, and the owner opens it for one thread" {
+    let d = day()?
+    d.chat = ""
+    assert d.type("fence q1 network") == "q1: no network"
+    assert d.type("fence q1 ./data/test") == "q1: nobody reads data/test"
+    assert d.type("fence q1 .").starts_with("NO a program has to read its project")
+    d.chat = "c1"
+    assert d.type("new y --under q1 -u why -u y -w y").contains("fence       no network")
+    assert d.type("fence e2 network --open") == "e2: the network is open here. It holds once the owner says yes"
+    assert d.project.fences(Id.new(.Experiment, 2)).contains((.Network, false))
+    assert d.type("fence e2 network --open -w 'let it load'") == "e2: the network is open here"
+    assert d.type("show e2").contains("the network is open here")
+    assert d.project.fences(Id.new(.Experiment, 2)).contains((.Network, true))
+    assert d.project.fences(Id.new(.Experiment, 1)).contains((.Network, false))
+}
+
+test "without a fence there are no rules" {
+    assert rules(id("e2"), [], ground(), false) == ""
+    assert rules(id("e2"), [(.Network, true)], ground(), false) == ""
+}
+
+test "a closer fence opens a part of a folder" {
+    let r = rules(id("e2"), [(.Folder { path: "data" }, false), (.Folder { path: "data/\"a\"" }, true)], ground(), false)
+    assert at(r, "(deny file-read* file-write* (subpath \"/w/birds/data\"))")? < at(r, "(allow file-read* file-write* (subpath \"/w/birds/data/\\\"a\\\"\"))")?
+}
+
+test "out of a sandbox nothing opens what is around the project" {
+    let r = rules(id("e2"), [(.Writes, true), (.Folder { path: "/h" }, true)], ground(), true)
+    assert r.contains("(deny default)") && !r.contains("(allow default)")
+    assert at(r, "(allow file-read* (subpath \"/h\"))")? < at(r, "(deny file-read* file-write* (subpath \"/h/.hound\"))")?
+    assert at(r, "(allow file-write* (subpath \"/w/birds\")")? < at(r, "(deny file-write* (subpath \"/w/birds/.git\")")?
+    assert !r.contains("(allow network* system-socket)")
+    assert rules(id("e2"), [(.Network, true)], ground(), true).contains("(allow network* system-socket)")
+    let codex = Ground { tops: ["/h/.codex/worktrees/1/birds"], ..ground() }
+    assert at(rules(id("e2"), [], codex, true), "/h/.codex\"")? < at(rules(id("e2"), [], codex, true), "(allow file-read* file-write* (subpath \"/h/.codex/worktrees/1/birds\"))")?
+}
+
+test "a program that a fence stopped says so in its last words, and hound says what to type" {
+    let mine = rules(id("e2"), [(.Network, false)], ground(), false)
+    let agents = rules(id("e2"), [], ground(), true)
+    assert stopped(mine, "epoch 1\n[Errno 1] Operation not permitted: 'x'\nbye")
+        == .Some("the fence may have stopped it: [Errno 1] Operation not permitted: 'x'. hound show e2 lists what is closed. The owner can open it: hound fence e2 WHAT --open")
+    assert (stopped(agents, "Error: EPERM: operation not permitted, open 'x'") ?? "").ends_with("Write in the project, or run it outside of the sandbox")
+    assert (stopped(agents, "Error: getaddrinfo ENOTFOUND example.com") ?? "").ends_with("hound fence e2 network --open")
+    assert (stopped(mine, "sandbox-exec: sandbox_apply: Operation not permitted") ?? "").contains("a sandbox of its own")
+    assert stopped(mine, "ValueError") == .None
+}

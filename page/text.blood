@@ -1,0 +1,212 @@
+/// Texts with their links. The owner's own words are slanted, also inside a sentence of somebody else.
+namespace page
+
+/// In which thread a text stands, and what the owner said there: a quote only looks like theirs if it is.
+/// If the text is a file, `folder` is where that lies.
+struct Voice { here: core.Id, heard: Vec<str>, folder: str = "" }
+
+fn Voice.of(p: core.Project, id: core.Id) -> Voice {
+    let heard: Vec<str> = []
+    for around in p.path(id) { for n in p.posts(around) {
+        let e = p.entry(n)
+        // Around what they pasted the owner typed too.
+        if e.by.is_owner() || e.what is .Asked && e.by.message() is .Some(_) { heard.push(core.typed_and_pasted(p.text(n)).0.clone()) }
+    } }
+    Voice { here: id.clone(), heard }
+}
+
+/// Where a link in a document leads. In a README `docs/page.md` is a file beside it, and that has a page here.
+priv fn Voice.goal(v: Voice, link: str) -> str {
+    if link.is_empty() || link.contains(":") || link.starts_with("#") || link.starts_with("/") { return link.clone() }
+    let .File { path, line, print } = core.Place.parse(link.split("#")[0]) else { return link.clone() }
+    address(.File { path: std.path.normalize(std.path.join(v.folder, path)), line, print }) ?? ""
+}
+
+/// The address of a place in its project.
+pub fn address(place: core.Place) -> Option<str> {
+    match place {
+        .File => {
+            let link = "file?at="
+            std.url.encode_component(mut link, "$place")
+            .Some(link)
+        }
+        .Step { chat, n } => .Some("$chat?at=$n#$n"),
+        .Post { id, .. } if id.kind() == .Chat => .None,
+        .Whole => .Some("$place"),
+        .Post { id, .. } => .Some("$id#$place"),
+        .Line { run, line } => .Some("$run?line=$line#out"),
+    }
+}
+
+/// Where a name in a text leads, if there is such a thing.
+priv fn leads(p: core.Project, here: core.Id, name: str) -> Option<str> {
+    let place = core.Place.parse(name)
+    let there = match place {
+        .File { path, line, .. } => {
+            // `14:41` is a time and `0.5:3` a ratio.
+            let end = (std.text.rfind(path, ".") ?? path.len()) + 1
+            line > 0 && end < path.len() && std.text.is_ascii_alpha(path.byte(end)) && !path.contains("//")
+        }
+        _ if !p.there(place) => false,
+        // "The project" is a word, and "r2" is mostly a statistic.
+        .Whole { id } => !(id.kind() is .Project | .Chat) && p.state(id) != .Deleted && (name != "r2" || p.thread(id).parent == here),
+        _ => true,
+    }
+    if there { address(place) } else { .None }
+}
+
+priv fn in_name(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '.' || b == ':' || b == '/' || b == '_' || b == '-' || b == '@' }
+
+/// A text in which every name is a link.
+fn Html.names(mut h: Html, p: core.Project, here: core.Id, text: str) {
+    let said: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        // Over everything else at once: a step of one byte would end inside a letter like ü.
+        at = std.text.skip_bytes(text, at, { b => !in_name(b) })
+        let end = std.text.skip_bytes(text, at, { b => in_name(b) })
+        let to = std.num.max(at, std.text.rskip_bytes(text, end, { b => b == '.' || b == ':' || b == '-' }))
+        let name = text[at..to].clone()
+        if leads(p, here, name) is .Some(link) {
+            h.say(text[said..at])
+            h.link(if core.Place.parse(name) is .File | .Line { "m" } else { "" }, name, link)
+            said = to
+        } else if name.starts_with("@") && core.Id.parse(name[1..].clone()) is .Some(chat) && p.first.contains(chat) {
+            let known = p.known_as(.Agent { chat }, here)
+            h.say(text[said..at])
+            h.put("span", "call", "@${known.split(" ")[0]}", [("title", known.clone())])
+            said = to
+        }
+        at = end
+    }
+    h.say(text[said..])
+}
+
+fn Html.words(mut h: Html, p: core.Project, v: Voice, text: str, links: bool) {
+    let parts = text.split("\"")
+    for i in 0..parts.len() {
+        let closed = i % 2 == 1 && i + 1 < parts.len()
+        if closed && core.is_quote(parts[i], v.heard) { h.put("span", "owner", "\"${parts[i]}\""); continue }
+        if i % 2 == 1 { h.say("\"") }
+        if links { h.names(p, v.here, parts[i]) } else { h.say(parts[i]) }
+        if closed { h.say("\"") }
+    }
+}
+
+/// One line for a list, without links: the title above it is one.
+fn Html.line(mut h: Html, p: core.Project, v: Voice, text: str) {
+    h.words(p, v, core.short(core.unmarked(text).trim_bytes { b => b == '#' || b == ' ' }, 240), false)
+}
+
+fn Html.wrote(mut h: Html, class: str, p: core.Project, v: Voice, text: str, by: core.By) { h.el("div", if class.is_empty() { "prose" } else { "prose $class" }) { h => h.prose(p, v, text, by) } }
+
+/// What somebody wrote, in full. The owner's words stay as they were typed, agents write Markdown.
+fn Html.prose(mut h: Html, p: core.Project, v: Voice, text: str, by: core.By) {
+    h.owns = 0
+    if by.is_owner() { return h.el("p", "owner") { h => h.names(p, v.here, text) } }
+    md.parse_events(text, .Gfm) { batch, inlines =>
+        for i in 0..batch.events.len() {
+            match batch.events[i] {
+                .Quote { count } => for _ in 0..count { h.open("blockquote") },
+                .EndQuote { count } => for _ in 0..count { h.shut("blockquote") },
+                .Item { kind, position, task } => {
+                    // A list can go on after a heading, with the next number.
+                    if position is .First { .. } { h.open(list(kind), "", if kind is .Ordered { start } && start != 1 { [("start", "$start")] } else { [] }) }
+                    h.open("li")
+                    if !(task is .None) { h.say(if task is .Checked { "[x] " } else { "[ ] " }) }
+                }
+                .EndItem => h.shut("li"),
+                .EndList { kind, count } => for _ in 0..count { h.shut("li"); h.shut(list(kind)) },
+                .Heading { text: at, .. } => h.inline("h3", "", p, v, mut inlines, utf8(at.slice(batch.text))),
+                .Para { text: at, .. } => {
+                    let para = utf8(at.slice(batch.text))
+                    let pieces = core.pieces(para)
+                    // Inside a sentence its caption stays, or that would have a hole.
+                    for i in 1..=pieces.len() { let x = pieces[pieces.len() - i]; para = para.replace(x.raw(), if para.trim().ends_with(x.raw()) { "" } else { x.caption }) }
+                    if !para.trim().is_empty() { h.inline(if md.is_tight_para(batch.events, i) { "span" } else { "p" }, "", p, v, mut inlines, para) }
+                    if !pieces.is_empty() { h.el("div", "pieces") { h => for x in pieces { h.piece(p, x) } } }
+                }
+                .Rule => h.open("hr"),
+                .Code { info, text: at } => {
+                    let block = utf8(at.slice(batch.text))
+                    if core.piece_in(utf8(info.slice(batch.text)), block) is .Some(x) { h.el("div", "pieces") { h => h.piece(p, x) } } else { h.put("pre", "", block) }
+                }
+                .Raw { text: at } => h.put("pre", "", utf8(at.slice(batch.text))),
+                .Table { text: at, layout } => h.table(p, v, mut inlines, utf8(at.slice(batch.text)), layout.body),
+            }
+        }
+    }
+}
+
+priv fn utf8(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+priv fn list(kind: md.ListKind) -> str { if kind is .Bullet { "ul" } else { "ol" } }
+
+/// The first line is the head and the second one only draws a line. A short cell that begins with a digit is a number.
+priv fn Html.table(mut h: Html, p: core.Project, v: Voice, mut inlines: md.Inlines, text: str, body: u64) {
+    let rows = [cells(row) for row in text[body..].lines() if !row.trim().is_empty()]
+    let head = cells(text.lines()[0])
+    // Numbers stand under each other, and the head goes with the first of them.
+    h.el("table") { h =>
+        for r in 0..=rows.len() {
+            h.el("tr") { h =>
+                let row = if r == 0 { head.clone() } else { rows[r - 1].clone() }
+                for i in 0..std.num.min(head.len(), row.len()) {
+                    let first = if rows.is_empty() { "" } else { rows[0].get_cloned(i) ?? "" }
+                    let class = if !first.is_empty() && first.len() < 13 && first.byte(0) >= '+' && first.byte(0) <= '9' { "n" } else { "" }
+                    h.inline(if r == 0 { "th" } else { "td" }, class, p, v, mut inlines, row[i])
+                }
+            }
+        }
+    }
+}
+
+priv fn cells(row: str) -> Vec<str> {
+    let spans: Vec<md.Span> = []
+    md.split_table_row(std.bytes.of_str(row), mut spans)
+    [row[s.start..s.end].clone().replace("\\|", "|") for s in spans]
+}
+
+/// What a README says first about its project: no headings, pictures, badges or HTML, and of a link only its words.
+pub fn opening(readme: str) -> str {
+    let found = ""
+    md.parse_events(readme, .Gfm) { batch, inlines =>
+        for e in batch.events {
+            let .Para { text: at, .. } = e else { continue }
+            if !found.trim().is_empty() { return }
+            let pictures: u64 = 0
+            inlines.parse(at.slice(batch.text)) { x =>
+                match x { .Image => pictures += 1, .EndImage => pictures -= 1, .Text { text } | .Code { text } if pictures == 0 => found.push(utf8(text)), .Break => found.push(" "), _ => {} }
+            }
+        }
+    }
+    found.trim().clone()
+}
+
+/// The parser cuts a text at every `_`, and `my_file.py:41` is one name. So its pieces are put together first.
+priv fn Html.inline(mut h: Html, tag: str, class: str, p: core.Project, v: Voice, mut inlines: md.Inlines, text: str) {
+    let said = ""
+    let linked = false
+    h.open(tag, class)
+    inlines.parse(std.bytes.of_str(core.as_markdown(text))) { e =>
+        if e is .Text { text: raw } | .Html { text: raw } { said.push(utf8(raw)) } else {
+            h.words(p, v, std.mem.take(mut said), !linked)
+            match e {
+                .Code { text: raw } => h.el("code") { h => h.words(p, v, utf8(raw), !linked) },
+                .Open { tag: mark } => h.open(match mark { .Em => "em", .Strong => "strong", .Del => "del" }),
+                .Close { tag: mark } => h.shut(match mark { .Em => "em", .Strong => "strong", .Del => "del" }),
+                // A picture would be loaded from somewhere else, so it is a link too.
+                .Link { dest, safe, .. } | .Image { dest, safe, .. } => {
+                    if safe && !linked { h.open("a", "", [("href", v.goal(utf8(dest))), ("rel", "noreferrer")]); linked = true }
+                }
+                .EndLink | .EndImage => if linked { h.shut("a"); linked = false },
+                .Autolink { kind: .Uri, text: raw, safe: true } if !linked => h.put("a", "", utf8(raw), [("href", utf8(raw)), ("rel", "noreferrer")]),
+                .Autolink { text: raw, .. } => h.say(utf8(raw)),
+                .Break { kind } => if kind is .Hard { h.open("br") } else { h.say("\n") },
+                _ => {}
+            }
+        }
+    }
+    h.words(p, v, said, !linked)
+    h.shut(tag)
+}

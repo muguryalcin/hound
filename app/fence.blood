@@ -1,0 +1,103 @@
+/// Puts a fence around a run: `sandbox-exec` of macOS or `bwrap` on Linux does what the core writes. The program ends
+/// up in it with everything that it starts.
+namespace app
+
+/// What somebody typed as the thing to keep away from. A folder is named from the top of the project, so that
+/// it is kept closed in the copies too.
+fn fenced_off(what: str, call: Call, top: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refusal, std.sys.IoError } {
+    can_fence()?
+    if !(core.Barrier.parse(what) is .Folder) { return what.clone() }
+    let path = std.path.normalize(std.path.join(call.dir, what))
+    if !std.sys.Fs.exists(path)? { fail Refusal { why: "there is no folder $path. Keep runs away from: network, writes, or a folder" } }
+    // Whoever closes a folder around the project closes the project.
+    let real = std.sys.Fs.resolve(path)?
+    if [call.top.clone(), top.clone()].any({ t => real == "/" || "$t/".starts_with("$real/") }) { return "." }
+    if path.starts_with("${call.top}/") { "./${path[call.top.len() + 1..path.len()]}" } else { path }
+}
+
+/// Refuses where no fence can be made, before somebody relies on one.
+fn can_fence() needs { std.sys.Fs, std.sys.Process } fails { Refusal, std.sys.IoError } { if std.os.linux() { try_out(["--ro-bind", "/", "/", "--unshare-net", "--perms", "0000", "--tmpfs", "/tmp"])? } }
+
+/// Only trying tells whether this machine lets `bwrap` do it.
+priv fn try_out(mounts: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { Refusal, std.sys.IoError } {
+    let said: Option<str> = .None
+    if std.sys.Fs.exists(core.BWRAP)? {
+        let command = std.sys.argv_command(core.mounted(mounts, [], ["true"]))
+        std.sys.timeout(mut command, 10_000_000_000)
+        let out = std.sys.run_batch([command], 1)?[0].clone()
+        if out.status == .Code(0) { return }
+        said = .Some(out.stderr)
+    }
+    fail Refusal { why: core.no_fence(said, { name => (std.sys.Fs.read_text("/proc/sys/$name") ?? "").trim().clone() }) }
+}
+
+/// The words for `bwrap`, tried once.
+fn mounts(fences: Vec<(core.Barrier, bool)>, ground: core.Ground, fenced: bool, dir: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Refusal, std.sys.IoError } {
+    let empty = "${ground.hound}/closed"
+    if !std.sys.Fs.exists(empty)? { std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(empty), .CreateNew, 0)?)? }
+    let words = core.mounts(fences, ground, fenced, dir, empty, { path =>
+        let at: Option<(str, bool)> = try { let real = std.sys.Fs.resolve(path)?; (real.clone(), std.sys.Fs.stat(real)?.kind == .Dir) }
+        at
+    }) catch { core.Refusal { say } => fail Refusal { why: say } }
+    if !words.is_empty() { try_out(words)? }
+    words
+}
+
+/// The rules for a run in this thread, or nothing if it needs no fence.
+fn Loaded.rules(p: Loaded, home: str, call: Call, to: core.Id) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refusal, std.sys.IoError } {
+    let fences = p.project.fences(to)
+    if fences.is_empty() && !call.fenced { return "" }
+    let tops: Vec<str> = [p.options.top.clone()]
+    if call.top != p.options.top { tops.push(call.top.clone()) }
+    let real: Vec<(core.Barrier, bool)> = []
+    for (off, open) in fences {
+        // The sandbox only sees where a link leads.
+        if off is .Folder { path } {
+            for top in tops { real.push((.Folder { path: std.sys.Fs.resolve(std.path.join(top, path)) ?? std.path.join(top, path) }, open)) }
+        } else { real.push((off.clone(), open)) }
+    }
+    let temp: Vec<str> = [std.sys.Fs.resolve("/tmp")?, std.sys.Fs.resolve(std.sys.temp_dir())?]
+    let ground = core.Ground { tops, temp, home: std.sys.Fs.resolve(std.sys.home_dir() ?? "/var/empty")?, hound: home.clone() }
+    if !std.os.linux() { return core.rules(to, real, ground, call.fenced) }
+    let words = mounts(real, ground, call.fenced, call.dir)?
+    if words.is_empty() { "" } else { "; $to\n${std.json.encode(words)}" }
+}
+
+/// The command as the holder starts it: with the rules of this run around it, if there are any.
+fn in_fence(dir: str, vars: Vec<str>, command: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // On another machine it is started by us.
+    if std.sys.Fs.exists("$dir/away.json")? { return [std.sys.Process.self_path()?, "away", dir.clone()] }
+    if !std.sys.Fs.exists("$dir/fence")? { return command.clone() }
+    // macOS takes these away from its own programs, and Linux from a `bwrap` with more rights. So `env` sets them again.
+    let also = vars.filter { v => v.starts_with(if std.os.linux() { "LD_" } else { "DYLD_" }) }
+    also.push("HOUND_RUN=${std.path.file_name(dir) ?? ""} ${command[0]}") // the holder takes the fence for the program
+    if std.os.linux() {
+        // Without mounts `bwrap` has no program to start, so a broken file is no way around the fence.
+        return core.mounted(std.json.decode<Vec<str>>((std.sys.Fs.read_text("$dir/fence") ?? "").lines().get_cloned(1) ?? "") ?? [], also, command)
+    }
+    let words: Vec<str> = ["/usr/bin/sandbox-exec", "-f", "$dir/fence", "/usr/bin/env", "--"]
+    words.append_move(also)
+    words.append_cloned(command)
+    words
+}
+
+/// Starts a program for a command that sits in a sandbox and can't do it itself.
+fn begin_for(dir: str, call: Call, command: Vec<str>) needs { hold.Machine } fails { std.sys.IoError } {
+    // Programs read this one to know what Codex keeps from them. Here it isn't true.
+    let seat = hold.Seat { dir: call.dir.clone(), vars: call.vars.filter { v => !v.starts_with("CODEX_SANDBOX=") } }
+    std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$dir/start.json"), .CreateNew, 0o600)?)?
+    std.sys.write_text("$dir/start.json", std.json.encode(seat))?
+    let bell = hold.begin(dir, 0, in_fence(dir, seat.vars, command)?) catch { std.os.Errno { .. } => .None, e => fail e }
+    if bell is .Some(b) { std.sys.close_raw(b) } else { std.sys.write_text("$dir/end.json", std.json.encode(hold.End { at: call.at }))? }
+}
+
+/// Why a run in a fence failed, if what it printed last tells.
+fn why_stopped(dir: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        if !std.sys.Fs.exists("$dir/fence")? { return .None }
+        let (f, last) = (pack.open("$dir/out")?, std.bytes.Bytes.new())
+        let len = f.lengths.len()
+        let _ = f.read(len - std.num.min(len, 16_384), 16_384, mut last)?
+        core.stopped(std.sys.Fs.read_text("$dir/fence") ?? "", std.text.from_utf8_lossy(last.view_of()))
+    } catch { std.sys.IoError { .. } => .None }
+}

@@ -1,0 +1,57 @@
+/// Which steps of a chat belong to a thread, and how steps are shown.
+namespace chat
+
+/// Every step once, as it is now, in the order in which they began.
+pub fn latest(steps: Vec<Step>) -> Vec<Step> {
+    let (all, places): (Vec<Step>, Map<u64, u64>) = ([], Map.new())
+    for s in steps {
+        if places.get_cloned(s.n) is .Some(i) { all[i] = s.clone() } else {
+            places.insert(s.n, all.len())
+            all.push(s.clone())
+        }
+    }
+    all
+}
+
+/// How long before its entry a command can have been typed. Scripts take their time.
+priv const EARLIER: i64 = 600_000
+
+/// From the first command that names a thread, or opens it, to the last step before `until`.
+pub fn work(steps: Vec<Step>, id: core.Id, since: core.Time, until: Option<core.Time>) -> Vec<Step> {
+    let opened = "$id opened"
+    let from = steps.find_index { s =>
+        s.kind == .Ran && !(s.at is .Some(at) && at.ms + EARLIER < since.ms) && std.text.contains(s.text, "hound") && (core.names(s.text).contains(id) || std.text.contains(s.output ?? "", opened))
+    } ?? return []
+    let to = steps.len()
+    if until is .Some(end) {
+        while to > from + 1 && (steps[to - 1].at is .None || steps[to - 1].at is .Some(at) && at > end) { to -= 1 }
+    }
+    steps.slice(from, to)
+}
+
+pub fn Step.line(s: Step, chat: core.Id, now: core.Time, zone: i64) -> str {
+    let end = if s.code is .Some(code) && code != 0 { "failed with $code, " } else { "" }
+    let time = if s.at is .Some(at) { at.said(now, zone) } else { "no time" }
+    "${core.wide("$chat:${s.n}", 10)}${core.wide(core.said(s.kind), 8)}${core.short(s.text, 160)}   ($end$time)"
+}
+
+/// Steps in lines. Unless somebody wants all of it, calls without any input are left out, such as those that only wait,
+/// and of a long list all but how it began and how it ended.
+pub fn listed(all: Vec<Step>, chat: core.Id, now: core.Time, zone: i64, full: bool, rest: str) -> Vec<str> {
+    let steps = all.filter { s => full || s.kind != .Other || !s.text.ends_with(" {}") }
+    let lines: Vec<str> = []
+    for i in 0..steps.len() {
+        if full || steps.len() <= 60 || i < 20 || i >= steps.len() - 40 { lines.push(steps[i].line(chat, now, zone)) }
+        else if i == 20 { lines.push("${steps.len() - 60} more: $rest") }
+    }
+    lines
+}
+
+/// All that the log says about a step.
+pub fn Step.full(s: Step, chat: core.Id, now: core.Time, zone: i64) -> str {
+    let out = core.Lines.new("$chat:${s.n} ${core.said(s.kind)}, ${core.said(s.who)}${if s.at is .Some(at) { ", ${at.said(now, zone)}" } else { "" }}\n${s.text}")
+    if s.code is .Some(code) { out.add("exit code", "$code") }
+    if !s.file.is_empty() { out.add("all of it", s.file) }
+    if s.output is .Some(text) { out.add("output", "\n$text") } else if s.kind is .Ran | .Edited | .Looked | .Helper { out.add("output", "not recorded") }
+    out.text
+}

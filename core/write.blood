@@ -1,0 +1,431 @@
+/// The commands that write. When one refuses halfway, `Project.run` takes back what it added.
+namespace core
+
+pub fn no(say: str) -> Refusal { Refusal { say: say.clone() } }
+
+/// A text as an argument of a command that hound names. A shell would read some letters in it differently.
+fn in_quotes(text: str) -> str { if text.len() > 80 || ["\"", "$", "`", "\\", "!", "\n"].any({ odd => text.contains(odd) }) { "\"...\"" } else { "\"$text\"" } }
+
+/// A thread by the name that somebody typed.
+pub fn Project.named(p: Project, name: str) -> Id fails { Refusal } {
+    if Id.parse(name) is .Some(id) {
+        if p.has(id) && p.state(id) == .Deleted { fail no("$name was deleted") }
+        if p.has(id) { return id }
+    }
+    fail no("there is no $name here. hound find WORDS searches, hound show questions lists")
+}
+
+/// The exact thing that somebody typed: a result instead of its experiment, a file with its content.
+fn Project.place(p: Project, call: Call, text: str) -> Place fails { Refusal } {
+    let place = p.exact(Place.parse(text))
+    if place is .File { path, line, print } {
+        if !print.is_empty() { return place }
+        for f in call.files { if f.named == path { return .File { path: f.path.clone(), line, print: f.print.clone() } } }
+        fail no("there is no $text here. hound find WORDS searches")
+    }
+    place
+}
+
+/// The owner behind a command: they typed it, or an agent passes on their message.
+pub fn Call.owner(call: Call) -> Option<By> {
+    if call.by == .Owner { return .Some(.Owner) }
+    if call.words.len() != 1 { return .None }
+    let said = call.words[0].text
+    match call.words[0].by {
+        .Passed { chat, step, .. } => .Some(.Passed { chat: chat.clone(), step, said: said.clone() }),
+        .Quoted { chat, step, .. } => .Some(.Quoted { chat: chat.clone(), said: said.clone(), step }),
+        _ => .None,
+    }
+}
+
+pub fn Project.write(mut p: Project, call: Call, by: By, to: Id, move what: What) -> u64 fails { Refusal } {
+    let n = p.entries.len() + 1
+    p.add(Entry { n, at: call.now, thread: to.clone(), by: by.clone(), what }) catch { Misfit { why, .. } => fail no(why) }
+    n
+}
+
+pub fn Project.open(mut p: Project, call: Call, c: New) -> str fails { Refusal } {
+    let under = if c.under is .Some(name) { p.named(name)? } else { Id.project() }
+    let from = [p.named(name)? for name in c.from]
+    let idea = Id.parse(c.title)
+    let later = c.idea || c.question
+    if call.by != .Owner && !c.idea {
+        let (needs, missing): (Vec<str>, str) = ([], "")
+        let is_short = (c.with.understood.get_cloned(0) ?? "").trim().len() < 60
+        if is_short {
+            needs.push("the owner reads this weeks later and knows nothing of it. Say in two or three sentences what you want to find out, why, and what you do: -u \"...\". Then a line each for what you change or keep: -u \"...\"")
+            missing.push(" -u \"$TROUBLE\"")
+        }
+        // Of an idea the record says that already.
+        if !later && idea is .None && call.words.is_empty() && call.unfound.is_empty() && c.own is .None {
+            needs.push("whose idea is it? -w \"$OWNERS_WORDS\", or, if you want to try it yourself, why: --own \"...\"")
+            missing.push(" -w \"$OWNERS_WORDS\"")
+        }
+        if !needs.is_empty() {
+            // One that is too short has to go, not only to get company.
+            if !is_short || c.with.understood.is_empty() { needs.push("All of it: ${as_command(call.typed)}$missing") }
+            fail no(std.text.join(needs, "\n"))
+        }
+    }
+    let id = if idea is .Some(id) {
+        if !p.has(id) || p.state(id) != .Idea { fail no("$id is no idea that waits. hound show ideas lists them") }
+        if c.under is .Some(_) { p.write(call, call.by, id, .Moved { to: under })? }
+        id
+    } else {
+        let id = p.next(if c.question { .Question } else { .Experiment })
+        p.write(call, call.by, under, .Opened { id: id.clone(), title: c.title.trim() })?
+        id
+    }
+    if c.own is .Some(why) { p.write(call, call.by, id, .Own { text: why.clone() })? }
+    p.write_with(call, id, c.with)?
+    for f in from { p.build_on(call, id, f)? }
+    let out = Lines.new("$id opened ${p.where_is(id)}")
+    p.say_title(id, mut out)
+    for n in p.posts(id) { if p.entry(n).what is .Asked { out.add("asked", "${p.brief(n)}   (${p.signed(n, call.by)})") } }
+    p.say_written(call, id, 0, mut out)
+    p.say_beside(id, mut out)
+    p.say_holding(call, id, mut out)
+    if !later {
+        out.add("files", "${call.home}.hound/files/$id/")
+        out.add("helpers", "tell them to start programs with: hound run $id --")
+    }
+    out.text
+}
+
+/// The owner's words, what was understood and decided, and tags. Every experiment that is named in them
+/// becomes a link: whoever writes "like e41" builds on e41.
+fn Project.write_with(mut p: Project, call: Call, id: Id, with: With, note: Option<What> = .None) fails { Refusal } {
+    for w in call.words { p.write(call, w.by, id, .Asked { text: w.text.clone() })? }
+    for text in call.unfound { p.write(call, call.by, id, .Unfound { text: text.clone() })? }
+    for text in with.understood {
+        p.write(call, call.by, id, .Understood { text: text.clone() })?
+        p.link_names(call, id, text)?
+    }
+    // It can be the heading of the decisions.
+    if note is .Some(what) { p.write(call, call.by, id, what.clone())? }
+    for text in with.decided { p.write(call, call.by, id, .Decided { text: text.clone() })? }
+    for word in with.tag { p.write(call, call.by, id, .Tagged { word: word.clone() })? }
+}
+
+/// What a command just linked, and which words hound didn't find.
+priv fn Project.say_written(p: Project, call: Call, id: Id, before: u64, mut out: Lines) {
+    p.say_grounds(id, before, mut out)
+    for text in call.unfound { out.add("not found", "\"${short(text, 200)}\" isn't in the chat. It stays as what you say, never as the owner's word") }
+}
+
+/// A text without what stands in backticks or quotes: that is an example, a command or what somebody else said.
+fn unquoted(text: str) -> str {
+    let left = text.clone()
+    for mark in ["`", "\""] {
+        let parts = left.split(mark)
+        left = std.text.join([parts[i].clone() for i in 0..parts.len() if i % 2 == 0 || i + 1 == parts.len()], " ")
+    }
+    left
+}
+
+/// Whether a word is typed behind a command, as in "type hound read e26". That is an example too.
+/// No run is typed behind run, so "the hound run r1" names it.
+priv fn is_typed(words: Vec<str>, i: u64) -> bool {
+    if i < 2 { return false }
+    words[i - 2].ends_with("hound") && !(words[i - 1] == "run" && words[i].starts_with("r")) && cli.describe<Command>("hound").find_child(cli.ROOT_CMD, words[i - 1]) is .Some(_) || Id.parse(words[i - 1]) is .Some(_) && is_typed(words, i - 1)
+}
+
+fn Project.link_names(mut p: Project, call: Call, id: Id, text: str) fails { Refusal } {
+    let words = std.text.split_whitespace(unlisted(unquoted(text)))
+    for name in names(std.text.join([words[i].clone() for i in 0..words.len() if !is_typed(words, i)], " ")) {
+        // The answer to a question stands on the experiments inside it. An experiment owns its runs anyway.
+        let owned = id.kind() != .Question && p.within(id).contains(name)
+        if "$name" == "r2" || !p.has(name) || p.path(id).contains(name) || owned { continue }
+        // "That goes on in e13": what began later and has neither a run nor a result can't be what this stands on.
+        if id.kind() == .Experiment && name.kind() == .Experiment && p.thread(name).opened > p.thread(id).opened && p.result(name) is .None && !p.within(name).any({ t => t.kind() == .Run }) { p.build_on(call, name, id)?; continue }
+        p.build_on(call, id, name)?
+    }
+}
+
+/// Links to what `on` says now, once. A question does so again for each answer.
+fn Project.build_on(mut p: Project, call: Call, id: Id, on: Id) fails { Refusal } {
+    let to = p.exact(.Whole { id: on.clone() })
+    let since = if id.kind() == .Question { p.result(id) ?? 0 } else { 0 }
+    for n in p.posts(id) { if n > since && p.entry(n).what is .Linked { to: old, tie: .BuildsOn, .. } { if old == to { return } } }
+    let _ = p.write(call, call.by, id, .Linked { to, tie: .BuildsOn, source: .Said })?
+}
+
+/// All lines of a text as one, without the dash in front of a point: only "e1 - e7" is a range.
+priv fn unlisted(text: str) -> str { std.text.join([std.text.strip_prefix(l.trim(), "- ") ?? l.trim().clone() for l in text.lines()], " ") }
+
+/// The experiments, questions and runs that a text names. A range such as "e1 to e7" names nothing in
+/// particular. "r2" is mostly a statistic, so it only counts inside the experiment that has this run.
+pub fn names(text: str) -> Vec<Id> {
+    let found: Vec<Id> = []
+    let words = std.text.split_whitespace(unlisted(text).replace("-", " - "))
+    for i in 0..words.len() {
+        let word = words[i].trim_bytes { b => !(b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z') }
+        let range = i > 0 && (words[i - 1] == "to" || words[i - 1] == "-") || i + 1 < words.len() && (words[i + 1] == "to" || words[i + 1] == "-")
+        if range || word == "project" { continue }
+        if Id.parse(word) is .Some(id) { if id.kind() != .Chat && !found.contains(id) { found.push(id) } }
+    }
+    found
+}
+
+/// "the same again" or "like e3" say nothing to somebody who reads only that.
+priv fn Project.say_title(p: Project, id: Id, mut out: Lines) {
+    let title = p.title(id)
+    let why = if !names(title).is_empty() { "names another experiment" } else if title.split(" ").len() < 4 { "is very short" } else { return }
+    out.add("title", "$why, and the owner reads it alone. A question says most: hound note $id --title \"...\"")
+}
+
+pub fn Project.note(mut p: Project, call: Call, place: str, text: str, thread: Option<str>, kind: Option<str>, title: Option<str>, with: With) -> str fails { Refusal } {
+    let on = Place.parse(place)
+    let id = match on {
+        _ if kind is .Some(_) => p.marked_thread(place, thread)?,
+        .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => p.named("$id")?,
+        .File { .. } => { on = p.place(call, place)?; p.marked_thread(place, thread)? }
+        _ => fail no("a note needs a thread, a post, a line of a run or of a file: e48, e48.7, r213:41 or train.py:41"),
+    }
+    if kind is .None && text.trim().is_empty() && on is .File | .Line { fail no("only a text stays on its line, and a decision can come with it: ${as_command(call.typed)} \"...\"") }
+    let before = p.entries.len()
+    if title is .Some(better) {
+        if !(id.kind() is .Question | .Experiment) { fail no("only questions and experiments have a title") }
+        p.write(call, call.by, id, .Titled { title: better.trim() })?
+    }
+    // First, because whoever decides something here has worked here.
+    let marked = if kind is .Some(which) { p.mark(call, id, place, text, which)? } else { "" }
+    p.write_with(call, id, with, if text.trim().is_empty() || kind is .Some(_) { .None } else { .Some(What.Note { text: text.trim(), on: if on is .Whole { .. } { .None } else { .Some(on) } }) })?
+    let last = p.entries.len()
+    if last == before { fail no("there is nothing to write: hound note $place \"...\"") }
+    // Whoever took the wrong number sees it.
+    let stands = if call.line is .Some(line) { " on $place: ${if line.trim().is_empty() { "(empty)" } else { short(line, 160) }}" } else { "" }
+    let out = Lines.new(if kind is .Some(_) { marked } else { "written as ${p.name(before + 1)}$stands" })
+    for n in before + 1..=last { if p.is_proposal(n) { out.text.push(p.waits(n)) } }
+    if title is .Some(_) { p.say_title(id, mut out) }
+    p.say_written(call, id, before, mut out)
+    for n in before + 1..=p.entries.len() {
+        let (called, strange) = p.named_in(n)
+        for c in called { out.add("reaches", "${p.who(.Agent { chat: c.clone() }, call.by)}, with its next hound command") }
+        if !strange.is_empty() { out.add("no call", "${listed(strange)} never used hound here and won't hear it") }
+    }
+    out.text
+}
+
+pub fn Project.done(mut p: Project, call: Call, name: str, text: str, file: Option<str>, runs: Vec<str>, with: With) -> str fails { Refusal } {
+    let id = p.named(name)?
+    if file is .Some(path) && call.files.is_empty() { fail no("there is no $path here") }
+    if text.trim().is_empty() { fail no("say what came out: hound done $id \"...\", or with a file: --file result.md") }
+    if id.kind() == .Run { fail no("a result belongs to an experiment: hound done ${p.thread(id).parent} \"...\"") }
+    let named = [p.named(r)? for r in runs]
+    let before = p.entries.len()
+    let (inside, last) = (p.within(id).filter { r => r.kind() == .Run }, p.result(id) ?? 0)
+    let behind = if runs.is_empty() { names(text).filter { r => inside.contains(r) } } else { named }
+    let stands = if behind.is_empty() { p.fresh(id, before + 1) } else { [] }
+    let what = "all ${stands.len()} that ended well${if last == 0 { "" } else { " since the last result" }}${if stands.len() > 4 { "" } else { ": ${listed(stands)}" }}"
+    if !stands.is_empty() { behind = stands.clone() }
+    // Nothing new to stand on. The answer to a question stands on what it names now.
+    else if behind.is_empty() && last > 0 && id.kind() != .Question { if p.entry(last).what is .Result { runs: old, .. } { behind = old.clone() } }
+    p.write_with(call, id, with)?
+    let kept: Option<Kept> = if file is .Some(_) { .Some(Kept { path: call.files[0].path.clone(), print: call.files[0].print.clone() }) } else { .None }
+    let result = p.write(call, call.by, id, .Result { text: text.trim(), runs: behind.clone(), file: kept })?
+    p.link_names(call, id, text)?
+    let (out, left) = (Lines.new("$id done"), p.unused(result))
+    if id.kind() == .Question {
+        let stands = !behind.is_empty() || p.posts(id).any { n => n > result && p.entry(n).what is .Linked { .. } }
+        if !stands { out.add("stands on", "nothing yet. Name the experiments that say so in it, like (e41, e48): hound done $id \"...\"") }
+    } else {
+        out.add("runs", if behind.is_empty() { "none ended well${if last == 0 { "" } else { " since the last result" }}" } else if stands.is_empty() { listed(behind) } else { what })
+    }
+    let doubt = p.rows([id.clone()])[0].doubt.clone()
+    if !doubt.is_empty() { out.add("check again", doubt) }
+    if !left.is_empty() { out.add("not named", "${either(["$r" for r in left])} ended well") }
+    p.say_written(call, id, before, mut out)
+    for (n, _, _) in p.all_open() { if p.path(p.entry(n).thread).contains(id) { out.add("open", "${p.point(call, n)}${p.next_step(n)}") } }
+    let asks = p.waiting().any { n => p.entry(n).what is .Asks && p.entry(n).by.chat() == call.by.chat() && p.path(p.entry(n).thread).contains(id) }
+    if id.kind() == .Experiment && last == 0 && !asks && call.by != .Owner && p.posts(id).any({ n => p.entry(n).what is .Asked }) {
+        out.add("for owner", "does something wait for their yes? They only see it if you ask: hound ask $id \"...\" --option \"Yes\" --option \"Not now\"")
+    }
+    let q = p.thread(id).parent
+    if q.kind() == .Question {
+        let again = if p.doubts().contains("$q") { "That has to be checked again. " } else { "" }
+        let so_far = if p.result(q) is .Some(n) { "$q says so far: ${short(p.text(n), 200)}\n${again}If that changes" } else { "$q, \"${short(p.title(q), 80)}\", has no answer so far. If you know more now" }
+        out.add("question", "$so_far: hound done $q \"...\"")
+    }
+    if p.begins_short(result) && !p.thread(id).posts.any({ n => n < result && p.begins_short(n) }) {
+        out.add("begins", "\"${first_sentence(p.text(result), 0)}\" In most places the owner sees only this beginning. What is true, how much, against what? To say it better: hound done $id \"...\"")
+    }
+    out.text
+}
+
+/// Whether an agent began a result with so few words that they say little without the title.
+priv fn Project.begins_short(p: Project, n: u64) -> bool {
+    let e = p.entry(n)
+    e.by is .Agent && e.what is .Result { text, .. } && first_sentence(text, 0).split(" ").len() <= 8
+}
+
+/// The runs of a thread that ended well since its last result, as it was before an entry. The answer
+/// to a question stands on experiments, not on their runs.
+fn Project.fresh(p: Project, id: Id, before: u64) -> Vec<Id> {
+    if id.kind() == .Question { return [] }
+    let last = p.result(id, before) ?? 0
+    p.within(id).filter { r => r.kind() == .Run && p.ended_well(r) && p.arrived(r) > last && p.arrived(r) < before }
+}
+
+/// The runs that a result leaves out, though they ended well since the one before.
+pub fn Project.unused(p: Project, result: u64) -> Vec<Id> {
+    let .Result { runs, .. } = p.entry(result).what else { return [] }
+    p.fresh(p.entry(result).thread, result).filter { r => !runs.contains(r) }
+}
+
+pub fn Project.ended_well(p: Project, run: Id) -> bool { p.how(run) == .Some(.Code(0)) }
+
+pub fn Project.ask(mut p: Project, call: Call, name: str, question: Option<str>, or: Vec<str>) -> str fails { Refusal } {
+    let id = p.named(name)?
+    let .Some(text) = question else { fail no("what is the question? hound ask $id \"...\"") }
+    let choices = [c.trim().clone() for c in or]
+    let is_odd = choices.any { c => c.is_empty() || c.contains("\n") || or.count({ other => other.trim() == c }) > 1 }
+    if !or.is_empty() && (is_odd || or.len() < 2 || or.len() > 4) { fail no("give two to four different answers of one line: --option \"Yes, run it\" --option \"No, leave it\"") }
+    if choices.any({ c => (try std.num.parse_f64(c)) is .Ok(_) }) { fail no("a choice can't be only a number, because the owner also types the number of a choice. Say what it counts: --option \"10 hours\"") }
+    let n = p.write(call, call.by, id, .Asks { text: text.trim(), choices })?
+    let missing: Vec<str> = if or.is_empty() { ["answers to click, --option \"Yes, run it\" --option \"No, leave it\""] } else { [] }
+    if std.text.split_whitespace(text).len() < 12 { missing.push("what a yes does, what it costs, what you would do and what you do meanwhile") }
+    let hint = if missing.is_empty() { "" } else { "\nThe owner has only these words to decide from. What is missing: ${std.text.join(missing, ". And ")}. To ask better: hound undo ${p.name(n)}, then ask again" }
+    "asked as ${p.name(n)}. The owner sees it first. Go on with something else, the answer comes with your next hound command$hint"
+}
+
+/// The answers that the owner can choose from.
+pub fn Project.choices(p: Project, n: u64) -> Vec<str> { if p.entry(n).what is .Asks { choices, .. } { choices.clone() } else { [] } }
+
+/// What an answer means: the text of a choice for its number, else what was typed.
+fn Project.chosen(p: Project, on: Place, answer: str) -> str {
+    let choices = if p.post_at(on) is .Some(n) { p.choices(n) } else { [] }
+    let i = std.num.parse_u64(answer.trim()) ?? 0
+    if i == 0 { answer.clone() } else { choices.get_cloned(i - 1) ?? answer.clone() }
+}
+
+/// What somebody says to a comment, and what the owner says to a question, a proposal, a result or an idea.
+pub fn Project.answer(mut p: Project, call: Call, place: str, answer: str, fixed: Option<str>, declines: bool) -> str fails { Refusal } {
+    let on = Place.parse(place)
+    let id = match on { .Whole { id } | .Post { id, .. } => p.named("$id")?, _ => fail no("answer a post or a thread: e48.7 or e49") }
+    let by = call.owner() ?? call.by
+    p.check_answer(by, on, answer, fixed is .Some(_))?
+    if declines && fixed is .Some(_) { fail no("it is either --fixed or --no") }
+    let repair: Option<Place> = if fixed is .Some(name) { .Some(Place.parse(name)) } else { .None }
+    if repair is .Some(by) && (!p.there(by) || !(by is .Whole | .Post)) { fail no("there is no $by here. --fixed names what repaired it, a run or a new result: --fixed r214") }
+    if on is .Whole { .. } {
+        let waits = p.waiting().filter { n => p.entry(n).thread == id }
+        if p.result(id) is .Some(n) { if !p.is_answered(n) { waits.push(n) } }
+        if waits.len() > 1 { fail no("which one?\n${std.text.join([p.tells(n) for n in waits], "\n")}") }
+        on = if waits.is_empty() { p.exact(on) } else { p.name(waits[0]) }
+    }
+    let said = p.chosen(on, answer)
+    let yes: Option<bool> = if declines { .Some(false) } else if is_verdict(said) { .Some(said.trim().lower() == "yes") } else { .None }
+    if yes == .Some(true) && on is .Whole { .. } && p.state(id) == .Idea && p.is_hidden(id) { fail no("$id is hidden, so nobody would see the work on it. hound show $id says why") }
+    if yes is .None && p.post_at(on) is .Some(n) {
+        // Limits, rules and fences hold once the owner says yes.
+        if p.entry(n).what is .Limit | .Rule | .Fence { fail no("$on is a proposal: answer it with yes or no") }
+    }
+    // An open question can ask for a number.
+    let number: Option<u64> = try std.num.parse_u64(answer.trim())
+    if said == answer && number is .Some(_) {
+        let (post, choices) = (p.post_at(on), if p.post_at(on) is .Some(n) { p.choices(n) } else { [] })
+        if !choices.is_empty() { fail no("$on has no choice $said, only${p.offers(post ?? 0)}") }
+        if !(post is .Some(n) && p.entry(n).what is .Asks) { fail no("$on has no choices, so nobody knows what $said means. Say it in words: hound answer $on \"...\"") }
+    }
+    let n = p.write(call, by, id, .Answered { on: on.clone(), yes, text: if is_verdict(said) { "" } else { said.trim() }, fixed: repair, saw: call.saw.clone() })?
+    if by is .Quoted && p.post_at(on) is .Some(post) && p.waiting().contains(post) {
+        return "${p.tells(n)}\nIt doesn't hold yet: ${if by.message() is .Some(_) { "what the owner pasted can be somebody else's" } else { "hound can't find these words of the owner" }}. They can type it: hound answer $on ${in_quotes(answer)}"
+    }
+    p.tells(n)
+}
+
+/// `--fixed last` with the name of the run: the last one of this experiment in the folder `copy` since the last word on the comment. Only
+/// if whoever types it ran all of them there: of "c1 or a helper" that is what one of them began in the same copy. In the project's own folder several can work.
+pub fn Project.with_last_run(p: Project, call: Call, c: Command, copy: str) -> Command fails { Refusal } {
+    let .Answer { place, answer, fixed: .Some("last"), no: declines, said } = c else { return c.clone() }
+    let .Some(n) = p.post_at(Place.parse(place)) else { fail no("name the comment that the last run repaired: hound answer e48.7 \"...\" --fixed last") }
+    let (id, chain) = (p.experiment_of(p.entry(n).thread), p.chain_of(n))
+    // What ran before an objection didn't settle it.
+    let since = chain[chain.len() - 1]
+    let runs = p.within(id).filter { r => r.kind() == .Run && p.thread(r).opened > since && p.started(r).copy == copy }
+    runs.sort_by { a, b => std.Ord.cmp(p.thread(a).opened, p.thread(b).opened) }
+    if runs.is_empty() { fail no("no run of $id began in this folder since ${p.name(since)}. Name what repaired it, a run or a new result: --fixed RUN") }
+    let last = runs[runs.len() - 1].clone()
+    // Its log may have told meanwhile which helper ran one of them, while whoever types this is still "c1 or a helper".
+    if ![p.thread(r).opened for r in runs].all({ n => if call.by.is_unsure() { !copy.is_empty() && p.was_unsure(n) && p.may_be(p.entry(n).by, call.by) } else { p.entry(n).by == call.by } }) {
+        let names = ["$r (${p.who(p.entry(p.thread(r).opened).by, call.by)})" for r in runs]
+        fail no("hound isn't sure that you ran all of these here since ${p.name(since)}: ${std.text.join(names, ", ")}. Name the one that repaired it: --fixed RUN")
+    }
+    let fell = p.fell_in(.Whole { id: last.clone() })
+    if !fell.is_empty() { fail no("the last run of $id here, $last, $fell. Name what repaired it: --fixed RUN") }
+    .Answer { place: place.clone(), answer: answer.clone(), fixed: .Some("$last"), no: declines, said: said.clone() }
+}
+
+/// The entry behind `e48.7`.
+pub fn Project.post_at(p: Project, on: Place) -> Option<u64> {
+    let .Post { id, n } = on else { return .None }
+    if n == 0 || !p.has(id) { .None } else { p.thread(id).posts.get_cloned(n - 1) }
+}
+
+pub fn Project.wrong(mut p: Project, call: Call, name: str, why: str) -> str fails { Refusal } {
+    let on = p.place(call, name)?
+    let id = match on {
+        .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => p.named("$id")?,
+        _ => Id.project(),
+    }
+    let before = p.entries.len()
+    let n = p.write(call, call.by, id, .Mark { sign: .Wrong, on: on.clone(), text: why.trim() })?
+    let out = Lines.new("$on is marked as wrong. hound undo ${p.name(n)} takes it back")
+    if on is .File { .. } {
+        let runs = if call.files.is_empty() { [] } else { call.files[0].runs.clone() }
+        for run in runs { p.write(call, .Hound, run, .Linked { to: on.clone(), tie: .BuildsOn, source: .Seen })? }
+        out.add("read by", if runs.is_empty() { "no run that hound could follow" } else { listed(runs) })
+    }
+    let shaken = p.shaken(before)
+    for row in p.rows(shaken) { out.add("check again", "${row.id}   ${row.line}") }
+    if !shaken.is_empty() { out.add("still right", "whoever looked at one of them says so: hound note ${shaken[0]} \"...\" --as checked") }
+    // Whoever knows why it is wrong can tell best whether these are too.
+    let (told, sure): (Vec<Id>, Map<str, u64>) = ([], p.doubts())
+    for u in call.used {
+        let around = p.thread(u.by).parent
+        let who = if around == Id.project() { u.by.clone() } else { around }
+        if told.contains(who) || sure.contains("$who") || p.path(who).contains(id) { continue }
+        told.push(who.clone())
+        out.add("perhaps", "$who, ${evidence(u.through, u.from, u.by)}. If so: hound link $who ${u.from}")
+    }
+    out.text
+}
+
+pub fn Project.link(mut p: Project, call: Call, name: str, to: str, tie: Tie) -> str fails { Refusal } {
+    let (id, on) = (p.named(name)?, p.place(call, to)?)
+    p.write(call, call.by, id, .Linked { to: on.clone(), tie, source: .Said })?
+    "$id ${match tie { .BuildsOn => "builds on", .Disagrees => "disagrees", .SeeAlso => "see also" }} $on"
+}
+
+pub fn Project.undo(mut p: Project, call: Call, post: str, why: str) -> str fails { Refusal } {
+    let .Post { id, n } = Place.parse(post) else { fail no("name one post, like e48.7. hound show e48 --full numbers them") }
+    p.write(call, call.owner() ?? call.by, p.named("$id")?, .TakenBack { post: n, why: why.clone() })?
+    "$post is taken back"
+}
+
+pub fn Project.limit(mut p: Project, call: Call, name: str, most: u64, hours: bool, force: Force) -> str fails { Refusal } {
+    let id = p.named(name)?
+    let n = p.write(call, call.owner() ?? call.by, id, .Limit { of: if hours { .Hours } else { .Experiments }, most, force })?
+    let then = match force { .Tell => "starts, and hound says that it is over the limit", .Reason => "only starts with a reason: --because", .Stop => "won't start" }
+    "$id: ${p.use_of(n, call.now)}. ${if hours { "A run after that" } else { "Experiment number ${most + 1}" }} $then${p.waits(n)}"
+}
+
+fn Project.waits(p: Project, n: u64) -> str { if p.agreed(n) is .None { ". It holds once the owner says yes" } else { "" } }
+
+/// A move can't be a way around a limit.
+pub fn Project.move_to(mut p: Project, call: Call, name: str, to: str) -> str fails { Refusal } {
+    let say = p.simple(call, name, .Moved { to: p.named(to)? }, "is now in $to")?
+    for n in p.holding(p.named(name)?) {
+        if !call.by.is_owner() && p.entry(n).what is .Limit { force: .Stop | .Reason, .. } && p.is_over(n, call.now, 0) {
+            fail no("not moved: ${p.use_of(n, call.now)} in ${p.entry(n).thread}")
+        }
+    }
+    say
+}
+
+/// One entry in one thread, and one line as the answer.
+pub fn Project.simple(mut p: Project, call: Call, name: str, move what: What, say: str) -> str fails { Refusal } {
+    p.write(call, call.by, p.named(name)?, what)?
+    "$name $say"
+}

@@ -1,0 +1,60 @@
+namespace core
+
+/// Everything that is left on the screen, and where the program is.
+priv fn on_screen(printed: str) -> (str, Spot) {
+    let screen = Screen.new(Spot {}, 40)
+    screen.take(printed)
+    (std.text.join(screen.text(1, 99), "|"), Spot {}.after(printed))
+}
+
+test "a progress bar is one line" {
+    let bar = "start\n"
+    for i in 0..101 { bar.push("\r\x1b[32m${i}% \x1b[0m${std.text.repeat("█", i / 10)}") }
+    bar.push("\r\x1b[Kdone\r\nend\n")
+    assert on_screen(bar) == ("start|done|end", Spot { line: 4, last: 4 })
+    assert on_screen("loss 12345\rloss 9\n").0 == "loss 92345"
+    assert on_screen("a\x1b]0;title\x07b\x1b[31mc\x08d").0 == "abd"
+}
+
+test "two bars that go up and down stay two lines" {
+    let bars = ""
+    for i in 0..500 { bars.push("\rfirst $i\n\rsecond $i\x1b[A") }
+    bars.push("\n\nafter")
+    assert on_screen(bars) == ("first 499|second 499|after", Spot { line: 3, last: 3 })
+    assert on_screen("a\nb\nc\x1b[9A\r\x1b[2Kx\x1b[9B\n") == ("x|b|c", Spot { line: 4, last: 4 })
+    assert on_screen("a\nold\nold\x1b[1F\x1b[Jnew").0 == "a|new"
+}
+
+test "a long line is cut and counted" {
+    assert on_screen(std.text.repeat("x", 45)).0 == "${std.text.repeat("x", 40)} ... 5 more letters"
+}
+
+test "lines leave when nothing can reach them, with the right numbers" {
+    let screen = Screen.new(Spot {}, 40)
+    let left: Vec<str> = []
+    for i in 1..1001 { screen.take("line $i\n"); left.append_move(screen.settled()) }
+    assert left.len() == 901 && left[900] == "line 901" && screen.first == 902 && screen.last() == 1000
+    assert with_numbers(screen.text(998, 1000), 998, 999) == "\n   998  line 998\n>  999  line 999\n  1000  line 1000"
+}
+
+test "every way to read counts the same when a program goes up too far" {
+    let text = ""
+    for i in 0..40 { for k in 0..300 { text.push("frame $i $k\n") }; text.push("\x1b[300A") }
+    let (half, whole, spot) = (text.len() / 2, Screen.new(Spot {}, 40), Spot {}.after(text))
+    whole.take(text[0..half])
+    let _ = whole.settled()
+    whole.take(text[half..])
+    let rest = Screen.new(Spot {}.after(text[0..half]), 40)
+    rest.take(text[half..])
+    let end = whole.last()
+    assert end == rest.last() && end == spot.last - 1 && whole.text(end - 90, end) == rest.text(end - 90, end)
+}
+
+test "a code without an end stops at its line, for every way to read" {
+    let text = "one\n\x1b]0;half a title\ntwo\nthree"
+    assert printed_lines(text) == ["one", "", "two", "three"] && Spot {}.after(text).line == 4
+}
+
+test "a move to the right ends at the edge, or small outputs would need gigabytes" {
+    assert printed_lines("\x1b[9999Cok")[0].len() == EDGE + 1
+}

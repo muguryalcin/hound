@@ -1,0 +1,292 @@
+/// What a result says next to what its runs wrote: numbers from nowhere, changes and failures that nobody
+/// mentioned, experiments that its agent looked at. hound asks, it never refuses.
+namespace core
+
+/// A number that somebody wrote. It stands for everything that is rounded to it: 0.26 for 0.255 to 0.265.
+/// 91.4 can also mean 0.914.
+pub struct Wanted { pub text: str, priv value: f64, priv slack: f64, priv percent: bool }
+
+/// Where the next number stands that is part of no name, version or date.
+priv fn next_number(t: [u8], from: u64) -> Option<(u64, u64)> {
+    let i = from
+    while i < t.len() {
+        if !std.text.is_ascii_digit(t[i]) { i += 1; continue }
+        let (start, dot) = (i, false)
+        while is_digit(t, i) { i += 1 }
+        if i < t.len() && t[i] == '.' && is_digit(t, i + 1) { dot = true; i += 1 }
+        while is_digit(t, i) { i += 1 }
+        if i < t.len() && t[i] | 32 == 'e' && (is_digit(t, i + 1) || i + 1 < t.len() && (t[i + 1] == '-' || t[i + 1] == '+') && is_digit(t, i + 2)) {
+            i += 2
+            while is_digit(t, i) { i += 1 }
+        }
+        let named = start > 0 && (is_letter(t, start - 1) || t[start - 1] == '_' || t[start - 1] == '.' || start > 1 && t[start - 1] == '-' && std.text.is_ascii_alpha(t[start - 2]))
+        // A unit can follow: 2.3x, 0.5s.
+        let goes_on = i < t.len() && (t[i] == '_' || is_letter(t, i) && !dot || t[i] == '.' && is_digit(t, i + 1))
+        if !named && !goes_on { return .Some((start, i)) }
+        while i < t.len() && (is_letter(t, i) || t[i] == '_' || t[i] == '.') { i += 1 }
+    }
+    .None
+}
+
+/// `1,234.5` as 1234.5. Only for what somebody wrote: in a table the comma stands between two cells.
+priv fn ungrouped(t: [u8]) -> str {
+    let clean = std.bytes.Bytes.new()
+    for i in 0..t.len() {
+        let start = i
+        if t[i] == ',' && is_digit(t, i + 1) && is_digit(t, i + 2) && is_digit(t, i + 3) && !is_digit(t, i + 4) {
+            while start > 0 && i - start < 4 && is_digit(t, start - 1) { start -= 1 }
+        }
+        if start == i || i - start == 4 || start > 0 && t[start - 1] == '.' { clean.push_byte(t[i]) }
+    }
+    std.text.from_utf8_lossy(clean.view_of())
+}
+
+/// The numbers of a text that must come from somewhere. Whole ones are mostly counts: "5 seeds", "64 birds".
+/// Differences and factors are worked out: "by 0.15", "± 0.01", "2.3x".
+pub fn wanted(given: str) -> Vec<Wanted> {
+    // The numbers of a piece come out of the runs by themselves.
+    let (text, all, at): (str, Vec<Wanted>, u64) = (ungrouped(in_words(given)), [], 0)
+    while next_number(text, at) is .Some((from, to)) {
+        at = to
+        let digits = text[from..to].lower()
+        let before = text[0..from]
+        let after = text[to..std.text.find_byte_from(text, to, { b => b == '\n' }) ?? text.len()].trim_start()
+        let unit = after[0..std.text.find_byte_from(after, 0, { b => !std.text.is_ascii_alpha(b) }) ?? after.len()]
+        // The second half of 91.0-91.4% is a value.
+        let range = from > 1 && text.byte(from - 1) == '-' && (is_digit(text, from - 2) || text.byte(from - 2) == '%')
+        if ["+", "-"].any({ sign => before.ends_with(sign) }) && !range { continue }
+        if [" by", "±", "+/-", "\u{2212}"].any({ word => before.trim_end().ends_with(word) }) { continue }
+        if ["x", "times", "point", "points", "pp", "percentage"].any({ word => unit == word }) || after.starts_with("×") { continue }
+        let percent = after.starts_with("%") || unit == "percent"
+        if !percent && is_chapter(before, digits, text[to..]) { continue }
+        if !percent && !digits.contains(".") && !digits.contains("e") { continue }
+        let power = match unit { "k" | "K" => 3.0, "M" => 6.0, "B" => 9.0, _ => 0.0 }
+        let name = "$digits${if percent { "%" } else if power > 0.0 { unit.clone() } else { "" }}"
+        if all.any({ w => w.text == name }) { continue }
+        let parts = digits.split("e")
+        let decimals = if (try parts[0].find(".")) is .Ok(dot) { (parts[0].len() - dot - 1).to_f64() } else { 0.0 }
+        let value = (std.num.parse_f64(digits) ?? 0.0) * std.f64.pow(10.0, power)
+        if parts.len() > 1 { power += std.num.parse_f64(parts[1]) ?? 0.0 }
+        // A little more, because 0.265 isn't exactly 0.265 in a computer.
+        all.push(Wanted { text: name, value, slack: 0.500000001 * std.f64.pow(10.0, power - decimals), percent: percent || value > 1.0 })
+    }
+    all
+}
+
+/// Whether a number names a place in a text: "chapter 4.7", or "(4.7)" alone in brackets. "Best version: 0.913" was measured.
+priv fn is_chapter(before: str, digits: str, after: str) -> bool {
+    let words = std.text.split_whitespace(before[(std.text.rfind(before, "\n") ?? 0)..].lower())
+    let last = std.text.trim_matches(words.get_cloned(std.num.max(words.len(), 1) - 1) ?? "", "(")
+    digits.byte(0) != '0' && (["chapter", "section", "figure", "fig.", "table", "appendix", "equation", "version", "§"].any({ w => w == last }) || before.ends_with("(") && after.starts_with(")") && digits.len() == 3 && digits.byte(1) == '.')
+}
+
+/// Whether a value is what somebody meant. The sign is often in the words.
+fn Wanted.fits(w: Wanted, value: f64) -> bool {
+    let size = std.f64.abs(value)
+    std.f64.abs(size - w.value) <= w.slack || w.percent && std.f64.abs(size * 100.0 - w.value) <= w.slack
+}
+
+/// Marks the numbers that stand in this text.
+pub fn seek(text: [u8], wanted: Vec<Wanted>, mut found: Vec<bool>) {
+    if std.bytes.find_byte_opt(text, 0x1b) is .Some(_) { seek(uncolored(text).view_of(), wanted, mut found); return }
+    let at: u64 = 0
+    while next_number(text, at) is .Some((from, to)) {
+        at = to
+        let value = std.num.parse_f64_bytes(text[from..to]) ?? 0.0
+        for i in 0..wanted.len() { if !found[i] && wanted[i].fits(value) { found[i] = true } }
+    }
+}
+
+/// Which numbers were found, or are what lies between two that were found: 0.08 for 0.654 and 0.734, or 12%.
+pub fn Checked.known(c: Checked) -> Vec<bool> {
+    // Between an accuracy and a count lies nothing.
+    let from = [c.wanted[i].clone() for i in 0..c.wanted.len() if c.found[i] && c.wanted[i].text.contains(".")]
+    [c.found[i] || c.wanted[i].lies_within(from) for i in 0..c.wanted.len()]
+}
+
+priv fn Wanted.lies_within(w: Wanted, all: Vec<Wanted>) -> bool { all.any { a => all.any { b => w.lies_between(a, b) } } }
+
+priv fn Wanted.lies_between(w: Wanted, a: Wanted, b: Wanted) -> bool {
+    // Both are rounded, so what is between them is less exact.
+    let (apart, slack) = (std.f64.abs(a.value - b.value), a.slack + b.slack)
+    if apart <= slack { return false }
+    if w.text.ends_with("%") { return std.f64.abs(100.0 * apart / b.value - w.value) <= w.slack + 100.0 * slack / b.value }
+    std.f64.abs(apart - w.value) <= w.slack + slack
+}
+
+/// Looks at what came out of other experiments.
+pub fn Project.seek(p: Project, ids: Vec<Id>, wanted: Vec<Wanted>, mut found: Vec<bool>) {
+    for on in ids { if p.result(on) is .Some(n) { seek(p.text(n), wanted, mut found) } }
+}
+
+/// The runs that differ in one setting only, for every setting: those with other seeds, those with another lr.
+priv fn alike(all: Vec<Map<str, str>>) -> Vec<Vec<u64>> {
+    let (names, groups): (Vec<str>, Vec<Vec<u64>>) = ([], [])
+    for one in all { for name in one.keys_view() { if !names.contains(name) { names.push(name.clone()) } } }
+    // A seed or a folder that no other run has says nothing about which ones belong together.
+    let own = names.filter { name =>
+        let values: std.Set<str> = std.Set.new()
+        all.all { one => values.insert(value(one, name)) }
+    }
+    for name in names {
+        let rests: Map<str, Vec<u64>> = Map.new()
+        for i in 0..all.len() {
+            let parts = ["$k=$is" for (k, _, is) in settings(all[i], all[i]) if k != name && !own.contains(k)]
+            parts.sort()
+            let key = std.text.join(parts, "\n")
+            let group = rests.get_cloned(key) ?? []
+            group.push(i)
+            rests.insert(key, group)
+        }
+        for group in rests.values_view() { if group.len() > 1 { groups.push(group.clone()) } }
+    }
+    groups
+}
+
+/// Looks at the ends and extremes of the numbers of all runs. The mean of the last values of runs that differ in
+/// one setting only is fine too, if the text has a word of its name. Notes the ends that the text is most likely about.
+pub fn Checked.seek(mut c: Checked, all: Vec<Numbers>, given: Vec<Map<str, str>>, text: str) {
+    let (said, index, best): (Vec<str>, Map<str, u64>, u64) = (words(text), Map.new(), 0)
+    // Each end with its run, and which one of that name it is there: a run can write several files.
+    let (names, ends): (Vec<str>, Vec<Vec<(u64, u64, f64)>>) = ([], [])
+    let lists = shown(all)
+    for run in 0..lists.len() {
+        for s in lists[run] {
+            if s.count == 0 { continue }
+            for x in [s.first.value, s.last.value, s.low, s.high] {
+                for i in 0..c.wanted.len() { if c.wanted[i].fits(x) { c.found[i] = true } }
+            }
+            if weight(s.name) == 0 || s.lost is .Some(_) { continue }
+            let at = index.get_cloned(s.name) ?? names.len()
+            if at == names.len() { index.insert(s.name.clone(), at); names.push(s.name.clone()); ends.push([]) }
+            let nth = ends[at].count({ e => e.0 == run })
+            ends[at].push((run, nth, s.last.value))
+        }
+    }
+    let groups = alike(given)
+    for at in 0..names.len() {
+        let shared = words(names[at]).filter({ w => has(said, [w.clone()]) }).len()
+        if shared > 0 {
+            for group in groups {
+                for nth in 0..ends[at].count({ e => e.0 == group[0] }) {
+                    let (sum, count) = (0.0f64, 0u64)
+                    for (run, n, x) in ends[at] { if n == nth && group.contains(run) { sum += x; count += 1 } }
+                    if count > 1 { for i in 0..c.wanted.len() { if c.wanted[i].fits(sum / count.to_f64()) { c.found[i] = true } } }
+                }
+            }
+        }
+        if at > 0 && shared <= best { continue }
+        best = shared
+        let last = [x for (_, _, x) in ends[at]]
+        let (low, high) = (last[0], last[0])
+        for x in last { low = std.f64.min(low, x); high = std.f64.max(high, x) }
+        c.ends = "${names[at]} ended ${if last.len() > 6 { "between ${brief(low)} and ${brief(high)}" } else { "at ${std.text.join([brief(x) for x in last], ", ")}" }}"
+    }
+}
+
+/// What was found out about a result, to ask its agent about it.
+pub struct Checked {
+    pub wanted: Vec<Wanted> = []
+    pub found: Vec<bool> = []
+    /// Of a number that only stands in a file of several runs: "r7 or r8, both were going when out/a.csv changed".
+    pub maybe: Vec<str> = []
+    /// What the runs reached: "accuracy ended at 0.825, 0.82".
+    pub ends: str = ""
+    /// What couldn't be searched.
+    pub missed: Vec<str> = []
+    /// What the chat looked at, and before which entry.
+    pub looked: Vec<(Id, u64)> = []
+    /// What makes it look better than it is, each with the word in front.
+    pub slips: Vec<(str, str)> = []
+}
+
+/// The run that shows what an experiment changed, and the last one of the same program in what it builds on.
+pub fn Project.step(p: Project, id: Id, runs: Vec<Id>) -> Option<(Id, Id)> {
+    for on in p.grounds(id) {
+        for k in 1..=runs.len() {
+            let run = runs[runs.len() - k]
+            let like = p.runs().filter { r => p.path(r).contains(on) && r != run && script(p.started(r).command) == script(p.started(run).command) }
+            if like.try_pop() is .Some(old) { return .Some((old, run.clone())) }
+        }
+    }
+    .None
+}
+
+/// Asks about what a result leaves open. If all is fine it says nothing.
+pub fn Project.say_checked(p: Project, result: u64, c: Checked, mut out: Lines) {
+    let .Result { runs, .. } = p.entry(result).what else { return }
+    let id = p.entry(result).thread
+    p.say_missing(id, runs, c, mut out)
+    for (label, text) in c.slips { out.add(label, text) }
+    let bad = p.untold(result)
+    if !bad.is_empty() { out.add("no word on", "${either(["$r" for r in bad])}, which didn't end well. Does that change the result? hound note $id -d \"...\"") }
+    let looked = p.unlinked(result, c.looked)
+    if !looked.is_empty() { out.add("looked at", "${listed(looked)} too. If $id builds on it: hound link $id ${looked[0]}") }
+}
+
+priv fn Project.say_missing(p: Project, id: Id, runs: Vec<Id>, c: Checked, mut out: Lines) {
+    let (found, said): (Vec<bool>, Vec<str>) = (c.known(), [])
+    if runs.is_empty() || found.all({ x => x }) { return }
+    for i in 0..c.maybe.len() { if !found[i] && !c.maybe[i].is_empty() { said.push("${c.wanted[i].text} can be of ${c.maybe[i]}"); found[i] = true } }
+    let others = p.within(Id.project()).filter { on => on != id && on.kind() == .Experiment }
+    others.sort_by { a, b => std.Ord.cmp(b.number(), a.number()) }
+    for on in others {
+        let before = found.clone()
+        p.seek([on.clone()], c.wanted, mut found)
+        for i in 0..found.len() {
+            if !found[i] || before[i] { continue }
+            // A short one can be there by chance.
+            found[i] = std.bytes.of_str(c.wanted[i].text).count({ b => std.text.is_ascii_digit(b) }) > 2
+            if found[i] { said.push("${c.wanted[i].text} is the result of $on") }
+        }
+    }
+    let nowhere = [c.wanted[i].text.clone() for i in 0..found.len() if !found[i]]
+    if !nowhere.is_empty() {
+        said.push("${either(nowhere)} ${if nowhere.len() > 1 { "are" } else { "is" }} nowhere in ${span(runs)}${if c.ends.is_empty() { "" } else { ". ${c.ends}" }}")
+    }
+    out.add("numbers", std.text.join(said, ", "))
+    if !nowhere.is_empty() && !c.missed.is_empty() { out.add("not read", either(c.missed, 1)) }
+}
+
+/// `r1 to r5`, or `r1, r4`
+priv fn span(ids: Vec<Id>) -> str {
+    let last = ids.len() - 1
+    let row = last > 1 && [i for i in 0..ids.len()].all { i => ids[i].number() == ids[0].number() + i }
+    if row { "${ids[0]} to ${ids[last]}" } else { listed(ids) }
+}
+
+/// The runs since the last result that didn't end well, unless somebody said a word about them or the same
+/// command worked later. The good ones are "not used".
+priv fn Project.untold(p: Project, result: u64) -> Vec<Id> {
+    let .Result { runs, .. } = p.entry(result).what else { return [] }
+    let id = p.entry(result).thread
+    // The experiments in it were asked already.
+    if id.kind() == .Question { return [] }
+    let last = p.result(id, result) ?? 0
+    let told: Vec<Id> = []
+    for n in p.posts(id) { told.append_move(names(p.entry(n).what.words() ?? "")) }
+    let all = p.within(id).filter { r => r.kind() == .Run }
+    [r.clone() for r in all if p.arrived(r) > last && !runs.contains(r) && !told.contains(r) && p.state(r) != .Running && !p.ended_well(r)
+        && !p.posts(r).any({ n => p.entry(n).what is .Note && !p.entry(n).what.is_stop() && p.entry(n).by != .Hound })
+        && !all.any({ x => x.number() > r.number() && p.ended_well(x) && p.started(x).command == p.started(r).command })]
+}
+
+/// The experiments that a chat looked at before it opened this one or later, and that this one has no link to. What it looked at before
+/// its last result elsewhere, or over an hour before the opening, was for something else.
+priv fn Project.unlinked(p: Project, result: u64, looked: Vec<(Id, u64)>) -> Vec<Id> {
+    let (id, chat) = (p.entry(result).thread.clone(), p.entry(result).by.chat())
+    let (opened, since) = (p.thread(id).opened, 0u64)
+    for e in p.entries { if e.n < opened && (e.what is .Result && e.by.chat() == chat || p.entry(opened).at.ms - e.at.ms > AN_HOUR) { since = e.n } }
+    let linked: Vec<Place> = []
+    for n in p.posts(id) { linked.append_move(p.entry(n).what.places()) }
+    let found: Vec<Id> = []
+    for (place, at) in looked {
+        if !p.has(place) { continue }
+        let on = if place.kind() == .Run { p.thread(place).parent.clone() } else { place.clone() }
+        if on.kind() != .Experiment || at < since || p.thread(on).opened > opened || p.state(on) == .Deleted || found.contains(on) { continue }
+        if p.path(id).contains(on) || p.within(id).contains(on) || p.below(id).contains(on) { continue }
+        if linked.any({ to => to is .Whole { id: x } | .Post { id: x, .. } && x == on }) { continue }
+        found.push(on)
+    }
+    found.slice(0, std.num.min(3, found.len()))
+}

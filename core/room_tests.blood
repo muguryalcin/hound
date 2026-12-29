@@ -1,0 +1,294 @@
+namespace core
+
+/// A project in which everything is told a second after the last.
+priv struct Told { p: Project }
+
+priv fn Told.new() -> Told fails { Misfit } {
+    let t = Told { p: Project.new() }
+    for i in 1..=3 { t.say(.Hound, "project", .Met { id: Id.new(.Chat, i), program: if i == 3 { "codex" } else { "claude" }, session: "$i", parent: .None })? }
+    t.say(.Owner, "project", .Opened { id: Id.new(.Question, 1), title: "which layer?" })?
+    t.say(.Owner, "q1", .Opened { id: Id.new(.Experiment, 1), title: "the first" })?
+    t
+}
+
+priv fn Told.say(mut t: Told, move by: By, thread: str, move what: What, wait: i64 = 1000) fails { Misfit } {
+    let at = if t.p.entries.is_empty() { 0 } else { t.p.entry(t.p.entries.len()).at.ms + wait }
+    t.p.add(Entry { n: t.p.entries.len() + 1, at: Time { ms: at }, thread: Id.parse(thread) ?? Id.project(), by, what })?
+}
+
+priv fn Told.run(mut t: Told, chat: u64, n: u64, code: u8) fails { Misfit } {
+    t.say(chat_by(chat), "e1", .Started { id: Id.new(.Run, n), run: Start { command: ["fit"], host: "mac", code: "" } })?
+    t.say(.Hound, "r$n", .Ended { how: .Code(code), ms: 1000, files: .All })?
+}
+
+priv fn chat_by(n: u64) -> By { .Agent { chat: Id.new(.Chat, n) } }
+
+/// The posts of e1, each as its weight and the names in it: "Said e1.2 e1.3".
+priv fn Told.room(t: Told, seen: u64 = 0) -> str {
+    std.text.join(["${x.weight} ${std.text.join(["${t.p.name(n)}" for n in x.all], " ")}" for x in t.p.room(Id.new(.Experiment, 1), seen).posts], ", ")
+}
+
+/// Where somebody is at work, and how much runs there.
+priv fn Told.busy(t: Told, ms: i64) -> str { std.text.join(["${w.at} ${w.going.len()}" for w in t.p.busy(Time { ms })], ", ") }
+
+test "what one author did or decided at one time is one post, and small things don't take a list apart" {
+    let t = Told.new()?
+    t.run(1, 1, 0)?
+    t.run(1, 2, 1)?
+    t.say(chat_by(1), "e1", .Decided { text: "one" })?
+    t.run(1, 3, 0)?
+    t.say(chat_by(1), "e1", .Decided { text: "two" })?
+    t.say(chat_by(1), "e1", .Decided { text: "late" }, 700_000)?
+    t.say(chat_by(2), "e1", .Decided { text: "of another" })?
+    assert t.room() == "Weight.Happened e1.1 e1.2, Weight.Said e1.3 e1.5, Weight.Happened e1.4, Weight.Said e1.6, Weight.Said e1.7"
+    assert t.p.did(t.p.room(Id.new(.Experiment, 1)).posts[0]) == "2 programs ran, r2 failed with 1"
+    // What is new stays apart from what the owner has seen.
+    assert t.room(t.p.post_at(Place.parse("e1.3")) ?? 0).contains("Said e1.3, ")
+}
+
+test "an answer stands below what it answers, also if it answers an answer" {
+    let t = Told.new()?
+    t.say(chat_by(1), "e1", .Result { text: "It drops.", runs: [], file: .None })?
+    t.say(chat_by(3), "e1", .Mark { sign: .Mistake, on: Place.parse("train.py:4"), text: "the old split" })?
+    t.say(chat_by(3), "e1", .Mark { sign: .Look, on: Place.parse("train.py:9"), text: "one seed" })?
+    t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.2"), yes: .Some(false), text: "it is the new one" })?
+    t.say(chat_by(3), "e1", .Answered { on: Place.parse("e1.4"), yes: .None, text: "it is not" })?
+    let room = t.p.room(Id.new(.Experiment, 1))
+    assert t.room() == "Weight.Happened e1.1, Weight.Said e1.2 e1.3, Weight.Repaired e1.4"
+    let first = t.p.post_at(Place.parse("e1.2")) ?? 0
+    assert ["${t.p.name(n)}" for n in room.below.get_cloned(first) ?? []] == ["e1.4", "e1.5"] && t.p.fate(first).say == "open"
+}
+
+test "an answer and what it stands on are one line, and a question says how many of its experiments have one" {
+    let t = Told.new()?
+    t.run(1, 1, 0)?
+    t.say(chat_by(1), "e1", .Result { text: "It drops.", runs: [], file: .None })?
+    t.say(chat_by(1), "q1", .Opened { id: Id.new(.Experiment, 2), title: "the second" })?
+    t.say(chat_by(1), "e2", .Understood { text: "why" })?
+    assert t.p.unanswered(Id.new(.Question, 1)) == "1 of 2 experiments has an answer"
+    t.say(chat_by(1), "e2", .Result { text: "It rises.", runs: [], file: .None })?
+    assert t.p.unanswered(Id.new(.Question, 1)) == "All 2 experiments have an answer"
+    t.say(chat_by(1), "e2", .Linked { to: Place.parse("e1.2"), tie: .BuildsOn, source: .Said })?
+    t.say(chat_by(1), "e2", .Check)?
+    let posts = t.p.room(Id.new(.Experiment, 2)).posts
+    assert posts.len() == 2 && t.p.did(posts[0]) == "wrote the answer above, from e1"
+}
+
+test "a reader checked the answer only if they began after it, and a comment says what became of it" {
+    let t = Told.new()?
+    let e1 = Id.new(.Experiment, 1)
+    t.say(chat_by(1), "e1", .Result { text: "No.", runs: [], file: .None })?
+    t.say(chat_by(3), "e1", .Read { part: 1, of: 1 })?
+    t.say(chat_by(1), "e1", .Result { text: "Yes.", runs: [], file: .None })?
+    t.say(chat_by(3), "e1", .ReadEnd)?
+    assert t.p.reader(e1, t.p.result(e1) ?? 0) is .None
+    t.say(chat_by(3), "e1", .Read { part: 1, of: 1 })?
+    t.say(chat_by(3), "e1", .ReadEnd)?
+    assert t.p.reader(e1, t.p.result(e1) ?? 0) is .Some(_)
+    t.say(chat_by(3), "e1", .Mark { sign: .Mistake, on: Place.parse("train.py:4"), text: "the old split" })?
+    t.run(1, 1, 3)?
+    t.run(1, 2, 0)?
+    let on = t.p.post_at(Place.parse("e1.7")) ?? 0
+    for (run, verb) in [("r1", "repaired it in r1, which failed with 3"), ("r2", "repaired it in r2")] {
+        t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.7"), yes: .None, fixed: .Some(Place.parse(run)) })?
+        let n = t.p.entries.len()
+        assert t.p.verb(n).0 == verb && t.p.fate(on).say == verb.replace(" it", "")
+    }
+    t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.7"), yes: .None, text: "it is the new one" })?
+    assert t.p.fate(on).say == "repaired in r2"
+    t.say(chat_by(3), "e1", .Answered { on: Place.parse("e1.7"), yes: .None, text: "it is not" })?
+    assert t.p.fate(on).say == "open"
+}
+
+test "everybody has the name of what they do in a thread" {
+    let t = Told.new()?
+    for i in 4..=5 { t.say(.Hound, "project", .Met { id: Id.new(.Chat, i), program: "claude", session: "$i", parent: .None })? }
+    let e2 = Id.new(.Experiment, 2)
+    t.say(chat_by(1), "q1", .Opened { id: e2.clone(), title: "does it work?" })?
+    t.say(chat_by(1), "e2", .Own { text: "try it" })?
+    assert t.p.known_as(chat_by(1), e2) == "Claude c1" // nobody else works there yet
+    t.say(chat_by(2), "e2", .Understood { text: "why" })?
+    t.say(chat_by(2), "e2", .Result { text: "Yes.", runs: [], file: .None })?
+    t.say(chat_by(3), "e2", .Read { part: 1, of: 1 })?
+    for line in [1u64, 2, 3] { t.say(chat_by(3), "e2", .Mark { sign: .Mistake, on: Place.parse("train.py:$line"), text: "wrong" }, 200_000)? }
+    t.say(chat_by(3), "e2", .ReadEnd)?
+    t.say(chat_by(4), "e2", .Started { id: Id.new(.Run, 1), run: Start { command: ["fit"], host: "mac", code: "" } })?
+    t.say(.Hound, "r1", .Ended { how: .Code(0), ms: 1000, files: .All })?
+    t.say(chat_by(2), "e2", .Started { id: Id.new(.Run, 2), run: Start { command: ["fit"], host: "mac", code: "" } })?
+    for n in [5u64, 6] { t.say(chat_by(4), "e2", .Answered { on: Place.parse("e2.$n"), yes: .None, fixed: .Some(Place.parse("r1")) }, 200_000)? }
+    let (room, names) = (t.p.room(e2), [t.p.known_as(chat_by(n), e2) for n in 1..=5])
+    assert names == ["Lead c1", "Claude c2", "Checker c3", "Repairer c4", "Claude c5"] && t.p.known_as(chat_by(3), Id.new(.Run, 1)) == "Checker c3"
+    assert t.p.known_as(chat_by(1), Id.new(.Question, 1)) == "Claude c1" && t.p.known_as(.Agent { chat: Id.new(.Chat, 1), unsure: true }, e2) == "Claude c1 or a helper" && t.p.known_as(.Agent { chat: Id.new(.Chat, 3), unsure: true }, e2) == "Codex c3 or a helper"
+    // The check is one post, then the runs of each chat, then the repair.
+    assert std.text.join(["${x.weight} ${x.all.len()}" for x in room.posts.slice(1, room.posts.len())], ", ") == "Weight.Happened 1, Weight.Said 4, Weight.Happened 1, Weight.Happened 1, Weight.Repaired 2"
+    assert t.p.repaired(room, room.posts[room.posts.len() - 1]) == ("repaired 2 of 3", 2, [Id.new(.Run, 1)])
+    t.say(chat_by(4), "e2", .Answered { on: Place.parse("e2.7"), yes: .Some(false), text: "it is right" })?
+    room = t.p.room(e2)
+    assert t.p.repaired(room, room.posts[room.posts.len() - 1]).0 == "repaired 2 of 3, declined 1"
+}
+
+test "a repair whose run failed or still goes is told as a try" {
+    let t = Told.new()?
+    for line in [1u64, 2, 3] { t.say(chat_by(3), "e1", .Mark { sign: .Mistake, on: Place.parse("train.py:$line"), text: "wrong" })? }
+    t.run(1, 1, 3)?
+    t.run(1, 2, 0)?
+    t.say(chat_by(1), "e1", .Started { id: Id.new(.Run, 3), run: Start { command: ["fit"], host: "mac", code: "" } })?
+    let told: Vec<str> = []
+    for i in 1..=3 {
+        t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.$i"), yes: .None, fixed: .Some(Place.parse("r$i")) })?
+        let room = t.p.room(Id.new(.Experiment, 1))
+        told.push(t.p.repaired(room, room.posts[room.posts.len() - 1]).0.clone())
+    }
+    assert told == ["tried to repair 1 of 3, but r1 failed with 3", "repaired 1 of 3, tried to repair 1, but r1 failed with 3", "repaired 1 of 3, tried to repair 2, but r1 failed with 3 and r3 goes on"]
+    // The last answer in a post counts, and only a try that failed leaves the comment open for a later one.
+    let e1 = Id.new(.Experiment, 1)
+    for (on, by) in [(1u64, "r2"), (3, "r1")] { t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.$on"), yes: .None, fixed: .Some(Place.parse(by)) })? }
+    let room = t.p.room(e1)
+    assert t.p.repaired(room, room.posts[room.posts.len() - 1]) == ("repaired 2 of 3, tried to repair 1, but r1 failed with 3", 2, [Id.new(.Run, 2), Id.new(.Run, 1)])
+    t.say(chat_by(2), "e1", .Decided { text: "a word of another" })?
+    for on in 1..=3 { t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.$on"), yes: .None, fixed: .Some(Place.parse("r2")) })? }
+    room = t.p.room(e1)
+    assert t.p.repaired(room, room.posts[room.posts.len() - 1]) == ("repaired it", 1, [Id.new(.Run, 2)])
+    // Somebody writes in between, and the same comment is answered once more.
+    t.say(chat_by(2), "e1", .Decided { text: "a word of another" })?
+    t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.1"), yes: .None, fixed: .Some(Place.parse("r2")) })?
+    room = t.p.room(e1)
+    assert t.p.repaired(room, room.posts[room.posts.len() - 1]) == ("answered again", 0, [])
+    for (text, begins) in [("ran", "Ran"), ("", ""), ("über", "über")] { assert capital(text) == begins }
+}
+
+test "somebody is at work where something runs, or was written a moment ago without an answer since" {
+    let t = Told.new()?
+    t.say(chat_by(1), "e1", .Decided { text: "one" })?
+    let now = t.p.entry(t.p.entries.len()).at
+    assert t.busy(now.ms + 60_000) == "e1 0" && t.busy(now.ms + 900_000) == ""
+    t.say(chat_by(1), "e1", .Result { text: "Yes.", runs: [], file: .None })?
+    assert t.busy(now.ms + 60_000) == ""
+    // Somebody begins to check it, and ends.
+    t.say(chat_by(3), "e1", .Read { part: 1, of: 1 })?
+    assert t.busy(now.ms + 60_000) == "e1 0"
+    t.say(chat_by(3), "e1", .ReadEnd)?
+    assert t.busy(now.ms + 60_000) == ""
+    // Who writes down an idea doesn't work on it yet.
+    t.say(chat_by(1), "q1", .Opened { id: Id.new(.Experiment, 2), title: "a better microphone" })?
+    t.say(chat_by(1), "e2", .Own { text: "the old one cuts the high tones" })?
+    assert t.busy(now.ms + 60_000) == ""
+    t.say(chat_by(1), "e1", .Started { id: Id.new(.Run, 1), run: Start { command: ["fit"], host: "mac", code: "" } })?
+    assert t.busy(now.ms + 9_000_000) == "e1 1"
+}
+
+test "an agent that only asked the owner something isn't at work, before and after the answer" {
+    let t = Told.new()?
+    t.say(chat_by(1), "e1", .Asks { text: "which one?", choices: [] })?
+    let now = t.p.entry(t.p.entries.len()).at
+    assert t.busy(now.ms + 60_000) == ""
+    t.say(.Owner, "e1", .Answered { on: Place.parse("e1.1"), yes: .None, text: "the first" })?
+    assert t.busy(now.ms + 60_000) == ""
+}
+
+test "one message that started several experiments stands once in their room" {
+    let t = Told.new()?
+    t.say(.Owner, "q1", .Opened { id: Id.new(.Experiment, 2), title: "the second" })?
+    for e in ["e1", "e2"] { t.say(.Passed { chat: Id.new(.Chat, 1), step: 7, said: "try $e" }, e, .Asked { text: "try e1, and then try e2" })? }
+    let room = t.p.room(Id.new(.Question, 1))
+    assert room.posts.count({ x => x.weight == .Said }) == 1 && room.posts.count({ x => x.weight == .Thread }) == 2
+    assert t.p.message([x.n for x in room.posts if x.weight == .Said][0]).len() == 2
+}
+
+test "a long text is cut between two sentences, and never inside of code or a table" {
+    let long = std.text.repeat("This is one sentence. ", 40)
+    let (first, rest) = apart(long, 100)
+    assert first.ends_with("sentence.") && first.len() <= 100 && rest.starts_with("This is") && apart("short", 100) == ("short", "")
+    let table = "Before it.\n\n| a | b |\n|---|---|\n${std.text.repeat("| 1 | 2 |\n", 40)}"
+    assert apart(table, 100).0 == "Before it." && apart("Before it.\n\n```\n${std.text.repeat("x = 1\n", 60)}```", 100).0 == "Before it."
+}
+
+test "a checker who left comments never ends with no comments" {
+    let t = Told.new()?
+    let e1 = Id.new(.Experiment, 1)
+    t.say(chat_by(1), "e1", .Result { text: "Yes.", runs: [], file: .None })?
+    t.say(chat_by(3), "e1", .Read { part: 1, of: 1 })?
+    t.say(chat_by(3), "e1", .Mark { sign: .Mistake, on: Place.parse("train.py:4"), text: "wrong" })?
+    t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.3"), yes: .Some(false), text: "it is right" })?
+    t.say(chat_by(3), "e1", .ReadEnd)?
+    let posts = t.p.room(e1).posts
+    assert !(t.p.entry(posts[posts.len() - 1].n).what is .ReadEnd)
+}
+
+test "a run after the answer stands after the answer" {
+    let t = Told.new()?
+    t.run(1, 1, 0)?
+    t.say(chat_by(1), "e1", .Result { text: "Yes.", runs: [Id.new(.Run, 1)], file: .None })?
+    t.run(1, 2, 1)?
+    assert t.room() == "Weight.Happened e1.1, Weight.Happened e1.2, Weight.Happened e1.3"
+}
+
+test "a first sentence of two words takes the next paragraph along" {
+    assert first_sentence("Must fix.\n\nThe seed is fixed in one place only.").contains("seed")
+    let first = "Somebody opens a checked e1 only to look. Then it says that a check began, and everybody waits for its end."
+    assert first_sentence("$first The rest is behind a click.") == first
+}
+
+/// How it went in e1: who, and what came of it.
+priv fn Told.went(t: Told) -> str {
+    let (e1, room) = (Id.new(.Experiment, 1), t.p.room(Id.new(.Experiment, 1)))
+    std.text.join(["${t.p.known_as(r.by, e1)}: ${t.p.sum(room, r).say}" for r in t.p.rounds(room)], "\n")
+}
+
+test "what one agent did at a stretch is a round, and the owner's words stand for themselves" {
+    let t = Told.new()?
+    t.run(1, 1, 0)?
+    t.run(1, 2, 1)?
+    t.say(chat_by(1), "e1", .Decided { text: "a smaller batch" })?
+    t.say(chat_by(1), "e1", .Result { text: "It drops.", runs: [], file: .None })?
+    t.say(.Owner, "e1", .Note { on: .Some(Place.parse("e1.4")), text: "one seed is not enough" })?
+    t.say(chat_by(3), "e1", .Read { part: 1, of: 1 })?
+    t.say(chat_by(3), "e1", .Mark { sign: .Mistake, on: Place.parse("train.py:4"), text: "the old split" })?
+    t.say(chat_by(3), "e1", .ReadEnd)?
+    t.run(1, 3, 0)?
+    t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.7"), yes: .None, fixed: .Some(Place.parse("r3")) })?
+    t.say(chat_by(3), "e1", .Read { part: 1, of: 1 })?
+    t.say(chat_by(3), "e1", .ReadEnd)?
+    t.say(chat_by(1), "e1", .Limit { of: .Experiments, most: 8, force: .Tell })?
+    t.say(chat_by(1), "e1", .Decided { text: "another one" }, 4_000_000)?
+    assert t.went() == """
+        Claude c1: wrote the answer, decided 1 thing, ran 2 programs, 1 failed
+        You: wrote: one seed is not enough
+        Checker c3: left a comment: the old split
+        Claude c1: repaired it, ran 1 program
+        Checker c3: checked it, nothing to repair
+        Claude c1: wants a limit of 8 experiments
+        Claude c1: decided: another one
+        """
+}
+
+test "a round says what was asked and found, not only how often" {
+    let t = Told.new()?
+    for (line, text) in [(4u64, "The **old** split is read."), (9, "One seed.")] { t.say(chat_by(3), "e1", .Mark { sign: .Mistake, on: .File { path: "train.py", line, print: "" }, text: text.clone() })? }
+    t.say(chat_by(3), "e1", .Asks { text: "Shall I count the owls too? It takes an hour, and nobody else needs the machine tonight, as far as I can see from here.", choices: [] })?
+    t.say(chat_by(1), "e1", .Asks { text: "Which split?", choices: [] })?
+    assert t.went() == """
+        Checker c3: left 2 comments: The old split is read. Asks you: Shall I count the owls too? It takes an hour, and nobody else needs the machine tonight, as far as I can see from here.
+        Claude c1: asks you: Which split?
+        """
+    // An answered question doesn't read as if it waited.
+    let open = t.p.entries.len()
+    t.say(.Owner, "e1", .Answered { on: t.p.name(open), text: "The new one, please.", yes: .None })?
+    assert t.went().contains("Claude c1: asked you: Which split? You said: The new one, please.") && t.went().contains("Asks you: Shall I count")
+}
+
+test "what the owner says about an answer stands for itself, and about a comment below it" {
+    let t = Told.new()?
+    t.say(chat_by(1), "e1", .Result { text: "It drops.", runs: [], file: .None })?
+    t.say(chat_by(3), "e1", .Mark { sign: .Look, on: Place.parse("train.py:9"), text: "one seed" })?
+    t.say(.Owner, "e1", .Note { on: .Some(Place.parse("e1.1")), text: "only for the last layer" })?
+    t.say(.Owner, "e1", .Note { on: .Some(Place.parse("e1.2")), text: "three are enough" })?
+    let room = t.p.room(Id.new(.Experiment, 1))
+    assert t.room() == "Weight.Happened e1.1, Weight.Said e1.2, Weight.Said e1.3" && ["${t.p.name(n)}" for n in room.below.get_cloned(t.p.post_at(Place.parse("e1.2")) ?? 0) ?? []] == ["e1.4"]
+}
+
+test "a sentence ends before a small letter too, but not after an abbreviation" {
+    assert first_sentence("Every chat is kept in the project. hound says so.", 0) == "Every chat is kept in the project."
+    assert first_sentence("It keeps small files, e.g. a table. The rest goes.", 0) == "It keeps small files, e.g. a table."
+    assert first_sentence("The owner writes \"Nice. More?\" here. The rest goes.", 0) == "The owner writes \"Nice. More?\" here."
+}

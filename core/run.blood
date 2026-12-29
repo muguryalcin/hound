@@ -1,0 +1,290 @@
+/// Decides about runs: whether one may start, which one it is compared with, and what its agent should know.
+namespace core
+
+@derive(Copy, Eq, Show)
+pub enum How { New, Edited, Gone }
+
+/// A file that is different in the code of two runs. `added` and `removed` count lines. Both are 0 if only
+/// the mode or something that isn't text changed. `lines` is only there if they say all of it.
+@derive(Eq)
+pub struct Change { pub path: str, pub how: How, pub added: u64, pub removed: u64, pub lines: Vec<Line> = [] }
+
+/// A line that differs in one value: "batch 64 -> 32". `name` is the word in front, or empty. `n` is 0 if the
+/// line is gone.
+@derive(Eq)
+pub struct Line { pub n: u64, pub name: str, pub before: str, pub after: str }
+
+/// What is different between two runs besides their commands.
+pub struct Edits {
+    pub files: Vec<Change> = []
+    /// Files that changed while a run was going, by its name. Somebody can have edited them meanwhile. Outputs, under "", were new then.
+    pub made: Map<str, Vec<str>> = Map.new()
+    /// What the two runs left, and what they read.
+    pub left: Vec<str> = []
+    pub read: Vec<str> = []
+    /// Other files that people write by hand, and that no run of the program was seen to read.
+    pub aside: Vec<str> = []
+    /// How many files are only different because the main branch was merged.
+    pub merged: u64 = 0
+    /// Python is one of them.
+    pub packages: Vec<Line> = []
+}
+
+/// The runs of the same command in the same folder, those that are running first, then the latest. Whether
+/// one of them did the same depends on the files that it read.
+pub fn Project.alike(p: Project, start: Start, most: u64) -> Vec<Id> {
+    let like = p.runs().filter { r => p.started(r).command == start.command && p.started(r).dir == start.dir }
+    like.reverse()
+    like.sort_by_key { r => p.state(r) != .Running }
+    like.slice(0, std.num.min(most, like.len()))
+}
+
+/// Takes a run into the record, or says why it may not start. The caller then really starts the program.
+/// `same` is an earlier run that found everything as it is now, and `packages` says what hound knows of those.
+pub fn Project.start(mut p: Project, call: Call, to: Id, start: Start, same: Option<Id>, packages: str = "", config: Map<str, str> = Map.new()) -> (Id, Lines) fails { Refusal } {
+    if to.kind() == .Run { fail no("a run belongs to an experiment: hound run ${p.thread(to).parent} -- ...") }
+    if to.kind() == .Experiment && p.state(to) == .Idea && !call.by.is_owner() {
+        fail no("$to is only an idea. Say first how you read it: hound new $to -u \"...\"")
+    }
+    let out = Lines.new("")
+    for (text, force) in p.hurdles(call, to) { hold_back("limit", text, force, start.because, mut out)? }
+    let id = p.next(.Run)
+    out.text = "$id started for $to${out.text}"
+    if same is .Some(twin) {
+        if p.state(twin) == .Running {
+            out.add("running now", "$twin runs the same command for ${p.thread(twin).parent}. To wait for it instead: hound stop $id, hound wait $twin")
+        } else {
+            let end = p.end_of(twin)
+            out.add("ran already", "$twin ran the same command for ${p.thread(twin).parent}, ${p.entry(p.thread(twin).opened).at.said(call.now, call.zone)}: ${p.text(end ?? 1)}. The code and the files that it read and wrote are as they were$packages")
+        }
+    }
+    let past = p.runs().filter { r => script(p.started(r).command) == script(start.command) && p.ended_well(r) }
+    if past.try_pop() is .Some(r) && p.took(r, call.now) >= 10_000 { out.add("last time", lasted(p.took(r, call.now))) }
+    p.write(call, call.by, to, .Started { id: id.clone(), run: start.clone(), config: config.clone() })?
+    (id, out)
+}
+
+/// Says what stands in the way of a run or an answer, or refuses it.
+fn hold_back(label: str, text: str, force: Force, because: str, mut out: Lines, what: str = "started") fails { Refusal } {
+    let lost = if what == "done" { ". Nothing was written, so keep your text" } else { "" }
+    if force == .Stop { fail no("not $what: $text. Only the owner can change this $label$lost") }
+    if force == .Reason && because.trim().is_empty() { fail no("not $what: $text. If it has to be, say why: --because \"...\"$lost") }
+    out.add(label, text)
+}
+
+/// Whether something of the owner can stand in the way of a run here, so that it may not go without hound.
+pub fn Project.is_held(p: Project, to: Id, now: Time) -> bool {
+    p.holding(to).any { n =>
+        match p.entry(n).what { .Fence { open, .. } => !open, .Rule { force, .. } => force != .Tell, .Limit { force, .. } => force != .Tell && p.is_over(n, now, 1), _ => false }
+    }
+}
+
+/// The limits that are used up. An experiment that is counted
+/// already doesn't need more of a limit.
+priv fn Project.hurdles(p: Project, call: Call, to: Id) -> Vec<(str, Force)> {
+    let found: Vec<(str, Force)> = []
+    for n in p.holding(to) {
+        let .Limit { of, force, .. } = p.entry(n).what else { continue }
+        let counted = of == .Experiments && to.kind() == .Experiment && p.is_counted(to)
+        if p.is_over(n, call.now, if counted { 0 } else { 1 }) { found.push(("${p.use_of(n, call.now)} in ${p.entry(n).thread}", force)) }
+    }
+    found
+}
+
+/// The run that a new one is compared with: the last one in the same experiment that did the same thing.
+pub fn Project.compared(p: Project, run: Id) -> Option<Id> {
+    let (home, what) = (p.thread(run).parent.clone(), script(p.started(run).command))
+    if home == Id.project() { return .None }
+    let like = p.runs().filter { r => r.number() < run.number() && p.thread(r).parent == home && script(p.started(r).command) == what }
+    like.try_pop()
+}
+
+/// Those runs that are in the same thread as this one, else in what that builds on, the closest first.
+priv fn Project.closest(p: Project, run: Id, all: Vec<Id>) -> Vec<Id> {
+    let near: Vec<Id> = [p.thread(run).parent.clone()]
+    near.append_move(p.below(near[0]))
+    for on in near {
+        let here = all.filter { r => on != Id.project() && p.path(r).contains(on) }
+        if !here.is_empty() { return here }
+    }
+    []
+}
+
+/// Those of the runs that were going when a file changed that a reader of it most likely builds on, and whether
+/// that is sure.
+pub fn Project.makers(p: Project, reader: Id, going: Vec<Id>) -> (Vec<Id>, bool) {
+    let close = p.closest(reader, going)
+    if !close.is_empty() { return (close, true) }
+    let around = p.thread(going[0]).parent
+    (going.clone(), going.len() < 2 || around != Id.project() && going.all { r => p.thread(r).parent == around })
+}
+
+/// One line on what is different from an earlier run: every setting, and of the files up to three that nobody in the thread has said
+/// a word about. That is a search for words, so hound never calls it a mistake.
+pub fn Project.say_changes(p: Project, run: Id, since: Id, e: Edits, mut out: Lines) {
+    let rows = p.told(p.thread(run).parent, run, since, e)
+    let parts = ["$name $change" for (name, change, _) in rows.slice(0, rows.len() - e.files.fold(0u64, { sum, c => sum + c.rows().len() }))]
+    let new = ["$name $change" for (name, change, known) in rows.slice(parts.len(), rows.len()) if !known]
+    let only = if parts.is_empty() { "only " } else { "" }
+    let silent = if new.is_empty() { "" } else { ", not mentioned: ${either(new, 3)}" }
+    if !e.files.is_empty() { parts.push("${some(e.files.len(), "file")}$silent") }
+    else if !e.aside.is_empty() { parts.push("$only${either(e.aside, 1)}, and hound saw no run of ${script(p.started(run).command)} read that") }
+    else if e.merged > 0 { parts.push("$only${some(e.merged, "file")} of a merge") }
+    else if e.made.get_view("") is .Some(new) { parts.push("${only}outputs, ${either(new, 1)}") }
+    for (by, files) in e.made.entries() { if !by.is_empty() { parts.push("changed while $by ran: ${either(files, 1)}") } }
+    if !parts.is_empty() { out.add("changed", "since $since: ${std.text.join(parts, ", ")}. All: hound diff $since $run") }
+}
+
+/// Every difference between two runs, and whether it was mentioned in a thread. A setting that is
+/// typed anew in the same thread is no slip: a sweep does nothing else.
+pub fn Project.told(p: Project, to: Id, run: Id, since: Id, e: Edits) -> Vec<(str, str, bool)> {
+    // What people wrote. The commands of the runs say every setting.
+    let said = words("${p.title(to)} ${std.text.join([p.entry(n).what.words() ?? "" for n in p.posts(to)], " ")}")
+    let rows: Vec<(str, str, bool)> = []
+    for (name, before, after) in p.both(since, run) {
+        if before == after { continue }
+        if e.only_takes(p.started(since).dir, before) || e.only_takes(p.started(run).dir, after) { continue }
+        // The name that hound gives an argument is a word like any other.
+        let about = if name == "program" || name.starts_with("argument ") { after.clone() } else { "$name $after" }
+        rows.push((name.clone(), "${short(before, 24)} -> ${short(after, 24)}", p.thread(since).parent == to || is_said(about, said)))
+    }
+    if e.packages.get_cloned(0) is .Some(l) {
+        let more = if e.packages.len() > 1 { ", ${some(e.packages.len() - 1, "more package")}" } else { "" }
+        rows.push((l.name.clone(), "${l.before} -> ${l.after}$more", e.packages.all { x => is_said("${x.name} ${x.after}", said) }))
+    }
+    for c in e.files {
+        let file = std.path.file_name(c.path) ?? c.path
+        let named = words(file[0..file.rfind(".") ?? file.len()].clone()).all { w => said.contains(w) }
+        for (place, change, about) in c.rows() { rows.push((place.clone(), change.clone(), if about.is_empty() { named } else { is_said(about, said) })) }
+    }
+    rows
+}
+
+/// Whether runs only leave files in this place. Then its name is no setting.
+priv fn Edits.only_takes(e: Edits, dir: str, place: str) -> bool {
+    e.left.any({ path => is_inside(path, dir, place) }) && !e.read.any({ path => is_inside(path, dir, place) })
+}
+
+priv fn is_inside(path: str, dir: str, place: str) -> bool {
+    let top = std.path.normalize(std.path.join(dir, place))
+    path == top || path.starts_with("$top/")
+}
+
+/// `train.py:41`, "batch 64 -> 32" and what a text about it has to name, or `src/loss.py`, "+14 -3" and nothing.
+pub fn Change.rows(c: Change) -> Vec<(str, str, str)> {
+    if c.lines.is_empty() { return [(c.path.clone(), match c.how { .New => "new", .Gone => "gone", .Edited => if c.added + c.removed == 0 { "changed" } else { "+${c.added} -${c.removed}" } }, "")] }
+    [(c.at(l), "${l.name} ${short(l.before, 40)} -> ${short(l.after, 40)}".trim(), if l.name.is_empty() { "" } else { "${l.name} ${l.after}" }) for l in c.lines]
+}
+
+fn Change.at(c: Change, l: Line) -> str { if l.n > 0 { "${c.path}:${l.n}" } else { c.path.clone() } }
+
+/// The runs behind a place: those of a result, or all inside a thread.
+pub fn Project.runs_behind(p: Project, on: Place) -> Vec<Id> {
+    if !p.there(on) { return [] }
+    if on is .Post { id, n } && p.entry(p.thread(id).posts[n - 1]).what is .Result { runs, .. } { return runs.clone() }
+    match on {
+        .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => p.inside([id.clone()]),
+        _ => [],
+    }
+}
+
+/// Every run that wasn't deleted, the oldest first.
+fn Project.runs(p: Project) -> Vec<Id> { [t.id.clone() for t in p.threads if t.id.kind() == .Run && p.state(t.id) != .Deleted] }
+
+/// How a run was started. Traps for a thread that is no run.
+pub fn Project.started(p: Project, run: Id) -> Start {
+    let .Started { run: start, .. } = p.entry(p.thread(run).opened).what else { assert false }
+    start.clone()
+}
+
+priv const SCRIPTS: [str; 9] = [".py", ".ipynb", ".sh", ".js", ".ts", ".r", ".jl", ".blood", ".sbatch"]
+
+priv const BY_HAND: [str; 25] = [
+    ".md", ".tex", ".typ", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".c", ".h", ".cpp", ".cc", ".rs", ".go", ".swift"
+    ".java", ".kt", ".jsx", ".tsx", ".mjs", ".html", ".css", ".lua", ".metal", ".gitignore"
+]
+
+pub fn is_script(path: str) -> bool { SCRIPTS.any({ s => path.lower().ends_with(s) }) }
+
+/// Whether the command of a run names a file: `conf/new.yaml` in "train.py --config=conf/new.yaml".
+pub fn Start.names(s: Start, path: str) -> bool {
+    s.command.any({ word => word.split("=").any({ part => std.path.normalize(std.path.join(s.dir, part)) == path }) })
+}
+
+/// Whether people and agents write such a file themselves: programs, settings, notes. They do that while a run
+/// is going, so a change in it is no output.
+pub fn is_by_hand(path: str) -> bool {
+    let name = (std.path.file_name(path) ?? path).lower()
+    is_script(name) || BY_HAND.any({ s => name.ends_with(s) }) || name.contains("config") || name.contains("settings")
+}
+
+/// Whether a file gives names a value.
+pub fn is_settings(path: str) -> bool { [".json", ".yaml", ".yml", ".toml", ".ini", ".cfg"].any({ end => path.lower().ends_with(end) }) }
+
+/// The program without its settings: `train.py` in "uv run python train.py --lr 3", `train` in "python -m
+/// train", `make data` in "make data". Of a program that stands in the command itself it is all of that.
+pub fn script(command: Vec<str>) -> str {
+    let words = std.text.split_whitespace(std.text.join(command, " "))
+    for i in 0..words.len() {
+        if is_script(words[i]) { return words[i].clone() }
+        if i > 1 && words[i - 1] == "-m" && words[i - 2].contains("python") { return words[i].clone() }
+    }
+    for i in 1..command.len() {
+        let flag = command[i - 1]
+        if flag.starts_with("-") && !flag.starts_with("--") && flag.ends_with("c") && command[i].contains(" ") { return std.text.join(words, " ") }
+    }
+    let plain = words.len() > 1 && std.text.find_byte_from(words[1], 0, { b => !std.text.is_ascii_alpha(b) }) is .None
+    if plain { "${words[0]} ${words[1]}" } else { words.get_cloned(0) ?? "" }
+}
+
+/// All settings of two command lines, with both values.
+fn settings(was: Map<str, str>, is: Map<str, str>) -> Vec<(str, str, str)> {
+    let names = was.keys_view().to_vec()
+    for name in is.keys_view() { if !names.contains(name) { names.push(name.clone()) } }
+    [(name.clone(), value(was, name), value(is, name)) for name in names]
+}
+
+fn value(all: Map<str, str>, name: str) -> str {
+    let .Some(value) = all.get_cloned(name) else { return "nothing" }
+    if value.is_empty() { "on" } else { value }
+}
+
+/// `--lr 3`, `--lr=3` and `lr=3` by name, everything else by its place after the program: `argument 1`.
+fn named(command: Vec<str>) -> Map<str, str> {
+    let found: Map<str, str> = Map.new()
+    let (place, last, words) = (0u64, "", std.text.split_whitespace(script(command)))
+    let program = if words.is_empty() { 0 } else { command.find_index({ w => w == words[words.len() - 1] }) ?? 0 }
+    for i in 0..command.len() {
+        let word = command[i]
+        let equal: u64 = word.find("=") ?? 0
+        let flag = word.starts_with("-") && !is_number(word)
+        let name = if equal > 0 { word[0..equal].clone() } else if flag { word.clone() } else if !last.is_empty() && i != program { last.clone() } else if i <= program { "program" } else { place += 1; "argument $place" }
+        let value = if equal > 0 { word[equal + 1..word.len()].clone() } else if flag { "" } else { word.clone() }
+        // A flag can come several times, and each of its values counts.
+        let all = "${found.get_cloned(name) ?? ""} $value".trim()
+        found.insert(name, all)
+        last = if flag && equal == 0 { word.clone() } else { "" }
+    }
+    found
+}
+
+fn is_number(text: str) -> bool { (try std.num.parse_f64(text)).is_ok() }
+
+/// The words of a text. `batch_size` is two and `train.py` too, 0.26 is one.
+fn words(text: str) -> Vec<str> {
+    let (all, from): (Vec<str>, u64) = ([], 0)
+    let small = text.lower()
+    for i in 0..=small.len() {
+        if i < small.len() && (std.text.is_ascii_alnum(small.byte(i)) || small.byte(i) == '.' || small.byte(i) >= 0x80) { continue }
+        let word = std.text.trim_matches(small[from..i].clone(), ".")
+        if is_number(word) { all.push(word) } else { all.append_move([w.clone() for w in word.split(".") if !w.is_empty()]) }
+        from = i + 1
+    }
+    all
+}
+
+/// Whether a text speaks of a setting or its new value. "drop" is said with "dropped" too. A single digit
+/// says nothing.
+priv fn is_said(about: str, said: Vec<str>) -> bool {
+    words(about).any { w => (w.len() > 1 || !is_number(w)) && said.any({ s => s == w || w.len() > 3 && s.starts_with(w) }) }
+}

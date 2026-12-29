@@ -1,0 +1,168 @@
+/// What a fence keeps a run away from, and the rules for the sandbox of the Mac that do it. `bwrap.blood` does it on Linux.
+namespace core
+
+@derive(Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Barrier {
+    Network
+    /// Writing outside of the project and the temporary folders.
+    Writes
+    /// Reading a folder, named from the top of the project, or in full if it is elsewhere.
+    Folder { path: str }
+}
+
+/// `network`, `writes` or a folder. A folder that is called network is written `./network`.
+pub fn Barrier.parse(text: str) -> Barrier {
+    if text == "network" { return .Network }
+    if text == "writes" { return .Writes }
+    .Folder { path: if text.starts_with("./") { text[2..text.len()].clone() } else { text.clone() } }
+}
+
+pub fn Barrier.text(off: Barrier, open: bool) -> str {
+    match off {
+        .Network => if open { "the network is open here" } else { "no network" },
+        .Writes => if open { "writing is open everywhere here" } else { "writing only in the project and in temporary folders" },
+        .Folder { path } => if open { "$path is open here" } else { "nobody reads $path" },
+    }
+}
+
+pub fn Project.fence(mut p: Project, call: Call, name: str, what: str, open: bool) -> str fails { Refusal } {
+    let off = Barrier.parse(what)
+    if off is .Folder { path } { if path.is_empty() || path == "." { fail no("a program has to read its project. Name a folder in it") } }
+    let n = p.write(call, call.owner() ?? call.by, p.named(name)?, .Fence { off, open })?
+    "$name: ${p.text(n)}${p.waits(n)}"
+}
+
+/// The fences around a thread, the closest last, each with whether it was opened there.
+pub fn Project.fences(p: Project, id: Id) -> Vec<(Barrier, bool)> {
+    let all = [(off.clone(), open) for n in p.holding(id) if p.entry(n).what is .Fence { off, open }]
+    all.reverse()
+    all
+}
+
+/// The folders that rules speak of, in full and without links, because the sandbox compares them like that.
+pub struct Ground {
+    /// The project, and the copy that a run is in.
+    pub tops: Vec<str>
+    pub temp: Vec<str>
+    pub home: str
+    /// Where hound keeps its things.
+    pub hound: str
+}
+
+/// Whatever holds keys or chats, from the home folder.
+priv const SECRETS: [str; 22] = [
+    ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".netrc", ".git-credentials", ".npmrc", ".pypirc", ".config/gh", ".config/gcloud",
+    ".cache/huggingface/token", ".claude", ".claude.json", ".codex", "Library/Keychains", "Library/Application Support/Google/Chrome",
+    ".config/google-chrome", ".config/chromium", ".mozilla", ".local/share/keyrings",
+]
+
+/// Everything is closed at first, because this run leaves the sandbox of its agent, and a program can get
+/// out through services as well as through files. Open is what Python and the graphics chip were seen to need.
+/// The sockets are how Python and PyTorch talk to their own workers.
+priv const CLOSED: str = """
+(deny default)
+(allow process-exec* process-fork sysctl-read file-read* file-test-existence file-map-executable pseudo-tty)
+(allow signal process-info* (target same-sandbox))
+(allow ipc-posix-sem ipc-posix-shm* user-preference-read)
+(allow file-write* file-ioctl (literal "/dev/null") (literal "/dev/zero") (literal "/dev/ptmx") (literal "/dev/dtracehelper")
+  (require-all (regex #"^/dev/ttys") (extension "com.apple.sandbox.pty")))
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo" "com.apple.system.notification_center"
+  "com.apple.system.logger" "com.apple.logd" "com.apple.bsd.dirhelper" "com.apple.cfprefsd.daemon" "com.apple.cfprefsd.agent"
+  "com.apple.MTLCompilerService") (xpc-service-name "com.apple.MTLCompilerService"))
+(allow iokit-open* (iokit-user-client-class-regex #"^(AGX|IOGPU|IOAccel|IOSurface)"))
+(allow system-socket (socket-domain AF_UNIX))
+(allow network* (local unix-socket (regex #"/(pymp-|torch-shm-)[^/]*/")) (remote unix-socket (regex #"/(pymp-|torch-shm-)[^/]*/")))
+"""
+
+/// This Mac stays reachable, because programs talk to their own workers like that. Names are not looked up.
+priv const OFFLINE: str = """
+(deny network*)
+(allow network-bind network-inbound (local ip "localhost:*") (local unix-socket))
+(allow network-outbound (remote ip "localhost:*") (remote unix-socket))
+(deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+"""
+
+/// The rules for a run, or nothing if no fence is there. The last rule that fits a file counts. `sandboxed` says
+/// that the run comes out of an agent's sandbox: then it writes only in the project, whatever was opened. The
+/// first line is a comment with the thread, for `stopped`.
+pub fn rules(to: Id, fences: Vec<(Barrier, bool)>, ground: Ground, sandboxed: bool) -> str {
+    if !sandboxed && !fences.any({ f => !f.1 }) { return "" }
+    let writes = "(allow file-write*${paths(ground.tops)}${paths(ground.temp)})\n"
+    let text = "; $to\n(version 1)\n"
+    if sandboxed {
+        let secrets = ["${ground.home}/$s" for s in SECRETS]
+        text.push("$CLOSED$writes(deny file-read* file-write*${paths(secrets)})\n")
+        // Codex keeps its own copies of a project in ~/.codex.
+        let inside = ground.tops.filter { top => secrets.any { s => top.starts_with("$s/") } }
+        if !inside.is_empty() { text.push("(allow file-read* file-write*${paths(inside)})\n") }
+    } else {
+        text.push("(allow default)\n")
+    }
+    for (off, open) in fences {
+        match off {
+            .Network if open => if sandboxed { text.push("(allow network* system-socket)\n(allow mach-lookup (global-name \"com.apple.trustd.agent\" \"com.apple.SystemConfiguration.configd\"))\n") },
+            .Network => if !sandboxed { text.push(OFFLINE) },
+            .Writes => if !sandboxed && !open { text.push("(deny file-write*)\n(allow file-write* (subpath \"/dev\"))\n$writes") },
+            .Folder { path } => {
+                let all: Vec<str> = if path.starts_with("/") { [path.clone()] } else { ["$top/$path" for top in ground.tops] }
+                if !open {
+                    // Under another name it could be read, so neither it nor a folder around it can be renamed.
+                    text.push("(deny file-read* file-write*${paths(all)})\n(deny file-write-unlink${paths(all).replace("(subpath ", "(path-ancestors ")})\n")
+                    continue
+                }
+                let free = !sandboxed && !fences.contains((.Writes, false)) || all.all { a => ground.tops.any { top => a.starts_with("$top/") } }
+                text.push("(allow file-read*${if free { " file-write*" } else { "" }}${paths(all)})\n")
+            }
+        }
+    }
+    if sandboxed {
+        // A copy that hound made lies among its own things.
+        let copies = ground.tops.filter { top => lies_in(top, ground.hound) }
+        if copies.is_empty() { text.push("(deny file-read* file-write*${paths([ground.hound.clone()])})\n") } else {
+            let but = paths(copies)
+            text.push("(deny file-read* file-write* (require-all${paths([ground.hound.clone()])} (require-not (require-any$but))))\n(allow file-read-metadata${but.replace("(subpath ", "(path-ancestors ")})\n")
+        }
+        // What runs outside later on: Codex keeps these closed as well.
+        for top in ground.tops { text.push("(deny file-write*${paths(["$top/.git", "$top/.codex", "$top/.agents"])})\n") }
+    }
+    text
+}
+
+priv fn paths(all: Vec<str>) -> str {
+    std.text.join([" (subpath \"${path.replace("\\", "\\\\").replace("\"", "\\\"")}\")" for path in all], "")
+}
+
+/// Why a program in a fence failed, as far as its last words tell. macOS only knows it after a slow search.
+/// `rules` are those of the run.
+pub fn stopped(rules: str, printed: str) -> Option<str> {
+    if printed.contains("sandbox_apply: Operation not permitted") || printed.contains("bwrap: ") {
+        return .Some("the program brings a sandbox of its own, and that can't start inside a fence. Run it where no fence holds, and not from inside a sandbox")
+    }
+    let names = ["nodename nor servname", "could not resolve host", "enotfound", "network is unreachable", "enetunreach", "name resolution", "name or service not known", "eai_again"]
+    // Where a folder is closed on Linux. Without one the same words have other reasons.
+    let closed = rules.contains("\"--perms\"") || rules.contains("\"--unshare-pid\"")
+    // A single file has that of hound over it, as the sockets in /run that look up names.
+    let words = std.json.decode<Vec<str>>(rules.lines().get_cloned(1) ?? "") ?? []
+    for i in 2..words.len() { if words[i - 1].ends_with("/closed") && !words[i].starts_with("/run/") { closed = true } }
+    let last = ""
+    let is_name = false
+    for line in printed.lines() {
+        let small = line.lower()
+        let named = names.any { s => small.contains(s) }
+        if named || small.contains("operation not permitted") || small.contains("read-only file system") || closed && small.contains("permission denied") {
+            last = line.clone()
+            is_name = named
+        }
+    }
+    if last.is_empty() { return .None }
+    let to = (rules.lines().get_cloned(0) ?? "").replace("; ", "")
+    let next = if is_name {
+        "The owner can open the network: hound fence $to network --open"
+    } else if rules.contains("(deny default)") || rules.contains("\"--unshare-pid\"") {
+        "Write in the project, or run it outside of the sandbox"
+    } else {
+        "hound show $to lists what is closed. The owner can open it: hound fence $to WHAT --open"
+    }
+    .Some("the fence may have stopped it: ${short(last, 160)}. $next")
+}

@@ -1,0 +1,42 @@
+/// Whose a file is that changed while several runs were going.
+namespace core
+
+/// The runs that were going at any moment of this one.
+pub fn Project.beside(p: Project, run: Id) -> Vec<Id> {
+    let (began, end) = p.span(run)
+    p.runs().filter { r => r != run && p.span(r).0 <= end && p.span(r).1 >= began }
+}
+
+priv fn Project.span(p: Project, run: Id) -> (i64, i64) { (p.entry(p.thread(run).opened).at.ms, (p.over(run) ?? Time { ms: std.i64.MAX }).ms) }
+
+/// Which can have written this file, a run or those `beside` it, and whether only its name tells that: `seed-3` in the path
+/// stands for the one that had --seed 3. Any other number in it can be a fold or a round. `at` is its last change, 0 if unknown.
+pub fn Project.owners(p: Project, run: Id, beside: Vec<Id>, path: str, at: i64) -> (Vec<Id>, bool) {
+    let (start, known) = (p.started(run), at >= p.span(run).0)
+    // What comes back from another machine lies in a folder with the name of its run.
+    let can = beside.filter { r => p.started(r).host == start.host && (path.starts_with("/") || p.started(r).copy == start.copy) && (!known || p.span(r).0 <= at && at <= p.span(r).1) }
+    can.push(run.clone())
+    can.sort_by { a, b => std.Ord.cmp(a.number(), b.number()) }
+    let told = can.filter { r => p.given([r.clone()])[0].entries().any({ x => says(path, dashless(x.0), x.1) }) }
+    if can.len() > 1 && told.len() == 1 { (told, true) } else { (can, false) }
+}
+
+/// Whether `seed-3`, `seed_3`, `seed=3`, `seed3` or `seed/3` stands in a path. `seed-31` and `seed-3.5` are other values.
+priv fn says(path: str, name: str, value: str) -> bool {
+    !value.is_empty() && ["-", "_", "=", "/", ""].any { by =>
+        let (word, at) = ("$name$by$value", 0u64)
+        while (try path.find_from(word, at)) is .Ok(i) {
+            let end = i + word.len()
+            let more = if end + 1 < path.len() && path.byte(end) == '.' { std.text.is_ascii_digit(path.byte(end + 1)) } else { end < path.len() && std.text.is_ascii_alnum(path.byte(end)) }
+            if !more && (i == 0 || !std.text.is_ascii_alnum(path.byte(i - 1))) { return true }
+            at = end
+        }
+        false
+    }
+}
+
+/// `r7 or r8`
+pub fn either_of(ids: Vec<Id>) -> str {
+    if ids.len() > 4 { return "one of ${ids.len()} runs, ${ids[0]} to ${ids[ids.len() - 1]}" }
+    std.text.join(["$id" for id in ids], " or ")
+}

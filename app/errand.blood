@@ -1,0 +1,56 @@
+/// What takes too long for the server's loop is done beside it.
+namespace app
+
+/// It comes back with what it brought.
+pub enum Errand {
+    /// The next part of a chat's log.
+    Read { part: Part }
+    /// All chats of a database.
+    List { program: chat.Program, db: str, logs: Vec<Log> }
+    /// The words of a search, and the program that does it, empty for ours.
+    Search { key: str, search: Search, program: str }
+    /// Packs a chat or what a run printed.
+    Pack { dir: str, name: str, trouble: str }
+    /// The end of `hound tidy`: packs the saved code and says what all of it takes now.
+    Tidy { key: str, dir: str, before: str, code: Option<code.Code> }
+    /// Makes a rule and tries it on all runs of a project.
+    Try { key: str, trial: Trial, name: str, code: Option<code.Code> }
+    /// Asks the rules about a run that is over.
+    End { name: str, run: core.Id, at: core.Time, held: Vec<(u64, Trial)>, case: core.Case, rulings: Vec<core.Ruling> }
+    /// Counts the rows of a test that also stand in the training data.
+    Same { name: str, left: Left, pairs: Vec<Twice> }
+    Found { key: str, said: std.Result<str, Refusal> }
+    /// Compares the code of a folder with that of runs.
+    Compare { key: str, compare: Compare }
+    /// Reads the numbers of a run, or looks for those of a result.
+    Look { key: str, look: Look }
+}
+
+fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, hold.Sys } {
+    if e is .Search { key, .. } | .Tidy { key, .. } | .Try { key, .. } | .Compare { key, .. } | .Look { key, .. } {
+        let said: std.Result<str, Refusal> = try { .Ok(e.said()?) } catch {
+            Refusal { why } => .Err(Refusal { why })
+            code.GitError { text } => .Err(Refusal { why: text })
+            std.sys.IoError { path, kind } => .Err(Refusal { why: io_text(path, kind) })
+        }
+        return .Found { key: key.clone(), said }
+    }
+    match move e {
+        .Read { part } => { part.read(); .Read { part } }
+        .Pack { dir, name, .. } => { let trouble = pack_one(dir, name); .Pack { dir, name, trouble } }
+        .List { program, db, logs } => {
+            logs = chats_in(program, db) catch {
+                Refusal { why } => { std.sys.Stdio.eprintln(why); [] }
+                std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln(io_text(path, kind)); [] }
+            }
+            .List { program, db, logs }
+        }
+        .End { name, run, at, held, case, .. } => { let rulings = ask_rules(held, [run.clone()], [std.json.encode(case)]); .End { name, run, at, held, case, rulings } }
+        .Same { name, left, pairs } => { for x in mut pairs { x.count(left) }; .Same { name, left, pairs } }
+        done => done
+    }
+}
+
+priv fn Errand.said(e: Errand) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, std.os.Libc, hold.Sys } fails { Refusal, code.GitError, std.sys.IoError } {
+    match e { .Search { search, program, .. } => search.run_apart(program)?, .Tidy { dir, before, code, .. } => tidy(dir, before, code)?, .Try { trial, name, code, .. } => trial.run(name, code)?, .Compare { compare, .. } => compare.run()?, .Look { look, .. } => look.run()?, _ => "" }
+}

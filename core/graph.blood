@@ -1,0 +1,173 @@
+/// How the experiments of a project hang together: what each one builds on, and a map of that in numbers. A page
+/// only has to draw it.
+namespace core
+
+/// `x` counts in thousandths of the width, so the page can have any, and `y` in pixels.
+/// How far an experiment stands behind the last one on its track, and behind what it builds on in another row.
+priv const NEAR: u64 = 40
+priv const FAR: u64 = 20
+/// Where the first one stands if there are earlier ones. How many those are stands before it.
+priv const AFTER: u64 = 160
+priv const TRACK: u64 = 20
+/// Pressed together from more than this, signs would lie on each other.
+priv const WIDEST: u64 = 1250
+
+/// What every experiment in the lists builds on and what goes on from it. The first ground is the main one.
+pub struct Ties { pub on: Map<Id, Vec<Id>>, pub next: Map<Id, Vec<Id>>, priv lane: Map<Id, Id> }
+
+/// The place of an experiment. `lane` counts from the top of the map.
+@derive(Copy)
+pub struct Seat { pub lane: u64, pub track: u64, pub x: u64, pub y: u64 }
+/// A question, or the project for the experiments without one. `earlier` are those that have no place. `ends` has the last one on each track.
+pub struct Lane { pub id: Id, pub top: u64, pub height: u64, pub earlier: u64, priv ends: Vec<Id> }
+/// The seats stand in the order in which the experiments were opened.
+pub struct Graph { pub lanes: Vec<Lane>, pub seats: Map<Id, Seat>, pub height: u64, priv wide: u64 = 0 }
+
+/// The experiment behind `r31` or `e40.3`, else the thread itself.
+priv fn Project.maker(p: Project, name: str) -> Id {
+    let id = Id.parse(name.split(".")[0]) ?? Id.project()
+    if id.kind() == .Run { p.thread(id).parent.clone() } else { id }
+}
+
+pub fn Project.ties(p: Project) -> Ties {
+    let all = p.listed_in(Id.project(), .Experiment)
+    all.sort_by { a, b => std.Ord.cmp(p.thread(a).opened, p.thread(b).opened) }
+    let (t, late): (Ties, Vec<(Id, Id)>) = (Ties { on: Map.new(), next: Map.new(), lane: Map.new() }, [])
+    for id in all {
+        t.on.insert(id.clone(), [])
+        t.lane.insert(id.clone(), p.path(id).find({ q => q.kind() == .Question }) ?? Id.project())
+    }
+    for id in all {
+        let grounds = p.grounds(id)
+        // "the critic of e24 found it" says it too, if that is why somebody opened it.
+        for n in p.posts(id) { if p.entry(n).what is .Own { text } { for w in words(text) { if Id.parse(w) is .Some(t) && t.kind() is .Experiment | .Run && p.has(t) { grounds.push(t) } } } }
+        for ground in grounds {
+            let to = p.maker("$ground")
+            if to == id || !t.on.contains(to) || (t.on.get_cloned(id) ?? []).contains(to) { continue }
+            if p.thread(to).opened < p.thread(id).opened { t.on.push_entry(id.clone(), to) } else { late.push((id.clone(), to)) }
+        }
+    }
+    // Two can name each other. Then the later one builds on the earlier one, or the lines would go in a circle.
+    for (id, to) in late { if !t.reaches(to, id) && !(t.on.get_cloned(id) ?? []).contains(to) { t.on.push_entry(id.clone(), to.clone()) } }
+    for id in all {
+        // The one rule for the main ground: from the same question, then the latest.
+        let on = [((t.question(g) == t.question(id), p.thread(g).opened), g.clone()) for g in t.on.get_cloned(id) ?? []]
+        on.sort_by { a, b => std.Ord.cmp(b.0, a.0) }
+        t.on.insert(id.clone(), [g.clone() for (_, g) in on])
+        for (_, g) in on { t.next.push_entry(g.clone(), id.clone()) }
+    }
+    t
+}
+
+/// The question that an experiment belongs to, else the project.
+pub fn Ties.question(t: Ties, id: Id) -> Id { t.lane.get_cloned(id) ?? Id.project() }
+
+/// Whether one builds on another, also through others.
+priv fn Ties.reaches(t: Ties, from: Id, to: Id) -> bool {
+    let (all, i): (Vec<Id>, u64) = ([from.clone()], 0)
+    while i < all.len() { for g in t.on.get_cloned(all[i]) ?? [] { if !all.contains(g) { all.push(g.clone()) } }; i += 1 }
+    all.contains(to)
+}
+
+/// The lines on which a mistake is passed on, as `e31-e40`.
+pub fn Project.passed_on(p: Project) -> std.Set<str> {
+    let (all, (doubts, _, steps)): (std.Set<str>, (Map<str, u64>, std.Set<str>, Vec<(str, str)>)) = (std.Set.new(), p.doubts_and_wrong())
+    for (from, to) in steps {
+        let (a, b) = (p.maker(from), p.maker(to))
+        // An older result says nothing about the experiment now.
+        let old = to.contains(".") && p.result(b) is .Some(n) && "${p.name(n)}" != to
+        if a != b && !old && doubts.contains("$b") { let _ = all.insert("$a-$b") }
+    }
+    all
+}
+
+/// Every question, the newest first, with its experiments in the order in which they were opened. Those without one come last.
+priv fn Project.lanes(p: Project, t: Ties) -> Vec<(Id, Vec<Id>)> {
+    let of: Map<Id, Vec<Id>> = Map.new()
+    for (id, q) in t.lane.entries() { of.push_entry(q.clone(), id.clone()) }
+    let all = p.listed_in(Id.project(), .Question)
+    all.sort_by { a, b => std.Ord.cmp(p.thread(b).opened, p.thread(a).opened) }
+    if of.contains(Id.project()) { all.push(Id.project()) }
+    [(q.clone(), of.get_cloned(q) ?? []) for q in all]
+}
+
+/// The map. All rows have one scale from left to right: nobody stands left of one that was opened before. Those in `keep` have a
+/// place however old they are. If it gets too wide, what builds on nothing in its row uses more tracks, and then each row shows fewer.
+pub fn Project.graph(p: Project, t: Ties, keep: std.Set<Id>) -> Graph {
+    let lanes = p.lanes(t)
+    let g = t.placed(lanes, keep, 22, 1)
+    for (most, tracks) in [(22u64, 3u64), (12, 3), (6, 3), (3, 3)] { if g.wide > WIDEST { g = t.placed(lanes, keep, most, tracks) } }
+    g
+}
+
+/// The map with the newest `most` of each row.
+priv fn Ties.placed(t: Ties, lanes: Vec<(Id, Vec<Id>)>, keep: std.Set<Id>, most: u64, tracks: u64) -> Graph {
+    let (g, lane_of): (Graph, Map<Id, u64>) = (Graph { lanes: [], seats: Map.new(), height: 0 }, Map.new())
+    for (q, all) in lanes {
+        let shown = [all[i].clone() for i in 0..all.len() if i + most >= all.len() || keep.contains(all[i])]
+        for id in shown { lane_of.insert(id.clone(), g.lanes.len()) }
+        g.lanes.push(Lane { id: q.clone(), top: 0, height: 0, earlier: all.len() - shown.len(), ends: [] })
+    }
+    let shown = t.lane.keys().filter { id => lane_of.contains(id) }
+    let (left, x) = (if g.lanes.any({ r => r.earlier > 0 }) { AFTER } else { 0 }, 0u64)
+    for i in 0..shown.len() {
+        let id = shown[i].clone()
+        let lane = lane_of.get_cloned(id) ?? 0
+        let grounds = (t.on.get_cloned(id) ?? []).filter { on => g.seats.contains(on) }
+        let ends = g.lanes[lane].ends.clone()
+        x = std.num.max(x, left + i * (950 - left) / std.num.max(shown.len() - 1, 1))
+        for on in grounds { x = std.num.max(x, g.seat(on).x + if lane_of.get_cloned(on) == .Some(lane) { NEAR } else { FAR }) }
+        // As in `git log --graph`: on the track of what it builds on if that is the last one there, else on a free one below.
+        let track: u64 = 0
+        if grounds.find({ on => t.question(on) == t.question(id) }) is .Some(main) {
+            let from = g.seat(main)
+            track = from.track
+            if ends[track] != main {
+                track = 1
+                while track < ends.len() && g.seat(ends[track]).x >= from.x { track += 1 }
+            }
+        } else {
+            let best = std.u64.MAX
+            for i in 0..std.num.min(tracks, ends.len() + 1) {
+                let at = if i < ends.len() { std.num.max(x, g.seat(ends[i]).x + NEAR) } else { x }
+                if at < best { best = at; track = i }
+            }
+        }
+        if track < ends.len() { x = std.num.max(x, g.seat(ends[track]).x + NEAR) }
+        if track < ends.len() { g.lanes[lane].ends[track] = id.clone() } else { g.lanes[lane].ends.push(id.clone()) }
+        g.seats.insert(id, Seat { lane, track, x, y: 0 })
+    }
+    g.wide = std.num.max(1000, x)
+    for i in 0..g.lanes.len() {
+        g.lanes[i].top = g.height
+        g.lanes[i].height = std.num.max(52, 12 + TRACK * g.lanes[i].ends.len())
+        g.height += g.lanes[i].height
+    }
+    for id in shown {
+        let s = g.seat(id)
+        let r = g.lanes[s.lane].clone()
+        g.seats.insert(id.clone(), Seat { x: s.x * 1000 / g.wide, y: r.top + (r.height + TRACK) / 2 + s.track * TRACK - r.ends.len() * TRACK / 2, ..s })
+    }
+    g
+}
+
+/// The place of an experiment that has one.
+pub fn Graph.seat(g: Graph, id: Id) -> Seat { g.seats.get_cloned(id) ?? Seat { lane: 0, track: 0, x: 0, y: 0 } }
+
+priv fn say(doubts: Map<str, u64>, id: str) -> str { "$id${if doubts.contains(id) { " (check again)" } else { "" }}" }
+
+/// The same for an agent: one line for each question, with what builds on what, also on what has no place in the graph.
+pub fn Project.say_graph(p: Project) -> str {
+    let (t, doubts, lines): (Ties, Map<str, u64>, Vec<str>) = (p.ties(), p.doubts(), [])
+    for (q, all) in p.lanes(t) {
+        let (tied, alone): (Vec<str>, Vec<str>) = ([], [])
+        for id in all {
+            let on = [say(doubts, "$g") for g in t.on.get_cloned(id) ?? []]
+            for g in p.grounds(id) { if !t.on.contains(p.maker("$g")) { on.push("${say(doubts, "$g")}${if p.state(g) == .Deleted { " (deleted)" } else if p.is_hidden(g) { " (hidden)" } else { "" }}") } }
+            if !on.is_empty() { tied.push("${say(doubts, "$id")} on ${std.text.join(on, ", ")}") } else if !t.next.contains(id) { alone.push(say(doubts, "$id")) }
+        }
+        if !alone.is_empty() { tied.push("no line: ${std.text.join(alone, ", ")}") }
+        if !tied.is_empty() { lines.push("${if q == Id.project() { "     without a question" } else { "${wide("$q", 5)}${short(p.title(q), 90)}" }}\n     ${std.text.join(tied, "; ")}") }
+    }
+    if lines.is_empty() { "no experiments" } else { std.text.join(lines, "\n") }
+}

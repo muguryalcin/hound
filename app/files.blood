@@ -1,0 +1,258 @@
+/// Which files a run read and wrote. macOS moves the access time of a file on a read only when it is older
+/// than the last change. So `arm` sets it back before a run, and `look` sees afterwards where it moved.
+namespace app.files
+
+priv const SKIPPED: [str; 7] = [".git", ".hound", ".venv", "node_modules", "__pycache__", ".blood", ".DS_Store"]
+/// In a folder with more files than this only those that git knows are watched.
+pub const MOST: u64 = 200_000
+/// How `partly` begins if the disk keeps no access times, as in every copy that ovnfs makes.
+pub const BLIND: str = "no access times could be seen"
+priv const SECOND: i64 = 1_000_000_000
+/// Linux stamps files with a clock that can be a few milliseconds behind the one programs ask.
+priv const SLACK: i64 = 10_000_000
+/// Programs read most of their files when they start.
+priv const EARLY: i64 = 60 * SECOND
+
+/// A file at one moment. Times are nanoseconds since 1970.
+@derive(Copy, std.Json)
+pub struct Seen {
+    pub size: u64
+    pub changed: i64
+    pub accessed: i64
+    pub inode: u64
+    pub disk: u64
+    /// When it was read, noted before the access time was set back. 0 if it wasn't.
+    pub read: i64 = 0
+    /// When it was written, moved or given other rights, which no program can set. 0 if an older hound saw it.
+    pub entry: i64 = 0
+}
+
+/// What `look` has to know. It is saved, because the server can restart in the middle of a run.
+@derive(std.Json)
+pub struct Before {
+    /// The folder of the run, and the files that are too big for the saved code. The caller fills in both.
+    pub dir: str = ""
+    pub big: Vec<core.Kept> = []
+    /// 0 if nobody knows how the files were before.
+    pub since: i64 = 0
+    /// Full paths, here and in the rest. The project comes first, then the data folders.
+    pub tops: Vec<str> = []
+    /// Those of them where every file is watched, so that new files can be told.
+    pub whole: Vec<str> = []
+    pub files: Map<str, Seen> = Map.new()
+    /// Disks where no access times could be seen. Some of them change them on a write, so there they mean nothing.
+    pub blind: Vec<u64> = []
+    pub partly: Vec<str> = []
+    /// Something was noted since it was saved last.
+    pub unsaved: bool = true
+}
+
+/// A file as a run found it when it began, or as it left it. Files in the project are named from its top,
+/// others with their full path. Name, size and time together stand for a content, also in a copy of the project.
+@derive(Eq, Show, std.Json)
+pub struct Stamp { pub path: str, pub size: u64, pub changed: i64 }
+
+pub fn Stamp.key(f: Stamp) -> str { "${f.path} ${f.size} ${f.changed}" }
+priv fn Seen.stamp(f: Seen, path: str) -> Stamp { Stamp { path: path.clone(), size: f.size, changed: f.changed } }
+
+/// What happened to files while a run was going. Nobody can see which program did it. `partly` says what
+/// couldn't be seen at all.
+@derive(Eq, Show, std.Json)
+pub struct Files {
+    pub read: Vec<Stamp> = []
+    /// Those of them that were first read later than in its first minute, so maybe by somebody else.
+    @std.Json(omit_empty)
+    pub late: Vec<str> = []
+    pub wrote: Vec<Stamp> = []
+    /// They look as before, but somebody wrote or moved them and put them back, or gave them other rights.
+    @std.Json(omit_empty)
+    pub touched: Vec<str> = []
+    pub new: Vec<Stamp> = []
+    pub gone: Vec<str> = []
+    pub big: Vec<core.Kept> = []
+    pub partly: str = ""
+}
+
+/// The files that have a content since this run.
+pub fn Files.made(f: Files) -> Vec<Stamp> {
+    let all = f.wrote.clone()
+    all.append_cloned(f.new)
+    all
+}
+
+/// The files that were there before, and that the run can have read in another state.
+pub fn Files.changed(f: Files) -> Vec<str> {
+    let all = [w.path.clone() for w in f.wrote]
+    all.append_cloned(f.touched)
+    all
+}
+
+/// The pictures among the files that a run made, the newest first. Only the names say so.
+pub fn Files.pictures(f: Files) -> Vec<Stamp> {
+    let all = f.made().filter { m => core.Ref { run: .None, path: m.path.clone() }.form() == .Picture }
+    all.sort_by { a, b => std.Ord.cmp(b.changed, a.changed) }
+    all
+}
+
+/// The file at this place now, if there is one.
+pub fn stamp_of(top: str, path: str) -> Option<Stamp> needs { std.os.Libc } {
+    if (try now_at(std.path.join(top, path))) is .Ok(.Some(is)) { .Some(is.stamp(path)) } else { .None }
+}
+
+/// Gets the folders ready for a run. `now` is the time before the call, and since `ours` hound itself read files.
+/// `disks` remembers which disks keep access times. `running` are the runs that haven't ended: they note what
+/// was read. Save those that did.
+pub fn arm(tops: Vec<str>, now: i64, ours: i64, mut running: Vec<Before>, mut disks: Map<u64, bool>) -> Before
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let b = Before { since: now - SLACK, tops: tops.clone(), whole: [], files: Map.new(), blind: [], partly: [] }
+    let (mute, unseen) = (0u64, 0u64)
+    for top in tops {
+        let (paths, whole) = watched(top, tops, mut b.partly)
+        if whole { b.whole.push(top.clone()) }
+        for path in move paths {
+            let .Ok(.Some(is)) = try now_at(path) else { continue }
+            let (back, own) = (std.num.min(is.changed, now) - SECOND, false)
+            if is.accessed > back && disks.lookup(is.disk) != .Some(false) {
+                if is.accessed < ours { note(mut running, path, is) }
+                own = set_back(path, back)
+                if !own && is.changed >= SECOND { mute += 1 }
+            }
+            // macOS never moves the access time of a file that was last changed at time 0.
+            if is.size > 0 && is.changed >= SECOND && !disks.contains(is.disk) {
+                own = true
+                if moves(path, back, b.since) is .Some(yes) { disks.insert(is.disk, yes) }
+            }
+            let entry = if own { ours_now(mut running, path, is) } else { is.entry }
+            b.files.insert(path, Seen { entry, ..is })
+        }
+    }
+    for is in b.files.values_view() {
+        if disks.lookup(is.disk) != .Some(true) { add(mut b.blind, is.disk); unseen += 1 } else if is.changed < SECOND { mute += 1 }
+    }
+    if unseen > 0 { b.partly.push("$BLIND on the disk of $unseen files, so reads of them are missing") }
+    if mute > 0 { b.partly.push("reads of $mute files can be missing, because of their owner or their date") }
+    b
+}
+
+/// What happened during a run, until its end. What it did with files that were used again since then can't be
+/// seen any more. macOS stamps a read a few milliseconds late.
+pub fn look(b: Before, end: i64 = std.i64.MAX) -> Files needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let out = Files { big: b.big.clone() }
+    let (partly, lost, later) = (b.partly.clone(), 0u64, 0u64)
+    for (path, was) in b.files.entries() {
+        let .Ok(is) = try now_at(path) else { lost += 1; continue }
+        let (name, read) = (short(b.tops, path), was.read)
+        if is is .Some(i) && read == 0 && b.touched(was, i) && i.accessed - SECOND <= end { read = i.accessed }
+        if read > 0 { out.read.push(was.stamp(name)) }
+        if read > b.since + EARLY { out.late.push(name.clone()) }
+        let .Some(i) = is else { out.gone.push(name); continue }
+        let same = i.size == was.size && i.changed == was.changed && i.inode == was.inode
+        let touched = same && was.entry != 0 && i.entry != was.entry
+        if i.accessed - SECOND > end || i.changed > end || touched && i.entry > end { later += 1 }
+        if i.changed <= end && !same { out.wrote.push(i.stamp(name)) }
+        if touched && i.entry <= end { out.touched.push(name) }
+    }
+    let found: std.Set<str> = std.Set.new()
+    for top in b.whole {
+        for path in watched(top, b.tops, mut partly).0 {
+            if b.files.contains(path) || !found.insert(path.clone()) { continue }
+            let .Ok(.Some(i)) = try now_at(path) else { continue }
+            if i.changed <= end { out.new.push(i.stamp(short(b.tops, path))) } else { later += 1 }
+        }
+    }
+    if lost > 0 { partly.push("$lost files can't be looked at any more") }
+    if later > 0 { partly.push("${core.some(later, "file")} used after the run, before hound could look") }
+    out.partly = std.text.join(partly, "; ")
+    out
+}
+
+/// Before an access time is set back, every run that was going takes a note of the read.
+pub fn note(mut running: Vec<Before>, path: str, is: Seen) {
+    for b in mut running {
+        let .Some(was) = b.files.get_cloned(path) else { continue }
+        if was.read == 0 && b.touched(was, is) { b.files.insert(path.clone(), Seen { read: is.accessed, ..was }); b.unsaved = true }
+    }
+}
+
+/// The time of a file's entry after hound itself set its access time back. For the runs that are going that is no change.
+priv fn ours_now(mut running: Vec<Before>, path: str, is: Seen) -> i64 needs { std.os.Libc } {
+    let .Ok(.Some(set)) = try now_at(path) else { return is.entry }
+    for b in mut running {
+        if b.files.get_cloned(path) is .Some(was) && was.entry == is.entry { b.files.insert(path.clone(), Seen { entry: set.entry, ..was }); b.unsaved = true }
+    }
+    set.entry
+}
+
+/// A file that was replaced got its access time by being made, so it tells nothing about the old one.
+priv fn Before.touched(b: Before, was: Seen, is: Seen) -> bool {
+    is.inode == was.inode && is.accessed >= b.since && !b.blind.contains(is.disk)
+}
+
+pub fn save(b: Before) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(b.dir)?
+    std.sys.Fs.write_atomic("${b.dir}/files.json", std.json.encode(b))?
+}
+pub fn load(path: str) -> Before needs { std.sys.Fs } fails { std.sys.IoError, Malformed, std.json.Bad } {
+    std.json.decode<Before>(std.sys.Fs.read_text(path)?)?
+}
+
+/// The files to watch in a folder, and whether that is all of them.
+priv fn watched(top: str, tops: Vec<str>, mut partly: Vec<str>) -> (Vec<str>, bool) needs { std.sys.Fs, std.sys.Process } {
+    let (out, dirs, closed, leaving): (Vec<str>, Vec<str>, u64, u64) = ([], [top.clone()], 0, 0)
+    let real = tops.map { t => std.sys.Fs.resolve(t) ?? t.clone() }
+    while (try dirs.pop()) is .Ok(dir) {
+        let .Ok(entries) = try std.sys.Fs.list(dir) else { closed += 1; continue }
+        for e in entries {
+            // Agents keep their scripts and data there.
+            if e.name == ".hound" && (std.sys.Fs.exists("$dir/.hound/files") ?? false) { dirs.push("$dir/.hound/files") }
+            if skipped(e.name) { continue }
+            if e.kind == .Dir { dirs.push("$dir/${e.name}") } else if e.kind == .File { out.push("$dir/${e.name}") }
+            if e.kind == .Symlink && (try std.sys.Fs.resolve("$dir/${e.name}")) is .Ok(to) && !covers(real, to) { leaving += 1 }
+        }
+        if out.len() > MOST {
+            add(mut partly, "$top holds more than $MOST files, so only those that git knows are watched, if any")
+            let listed = std.sys.Process.run(std.sys.argv_command(["git", "-C", top.clone(), "ls-files", "-z"])) catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => return ([], false) }
+            return (listed.stdout.split("\0").filter { p => !p.is_empty() }.map { p => "$top/$p" }, false)
+        }
+    }
+    if leaving > 0 { add(mut partly, "$leaving links in $top lead to places that aren't watched") }
+    if closed > 0 { add(mut partly, "$closed folders in $top can't be opened") }
+    (out, true)
+}
+
+pub fn skipped(name: str) -> bool { SKIPPED.any({ s => s == name }) }
+/// Whether what is at this place is watched already.
+priv fn covers(tops: Vec<str>, to: str) -> bool {
+    tops.any({ top => "$to/".starts_with("$top/") && !to[top.len()..to.len()].clone().split("/").any({ part => skipped(part) }) })
+}
+
+/// None if there is no file of that name.
+priv fn now_at(path: str) -> Option<Seen> needs { std.os.Libc } fails { std.os.Errno } {
+    let st = std.os.lstat(path) catch {
+        std.os.Errno { code } if code == std.os.ENOENT || code == std.os.ENOTDIR => return .None
+        _ => ?
+    }
+    let meta = std.sys.stat_meta(st)
+    if meta.kind != .File { return .None }
+    // A file can have any date, and a second before it has to be one too.
+    let (a, most) = (std.sys.stat_atime(st), 9_000_000_000i64)
+    .Some(Seen { size: meta.len, changed: std.num.max(meta.modified.ns, -most * SECOND), inode: meta.inode, accessed: std.num.clamp(a.sec, -most, most) * SECOND + a.nsec, disk: meta.dev, entry: meta.changed.ns })
+}
+
+priv fn set_back(path: str, to: i64) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.set_times_nofollow(path, .At { value: std.time.Timestamp { ns: to } }, .Omit)).is_ok()
+}
+/// Whether the disk of this file takes a new access time and moves it on a read. None if it can't be tried.
+priv fn moves(path: str, back: i64, since: i64) -> Option<bool> needs { std.sys.Fs, std.os.Libc } {
+    if !set_back(path, back) { return .None }
+    if (try now_at(path)) is .Ok(.Some(is)) && is.accessed > back { return .Some(false) }
+    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(_) = try std.sys.Fs.read_at(fd, 0, 1, mut std.bytes.Bytes.new()) else { return .None }
+    let .Ok(.Some(is)) = try now_at(path) else { return .None }
+    set_back(path, back)
+    .Some(is.accessed >= since)
+}
+
+priv fn short(tops: Vec<str>, path: str) -> str { std.text.strip_prefix(path, "${tops[0]}/") ?? path.clone() }
+priv fn add<T: Eq + std.Clone>(mut to: Vec<T>, x: T) { if !to.contains(x) { to.push(x.clone()) } }

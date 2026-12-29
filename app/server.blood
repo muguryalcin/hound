@@ -1,0 +1,369 @@
+/// The only one that writes records. One loop takes one job after the other, so nothing here needs a lock.
+namespace app
+
+priv const TICK: std.time.Duration = std.time.Duration { ns: 250_000_000 }
+priv const LOG_LIMIT: u64 = 1_000_000
+
+pub enum Job {
+    /// Something may have come into this mail folder.
+    Mail { folder: str }
+    /// A browser asks. It waits for its answer at this desk.
+    Page { desk: u64, socket: i32, ask: http.Ask }
+    Tick
+    /// An errand is back.
+    Done { errand: Errand }
+}
+
+pub struct Server {
+    home: str
+    /// The file we were started from. Empty in tests.
+    program: str = ""
+    projects: Map<str, Loaded>
+    folders: Vec<str>
+    /// The runs that haven't ended, of all projects, because two of them can watch the same file.
+    running: Vec<files.Before> = []
+    /// Which disks keep the time when a file was read.
+    disks: Map<u64, bool> = Map.new()
+    chats: Chats = Chats {}
+    /// What has to be done beside the loop, and what those said that a command waits for: nothing as long as they run.
+    errands: Vec<Errand> = []
+    found: Map<str, Option<std.Result<str, Refusal>>> = Map.new()
+    /// How often in a row the numbers of a run couldn't be written down, and when last, by its folder.
+    failed: Map<str, (u64, i64)> = Map.new()
+    /// None if no port was free.
+    door: Option<http.Door> = .None
+    watchers: Vec<Watcher> = []
+}
+
+pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Refusal, std.sys.IoError } {
+    let home = home_dir()?
+    for dir in [home.clone(), "$home/mail", "$home/projects"] { make_private(dir)? }
+    let lock = std.sys.Fs.open("$home/server.lock", .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move lock)
+    if !take_lock(lock)? { return }
+    let program = std.sys.Process.self_path()?
+    let was = std.sys.Fs.stat(program)?
+    // What we read ourselves is nothing that a run has read.
+    let _ = hold.Sys.quiet(1)
+    let s = Server { home: home.clone(), program: program.clone(), projects: Map.new(), folders: ["$home/mail"] }
+    for e in std.sys.Fs.list("$home/projects")? {
+        try { s.projects.insert(e.name.clone(), s.take(e.name)?) } catch {
+            Refusal { why } => std.sys.Stdio.eprintln(why)
+            std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
+        }
+    }
+    let waiting: Vec<Letter> = Vec.new_linear()
+    defer waiting.drain_with { move l => l.close() }
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new(64)
+    defer std.sync.Channel.release(move jobs)
+    let bells: std.sync.Channel<str> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move bells)
+    let errands: std.sync.Channel<Errand> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move errands)
+    // The first command can come before the first tick.
+    s.look_for_chats()
+    let desks: Vec<std.sync.Channel<http.Reply>> = Vec.new_linear()
+    defer desks.drain_with { move d => std.sync.Channel.release(move d) }
+    for _ in 0..DESKS { desks.push_linear(std.sync.Channel.new(1)) }
+    // One line or none. Commands work without the page.
+    let lines: Vec<std.os.Fd> = Vec.new_linear()
+    defer lines.drain_with { move l => std.sys.Net.close_quiet(move l) }
+    let door = http.Door { port: 0, key: "" }
+    try {
+        let (line, found) = open_door(home)?
+        lines.push_linear(line)
+        door = found
+        s.door = .Some(door.clone())
+    } catch {
+        Refusal { why } => std.sys.Stdio.eprintln(why)
+        std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
+        std.os.Errno { code } => std.sys.Stdio.eprintln("no key for the page: error $code")
+    }
+    let mail = s.folders.clone()
+    scope {
+        let ears = Vec.new_linear()
+        for i in 0..DESKS * lines.len() {
+            ears.push_linear(fork { http.serve(lines[0], door) { socket, ask =>
+                let _ = jobs.send(.Page { desk: i, socket, ask: ask.clone() })
+                desks[i].recv() ?? http.said("503 Service Unavailable", "")
+            } })
+        }
+        // If the line is full, the next tick finds the mail.
+        ears.push_linear(fork { while true { let _ = jobs.try_send(.Tick); std.sys.Clock.sleep(TICK) } })
+        ears.push_linear(fork { sweep(home, mail) })
+        // Three, so that a long errand doesn't hold up the others.
+        for _i in 0..3 { ears.push_linear(fork { while (try errands.recv()) is .Ok(e) { let _ = jobs.send(.Done { errand: e.run() }) } }) }
+        let (heard, ticks) = (0u64, 0u64)
+        while is_ours(home, lock) && !(waiting.is_empty() && is_old(program, was)) {
+            while heard < s.folders.len() {
+                give_up(s.folders[heard])
+                let _ = bells.try_send(s.folders[heard].clone())
+                ears.push_linear(fork { listen(bells, jobs) })
+                heard += 1
+            }
+            match jobs.recv() ?? .Tick {
+                .Done { errand } => {
+                    s.back(move errand) catch {
+                        Refusal { why } | core.Misfit { why, .. } => std.sys.Stdio.eprintln(why)
+                        std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
+                    }
+                    // A command may wait for it.
+                    s.try_again(mut waiting)
+                }
+                .Page { desk, socket, ask } => if s.visit(desk, socket, ask) is .Some(reply) { let _ = desks[desk].send(reply) },
+                .Mail { folder } => {
+                    s.deliver(folder, mut waiting)
+                    // A holder rings too when its run is over.
+                    s.watch_runs()
+                }
+                .Tick => {
+                    s.watch_runs()
+                    ticks += 1
+                    if ticks % 4 == 1 { s.look_for_chats() }
+                    if ticks % 240 == 2 { s.find_quiet() }
+                    s.try_again(mut waiting)
+                    for folder in s.folders.clone() { s.deliver(folder, mut waiting) }
+                }
+            }
+            if s.next_errand() is .Some(e) { s.errands.push(e) }
+            for e in move std.mem.replace(mut s.errands, []) { let _ = errands.try_send(move e) }
+            for (desk, reply) in s.told() { let _ = desks[desk].send(reply.clone()) }
+        }
+        // The ears never stop listening.
+        std.sys.Process.exit(0)
+        ears.drain_with { move e => e.cancel() }
+    }
+}
+
+fn Server.try_again(mut s: Server, mut waiting: Vec<Letter>) needs { Machine } {
+    let again = std.mem.replace(mut waiting, Vec.new_linear())
+    for l in move again { s.handle(l, mut waiting) }
+}
+
+/// What an errand with this key said, or None if it still runs. The first call begins it.
+fn Server.fetched(mut s: Server, key: str, move errand: Errand) -> Option<str> fails { Refusal } {
+    if s.found.get_cloned(key) is .Some(state) {
+        return match state { .Some(.Ok(said)) => .Some(said), .Some(.Err(e)) => fail e, .None => .None }
+    }
+    s.begin(key, move errand)
+    .None
+}
+
+fn Server.begin(mut s: Server, key: str, move errand: Errand) {
+    s.found.insert(key.clone(), .None)
+    s.errands.push(errand)
+}
+
+/// What was said to a command stays until it has its answer or is gone, because it can wait for more than one errand.
+fn Server.forget(mut s: Server, typed: core.Time) { s.found.retain { key, _ => !key.starts_with("${typed.ms} ") } }
+
+/// Keeps what an errand brought.
+fn Server.back(mut s: Server, move done: Errand) needs { Machine } fails { Refusal, core.Misfit, std.sys.IoError } {
+    match move done {
+        .Found { key, said } => {
+            s.checked(key, said)
+            if key.starts_with(s.home) { s.wrote(key, said) }
+            // Keys of commands begin with the time. If this one is gone, nobody wants it any more.
+            if s.found.remove(key).is_some() && std.text.is_ascii_digit(key.byte(0)) { s.found.insert(key, .Some(said)) }
+        }
+        .End { name, run, at, rulings, .. } => s.end_said(name, run, at, rulings)?
+        .Same { name, left, pairs } => s.same_said(name, left.run, pairs)?
+        e => s.took(move e)
+    }
+}
+
+/// A command that looks whether a server lives holds the lock for a moment, so one try isn't enough.
+priv fn take_lock(lock: std.os.Fd) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    for _i in 0..20 {
+        try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?; return true } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+            e => fail e
+        }
+    }
+    false
+}
+
+/// Takes one folder and turns its bell into jobs. Without a bell the clock has to do.
+priv fn listen(bells: std.sync.Channel<str>, jobs: std.sync.Channel<Job>) needs { std.sys.Fs, std.sys.Stdio, Pipes } {
+    let .Ok(folder) = try bells.recv() else { return }
+    try {
+        let bell = hang_bell(folder)?
+        defer std.sys.Fs.close_quiet(move bell)
+        let rung = std.bytes.Bytes.new()
+        while std.sys.Fs.read_some(bell, mut rung)? > 0 {
+            rung.clear()
+            let _ = jobs.try_send(.Mail { folder: folder.clone() })
+        }
+    } catch { e => std.sys.Stdio.eprintln(io_text(e.path, e.kind)) }
+}
+
+/// Whether our lock file is still the one in the folder. If somebody deleted the folder, the next command
+/// starts another server, and this one must not go on. Keeps the log short as well.
+priv fn is_ours(home: str, lock: std.os.Fd) -> bool needs { std.sys.Fs } {
+    try {
+        let log = "$home/server.log"
+        if std.sys.Fs.exists(log)? && (std.sys.Fs.stat(log)?).len > LOG_LIMIT { std.sys.Fs.close(std.sys.Fs.open(log, .Truncate)?)? }
+        (std.sys.Fs.stat("$home/server.lock")?).inode == (std.sys.Fs.stat_fd(lock)?).inode
+    } catch { std.sys.IoError { kind, .. } => !(kind is .NotFound) }
+}
+
+/// Whether our program was replaced or deleted. Then we end, and the next command starts what is there now.
+priv fn is_old(program: str, was: std.sys.Stat) -> bool needs { std.sys.Fs } {
+    let .Ok(is) = try std.sys.Fs.stat(program) else { return true }
+    is.inode != was.inode || is.modified != was.modified
+}
+
+/// Takes a project out of the map, so that a command which fails halfway leaves nothing behind: what isn't
+/// put back is loaded again. Knows the mail folder even if the record can't be read, so that a sandbox gets
+/// the reason.
+fn Server.take(mut s: Server, name: str) -> Loaded needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let folder = "${(read_options(s.home, name)?).top}/.hound/mail"
+    if !s.folders.contains(folder) {
+        s.folders.push(folder.clone())
+        // The project's disk may be away. Its folder is looked at again at every tick.
+        make_private(folder) ?? ()
+    }
+    if move s.projects.remove(name) is .Some(p) { if p.is_current()? { return p } }
+    let p = Loaded.load(s.home, name)?
+    for run in p.project.runs() {
+        let dir = p.run_dir(run)
+        if p.project.state(run) != .Running || s.running.any({ b => b.dir == dir }) { continue }
+        s.running.push(files.load("$dir/files.json") ?? files.Before { dir })
+    }
+    p
+}
+
+/// Writes down the runs that ended since the last look, also if nobody asks.
+priv fn Server.watch_runs(mut s: Server) needs { Machine } {
+    let names = s.projects.keys_view().to_vec()
+    for name in names {
+        if !s.running.any({ b => b.dir.starts_with("${s.home}/projects/$name/") }) { continue }
+        try {
+            let p = s.take(name)?
+            s.book(mut p)?
+            p.flush()?
+            s.projects.insert(name.clone(), p)
+        } catch {
+            Refusal { why } => std.sys.Stdio.eprintln(why)
+            std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
+        }
+    }
+}
+
+pub fn Server.deliver(mut s: Server, folder: str, mut waiting: Vec<Letter>) needs { Machine } {
+    for id in list_mail(folder) ?? [] {
+        match move (try open_letter(folder, id)) {
+            .Ok(l) => s.handle(l, mut waiting),
+            .Err(e) => std.sys.Stdio.eprintln(io_text(e.path, e.kind)),
+        }
+    }
+}
+
+priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) needs { Machine } {
+    if !l.run.is_empty() {
+        if l.try_end() { l.close() } else { waiting.push_linear(l) }
+        return
+    }
+    if !l.is_waiting() { s.forget(l.sent()); l.close(); return }
+    let reply = try { s.answer(l)? } catch {
+        Refusal { why } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
+        std.sys.IoError { path, kind } => Reply.Now(failed(path, kind))
+    }
+    match reply {
+        .Later => waiting.push_linear(l)
+        .Now(answer) => {
+            send_reply(l.folder, l.id, answer) catch {
+                // Whoever waits only notices if we are gone. Everything that counts is on the disk.
+                e => { std.sys.Stdio.eprintln(io_text(e.path, e.kind)); std.sys.Process.exit(1) }
+            }
+            s.forget(l.sent())
+            l.close()
+        }
+        .Begun(answer) => {
+            l.run = answer.run.clone()
+            // Before the answer: whoever has it can be killed at once, and then nobody knows its agent any more.
+            l.agent = agent_around(l.sender())
+            send_reply(l.folder, l.id, answer) catch { e => std.sys.Stdio.eprintln(io_text(e.path, e.kind)) }
+            waiting.push_linear(l)
+        }
+    }
+}
+
+/// True once nobody has to look after this run any more. If its command was killed and the agent is still there
+/// after three seconds, it meant the program. The holder does the same for a command outside of a sandbox.
+priv fn Letter.try_end(mut l: Letter) -> bool needs { Machine } {
+    if std.sys.Fs.exists("${l.run}/end.json") ?? false { return true }
+    if l.is_waiting() { return false }
+    let now = std.sys.Clock.wall().ns
+    if l.gone == 0 { l.gone = now }
+    if now - l.gone < 3_000_000_000 { return false }
+    if l.agent > 0 && std.sys.ProcSys.kill(l.agent.to_i32(), 0) == 0 { let _ = hold.stop(l.run) }
+    true
+}
+
+/// The command already understood its own words, so it can only be older or newer than we are.
+fn other_version() -> Refusal needs { std.sys.Process } {
+    Refusal { why: "the server is of another version. End it, the next command starts a new one: kill ${std.sys.Process.pid()}" }
+}
+
+fn read_command(args: Vec<str>) -> core.Command needs { std.sys.Process } fails { Refusal } {
+    cli.parse<core.Command>(args) catch { u => { let _ = cli.show(move u); fail other_version() } }
+}
+
+priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { Machine } fails { Refusal, std.sys.IoError } {
+    let asked = std.json.decode<Request>(l.text) catch {
+        _ => fail other_version()
+    }
+    // The log of the chat has the words as they were typed, so they stay in the call.
+    let c = read_command(core.in_our_words(asked.args) catch { core.Refusal { say } => fail Refusal { why: say } })?
+    let fenced = l.folder != "${s.home}/mail"
+    if !fenced && find_top(asked.dir, [".hound/project.json"])? is .None {
+        if c is .Overview { return .Now(Answer { code: 0, out: "${s.all_projects()?}\n" }) }
+        if c is .Open { names } && names.is_empty() { return .Now(s.address("", false)?) }
+    }
+    let made = if c is .Init && !fenced { s.set_up(asked.dir)? } else { [] }
+    let found = find_project(asked.dir)?
+    // The sandbox may write `project.json`, so only our own options tell whose folder this is.
+    let top = (read_options(s.home, found.name)?).top
+    if fenced && (found.top != top || l.folder != "$top/.hound/mail") { fail Refusal { why: "from inside a sandbox hound only works in its own project" } }
+    let caller = asked.caller
+    // A sandbox can hide the agent around it.
+    if fenced && caller is .None { caller = .Some(Caller { program: "unsure", session: "" }) }
+    s.obey(found.name, Call { at: l.sent(), typed: l.sent(), caller, dir: asked.dir, top: found.top, fenced, vars: asked.vars.clone(), made, args: asked.args.clone(), text: asked.text.clone() }, c)?
+}
+
+/// Runs one command in a project and writes down what it told.
+fn Server.obey(mut s: Server, name: str, call: Call, c: core.Command) -> Reply needs { Machine } fails { Refusal, std.sys.IoError } {
+    if !(c is .Init) { (read_options(s.home, name)?).check(name)? }
+    let p = s.take(name)?
+    // First what ended, so that a `done` right after a `run` knows how it went.
+    s.book(mut p)?
+    if call.caller is .Some(agent) { s.catch_up(mut p, agent) catch { core.Misfit { why, .. } => fail Refusal { why } } }
+    let before = p.project.entries.len()
+    let at = core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }
+    let now = Call { at: if before == 0 { at } else { at.after(p.project.entry(before).at) }, ..call.clone() }
+    let reply = try {
+        if s.posted(mut p, now, c)? is .Some((kept, drew)) {
+            let reply = s.run(mut p, now, kept)?
+            match reply { .Now(answer) if answer.code == 0 => Reply.Now(Answer { err: "$drew${answer.err}", ..answer.clone() }), _ => reply }
+        } else { Reply.Later }
+    } catch {
+        Refusal { why } | core.Refusal { say: why } | core.Misfit { why, .. } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
+        std.sys.IoError { path, kind } => Reply.Now(failed(path, kind))
+    }
+    if !(reply is .Begun || reply is .Now(answer) && (answer.code == 0 || c is .Wait)) { p.project.rewind(before) }
+    if reply is .Now(answer) && answer.code == 0 { reply = .Now(Answer { out: p.project.signs(before, answer.out, answer.err), ..answer.clone() }) }
+    p.typed(call.top, before)
+    if std.mem.replace(mut p.step, .None) is .Some(step) { p.project.came_from(before, step) }
+    p.flush() catch {
+        // One from a sandbox can run by now.
+        std.sys.IoError { path, kind } => return .Now(Answer { alone: !(reply is .Begun || reply is .Now(a) && a.begun), ..failed(path, kind, "nothing was recorded. ") })
+        e => fail e
+    }
+    if reply is .Now(answer) && !p.news.is_empty() {
+        reply = .Now(Answer { err: "hound: ${p.news}\n${answer.err}", ..answer.clone() })
+        p.news = ""
+    }
+    s.projects.insert(name.clone(), p)
+    reply
+}

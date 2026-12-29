@@ -1,0 +1,486 @@
+namespace core
+
+priv fn Desk.stands(d: Desk) -> str { let s = d.project.stand(Id.new(.Experiment, 1), d.call()); "${s.step} ${s.say}".replace("Step.", "") }
+
+/// One chat checks e1: opens all of it, says something, and ends.
+priv fn Desk.checked(mut d: Desk, chat: str, line: str) -> str fails { Refusal } {
+    d.chat = chat.clone()
+    d.reads()?
+    if !line.is_empty() { d.did(line)? }
+    d.ends()
+}
+
+test "where an experiment stands follows from the record, the whole way round" {
+    let d = Desk.new()?
+    d.chat = "c1"
+    d.did("new 'does it work?' -u why --own x")?
+    assert d.stands() == "Begin not begun"
+    d.runs("e1", "r1", "python train.py", 0)?
+    assert d.stands().starts_with("GoOn in work by you since ")
+    let later = Call { now: Time { ms: d.now().ms + 3_700_000 }, ..d.call() }
+    assert d.project.stand(Id.new(.Experiment, 1), later).say == "stopped without a result"
+    d.did("done e1 'It works'")?
+    assert d.stands() == "Check done, not checked" && d.project.hand_on(d.call(), Id.new(.Experiment, 1)).ends_with("\nGo on with e1: type hound read e1 and do what it says.")
+    // A check that broke off is due again.
+    for chat in [3u64, 4] { d.keep(.Met { id: Id.new(.Chat, chat), program: "pi", session: "s$chat", parent: .None })? }
+    d.chat = "c2"
+    d.reads()?
+    assert d.stands().starts_with("Check you began to check it at ")
+    later = Call { now: Time { ms: d.now().ms + 3_700_000 }, ..d.call() }
+    assert d.project.stand(Id.new(.Experiment, 1), later).say == "the check by you broke off"
+    worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
+    worked(d.as("c2", "note e1.4 'not said'"))?
+    assert d.stands() == "Repair 2 comments to repair"
+    let note = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root
+    // Who repairs has worked on it, also if they only read before.
+    worked(d.as("c3", "answer ${d.project.name(note)} right --fixed r1"))?
+    worked(d.as("c3", "answer ${d.project.name(d.project.entries.len() - 1)} 'as meant' --no"))?
+    let other = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[1].root
+    worked(d.as("c3", "answer ${d.project.name(other)} 'as meant' --no"))?
+    assert d.stands() == "Recheck repaired after the check" && !d.project.needs_work(d.call().by, Id.new(.Experiment, 1), d.project.stand(Id.new(.Experiment, 1), d.call()))
+    // Somebody else than the first one says that it is still wrong.
+    assert d.checked("c4", "answer ${d.project.name(note)} 'line 2 still has it'")?.starts_with("read by pi c4") && d.stands() == "Repair 1 comment to repair"
+    worked(d.as("c3", "answer ${d.project.name(note)} 'now it is' --fixed r1"))?
+    worked(d.checked("c2", "")?)?
+    assert d.stands() == "Over checked 3 times, nothing open, last by you"
+    worked(d.as("c1", "done e1 'It works better' --runs r1"))?
+    assert d.stands() == "Recheck done again, not checked"
+}
+
+test "whoever looks at an answer hears of an open mistake in what it rests on" {
+    let d = read_day()?
+    worked(d.as("c1", "new 'with ducks' --from e1 --own x -u why"))?
+    d.runs("e2", "r3", "python ducks.py", 0)?
+    worked(d.as("c1", "done e2 'Ducks gain too' --runs r3"))?
+    assert !d.type("show e2").contains("rests on")
+    worked(d.as("c2", "note e1.2 'It reads the old split' --as mistake"))?
+    assert d.as("c1", "show e2").contains("\nbut         e2 rests on e1, which has an open mistake: hound show e1\n") && !d.type("show e1").contains("rests on")
+}
+
+test "whoever goes on or reads a list hears of an open mistake below" {
+    let d = read_day()?
+    worked(d.as("c1", "new 'And ducks?' --question --own x -u why"))?
+    worked(d.as("c1", "new 'with ducks' --under q2 --from e1 --own x -u why"))?
+    d.runs("e2", "r3", "python ducks.py", 0)?
+    worked(d.as("c1", "done e2 'Ducks gain too' --runs r3"))?
+    worked(d.as("c2", "note e1.2 'It reads the old split' --as mistake"))?
+    assert d.type("show q2").lines().any { line => line.starts_with("  e2 ") && line.ends_with("rests on e1, which has an open mistake") }
+    worked(d.as("c1", "done q2 'They do'"))?
+    assert d.type("show project").lines().any { line => line.starts_with("  q2 ") && line.ends_with("rests on e1, which has an open mistake") }
+    d.chat = "c2"
+    assert d.project.packet(d.call(), Id.new(.Experiment, 2), Work {}).parts[0].contains("\nbut: e2 rests on e1, which has an open mistake: hound show e1\n")
+    worked(d.as("c2", "note q2 'Only wild ones' --as mistake"))?
+    assert d.type("show project").lines().any { line => line.starts_with("  q2 ") && line.ends_with("1 comment to repair") }
+}
+
+test "whoever reads an answer over something wrong is asked whether it holds, and can say so at any time" {
+    let d = read_day()?
+    worked(d.as("c1", "new 'with ducks' --under e1 --own x -u why"))?
+    worked(d.as("c1", "done e2 'Ducks gain too'"))?
+    worked(d.as("c2", "wrong e2 'It counts geese'"))?
+    let end = d.checked("c2", "")?
+    assert end.contains("\nbut: e1 rests on e2, which has an open mistake: hound show e2\nstill right: somebody who didn't write it can say so: hound note e1 \"...\" --as checked")
+    // They find the next one while they read, and say at once that e1 holds.
+    d.reads()?
+    for line in ["wrong e2 'And ducks twice'", "note e1 'It holds without ducks' --as checked"] { worked(d.type(line))? }
+    let end = d.ends()
+    assert end.starts_with("read by ") && !end.contains("rests on")
+    // Nobody is asked while somebody has to repair something there.
+    worked(d.as("c2", "note e2 'It reads the old split' --as mistake"))?
+    let text = d.type("show e1")
+    assert text.contains("\nbut         e1 rests on e2, which has an open mistake: hound show e2\n") && !text.contains("still right")
+}
+
+test "what was built on an older answer is shown with the words of that one" {
+    let d = read_day()?
+    worked(d.as("c1", "new 'with ducks' --from e1 --own x -u why"))?
+    worked(d.as("c1", "done e2 'Ducks gain too'"))?
+    worked(d.as("c1", "done e1 'The leak rises to 0.3 bits' --runs r1"))?
+    d.chat = "c2"
+    let shown = d.type("show e2")
+    let read = d.project.packet(d.call(), Id.new(.Experiment, 2), Work {}).parts[0]
+    assert shown.contains("\nbuilds on   e1.5  The leak drops to 0.12 bits   (now e1 says: The leak rises to 0.3 bits)")
+    assert read.contains("The leak rises to 0.3 bits   (e2 was built on e1.5, which said: The leak drops to 0.12 bits)")
+}
+
+test "an answer that is taken back takes the links from its words with it, and no other" {
+    let d = read_day()?
+    let (q1, e2) = (Id.new(.Question, 1), Id.new(.Experiment, 2))
+    worked(d.as("c1", "new 'with ducks' --own x -u why"))?
+    worked(d.as("c1", "new 'with owls' --from e1 --own x -u why"))?
+    for t in ["q1", "e2", "e3"] { worked(d.as("c1", "done $t 'More, as in e1'"))? }
+    // The second answer needs the link too, and an experiment has it only once.
+    worked(d.as("c1", "new 'with geese' --own x -u why"))?
+    for text in ["More, as in e1", "Still more, as in e1"] { worked(d.as("c1", "done e4 '$text'"))? }
+    let old = d.project.posts(Id.new(.Experiment, 4)).find({ n => d.project.entry(n).what is .Result }) ?? 0
+    worked(d.as("c1", "undo ${d.project.name(old)}"))?
+    assert d.project.grounds(Id.new(.Experiment, 4)) == [Id.new(.Experiment, 1)]
+    assert d.project.grounds(q1) == [Id.new(.Experiment, 1)] && d.project.grounds(e2) == [Id.new(.Experiment, 1)]
+    for t in [q1.clone(), e2.clone(), Id.new(.Experiment, 3)] { worked(d.as("c1", "undo ${d.project.name(d.project.result(t) ?? 0)}"))? }
+    assert d.project.grounds(q1).is_empty() && d.project.grounds(e2).is_empty() && !d.project.grounds(Id.new(.Experiment, 3)).is_empty()
+}
+
+test "who only looks at a checked experiment begins no check" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    worked(d.checked("c2", "")?)?
+    d.chat = "c3"
+    d.reads()?
+    assert d.stands().starts_with("Over checked by ")
+    worked(d.as("c1", "done e1 'It works better' --runs r1"))?
+    assert d.stands() == "Recheck done again, not checked"
+}
+
+test "a reader who began before the repair doesn't check it" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
+    let note = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root
+    d.chat = "c3"
+    d.reads()?
+    worked(d.as("c1", "answer ${d.project.name(note)} 'now right' --fixed r1"))?
+    assert d.stands() == "Recheck repaired after the check"
+    // Only the last answer to a comment counts.
+    d.runs("e1", "r9", "python train.py", 3)?
+    worked(d.as("c1", "answer ${d.project.name(note)} 'now really' --fixed r9"))?
+    assert d.stands() == "Recheck answered, but r9 failed with 3, not checked"
+    worked(d.as("c1", "answer ${d.project.name(note)} 'and now' --fixed r1"))?
+    assert d.stands() == "Recheck repaired after the check"
+}
+
+test "who handed a repair on can wait for it" {
+    let d = read_day()?
+    let e1 = Id.new(.Experiment, 1)
+    d.reads()?
+    worked(d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71"))?
+    worked(d.ends())?
+    let c = Call { by: .Agent { chat: Id.new(.Chat, 1), unsure: true }, heard: 99, ..d.call() }
+    d.project.told_stand(c, e1)
+    assert d.project.waited(c, .Some(e1.clone()), std.i64.MAX) is .None
+    assert d.project.waited(Call { by: .Agent { chat: Id.new(.Chat, 1) }, ..c.clone() }, .Some(e1), std.i64.MAX) == .Some("it is your turn in e1")
+}
+
+test "old texts that a second checker isn't shown don't cut the new ones" {
+    let d = read_day()?
+    d.chat = "c1"
+    for i in 0..9 { d.did("note e1 -d '${std.text.repeat("old $i ", 200)}'")? }
+    worked(d.checked("c2", "")?)?
+    worked(d.as("c1", "note e1 -d '${std.text.repeat("new ", 150)}'"))?
+    worked(d.as("c1", "done e1 'again' --runs r1"))?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    d.chat = "c3"
+    let w = Work { folder: "/copy", since: "main", change: .Some([Patch { path: "train.py", print: "", text: .Some("@@ -0,0 +1 @@\n+x = 1") }]) }
+    let said = d.project.packet(d.call(), Id.new(.Experiment, 1), w).parts[0].clone()
+    assert !said.contains("(cut. All of it") && said.contains("THE CHANGE since main, where the branch began")
+    assert d.project.packet(d.call(), Id.new(.Experiment, 1), Work { after: .Some(Id.new(.Run, 1)), ..w }).parts[0].contains("THE CHANGE since r1, the last run before that check")
+}
+
+test "a checker who begins again after the repair has checked the repair" {
+    let d = read_day()?
+    d.chat = "c2"
+    d.reads()?
+    d.did("note train.py:2 'wrong' --on e1")?
+    worked(d.as("c1", "answer ${d.project.name(d.project.entries.len())} 'now right' --fixed r1"))?
+    worked(d.checked("c2", "")?)?
+    assert d.stands().starts_with("Over checked by ")
+}
+
+test "who repairs sees the files with a comment, and a second checker what was decided since" {
+    let d = read_day()?
+    let e1 = Id.new(.Experiment, 1)
+    let change: Vec<Patch> = [Patch { path: "train.py", print: "", text: .Some("@@ -0,0 +1 @@\n+x = 1") }, Patch { path: "other.py", print: "", text: .Some("@@ -0,0 +1 @@\n+y = 2") }]
+    let work = Work { folder: "/copy", since: "main", branch: "git diff all", change: .Some(change) }
+    d.chat = "c2"
+    d.reads()?
+    worked(d.mark("train.py:1", "wrong", "mistake", "x = 1"))?
+    worked(d.mark("train.py:1", "one or two?", "decision", "x = 1"))?
+    worked(d.ends())?
+    let said = d.project.packet(Call { by: .Agent { chat: Id.new(.Chat, 1), unsure: true }, ..d.call() }, e1, work).parts[0].clone()
+    assert said.starts_with("NOW: a repair (1 comment to repair, e1.8 waits for the owner)") && said.contains("+x = 1") && !said.contains("+y = 2") && said.contains("since main, where the branch began, 2 files. ") && said.contains("All: git diff all\n")
+    // It can be another helper that made it, and the comment is for that one.
+    assert d.project.turns(.Agent { chat: Id.new(.Chat, 1), unsure: true }).is_empty() && d.project.turns(.Agent { chat: Id.new(.Chat, 1) }).len() == 1
+    worked(d.as("c1", "note e1 -d 'two is enough'"))?
+    worked(d.as("c1", "answer e1.7 'now right' --fixed r1"))?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    d.chat = "c3"
+    let again = d.project.packet(d.call(), e1, work).parts[0].clone()
+    assert again.starts_with("NOW: a second check") && again.contains("DECIDED SINCE") && again.contains("two is enough") && !again.contains("We want to know whether")
+}
+
+test "a comment is over once somebody else than its writer has spoken, and the lead comments too" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
+    let note = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root
+    // In words, without --fixed, as people answer.
+    worked(d.as("c1", "note ${d.project.name(note)} 'Fixed. The split is new'"))?
+    assert d.stands() == "Recheck repaired after the check" && d.project.fate(note).say == "answered"
+    worked(d.as("c2", "note ${d.project.name(note)} 'it is not'"))?
+    assert d.stands() == "Repair 1 comment to repair"
+    worked(d.as("c1", "answer ${d.project.name(note)} 'now it is' --fixed r1"))?
+    // What somebody says about their own work is no comment.
+    worked(d.as("c1", "note train.py:3 'slow' --on e1"))?
+    assert d.stands() == "Recheck repaired after the check"
+    // An experiment that c1 opened and decided, and c3 worked out.
+    worked(d.as("c1", "new 'does it last?' --under q1 -u why --own x"))?
+    worked(d.as("c1", "note e2 -d 'one seed'"))?
+    worked(d.as("c3", "note e2 -d 'two seeds'"))?
+    worked(d.as("c3", "done e2 'yes'"))?
+    let e2 = Id.new(.Experiment, 2)
+    assert d.project.stand(e2, d.call()).step == .Check
+    worked(d.as("c3", "note train.py:4 'my own' --on e2"))?
+    worked(d.as("c1", "note train.py:3 'too slow' --on e2"))?
+    assert d.project.stand(e2, d.call()).say == "1 comment to repair"
+    worked(d.as("c1", "ask e2 'which split?'"))?
+    assert d.project.stand(e2, d.call()).say.ends_with(" waits for the owner")
+}
+
+test "a reply to what the builder says of their own work is no repair" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    worked(d.as("c1", "note train.py:3 'slow, but meant' --on e1"))?
+    let own = d.project.name(d.project.entries.len())
+    worked(d.checked("c2", "note $own 'I agree'")?)?
+    assert d.stands() == "Over checked by you, nothing open"
+    worked(d.as("c3", "note $own 'good to know'"))?
+    assert d.stands() == "Over checked by codex c2, nothing open"
+}
+
+test "whoever wrote a comment can say that the repair is none" {
+    let d = read_day()?
+    worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
+    let n = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root
+    worked(d.as("c1", "answer ${d.project.name(n)} 'now' --fixed r1"))?
+    assert d.project.fate(n).say == "repaired in r1"
+    worked(d.as("c2", "note ${d.project.name(n)} 'it is not'"))?
+    worked(d.as("c1", "note ${d.project.name(n)} 'it stays as it is'"))?
+    assert d.project.fate(n).say == "answered"
+}
+
+test "whoever checks a repair can say that it is none, like the writer" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
+    let n = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root
+    worked(d.as("c1", "answer ${d.project.name(n)} 'now' --fixed r1"))?
+    worked(d.checked("c3", "answer ${d.project.name(n)} 'line 2 still has it'")?)?
+    assert d.stands() == "Repair 1 comment to repair"
+    worked(d.as("c1", "answer ${d.project.name(n)} 'it stays as it is'"))?
+    assert d.project.fate(n).say == "answered"
+}
+
+test "a comment that a checker declines during their check is no repair" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    d.chat = "c2"
+    d.reads()?
+    d.did("note train.py:2 'wrong' --on e1")?
+    let note = d.project.name(d.project.entries.len())
+    d.did("answer $note 'I misread it' --no")?
+    worked(d.ends())?
+    let builder = By.Agent { chat: Id.new(.Chat, 1) }
+    assert d.stands() == "Over checked by you, nothing open" && d.project.turns(builder).is_empty()
+    worked(d.as("c1", "answer $note 'it is meant so' --no"))?
+    assert d.stands() == "Recheck repaired after the check"
+    worked(d.checked("c3", "answer $note 'right' --no")?)?
+    assert d.stands() == "Over checked twice, nothing open, last by you" && d.project.turns(builder).is_empty()
+}
+
+test "what somebody declines or repairs who only read before is still to check" {
+    for how in ["--no", "--fixed r1"] {
+        let d = read_day()?
+        d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+        worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
+        let note = d.project.name(d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root)
+        d.chat = "c3"
+        d.reads()?
+        d.did("answer $note 'so it is' $how")?
+        assert d.project.stand(Id.new(.Experiment, 1), d.call()).step == .Recheck
+    }
+}
+
+test "a checker's objection in plain words asks for one more check" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    // Two check at once, and one confirms the comment of the other.
+    for chat in ["c3", "c2"] { d.chat = chat.clone(); d.reads()? }
+    d.did("note train.py:2 'wrong' --on e1")?
+    let note = d.project.name(d.project.entries.len())
+    worked(d.ends())?
+    d.chat = "c3"
+    d.did("answer $note 'I see it too'")?
+    worked(d.ends())?
+    assert d.stands() == "Recheck repaired after the check"
+    // The writer takes it back, and another checker says that it is wrong after all.
+    worked(d.checked("c2", "answer $note 'I misread it' --no")?)?
+    worked(d.as("c1", "done e1 'It works better' --runs r1"))?
+    worked(d.checked("c3", "answer $note 'line 2 is really wrong'")?)?
+    assert d.stands() == "Recheck repaired after the check"
+}
+
+test "an answer ends with where the experiment stands, and the last one hands the work on" {
+    let d = read_day()?
+    for say in ["why 3?", "why 0.1?"] { worked(d.as("", "note e1 '$say'"))? }
+    worked(d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71"))?
+    worked(d.mark("r1:2", "It says \"0.71\" too", "request", "\n0.71"))?
+    let open = d.project.stand(Id.new(.Experiment, 1), d.call()).comments.filter { c => c.turn == .Agent }
+    let last = open.len() - 1
+    for i in 0..open.len() {
+        let said = d.as("c1", "answer ${d.project.name(open[i].root)} 'it was the old one' --fixed r2")
+        let left = if i == last { "\ne1: repaired, not checked\nGo on with e1: type hound read e1 and do what it says." } else { "\ne1: ${some(last - i, "comment")} to repair" }
+        assert said.contains(left) && said.contains("Go on with") == (i == last)
+    }
+    // An idea has nothing to hand on, and a question no stand.
+    d.did("new 'With more birds?' --idea")?
+    assert !d.as("", "answer e2 yes").contains("Go on with")
+}
+
+test "a second check says why it shows the whole branch, and what it leaves out otherwise" {
+    let d = read_day()?
+    let e1 = Id.new(.Experiment, 1)
+    worked(d.checked("c2", "note train.py:2 'long settled' --on e1")?)?
+    let old = d.project.name(d.project.stand(e1, d.call()).comments[0].root)
+    worked(d.as("c1", "answer $old 'right now' --fixed r1"))?
+    worked(d.checked("c2", "note train.py:3 'still open' --on e1")?)?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    worked(d.as("c1", "note e1 'a word in between'"))?
+    let w = Work { folder: "/copy", since: "main", change: .Some([Patch { path: "train.py", print: "", text: .Some("@@ -0,0 +1 @@\n+x = 1") }]) }
+    // Also an old comment that is open belongs to a repair.
+    let repair = d.project.packet(Call { by: .Agent { chat: Id.new(.Chat, 3) }, ..d.call() }, e1, w).parts[0].clone()
+    assert repair.starts_with("NOW: a repair") && repair.contains("| still open") && !repair.contains("| long settled")
+    worked(d.as("c1", "answer ${d.project.name(d.project.stand(e1, d.call()).comments[1].root)} 'done' --fixed r1"))?
+    d.chat = "c3"
+    let said = d.project.packet(d.call(), e1, w).parts[0].clone()
+    assert said.starts_with("NOW: a second check") && said.contains("| still open") && said.contains("fixed in r1: done") && !said.contains("| long settled")
+    assert said.contains("Left out: 1 older comment with nothing to repair: hound show e1 --full")
+    assert said.contains("THE CHANGE since main, where the branch began, because hound doesn't know which code the last check saw, 1 file.")
+}
+
+test "a change that is too big keeps the files with a comment, and names and counts those it leaves out" {
+    let d = read_day()?
+    d.chat = ""
+    worked(d.type("note z.py:1 'look here' --on e1"))?
+    worked(d.as("c1", "answer ${d.project.name(d.project.entries.len())} 'as asked' --fixed r1"))?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    d.chat = "c3"
+    let text = "@@ -0,0 +1 @@\n${std.text.repeat("+x = 1\n", 3_600)}"
+    let change = [Patch { path: path.clone(), print: if path == "tests/d.py" { "" } else { "3fa9c1e0aa" }, text: .Some(text.clone()) } for path in ["a.py", "b c.py", "tests/d.py", "z.py"]]
+    let k = d.project.packet(d.call(), Id.new(.Experiment, 1), Work { folder: "/copy", since: "main", branch: "git diff all", change: .Some(change) })
+    let said = std.text.join(k.parts, "\n")
+    assert k.is_check && [f.path.clone() for f in k.named] == ["b c.py"] && said.contains("\ntests/d.py is gone or no file any more, and what was in it is left out")
+    assert said.contains("NOT SHOWN: 1 changed file, because all is too long. Open each with hound read: 'b c.py@3fa9c1e'\nWhat changed in one: git diff all -- FILE")
+    assert said.find("\nz.py\n@@")? < said.find("\na.py\n@@")? && !said.contains("\nb c.py\n")
+}
+
+test "who tried a repair and marks it as checked has checked it" {
+    for on in ["e1", "result"] {
+        let d = read_day()?
+        d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+        let e1 = Id.new(.Experiment, 1)
+        worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
+        worked(d.as("c1", "answer ${d.project.name(d.project.stand(e1, d.call()).comments[0].root)} 'now right' --fixed r1"))?
+        let place = if on == "e1" { "e1" } else { "${d.project.name(d.project.result(e1) ?? 0)}" }
+        worked(d.as("c3", "note $place 'I tried all of it' --as checked"))?
+        assert d.stands() == "Over checked twice, nothing open, last by you"
+        // What comes after it is new again.
+        worked(d.as("c1", "done e1 'It works better' --runs r1"))?
+        assert d.stands() == "Recheck done again, not checked"
+    }
+    let d = read_day()?
+    worked(d.as("c2", "note e1 'I tried all of it' --as checked"))?
+    assert d.stands() == "Over found right by you, nothing open"
+}
+
+test "a mark by whoever worked there or on one run is no check, and one inside of a reading doesn't count twice" {
+    let d = read_day()?
+    worked(d.as("c1", "note e1 'I tried it' --as checked"))?
+    worked(d.as("c2", "note r1 'its output is right' --as checked"))?
+    assert d.stands() == "Check done, not checked"
+    assert d.checked("c2", "note e1 'all of it holds' --as checked")?.starts_with("read by ")
+    assert d.stands() == "Over checked by you, nothing open"
+}
+
+test "files that a check only names stay unopened until somebody opens them, whoever checks or marks after it" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    let e1 = Id.new(.Experiment, 1)
+    let left: Vec<Kept> = [Kept { path: "a.py", print: "3fa9c1e0aa" }, Kept { path: "b.py", print: "77a9c1e0aa" }]
+    // Nobody reads yet, so this opens nothing for a check.
+    d.project.open_file(d.call(), "3fa9c1e", 1, 1)?
+    d.project.read_part(d.call(), e1, 1, Packet { parts: ["x"], named: left.clone() })?
+    // A long file has parts, too, and only two of its three are opened here.
+    for part in [1u64, 1, 3] { d.project.open_file(d.call(), "3fa9c1e", part, 3)? }
+    assert d.ends() == "read by codex c2: 2 of 2 runs opened, 2 changed files not opened, no marks"
+    assert d.stands() == "Over checked by you, 2 changed files not opened" && d.type("show e1").contains("checked by you, 2 changed files not opened")
+    worked(d.as("", "note e1 'fine for me' --as checked"))?
+    d.chat = "c2"
+    assert d.stands() == "Over checked twice, 2 changed files not opened, last by owner"
+    worked(d.as("c1", "done e1 'It works better' --runs r1"))?
+    d.chat = "c3"
+    let k = d.project.packet(d.call(), e1, Work { named: d.project.stand(e1, d.call()).named })
+    assert k.named == left && std.text.join(k.parts, "").contains("NOT SHOWN: 2 changed files, because all is too long. Nobody opened 2 of them until the last check. Open each with hound read: 'a.py@3fa9c1e' and 'b.py@77a9c1e'")
+    d.project.read_part(d.call(), e1, 1, k)?
+    // What somebody else opened of it doesn't count for this one.
+    for part in [2u64, 3] { d.project.open_file(d.call(), "3fa9c1e", part, 3)? }
+    assert d.project.unopened(d.project.entries.len() - 2) == left
+    d.project.open_file(d.call(), "3fa9c1e", 1, 3)?
+    assert d.ends().contains(", 1 changed file not opened, ") && d.stands() == "Over checked 3 times, 1 changed file not opened, last by you"
+}
+
+test "a mark while its writer has parts to open is no check yet" {
+    for on in ["e1", "result"] {
+        let d = read_day()?
+        let e1 = Id.new(.Experiment, 1)
+        d.chat = "c2"
+        let (k, begun) = (Packet { parts: ["x", "y", "z"] }, d.project.entries.len() + 1)
+        for part in [1u64, 3] { d.project.read_part(d.call(), e1, part, k)? }
+        let place = if on == "e1" { "e1" } else { "${d.project.name(d.project.result(e1) ?? 0)}" }
+        assert d.as("c2", "note $place 'it looks fine' --as checked").ends_with(" Your check of e1 counts once you opened the rest and ended it: hound read e1 --part 2, at last hound read e1 --end")
+        assert d.project.stand(e1, d.call()).since == 0
+        d.project.read_part(d.call(), e1, 2, k)?
+        assert d.project.stand(e1, d.call()).since == 0
+        assert !d.as("c2", "note $place 'I saw all of it' --as checked").contains("hound read")
+        assert d.project.stand(e1, d.call()).since == begun && d.stands() == "Over found right by you, nothing open"
+    }
+}
+
+test "a helper that hound doesn't know yet hears that a check needs every part" {
+    let (d, e1) = (read_day()?, Id.new(.Experiment, 1))
+    let call = Call { by: By.Agent { chat: Id.new(.Chat, 1), unsure: true }, ..d.call() }
+    let k = Packet { parts: ["x", "y", "z"] }
+    // A file alone begins no check.
+    let _ = d.project.write(call, call.by, e1, .Read { part: 0, of: 0, named: [Kept { path: "long.py", print: "abc" }] })?
+    assert d.project.readings(e1, call.by).is_empty() && !d.project.mark(call, e1, "e1", "it looks fine", "checked")?.contains("hound read")
+    // Another helper of the same chat opens the rest and ends its check. So hound can't tell what this one still has to open.
+    for part in 1..=3 {
+        d.project.read_part(call, e1, part, k)?
+        assert d.project.mark(call, e1, "e1", "fine, $part", "checked")?.ends_with(". Whoever began hound read e1 has to open all 3 parts")
+    }
+    let _ = d.project.write(call, call.by, e1, .ReadEnd)?
+    assert d.project.mark(call, e1, "e1", "all fine", "checked")?.ends_with(" has to open all 3 parts")
+}
+
+test "a mark while its writer reads counts for the code that they began with" {
+    for on in ["e1", "result"] {
+        let d = read_day()?
+        let e1 = Id.new(.Experiment, 1)
+        d.chat = "c2"
+        d.reads()?
+        let begun = d.project.entries.len()
+        worked(d.as("c1", "done e1 'It is another one now' --runs r1"))?
+        let place = if on == "e1" { "e1" } else { "${d.project.name(d.project.result(e1) ?? 0)}" }
+        worked(d.as("c2", "note $place 'I tried it' --as checked"))?
+        assert d.project.stand(e1, d.call()).since == begun && d.stands() == "Recheck done again, not checked"
+        // Who begins again after it has seen the new one.
+        d.reads()?
+        assert d.project.stand(e1, d.call()).since == begun
+        worked(d.as("c2", "note $place 'I tried this one too' --as checked"))?
+        assert d.stands() == "Over checked twice, nothing open, last by you"
+    }
+    // After the end of a reading a mark is one without a reading.
+    let d = read_day()?
+    worked(d.checked("c2", "")?)?
+    worked(d.as("c1", "done e1 'It is another one now' --runs r1"))?
+    worked(d.as("c2", "note e1 'I tried it' --as checked"))?
+    assert d.stands() == "Over checked twice, nothing open, last by you"
+}

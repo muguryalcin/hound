@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Shows what a change does to every state in tests/states.
+  ./see               this checkout against the merge base with origin/dev
+  ./see NAME...       only these states of this checkout
+  ./see --wrong       every state of this checkout, and says only what is wrong
+  ./see --from REV    against another commit
+  ./see --pr N        writes what it finds into the text of pull request N
+"""
+import argparse, base64, collections, contextlib, difflib, fcntl, itertools, json, os, pathlib, queue, random, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
+
+TOP = pathlib.Path(__file__).resolve().parent
+OUT = TOP / "tmp/see"
+CACHE = pathlib.Path.home() / ".cache/hound-dev/see"
+BOX = CACHE / "box"
+CHROME = next(filter(None, map(shutil.which, ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"])), None)
+START, END, LOOKS, AGAIN = "<!-- ./see wrote this -->", "<!-- until here -->", "the same words, another look", "... (differs again further on)"
+# Each server gets its own, and none that the system gives to somebody else meanwhile: on Linux those start at 32768.
+PORTS = itertools.count(random.randrange(20000, 30000), 7)
+# On a Mac the usual git is one that looks for the real one, and that takes 70 ms in every new home.
+GIT = subprocess.run(["git", "--exec-path"], capture_output=True, text=True).stdout.strip()
+TABS = 2 # one takes a quarter longer, a third one saves only 0.2 s
+# The words, and all that the picture is made from.
+LOOK = """(async () => {
+  const files = await Promise.all(['/page.css', '/page.js'].map(async f => (await fetch(f)).text())), page = document.documentElement
+  return { status: performance.getEntriesByType('navigation')[0].responseStatus, words: document.body.innerText, from: [page.outerHTML, ...files], tall: Math.min(Math.max(page.scrollHeight, ...[...document.querySelectorAll('.scroll, .facts')].map(s => s.scrollHeight - s.clientHeight + innerHeight)), 8000) }
+})()"""
+# With every fold open: words that are broken inside, because their column is too narrow, words too pale for their ground, and pages wider than the window.
+FAULTS = """(() => {
+  for (const d of document.querySelectorAll('details')) d.open = true
+  const found = new Set(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), part = document.createRange()
+  const lines = (n, from, to) => { part.setStart(n, from); part.setEnd(n, to); return new Set([...part.getClientRects()].map(r => Math.round(r.top))).size }
+  for (let n; n = walk.nextNode();) if (lines(n, 0, n.length) > 1) for (const w of n.data.matchAll(/(?<!\\S)[a-z0-9]{2,18}(?!\\S)/gi)) if (lines(n, w.index, w.index + w[0].length) > 1) found.add('squeezed in ' + n.parentNode.tagName.toLowerCase() + ' ' + n.parentNode.className + ': ' + w[0])
+  // The canvas understands every way to write a colour. 4.5 to 1 is what WCAG asks for, and 3 to 1 for large words.
+  const dot = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true }), grounds = new Map(), known = new Map()
+  const paint = (c, much) => { dot.globalAlpha = much; dot.fillStyle = c; dot.fillRect(0, 0, 1, 1); const [r, g, b] = [...dot.getImageData(0, 0, 1, 1).data].map(v => (v /= 255) <= .04 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b + .05 }
+  const under = e => { if (!e) return [['white'], 1]; if (!grounds.has(e)) { const [below, much] = under(e.parentElement), s = getComputedStyle(e); grounds.set(e, [s.backgroundColor === 'rgba(0, 0, 0, 0)' ? below : [...below, s.backgroundColor], much * s.opacity]) } return grounds.get(e) }
+  for (const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); walk.nextNode();) {
+    const e = walk.currentNode.parentElement, words = walk.currentNode.data.trim()
+    if (!words || !e.checkVisibility({ visibilityProperty: true }) || !e.getClientRects().length) continue
+    const s = getComputedStyle(e), ink = e.ownerSVGElement ? s.fill : s.color, [below, much] = under(e), key = [ink, much, ...below].join()
+    if (!known.has(key)) { let ground; for (const c of below) ground = paint(c, 1); const word = paint(ink, much); known.set(key, Math.max(ground, word) / Math.min(ground, word)) }
+    if (known.get(key) < (parseFloat(s.fontSize) >= 24 || parseFloat(s.fontSize) >= 18.6 && s.fontWeight >= 700 ? 3 : 4.5)) found.add('too pale, ' + known.get(key).toFixed(1) + ' to 1 in ' + e.tagName.toLowerCase() + ' ' + (e.getAttribute('class') ?? '') + ': ' + words.slice(0, 40))
+  }
+  for (const s of [document.documentElement, ...document.querySelectorAll('.scroll, .facts')]) if (s.scrollWidth > s.clientWidth) found.add('wider than its place: ' + (s.className || 'the window'))
+  return [...found].slice(0, 5)
+})()"""
+# Before and after side by side, from the first row that differs to the last one. Chrome can read its own pictures.
+JOIN = """(async (...both) => {
+  const [a, b] = await Promise.all(both.map(async p => createImageBitmap(await (await fetch('data:image/png;base64,' + p)).blob())))
+  const w = Math.max(a.width, b.width), h = Math.max(a.height, b.height), strip = new OffscreenCanvas(w, 100).getContext('2d', { willReadFrequently: true })
+  const read = (i, y) => { strip.clearRect(0, 0, w, 100); strip.drawImage(i, 0, -y); return new Uint32Array(strip.getImageData(0, 0, w, 100).data.buffer) }
+  let first = h, last = 0
+  for (let y = 0; y < h; y += 100) for (let i = 0, p = read(a, y), q = read(b, y); i < p.length; i++) if (p[i] !== q[i]) { first = Math.min(first, y + i / w | 0); last = y + i / w | 0 }
+  const from = Math.max(0, first - 60), c = new OffscreenCanvas(w * 2 + 16, Math.min(h, from + 800, last + 40) - from), g = c.getContext('2d')
+  g.fillStyle = '#f0f'; g.fillRect(w, 0, 16, h); g.drawImage(a, 0, -from); g.drawImage(b, w + 16, -from); a.close(); b.close()
+  return new Uint8Array(await (await c.convertToBlob()).arrayBuffer()).toBase64()
+})"""
+Seen = collections.namedtuple("Seen", "words wrong picture") # what one program shows of a state
+
+class State:
+    def __init__(self, line, plant=False):
+        self.name, record, self.what, *self.words = [part.strip() for part in line.split(" | ")]
+        self.record, _, self.lines = record.partition(":")
+        self.is_page, self.plant = self.what.startswith("/"), plant
+
+class Chrome:
+    """The installed Chrome without a window and with a profile of its own. It ends when its pipe closes, so also with us."""
+    def __init__(self, box):
+        flags = ["--headless", "--remote-debugging-pipe", f"--user-data-dir={box}/chrome", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
+                 "--force-color-profile=srgb", "--disable-background-networking", "--disable-component-update", "--disable-extensions", "--disable-sync", "--use-mock-keychain",
+                 # Without this one some pixels differ from picture to picture. The next two save about 150 MB.
+                 "--disable-gpu", "--disable-component-extensions-with-background-pages", "--renderer-process-limit=1"]
+        self.program = subprocess.Popen(["/bin/sh", "-c", 'exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null 2>&1', CHROME, *flags, "about:blank"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.lock, self.ids, self.asked, self.loads, self.errors, self.known, self.tabs = threading.Lock(), itertools.count(1), {}, {}, {}, {}, queue.Queue()
+
+    def open(self):
+        threading.Thread(target=self.hear, daemon=True).start()
+        for _ in range(TABS):
+            tab = self.ask("Target.attachToTarget", targetId=self.ask("Target.createTarget", url="about:blank")["targetId"], flatten=True)["sessionId"]
+            self.loads[tab], self.errors[tab] = queue.Queue(), []
+            for part in ["Page", "Runtime", "Network"]: self.ask(part + ".enable", tab)
+            # Reading a page marks it as read, and that changes the next picture.
+            self.ask("Network.setBlockedURLs", tab, urls=["*/seen?*", "*/changes?*"])
+            self.tabs.put(tab)
+
+    def hear(self):
+        rest = b""
+        while part := os.read(self.program.stdout.fileno(), 1 << 20):
+            *whole, rest = (rest + part).split(b"\0")
+            for m in map(json.loads, whole):
+                if "id" in m: self.asked.pop(m["id"]).put(m)
+                elif m["method"] == "Page.loadEventFired" and m.get("sessionId") in self.loads: self.loads[m["sessionId"]].put(m)
+                elif m["method"] == "Runtime.exceptionThrown": self.errors[m["sessionId"]].append(m["params"]["exceptionDetails"])
+        for answer in list(self.asked.values()): answer.put({"error": {"message": "it ended"}}) # nobody waits for a Chrome that is gone
+
+    def ask(self, method, tab=None, **params):
+        answer = queue.Queue()
+        with self.lock:
+            n = next(self.ids)
+            self.asked[n] = answer
+            self.program.stdin.write(json.dumps({"id": n, "method": method, "params": params} | ({"sessionId": tab} if tab else {})).encode() + b"\0")
+            self.program.stdin.flush()
+        m = answer.get(timeout=60) # its first start on a busy computer took over 10 s
+        if "error" in m: raise OSError(f"Chrome says to {method}: {m['error']['message']}")
+        return m["result"]
+
+    def run(self, tab, script):
+        got = self.ask("Runtime.evaluate", tab, expression=script, returnByValue=True, awaitPromise=True)
+        if "exceptionDetails" in got: raise OSError(got["exceptionDetails"]["exception"]["description"])
+        return got["result"].get("value")
+
+    def look(self, state, door):
+        path, _, form = state.what.partition(" ")
+        width, tab, here = int((re.findall(r"\d+", form) or [1280])[0]), self.tabs.get(), f"http://hound.localhost:{door['port']}"
+        try:
+            self.loads[tab] = queue.Queue()
+            self.ask("Emulation.setDeviceMetricsOverride", tab, width=width, height=800, deviceScaleFactor=1, mobile=False)
+            self.ask("Emulation.setEmulatedMedia", tab, features=[{"name": "prefers-color-scheme", "value": "dark" if "dark" in form else "light"}])
+            self.ask("Network.setCookie", tab, name=f"hound-{door['port']}", value=door["key"], url=here)
+            # The server reads the numbers of runs beside its loop, so a plot can come a moment later.
+            for until in itertools.repeat(time.monotonic() + 2):
+                self.errors[tab] = []
+                self.ask("Page.navigate", tab, url=here + path)
+                try: self.loads[tab].get(timeout=20) # 5 s were once too few on a busy computer
+                except queue.Empty: raise OSError(f"{path} hasn't loaded after 20 s")
+                if state.plant: self.run(tab, "{ const s = new CSSStyleSheet(); s.replaceSync('body { padding-top: 1px }'); document.adoptedStyleSheets = [s] }")
+                seen = self.run(tab, LOOK)
+                if time.monotonic() > until or seen["status"] == 200 and "not read yet" not in seen["words"] and all(w in seen["words"] for w in state.words): break
+                time.sleep(.1) # else a word that never comes means 200 loads and twice the memory
+            if seen["status"] != 200: raise OSError(f"the server says {seen['status']} to {path}")
+            # A picture takes most of the time, and the same page, style and script give the same one.
+            made = json.dumps([form, state.plant, seen["from"]])
+            if made not in self.known:
+                # What scrolls inside of a page shows in full only in a window as high as that.
+                if seen["tall"] > 800: self.ask("Emulation.setDeviceMetricsOverride", tab, width=width, height=seen["tall"], deviceScaleFactor=1, mobile=False)
+                self.known[made] = self.ask("Page.captureScreenshot", tab, captureBeyondViewport=True, optimizeForSpeed=True, clip={"x": 0, "y": 0, "width": width, "height": seen["tall"], "scale": 1})["data"]
+            # Else the pages of before stay in memory until the end.
+            self.ask("HeapProfiler.collectGarbage", tab)
+            faults = self.run(tab, FAULTS) + [f"error in the script: {e.get('exception', {}).get('description', e['text'])}".replace(here, "") for e in self.errors[tab]]
+            return seen["words"], base64.b64decode(self.known[made]), faults
+        finally: self.tabs.put(tab)
+
+    def join(self, a, b):
+        # Nobody else needs a tab any more. The policy of our own page forbids it to read a picture.
+        tab = next(iter(self.loads))
+        for step, more in ("Page.navigate", {"url": "about:blank"}), ("HeapProfiler.collectGarbage", {}): self.ask(step, tab, **more)
+        return base64.b64decode(self.run(tab, f"{JOIN}('{base64.b64encode(a).decode()}', '{base64.b64encode(b).decode()}')"))
+
+    def end(self):
+        try: self.program.stdin.close(); self.program.wait(3)
+        except (OSError, subprocess.TimeoutExpired): self.program.kill()
+
+@contextlib.contextmanager
+def server(state, program, box):
+    """hound in a home of its own with the first lines of a record. Gives its door and a way to run commands there."""
+    home, project, pipes, door = box / "home", box / state.record, [], {"port": next(PORTS), "key": "made-up"}
+    theirs, lines = home / "projects" / state.record, (TOP / f"tests/{state.record}.jsonl").read_text().splitlines()[:int(state.lines or 10**6) + 1]
+    if state.plant and not state.is_page: lines = [line.replace('"title":"', '"title":"planted ') for line in lines]
+    entries = [json.loads(line) for line in lines[1:]]
+    for path, text in ((project / ".hound/project.json", json.dumps({"name": state.record})), (theirs / "options.json", json.dumps({"top": str(project), "chats": False})),
+                       (theirs / "record.jsonl", "\n".join(lines) + "\n"), (home / "server.json", json.dumps(door))):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    for run in [theirs / "runs" / e["what"]["id"] for e in entries if e["what"]["kind"] == "started"]:
+        run.mkdir(parents=True)
+        (run / "out").write_text("".join(f"epoch {i} loss {(int(run.name[1:]) % 7 + 9) / (i + 9):.3f} leak {.2 + i / 100:.2f}\n" for i in range(1, 13)))
+        # Somebody who listens here makes it a run that goes on.
+        if not any(e["what"]["kind"] == "ended" and e["in"] == run.name for e in entries):
+            os.mkfifo(run / "in")
+            pipes.append(os.open(run / "in", os.O_RDWR))
+    env = {"PATH": f"{program.parent}:{GIT}:{os.environ['PATH']}", "HOME": str(box), "HOUND_HOME": str(home), "HOUND_CLOCK": entries[-1]["at"] if entries else "2026-12-10T07:00:00Z",
+           "TZ": "UTC", "LANG": "en_US.UTF-8", "GIT_CONFIG_GLOBAL": "/dev/null", "CODEX_SESSION_ID": "see"}
+    # An agent types the commands, whoever runs this: hound knows it by the name of the shell.
+    (box / "codex").symlink_to(shutil.which("bash"))
+    with open(home / "server.log", "w") as log: running = subprocess.Popen([program, "serve"], cwd=home, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    try:
+        for tries in itertools.count():
+            try: socket.create_connection(("127.0.0.1", door["port"])).close(); break
+            except OSError:
+                if running.poll() is not None or tries == 2000: raise OSError("no server: " + (home / "server.log").read_text())
+                time.sleep(.002)
+        yield door, lambda line: subprocess.run([box / "codex", "-c", line], cwd=project, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+    finally:
+        running.kill()
+        running.wait()
+        for pipe in pipes: os.close(pipe)
+
+def look(state, program, box, chrome):
+    try:
+        with server(state, program, box) as (door, sh):
+            done = None if state.is_page else sh(state.what)
+            # Who expects a bad end names it among the words.
+            end = [f"exit {done.returncode}"] if done and done.returncode else []
+            words, picture, faults = (done.stdout.decode(errors="replace") + "".join(end), b"", [e for e in end if e not in state.words]) if done else chrome.look(state, door)
+        # What nobody can repeat: the folder, the minute, and how long a short run took.
+        words = words.replace(str(box), "~")
+        for ago in range(3): words = re.sub(r"(?<!\w\w )" + time.strftime("%H:%M", time.gmtime(time.time() - 60 * ago)), "NOW", words)
+        return Seen(re.sub(r"\b0\.\ds\b", "0.0s", words), [f"doesn't say: {w}" for w in state.words if w not in words] + faults, picture)
+    except (OSError, queue.Empty, subprocess.TimeoutExpired) as e: return Seen("", [f"{type(e).__name__} {e}"], b"")
+
+def alike(a, b):
+    """How many letters are the same before the first that differs."""
+    return next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+
+def cut(row, other):
+    """A long row from shortly before the place where it differs, and whether it does so again behind what is shown."""
+    first = alike(row, other)
+    last = len(row) - alike(row[first:][::-1], other[first:][::-1])
+    at = max(0, first - 60) if len(row) > 300 else 0
+    return "..." * (at > 0) + row[at:at + 300] + (AGAIN if last > at + 300 else "..." * (len(row) > at + 300))
+
+def differences(states, old, new):
+    """Every change once, with the names of the states it is in: first those of words, then the pages that say the same and look different."""
+    changes, together = {}, {}
+    for s in states:
+        before, after = old[s.name].words.splitlines(), new[s.name].words.splitlines()
+        for kind, i, j, k, l in difflib.SequenceMatcher(lambda x: not x.strip(), before, after, False).get_opcodes():
+            if kind != "equal": changes.setdefault((tuple(before[i:j]), tuple(after[k:l])), {})[s.name] = True
+    for (gone, came), where in changes.items():
+        pairs = list(itertools.zip_longest(gone, came, fillvalue=""))
+        together.setdefault(tuple(where), []).append("\n".join(["- " + cut(a, b) for a, b in pairs[:len(gone)]] + ["+ " + cut(b, a) for a, b in pairs[:len(came)]]))
+    looks = [s.name for s in states if old[s.name].words == new[s.name].words and old[s.name].picture != new[s.name].picture]
+    return [("\n...\n".join(texts), where) for where, texts in together.items()] + ([(LOOKS, looks)] if looks else [])
+
+def make(folder):
+    (folder / "build").mkdir(exist_ok=True)
+    # A group of its own, so that nothing of it goes on when we are stopped.
+    with subprocess.Popen([TOP / "slot", pathlib.Path.home() / ".blood/bin/blood", "build", "app.main", "-o", "build/hound"], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True) as build:
+        try: said = build.communicate()[0]
+        except BaseException: os.killpg(build.pid, signal.SIGTERM); raise
+    if build.returncode: sys.exit(f"see: {folder} doesn't build\n{said}")
+
+def built(rev):
+    """The program of a commit, built once and kept outside of the checkout."""
+    kept = CACHE / rev
+    if not kept.exists():
+        with tempfile.TemporaryDirectory(dir=CACHE) as folder:
+            subprocess.run(f"git archive {rev} | tar -x -C '{folder}'", shell=True, cwd=TOP, check=True)
+            make(pathlib.Path(folder))
+            with contextlib.suppress(OSError): os.rename(f"{folder}/build", kept) # another ./see can have been faster
+    os.utime(kept)
+    for old in sorted((k for k in CACHE.iterdir() if k.is_dir() and k != BOX), key=os.path.getmtime)[:-5]: shutil.rmtree(old, ignore_errors=True)
+    return kept / "hound"
+
+def see_all(sides, box, chrome):
+    """What each program shows of its states. Commands go on while pages wait for a tab."""
+    with ThreadPoolExecutor(TABS) as pages, ThreadPoolExecutor(8) as commands:
+        asked = [{s.name: (pages if s.is_page else commands).submit(look, s, program, box / str(side) / s.name, chrome) for s in states} for side, (program, states) in enumerate(sides)]
+    return [{name: f.result() for name, f in side.items()} for side in asked]
+
+def show(states, box, chrome, only_wrong):
+    [seen] = see_all([(TOP / "build/hound", states)], box, chrome)
+    for s in states:
+        if only_wrong and not seen[s.name].wrong: continue
+        if s.is_page: (OUT / f"{s.name}.png").write_bytes(seen[s.name].picture)
+        print(f"{s.name}: tmp/see/{s.name}.png" if s.is_page else f"{s.name}: {s.what}\n{seen[s.name].words}", *(f"  FAILED {w}" for w in seen[s.name].wrong), sep="\n")
+    return any(x.wrong for x in seen.values())
+
+def compare(states, before, box, chrome, pr):
+    # One fault of each kind is planted in the new program. If it isn't found, nothing that is said here counts.
+    faults, planted = [[State(line, plant) for line in ["page | concepts:9 | /concepts/", "command | concepts:9 | hound show e1 | no such words"] if chrome or "/" not in line] for plant in (False, True)]
+    old, new = see_all([(before, states + faults), (TOP / "build/hound", states + planted)], box, chrome)
+    found = {name for _, where in differences(faults, old, new) for name in where}
+    if len(found) < len(faults) or not new["command"].wrong: sys.exit(f"see: BLIND, it found of the planted faults only: {', '.join(found) or 'none'}")
+    groups, lines, pictures = differences(states, old, new), [], []
+    for s in states: lines += [f"FAILED {s.name}: {w}{' (before too)' if w in old[s.name].wrong else ''}" for w in new[s.name].wrong]
+    changed = len({name for _, where in groups for name in where})
+    lines.append(f"{chr(10) if lines else ''}{changed} of {len(states)} states are different from {before.parent.name[:7]}, {len(states) - changed} are the same.{'' if chrome else ' No page was looked at: there is no Chrome or Chromium here.'}")
+    for text, where in groups:
+        rows = text.splitlines()
+        lines += [f"\nIn {len(where)}: {', '.join(where[:8])}{', ...' if len(where) > 8 else ''}", "~~~diff", *rows[:40], *([f"  {len(rows) - 40} more lines"] if len(rows) > 40 else []), "~~~"]
+        # One line of CSS changes many pages, but two can hide behind each other.
+        for name in [n for n in where if old[n].picture and new[n].picture and old[n].picture != new[n].picture][:3 if text == LOOKS else 1]:
+            if name in pictures: continue
+            (OUT / f"{name}.png").write_bytes(chrome.join(old[name].picture, new[name].picture))
+            pictures.append(name)
+            lines.append(f"![{name}, before and after](tmp/see/{name}.png)")
+    hidden = [s.name for s in states if old[s.name].picture != new[s.name].picture and s.name not in pictures]
+    if hidden: lines.append(f"\nThese look different too, ./see NAME draws one: {', '.join(hidden)}")
+    print("\n".join(lines), "\n")
+    if pr: tell(pr, "\n".join(lines))
+    return any(x.wrong for x in list(new.values())[:len(states)])
+
+def run(*words): return subprocess.run(words, cwd=TOP, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+def placed(body, text):
+    """The text of a pull request with ours in it: where ours was, else before the last line that says who wrote it."""
+    mine, ours = rf"^{START}\n(?:(?!{START}$).)*?^{END}$", f"{START}\n## What it changes\n\n{text.strip()}\n{END}"
+    if re.search(mine, body, re.M | re.S): return re.sub(mine, lambda _: ours, body, count=1, flags=re.M | re.S)
+    at = max([m.start() for m in re.finditer("^🤖 Generated", body, re.M)], default=len(body))
+    return f"{body[:at].rstrip()}\n\n{ours}\n\n{body[at:]}"
+
+def tell(pr, text):
+    """Puts it into the pull request with at most three pictures, and looks whether they got there."""
+    now = json.loads(run("gh", "pr", "view", pr, "--json", "headRefOid,body"))
+    if now["headRefOid"] != run("git", "rev-parse", "HEAD") or run("git", "status", "--porcelain"): sys.exit(f"see: nothing written, pull request {pr} is not what is here. Commit and push first")
+    pictures = re.findall(r"^!\[.*\]\((.*)\)$", text, re.M)
+    text = "\n".join(line for line in text.split("\n") if not any(f"]({more})" in line for more in pictures[3:]))
+    (OUT / "body.md").write_text(placed(now["body"].replace("\r", ""), text))
+    done = subprocess.run(["gh", "pr", "edit", pr, "--body-file", OUT / "body.md", *(x for p in pictures[:3] for x in ("--attach", p))], cwd=TOP)
+    there = json.loads(run("gh", "pr", "view", pr, "--json", "body"))["body"].replace("\r", "").rpartition(START)[2].count(", before and after](https://")
+    if done.returncode or there != len(pictures[:3]): sys.exit(f"see: only {there} of {len(pictures[:3])} pictures got into pull request {pr}. They are in tmp/see")
+    print(f"In pull request {pr}, with {there} pictures.")
+
+def main():
+    ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ask.add_argument("names", nargs="*", metavar="NAME")
+    ask.add_argument("--wrong", action="store_true")
+    for option, name in ("--from", "rev"), ("--pr", "pr"): ask.add_argument(option, dest=name)
+    ask = ask.parse_args()
+    if (ask.names or ask.wrong) and (ask.rev or ask.pr): sys.exit("see: with names or --wrong it only shows them. Leave these out, or --from and --pr")
+    states = {s.name: s for s in map(State, re.findall(r"^[^#\n].*", (TOP / "tests/states").read_text(), re.M))}
+    if unknown := ask.names - states.keys(): sys.exit(f"see: no state {', '.join(unknown)}. There are: {' '.join(states)}")
+    if not CHROME and any(states[name].is_page for name in ask.names): sys.exit("see: a state with an address needs Google Chrome or Chromium, and there is none here")
+    states = [states[name] for name in ask.names or states if CHROME or not states[name].is_page]
+    for end in signal.SIGINT, signal.SIGTERM, signal.SIGHUP: signal.signal(end, lambda *_: sys.exit("see: stopped"))
+    CACHE.mkdir(parents=True, exist_ok=True)
+    # Before the lock: a build waits for a place of ./slot, and who has one can wait for the lock.
+    if not os.environ.get("HOUND_BUILT"): make(TOP)
+    old = None if ask.names or ask.wrong else built(run("git", "rev-parse", ask.rev or run("git", "merge-base", "HEAD", "origin/dev")))
+    with open(CACHE / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX) # one at a time on this computer
+        # After a kill -9 servers go on until their folder is gone.
+        for folder in BOX, OUT:
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir(parents=True)
+        began, chrome = time.monotonic(), Chrome(BOX) if any(s.is_page for s in states) else None
+        try:
+            if chrome: chrome.open()
+            wrong = compare(states, old, BOX, chrome, ask.pr) if old else show(states, BOX, chrome, ask.wrong)
+        finally:
+            if chrome: chrome.end()
+            shutil.rmtree(BOX, ignore_errors=True)
+        print(f"{time.monotonic() - began:.1f}s")
+    sys.exit(wrong)
+
+if __name__ == "__main__": main()

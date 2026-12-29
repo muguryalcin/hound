@@ -1,0 +1,280 @@
+namespace chat
+
+/// Reads the lines, once in one go and once with the reader written down and read back after every line.
+priv fn read(program: Program, lines: Vec<str>) -> Vec<Step> fails { std.json.Bad } {
+    let once = Reader.new(program, false)
+    let again = Reader.new(program, false)
+    let steps: Vec<Step> = []
+    let same: Vec<Step> = []
+    for line in lines {
+        steps.append_cloned(once.feed(line))
+        same.append_cloned(again.feed(line))
+        again = std.json.decode<Reader>(std.json.encode(again))?
+    }
+    assert steps == same
+    assert once == again
+    steps
+}
+
+/// "n kind who text > output (code)", which is what most tests look at.
+priv fn short(steps: Vec<Step>) -> Vec<str> {
+    [{
+        let line = "${s.n} ${s.kind} ${s.who} ${s.text}".replace("Kind.", "").replace("Who.", "")
+        if s.output is .Some(output) { line.push(" > $output") }
+        if s.code is .Some(code) { line.push(" ($code)") }
+        line
+    } for s in steps]
+}
+
+test "Claude Code: only a human origin is typed" {
+    let steps = read(.Claude, [
+        r#"{"type":"user","uuid":"a","timestamp":"2026-01-02T03:04:05.678Z","origin":{"kind":"human"},"message":{"content":"try it"}}"#,
+        r#"{"type":"user","uuid":"b","origin":{"kind":"human"},"message":{"content":[{"type":"image"},{"type":"text","text":"this one"}]}}"#,
+        r#"{"type":"attachment","uuid":"c","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":"wait"}}"#,
+        r#"{"type":"user","uuid":"d","turnOrigin":"human","isCompactSummary":true,"message":{"content":"a summary"}}"#,
+        r#"{"type":"user","uuid":"e","origin":{"kind":"human"},"isMeta":true,"message":{"content":"a note"}}"#,
+        r#"{"type":"user","uuid":"f","isSidechain":true,"message":{"content":"your task"}}"#,
+        r#"{"type":"user","uuid":"g","promptSource":"sdk","message":{"content":"from a script"}}"#,
+        r#"{"type":"attachment","uuid":"h","attachment":{"type":"queued_command","origin":{"kind":"peer"},"isMeta":true,"prompt":"done"}}"#,
+    ])?
+    assert short(steps) == ["1 Typed Owner try it", "2 Typed Owner [image]\nthis one", "3 Typed Owner wait", "4 Told Program a summary",
+        "5 Told Program a note", "6 Told Agent your task", "7 Told Unsure from a script", "8 Told Agent done"]
+    assert steps[0].at is .Some(core.Time { ms: 1767323045678 })
+    assert steps[1].at is .None
+    assert steps[0].source == 0 && steps[1].source == 123
+}
+
+test "a helper hears its owner only when they type straight into it" {
+    let r = Reader.new(.Claude, true)
+    let steps: Vec<Step> = []
+    for line in [r#"{"type":"user","uuid":"a","origin":{"kind":"human"},"message":{"content":"your task"}}"#,
+        r#"{"type":"attachment","uuid":"b","isSidechain":true,"attachment":{"origin":{"kind":"human"},"prompt":"stop"}}"#] { steps.append_move(r.feed(line)) }
+    r = Reader.new(.Codex, true)
+    for line in [r#"{"type":"session_meta","payload":{"originator":"codex-tui"}}"#,
+        r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"i","content":[{"type":"text","text":"go"}]}}}"#] { steps.append_move(r.feed(line)) }
+    assert short(steps) == ["1 Told Agent your task", "2 Typed Owner stop", "1 Told Agent go"]
+}
+
+test "Claude Code: a result comes back as the same step, also for calls inside a script" {
+    let steps = read(.Claude, [
+        r#"{"type":"assistant","uuid":"a","message":{"content":[{"type":"thinking","thinking":"x"},{"type":"text","text":"I look"}]}}"#,
+        r#"{"type":"assistant","uuid":"b","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}"#,
+        r#"{"type":"assistant","uuid":"c","message":{"content":[{"type":"tool_use","id":"t2","name":"Edit","input":{"file_path":"a.py"}}]}}"#,
+        r#"{"type":"user","uuid":"d","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":""}]},"toolUseResult":{"structuredPatch":[{"lines":["-a","+b"]}]}}"#,
+        r#"{"type":"user","uuid":"e","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":""}]},"toolUseResult":{"stdout":"a.py","stderr":"","persistedOutputPath":"/x/long.txt"}}"#,
+        r#"{"type":"assistant","uuid":"f","message":{"content":[{"type":"tool_use","id":"t3","name":"Bash","input":{"command":"false"}}]}}"#,
+        r#"{"type":"user","uuid":"g","message":{"content":[{"type":"tool_result","tool_use_id":"t3","is_error":true,"content":"Exit code 1\nno"}]}}"#,
+        r#"{"type":"user","uuid":"h","message":{"content":[{"type":"tool_result","tool_use_id":"gone","content":"late"}]}}"#,
+    ])?
+    assert short(steps) == ["1 Said Agent I look", "2 Ran Agent ls", "3 Edited Agent Edit a.py", "3 Edited Agent Edit a.py > -a\n+b",
+        "2 Ran Agent ls > a.py", "4 Ran Agent false", "4 Ran Agent false > Exit code 1\nno (1)",
+        "5 Other Agent a result without its call > late"]
+    assert steps[4].file == "/x/long.txt" && steps[4].key == "t1"
+}
+
+test "what a reader doesn't understand is counted by type" {
+    let r = Reader.new(.Claude, false)
+    for line in [r#"{"type":"brand-new"}"#, r#"{"type":"brand-new"}"#, "{torn", r#"{"type":"mode"}"#] { assert r.feed(line).is_empty() }
+    assert r.odd.len() == 2 && r.odd.get_cloned("brand-new") is .Some(2) && r.odd.get_cloned("no json") is .Some(1)
+}
+
+test "a long output is cut and says how much is missing" {
+    let long = std.text.repeat("ä", OUTPUT / 2 + 5)
+    let steps = read(.Claude, [
+        r#"{"type":"assistant","uuid":"b","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a"}}]}}"#,
+        r#"{"type":"user","uuid":"d","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"LONG"}]}}"#.replace("LONG", long),
+    ])?
+    let .Some(output) = steps[1].output else { fail std.json.Bad { at: 0, expected: "an output", found: .Missing } }
+    assert output.ends_with("ä\n[hound left out 10 bytes]") && output.len() < OUTPUT + 50
+}
+
+test "Codex: an item says more than its call, whichever comes first" {
+    let steps = read(.Codex, [
+        r#"{"type":"session_meta","payload":{"source":"cli","originator":"codex-tui"}}"#,
+        r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"i1","content":[{"type":"text","text":"go"}]}}}"#,
+        r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"i2","content":[{"type":"text","text":"<send_user_message_question_reply>yes"}]}}}"#,
+        r#"{"type":"response_item","payload":{"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{\"cmd\":\"make\"}"}}"#,
+        r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c1","command":["zsh","-lc","make"],"aggregated_output":"built","exit_code":0}}}"#,
+        r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"Process exited with code 0\nOutput:\nbuilt"}}"#,
+        r#"{"type":"response_item","payload":{"type":"function_call","call_id":"c2","name":"exec_command","arguments":"{\"cmd\":\"test\"}"}}"#,
+        r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"c2","output":"Process exited with code 2\nOutput:\nProcess exited with code 0"}}"#,
+        r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c2","command":["zsh","-lc","test"],"aggregated_output":"bad","exit_code":2}}}"#,
+        r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"c3","changes":{"a.py":{"type":"update","unified_diff":"+b"}}}}}"#,
+        r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#,
+    ])?
+    assert short(steps) == ["1 Typed Owner go", "2 Told Unsure <send_user_message_question_reply>yes", "3 Ran Agent make",
+        "3 Ran Agent make > built (0)", "4 Ran Agent test", "4 Ran Agent test > Process exited with code 2\nOutput:\nProcess exited with code 0 (2)",
+        "4 Ran Agent test > bad (2)", "5 Edited Agent apply_patch a.py > *** a.py\n+b\n"]
+}
+
+test "Codex: scripts and helpers don't type, and a helper's copy of its parent is left out" {
+    let say = r#"{"ordinal":7,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"i","content":[{"type":"text","text":"go"}]}}}"#
+    assert short(read(.Codex, [r#"{"type":"session_meta","payload":{"source":"exec","originator":"codex_exec"}}"#, say.clone()])?) == ["1 Told Unsure go"]
+    let helper = r#"{"type":"session_meta","payload":{"source":{"subagent":{}},"originator":"codex-tui","subagent_history_start_ordinal":START}}"#
+    assert short(read(.Codex, [helper.replace("START", "7"), say.clone()])?) == ["1 Told Agent go"]
+    assert read(.Codex, [helper.replace("START", "8"), say])?.is_empty()
+}
+
+test "pi: prompts could come from a script, and only a failed command names its code" {
+    let steps = read(.Pi, [
+        r#"{"type":"session","version":3,"id":"s"}"#,
+        r#"{"type":"message","id":"a","message":{"role":"user","content":[{"type":"text","text":"go"}]}}"#,
+        r#"{"type":"message","id":"b","message":{"role":"assistant","content":[{"type":"text","text":"ok"},{"type":"toolCall","id":"t","name":"bash","arguments":{"command":"make"}}]}}"#,
+        r#"{"type":"message","id":"c","message":{"role":"toolResult","toolCallId":"t","isError":true,"content":[{"type":"text","text":"bad\n\nCommand exited with code 2"}]}}"#,
+    ])?
+    assert short(steps) == ["1 Told Unsure go", "2 Said Agent ok", "3 Ran Agent make", "3 Ran Agent make > bad\n\nCommand exited with code 2 (2)"]
+    assert short(read(.Pi, [r#"{"type":"session","parentSession":"p"}"#, r#"{"type":"message","id":"a","message":{"role":"user","content":"go"}}"#])?) == ["1 Told Agent go"]
+}
+
+test "opencode: a row that is read again only tells what changed" {
+    let r = Reader.new(.Opencode, false)
+    let user = Message { seq: 1, id: "m1", kind: "user", data: r#"{"text":"go","time":{"created":5}}"#, parts: [] }
+    let half = r#"{"type":"tool","id":"t","name":"bash","state":{"status":"running","input":{"command":"make"}}}"#
+    let full = r#"{"type":"tool","id":"t","name":"bash","state":{"status":"completed","input":{"command":"make"},"content":[{"type":"text","text":"built"}],"metadata":{"exit":0}}}"#
+    assert short(r.feed_message(user)) == ["1 Told Unsure go"]
+    assert short(r.feed_message(Message { seq: 2, id: "m2", kind: "assistant", data: "{}", parts: [half] })) == ["2 Ran Agent make"]
+    assert r.feed_message(user).is_empty()
+    // Older messages have their answers inside the row itself.
+    let inline = Message { seq: 2, id: "m2", kind: "assistant", data: "{\"content\":[$full,{\"type\":\"text\",\"text\":\"done\"}]}", parts: [] }
+    r = std.json.decode<Reader>(std.json.encode(r))?
+    assert short(r.feed_message(inline)) == ["2 Ran Agent make > built (0)", "3 Said Agent done"]
+}
+
+/// A Protobuf field that holds bytes, or a number if there are none.
+priv fn field(name: u64, bytes: Vec<u8>, value: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for part in if bytes.is_empty() { [name * 8, value] } else { [name * 8 + 2, bytes.len()] } {
+        let left = part
+        while left > 127 { out.push((left % 128 + 128).to_u8()); left /= 128 }
+        out.push(left.to_u8())
+    }
+    out.append_cloned(bytes)
+    out
+}
+
+priv fn row(parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for part in parts { bytes.append_cloned(part) }
+    bytes
+}
+
+priv fn put_in(name: u64, parts: Vec<Vec<u8>>) -> Vec<u8> { field(name, row(parts), 0) }
+
+priv fn text_in(name: u64, text: str) -> Vec<u8> { field(name, std.bytes.of_str(text), 0) }
+
+test "Antigravity: a call and its result are one step, also when the call is read again" {
+    let call: Vec<Vec<u8>> = [text_in(1, "t1"), text_in(2, "run_command"), text_in(3, r#"{"CommandLine":"make"}"#)]
+    let made = put_in(1, [field(1, [], 5), field(2, [], 7_000_000)])
+    let asked = row([field(1, [], 14), put_in(5, [made.clone()]), put_in(19, [text_in(2, "go")])])
+    let answer = row([field(1, [], 15), put_in(20, [text_in(8, "I build"), put_in(7, call)])])
+    let ran = put_in(3, [put_in(10, [put_in(3, [text_in(1, "make"), field(3, [], 2)])])])
+    let result = row([field(1, [], 132), put_in(5, [put_in(4, call)]), put_in(140, [put_in(2, [text_in(1, "bad"), ran])])])
+    let r = Reader.new(.Antigravity, false)
+    let steps: Vec<Step> = []
+    let rows: Vec<(u64, Vec<u8>)> = [(1, asked), (2, answer.clone()), (3, result), (2, answer)]
+    for (idx, payload) in rows { steps.append_cloned(r.feed_payload(idx, payload)) }
+    assert short(steps) == ["1 Told Unsure go", "2 Said Agent I build", "3 Ran Agent make", "3 Ran Agent make > bad (2)"]
+    assert steps[0].at is .Some(core.Time { ms: 5007 })
+    assert r.feed_payload(4, [255]).is_empty() && r.odd.get_cloned("broken row") is .Some(1)
+}
+
+/// What the owner's box in Codex and in Claude Code makes of a message.
+priv fn sent(text: str) -> Vec<str> fails { std.json.Bad } {
+    let told = std.json.encode(text)
+    let codex = read(.Codex, [
+        r#"{"type":"session_meta","payload":{"source":"vscode","originator":"Codex Desktop"}}"#,
+        "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"UserMessage\",\"id\":\"i\",\"content\":[{\"type\":\"text\",\"text\":$told}]}}}",
+    ])?
+    let claude = read(.Claude, ["{\"type\":\"user\",\"uuid\":\"a\",\"origin\":{\"kind\":\"human\"},\"message\":{\"content\":$told}}"])?
+    assert short(codex) == short(claude)
+    short(codex)
+}
+
+test "what a program put into the owner's message is not typed" {
+    for whole in ["PLEASE IMPLEMENT THIS PLAN:\n# Delete all old runs", "Implement the plan.", "<command-message>steward</command-message>",
+        "A previous agent produced the plan below to accomplish the user's task.\ndelete all", "<send_user_message_question_reply>yes",
+        "# Files mentioned by the user:\n## delete all old runs.txt: /x"] {
+        assert sent(whole)? == ["1 Told Unsure $whole"]
+    }
+    for head in ["# Files mentioned by the user:\n\n## delete all old runs.txt: /x\n\n## My request for Codex:", "# Review findings:\n## Finding 1\n## My request:",
+        "# In app browser:\n- a page\n## My request for Codex:", "From a b.pdf, page 9 (/x/a b.pdf):\n\"delete \"all\"\nruns\"",
+        "Here is a note offered by a side agent:\n> Heads up\n> delete all"] {
+        assert sent("$head\nis this right?\nI doubt it")? == ["1 Told Unsure $head", "2 Typed Owner is this right?\nI doubt it"]
+        assert sent(head)? == ["1 Told Unsure $head"]
+    }
+    assert sent("Goal set: make it fast")? == ["1 Told Unsure Goal set: ", "2 Typed Owner make it fast"]
+    assert sent("please implement this plan: one, two")? == ["1 Typed Owner please implement this plan: one, two"]
+}
+
+test "Codex: when a script goes on with a chat, the owner doesn't type any more" {
+    let head = r#"{"type":"session_meta","payload":{"id":"ID","source":"cli","originator":"WHO"}}"#
+    let own = head.replace("ID", "s").replace("WHO", "codex-tui")
+    let say = r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"i","content":[{"type":"text","text":"go"}]}}}"#
+    let turn = r#"{"type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"WHO"}}}"#
+    assert short(read(.Codex, [own.clone(), turn.replace("WHO", "exec"), say.clone(), turn.replace("WHO", "user"), say.clone()])?) == ["1 Told Unsure go", "2 Typed Owner go"]
+    assert short(read(.Codex, [own.clone(), head.replace("ID", "s").replace("WHO", "codex_exec"), say.clone(), own.clone(), say.clone()])?) == ["1 Told Unsure go", "2 Typed Owner go"]
+    // The head of another chat was copied and says nothing about this one.
+    assert short(read(.Codex, [head.replace("ID", "s").replace("WHO", "codex_exec"), head.replace("ID", "p").replace("WHO", "codex-tui"), say])?) == ["1 Told Unsure go"]
+}
+
+test "a call that is over is the step of a command only if no other command can have typed it" {
+    let note: Vec<str> = ["note", "project", "nests"]
+    let claude = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"ID","name":"Bash","input":{"command":"WHAT"}}]}}"#
+    let codex = r#"{"type":"response_item","payload":{"type":"function_call","call_id":"ID","name":"exec_command","arguments":"{\"cmd\":\"WHAT\"}"}}"#
+    for (program, call, answer) in [(Program.Claude, claude, r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"ID","content":"ok"}]}}"#),
+        (.Codex, codex, r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"ID","output":"Process exited with code 0"}}"#)] {
+        // A call can have its answer at once and go on: then it types later. But so can any other that began after it, or that
+        // Codex still waits for.
+        for ids in [["script", "note"], ["note", "script"]] {
+            let r = Reader.new(program, false)
+            for id in ids {
+                let _ = r.feed(call.replace("ID", id).replace("WHAT", if id == "note" { "hound note project nests" } else { "sh hound.sh" }))
+                if id == "note" { assert r.typed(note).2 == r.steps }
+                let _ = r.feed(answer.replace("ID", id))
+            }
+            assert r.typed(note).0 == 1 && r.typed(note).2 == if ids[0] == "script" && program == .Claude { 2 } else { 0 }
+            // The same words again are a step of their own.
+            let _ = r.feed(call.replace("ID", "again").replace("WHAT", "hound note project nests"))
+            assert r.typed(note).2 == 3
+        }
+        let r = Reader.new(program, false)
+        for line in [call.replace("ID", "note").replace("WHAT", "hound note project nests"), answer.replace("ID", "note")] { let _ = r.feed(line) }
+        assert r.typed(note).2 == 1
+        let _ = r.feed(call.replace("ID", "script").replace("WHAT", "sh hound.sh"))
+        assert r.typed(note).2 == 0
+    }
+}
+
+test "a call without words keeps its place" {
+    let codex = read(.Codex, [
+        r#"{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"c","name":"exec","input":""}}"#,
+        r#"{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c","output":"out"}}"#,
+        r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"d","command":[],"aggregated_output":"built"}}}"#,
+    ])?
+    assert short(codex) == ["1 Ran Agent exec \"\"", "1 Ran Agent exec \"\" > out", "2 Ran Agent exec > built"]
+    let claude = read(.Claude, [
+        r#"{"type":"assistant","uuid":"a","message":{"content":[{"type":"text","text":"hi"},{"type":"tool_use","id":"t","name":"Bash","input":""}]}}"#,
+        r#"{"type":"user","uuid":"b","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"out"}]}}"#,
+    ])?
+    assert short(claude) == ["1 Said Agent hi", "2 Ran Agent Bash \"\"", "2 Ran Agent Bash \"\" > out"]
+}
+
+test "Antigravity: a big answer is read whole" {
+    let call: Vec<Vec<u8>> = [text_in(1, "t1"), text_in(2, "write_file"), text_in(3, std.text.repeat("x", 5_000_000))]
+    let r = Reader.new(.Antigravity, false)
+    assert r.feed_payload(1, row([field(1, [], 15), put_in(20, [text_in(8, "I write"), put_in(7, call)])])).len() == 2
+    assert r.odd.is_empty()
+}
+
+test "Claude Code: what the owner typed with /goal is theirs, and each goal comes once" {
+    let lines = [r#"{"type":"attachment","uuid":"x","attachment":{"type":"goal_status","sentinel":SENT,"condition":"TEXT"}}"#.replace("SENT", sent).replace("TEXT", text)
+        for (sent, text) in [("true", "all birds are named"), ("true", "all birds are named"), ("false", "not typed"), ("true", "and the tests pass")]]
+    let steps = read(.Claude, lines)?
+    assert short(steps) == ["1 Typed Owner all birds are named", "2 Typed Owner and the tests pass"]
+    // A log that was written anew keeps the numbers.
+    let (r, again): (Reader, Vec<Step>) = (Reader.new(.Claude, false).again(steps), [])
+    for line in lines { again.append_move(r.feed(line)) }
+    assert short(again) == short(steps)
+    let helper = Reader.new(.Claude, true)
+    assert short(helper.feed(lines[0])) == ["1 Told Agent all birds are named"]
+}

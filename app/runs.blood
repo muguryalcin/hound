@@ -1,0 +1,430 @@
+/// Starting a run and writing down its end. The core decides whether it may start, and the program itself is
+/// held by `hold` at the side of the command.
+namespace app
+
+/// How long a run may have no holder before it counts as lost. Its command needs a moment to start one.
+priv const ALONE: i64 = 10_000
+/// How many config files of a run are read.
+priv const CONFIGS: u64 = 20
+
+
+pub fn Loaded.run_dir(p: Loaded, run: core.Id) -> str { "${p.dir}/runs/$run" }
+
+/// What `core.Start.copy` says for a run in this folder.
+fn Loaded.copy_at(p: Loaded, top: str) -> str { if top == p.options.top { "" } else { top.clone() } }
+
+/// Takes a run into the record and gets everything ready. If hound itself can't do a part of it, it says so
+/// and the program runs anyway.
+fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: str, command: Vec<str>, because: str, on: str) -> Answer
+    needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    if call.fenced && !p.options.from_sandbox {
+        fail Refusal { why: "not started: runs from inside a sandbox are off, because the fence that hound would put around them is not tested against attacks. The owner can switch them on: hound options --from-sandbox on" }
+    }
+    let to = if name.is_empty() { p.home_of(call.top) } else { p.project.named(name)? }
+    let there: Option<core.Machine> = if on.is_empty() { .None } else { .Some(machine(s.home, on)?) }
+    if there is .Some(_) && (call.fenced || p.project.fences(to).any({ f => !f.1 })) { fail Refusal { why: "not started: a fence holds for this run, and it wouldn't hold on $on" } }
+    let rules = p.rules(s.home, call, to)?
+    let (saved, trouble, began, commit) = (code.Saved { tree: "", big: [] }, "", std.sys.Clock.wall().ns, ("", false))
+    let start = core.Start {
+        command: command.clone(), code: "", because: because.clone(), host: if on.is_empty() { std.sys.Env.hostname() ?? "" } else { on.clone() }
+        dir: std.text.strip_prefix(call.dir, "${call.top}/") ?? "", copy: p.copy_at(call.top)
+    }
+    try {
+        p.open_code()?
+        // Each looks only at the owner's files, so they do it at the same time.
+        if p.code is .Some(c) {
+            let files = p.scripts(start, call.top)
+            let (now, at) = all { c.save(call.top, files)?, c.commit(call.top) }
+            saved = now
+            commit = at
+        }
+    } catch {
+        code.GitError { text } => { trouble = text }
+        std.sys.IoError { path, kind } => { trouble = io_text(path, kind) }
+    }
+    let (sent, secret, heavy): (str, Vec<str>, Vec<str>) = (saved.tree.clone(), [], [])
+    if there.is_some() && saved.tree.is_empty() { fail Refusal { why: "not started: its code couldn't be saved, so it can't be sent to $on. $trouble" } }
+    if there.is_some() && p.code is .Some(c) {
+        secret = saved.files.filter { f => core.is_secret(f) }
+        if !secret.is_empty() { sent = c.without(sent, secret) catch { code.GitError { text } => fail Refusal { why: text }, e => fail e } }
+        heavy = p.heavy(c, on, sent, saved.files, call.top)
+    }
+    start.code = saved.tree.clone()
+    start.commit = commit.0
+    start.uncommitted = commit.1
+    p.know_writers()
+    // What another machine has nobody knows here.
+    let (around, packages) = if there is .Some(_) { (core.Around {}, Map.new<str, str>()) } else { look_around(command, call.dir, call.vars) }
+    // git compares the code of each, all at the same time.
+    let alike = p.project.alike(start, 5)
+    let same = std.tasks.par_map_dynamic(alike, 1, { r => s.is_same(p, r, call.top, saved, around) })
+    let twin: Option<core.Id> = if same.find_index({ yes => yes }) is .Some(i) { .Some(alike[i].clone()) } else { .None }
+    let config = p.config(start, call.top, p.last_read(start))
+    // The first save of a big project takes seconds, and a run doesn't begin before it.
+    let ready = core.Call { now: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, ..by.clone() }
+    let (run, say) = p.project.start(ready, to, start, twin, if packages.is_empty() || twin is .Some(r) && around_of(p.dir, r).packages.is_empty() { ". hound can't know the packages" } else { ", also ${core.installed(packages)}" }, config)?
+    p.keep_around(run, around, packages)?
+    let held = s.held(p, to)
+    if !held.is_empty() { p.project.judged(ready, run, ask_rules(held, [run.clone()], [std.json.encode(p.case(run, call.top))]), because, mut say)? }
+    // Writing stays closed for a run from inside a sandbox, whatever was opened.
+    let fences = p.project.fences(to).filter { f => !(call.fenced && f.0 == .Writes) }
+    if call.fenced {
+        let network = if fences.contains((.Network, true)) { "" } else { ", has no network" }
+        say.add("fence", "it runs outside of your sandbox in one of hound: it writes only in the project$network and gets no input")
+    }
+    for (off, open) in fences { say.add("fence", off.text(open)) }
+    if !trouble.is_empty() { say.add("not saved", "the code of this run: $trouble") }
+    if p.project.compared(run) is .Some(since) { p.say_since(run, since, call.top, mut say) }
+    let dir = p.run_dir(run)
+    let tops: Vec<str> = [call.top.clone()]
+    tops.append_cloned(p.options.data)
+    let now = std.sys.Clock.wall().ns
+    // It has to see whether reading moves the access times. On Linux the save has moved them too.
+    let before = if there is .Some(m) {
+        let home = "${m.dir}/${p.name}"
+        let far = core.Trip { name: on.clone(), machine: m.clone(), run: "$run", home, folder: "$home/$run-${ready.now.ms}", git: "${p.dir}/code.git", tree: sent.clone(), dir: start.dir.clone(), command: command.clone(), files: "${p.options.top}/.hound/files/$to/$run" }
+        for d in [dir.clone(), far.files.clone()] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.write_text("$dir/away.json", std.json.encode(far))?
+        let kept = [b.path.clone() for b in saved.big if !m.data.contains(b.path)]
+        if !kept.is_empty() { say.add("not sent", "${core.counted(kept)}, because git doesn't know them and they are big") }
+        if !secret.is_empty() { say.add("not sent", "${core.counted(secret, true)}, because the name looks like a key or a password") }
+        if !heavy.is_empty() { say.add("big", "${core.counted(heavy)}, over 50 MB each, go to $on first. They are sent once") }
+        files.Before { since: now, tops: [call.top.clone()], whole: [far.files.clone()], partly: ["it ran on $on, where hound can't see what it read"] }
+    } else { files.arm(tops, now, if hold.Sys.quiet(0) == 0 { now } else { began }, mut s.running, mut s.disks) }
+    let _ = hold.Sys.quiet(1)
+    if rules.contains("\"--ro-bind\",\"/\"") && !p.options.data.is_empty() { before.partly.push("a fence of Linux hides reads of the data folders") }
+    // sh -c 'D=~/birds/.hound/files/e1; cd $D; sh try.sh' in a copy
+    let named = std.text.replace(std.text.replace(std.text.join(command, " "), "${call.top}/", ""), "./.hound", ".hound")
+    if there.is_none() && call.top != p.options.top && (std.text.contains(named, "/.hound/files") || p.scripts(start, call.top).any({ f => !f.1.starts_with("${call.top}/") })) {
+        before.partly.push("what it read in .hound/files of the main folder isn't watched from a copy")
+    }
+    before.dir = dir.clone()
+    // A program on another machine reads the saved code.
+    let changed = if there.is_none() && !saved.tree.is_empty() && p.code is .Some(c) { c.changed_until(saved, call.top, before.files, began) } else { saved.changed.clone() }
+    if !changed.is_empty() {
+        let what = "${core.either(changed)} changed while hound got ready, so the saved code can be a mix or not what ran"
+        say.add("not sure", what)
+        before.partly.push(what)
+    }
+    before.big = saved.big
+    s.running.push(before)
+    // The server can end at any time, and what was read before can't be seen again.
+    for b in mut s.running {
+        if !b.unsaved { continue }
+        b.unsaved = false
+        files.save(b)?
+    }
+    if !rules.is_empty() { std.sys.write_text("$dir/fence", rules)? }
+    let answer = Answer { code: 0, err: "${say.text}\n", run: dir.clone(), begun: call.fenced }
+    if !call.fenced { return answer }
+    // A program that runs has to be in the record, also if something goes wrong after this.
+    p.flush()?
+    begin_for(dir, call, command) catch { std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind)) }
+    answer
+}
+
+/// The files over 50 MB that the last job on this machine didn't have like that.
+priv fn Loaded.heavy(p: Loaded, c: code.Code, on: str, tree: str, files: Vec<str>, top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+    let big = files.filter { f => (try std.sys.Fs.lstat("$top/$f")) is .Ok(s) && s.len > 50_000_000 }
+    if big.is_empty() { return [] }
+    let there = p.project.runs().filter { r => p.project.started(r).host == on && !(read_json<core.Job>("${p.run_dir(r)}/job.json") ?? core.Job {}).id.is_empty() }
+    let known = if there.try_pop() is .Some(r) { c.prints(p.project.started(r).code, big) ?? [] } else { [] }
+    [k.path.clone() for k in c.prints(tree, big) ?? [] if !known.contains(k)]
+}
+
+/// What a command names in `.hound/files`, and the scripts next to it: git ignores that folder, and agents put their
+/// scripts there. The name in the project, and where the file is, because in a copy it can be the project's own folder.
+fn Loaded.scripts(p: Loaded, start: core.Start, top: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let found: Vec<(str, str)> = []
+    let (dir, last) = (std.path.join(top, start.dir), "")
+    let words = std.text.join(start.command, " ").replace(";", " ").replace("\"", "").replace("'", "")
+    for part in std.text.join(std.text.split_whitespace(words), "=").split("=") {
+        let path = std.path.normalize(std.path.join(dir, part))
+        // sh -c 'cd ".hound/files/e1" && sh try.sh'
+        if last == "cd" { dir = path.clone() }
+        last = part.clone()
+        for home in [top.clone(), p.options.top.clone()] {
+            if !path.starts_with("$home/.hound/files/") { continue }
+            let dir = std.path.parent(path) ?? home
+            for e in std.sys.Fs.list(dir) ?? [] {
+                let one = "$dir/${e.name}"
+                if e.kind != .File || one != path && !core.is_script(one) || found.any({ f => f.1 == one }) { continue }
+                if (std.sys.Fs.stat(one) catch { std.sys.IoError { .. } => continue }).len <= 1_048_576 { found.push((one[home.len() + 1..].clone(), one)) }
+            }
+            break
+        }
+    }
+    found
+}
+
+/// The settings in the config files among `read`, and in those that the command names, as the saved code has them. What a run
+/// wrote is a result, and more than 64 KB are data.
+fn Loaded.config(p: Loaded, start: core.Start, top: str, read: Vec<str>) -> Map<str, str> needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let found = read.clone()
+    for word in start.command { for part in word.split("=") { found.push(std.path.normalize(std.path.join(start.dir, part))) } }
+    found = ["${start.code}:$path" for path in set_of(found).items_view() if start.is_config(path) && !path.contains("\n") && p.came(path, top) is .None]
+    let .Some(c) = p.code else { return Map.new() }
+    if found.is_empty() || start.code.is_empty() { return Map.new() }
+    // The file can be another one by now, or gone.
+    found = c.have(found, 65_536) ?? []
+    let texts = c.contents(found.slice(0, std.num.min(found.len(), CONFIGS))) ?? Map.new()
+    core.config([(path.clone(), text.clone()) for (path, text) in texts.entries()])
+}
+
+/// What the last run of the same program read without being told to.
+priv fn Loaded.last_read(p: Loaded, start: core.Start) -> Vec<str> needs { std.sys.Fs } {
+    let like = p.project.runs().filter { r => p.project.state(r) == .Ended && core.script(p.project.started(r).command) == core.script(start.command) }
+    let .Some(last) = like.try_pop() else { return [] }
+    paths(p.did(last).read).filter { path => !p.project.started(last).names(path) }
+}
+
+/// What is different from an earlier run. Outputs of runs are only named.
+fn Loaded.say_since(p: Loaded, run: core.Id, since: core.Id, top: str, mut say: core.Lines) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, std.os.Libc } {
+    p.project.say_changes(run, since, p.edits(run, since, top) ?? core.Edits {}, mut say)
+}
+
+/// The files that differ between the code of two runs, without those that a merge brought, and how many it brought.
+fn Loaded.own_changes(p: Loaded, c: code.Code, run: core.Id, since: core.Id) -> Option<(Vec<core.Change>, u64)> needs { std.sys.Process, std.tasks.Tasks } {
+    let (was, start) = (p.project.started(since), p.project.started(run))
+    if p.changes.get_cloned("${was.code} ${start.code}") is .Some(known) { return .Some(known) }
+    let all = c.changes(was.code, start.code) ?? return .None
+    let own = c.own_changes(if start.copy.is_empty() { p.options.top } else { start.copy }, was.commit, start, all)
+    let merged = all.len() - own.len()
+    .Some((own, merged))
+}
+
+/// What is different between two runs besides their commands. None if the code of one wasn't saved.
+fn Loaded.edits(p: Loaded, run: core.Id, since: core.Id, top: str) -> Option<core.Edits> needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, std.os.Libc } {
+    let (old, start) = (p.project.started(since).code, p.project.started(run))
+    let .Some(c) = p.code else { return .None }
+    if old.is_empty() || start.code.is_empty() { return .None }
+    let (was, e) = (p.did(since), core.Edits {})
+    e.packages = core.other_packages(packages_of(p.dir, since), packages_of(p.dir, run))
+    e.left = paths(was.made())
+    e.left.append_move(paths(p.did(run).made()))
+    e.read = paths(was.read)
+    e.read.append_move(paths(p.did(run).read))
+    // What the earlier run had read itself is no output, but its data or settings.
+    let read = set_of(paths(was.read))
+    let (known, seen) = p.reads.get_cloned(core.script(start.command)) ?? (Set.new(), false)
+    let (own, merged) = p.own_changes(c, run, since) ?? return .None
+    e.merged = merged
+    for f in own {
+        if !read.contains(f.path) && p.came(f.path, top) is .Some(by) { e.made.push_entry(by, f.path.clone()) }
+        else if !seen || !core.is_by_hand(f.path) || known.contains(f.path) || start.names(f.path) { e.files.push(f.clone()) }
+        else { e.aside.push(f.path.clone()) }
+    }
+    e.files = core.besides(e.files, p.project.both(since, run))
+    .Some(e)
+}
+
+/// Whether everything is as a run found and left it. If hound couldn't see all of that, it claims nothing.
+priv fn Server.is_same(s: Server, p: Loaded, run: core.Id, top: str, now: code.Saved, around: core.Around) -> bool needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    // An older hound kept nothing of that, and then the answer says that nobody knows.
+    let had = around_of(p.dir, run)
+    if had != around && !had.exe.is_empty() { return false }
+    let (dir, start) = (p.run_dir(run), p.project.started(run))
+    let saw: Option<files.Files> = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { .Some(files.look(s.running[i])) } else { try { read_json<files.Files>("$dir/files.json")? } }
+    let (.Some(did), .Some(c)) = (saw, p.code.clone()) else { return false }
+    // It may have read a file before it changed or after, and nobody can tell which.
+    if !did.changed().is_empty() || !did.gone.is_empty() || did.new.any({ f => core.is_by_hand(f.path) || files.stamp_of(top, f.path) != .Some(f.clone()) }) { return false }
+    let here = start.copy == p.copy_at(top)
+    let later = drift(c, .Some(did.clone()), c.touched(start.code, now.tree) ?? return false, p.project.over(run) ?? core.Time { ms: std.i64.MAX }, top, here, now, p.options.data)
+    let (read, own) = (set_of(paths(did.read)), set_of(paths(did.new)))
+    // Python reads a module once and then its own copy of it.
+    if p.reads.get_cloned(core.script(start.command)) is .Some((known, _)) { for f in known.items() { let _ = read.insert(f.clone()) } }
+    !later.blind && later.unseen.is_empty() && later.others.is_empty() && later.files.all { x => own.contains(x.path) || x.how == .Edited && !read.contains(x.path) }
+}
+
+/// Writes down the runs of this project that are over.
+fn Server.book(mut s: Server, mut p: Loaded) needs { Machine } fails { Refusal, std.sys.IoError } {
+    let now = core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }
+    let i = 0
+    while i < s.running.len() {
+        let dir = s.running[i].dir.clone()
+        let .Ok(name) = try std.text.strip_prefix(dir, "${p.dir}/runs/") else { i += 1; continue }
+        let run = p.project.named(name) catch { core.Refusal { .. } => { let _ = s.running.remove(i) ?? files.Before {}; continue } }
+        let since = p.project.entry(p.project.thread(run).opened).at
+        let over = std.sys.Fs.exists("$dir/end.json")?
+        let job = read_json<core.Job>("$dir/job.json") ?? core.Job {}
+        if over || job.now.is_empty() { let _ = p.project.instead.remove(run) } else { p.project.instead.insert(run.clone(), job.now.clone()) }
+        if !over && (now.ms - since.ms < ALONE || !hold.lost(dir)) { i += 1; continue }
+        std.sys.Fs.make_dir_all(dir)?
+        // Who follows a run from inside a sandbox can't see that its holder is gone.
+        if !over { std.sys.write_text("$dir/end.json", std.json.encode(hold.End { at: now, ms: (now.ms - since.ms).to_u64() }))? }
+        let end = read_json<hold.End>("$dir/end.json")?
+        if job.lost { end.how = .Lost } else if job.over is .Some(code) { end.how = .Code(code) }
+        if !over { let far: Option<core.Trip> = try read_json<core.Trip>("$dir/away.json"); if far is .Some(t) { job.trouble = t.unheld(job.id) } }
+        let before = s.running.remove(i) ?? files.Before {}
+        // Without a start it may be written down already: the server ended in this moment.
+        let did = if before.since == 0 { p.did(run) } else { files.look(before, if over { (std.sys.Fs.stat("$dir/end.json")?).modified.ns } else { std.i64.MAX }) }
+        if !over { did.partly = "${if did.partly.is_empty() { "" } else { "${did.partly}; " }}nobody saw its end, so later changes can be among these" }
+        p.know_writers()
+        std.sys.write_text("$dir/files.json", std.json.encode(did))?
+        let going: Vec<(core.Id, i64)> = []
+        for b in s.running {
+            // A run on another machine watches no file here, and changes none.
+            if b.tops.get_cloned(0) != before.tops.get_cloned(0) || b.files.is_empty() { continue }
+            if core.Id.parse(std.path.file_name(b.dir) ?? "") is .Some(other) { going.push((other, b.since)) }
+        }
+        p.end_run(run, end, did, going) catch { core.Misfit { why } => fail Refusal { why } }
+        // uv can install before the program begins, but after hound looked. Nobody can tell that from a change during the run.
+        if p.project.started(run).command[0] == "uv" && look_again(around_of(p.dir, run)).0 != around_of(p.dir, run) { p.keep_around(run, core.Around {}, Map.new())? }
+        if !job.left.is_empty() { p.tell(end.at, .Hound, run.clone(), .Note { text: "stayed on ${p.project.started(run).host}: ${core.counted(job.left)}", on: .None }) catch { core.Misfit { why } => fail Refusal { why } } }
+        if !job.trouble.is_empty() { p.tell(end.at, .Hound, run.clone(), .Note { text: job.trouble, on: .None }) catch { core.Misfit { why } => fail Refusal { why } } }
+        s.ask_at_end(mut p, run, end.at)
+        s.read_numbers(p, run)
+        let _ = s.same_rows(p, run)
+    }
+}
+
+/// `going` are the runs that haven't ended in the same folder, and since when.
+priv fn Loaded.end_run(mut p: Loaded, run: core.Id, end: hold.End, did: files.Files, going: Vec<(core.Id, i64)>) needs { Machine } fails { core.Misfit } {
+    p.open_code() ?? ()
+    let start = p.project.started(run)
+    // Nobody can see any more whether a file was read that is gone. Then it counts as at the start.
+    let (read, likely) = (paths(did.read), p.last_read(start))
+    read.append_move(did.gone.filter { path => likely.contains(path) })
+    let seen = if did.read.is_empty() { p.project.in_files(run) } else { p.config(start, if start.copy.is_empty() { p.options.top } else { start.copy }, read) }
+    let config: Option<Map<str, str>> = if seen == p.project.in_files(run) { .None } else { .Some(seen) }
+    p.tell(end.at, .Hound, run.clone(), .Ended { how: end.how, ms: end.ms, files: if did.partly.is_empty() { .All } else { .Partly }, config })?
+    if end.missing > 0 { p.tell(end.at, .Hound, run.clone(), .Note { text: "${end.missing} bytes of what it printed are missing, the disk was full", on: .None })? }
+    if end.how != .Code(0) {
+        if why_stopped(p.run_dir(run)) is .Some(why) { p.tell(end.at, .Hound, run.clone(), .Note { text: why, on: .None })? }
+    }
+    p.link_files(run, end.at, did, going)?
+    p.keep_pictures(run, end.at)?
+}
+
+/// Ties a run to earlier ones by the files that changed while those were going and that were read in its first
+/// minute. It also stands on a content that is marked wrong.
+priv fn Loaded.link_files(mut p: Loaded, run: core.Id, at: core.Time, did: files.Files, going: Vec<(core.Id, i64)>) needs { Machine } fails { core.Misfit } {
+    let late = set_of(did.late)
+    // By the runs that can have made them, because a data set has thousands of files.
+    let made: Map<Vec<core.Id>, Vec<str>> = Map.new()
+    for f in did.read {
+        if late.contains(f.path) || core.is_by_hand(f.path) { continue }
+        let makers = p.writers.get_cloned(f.key()) ?? []
+        for (other, since) in going { if f.changed >= since { makers.push(other.clone()) } }
+        if !makers.is_empty() { made.push_entry(makers, f.path.clone()) }
+    }
+    let links: Map<core.Id, (bool, Vec<str>)> = Map.new()
+    for (makers, files) in made.entries() {
+        let (likely, sure) = p.project.makers(run, makers)
+        for r in likely {
+            let (was, all) = links.get_cloned(r) ?? (sure, [])
+            if was && !sure { continue }
+            if sure && !was { all = [] }
+            all.append_cloned(files)
+            links.insert(r.clone(), (sure, all))
+        }
+    }
+    for (to, (sure, files)) in links.entries() {
+        p.tell(at, .Hound, run.clone(), .Linked { to: .Whole { id: to.clone() }, tie: .BuildsOn, source: if sure { .Seen } else { .Guessed }, through: core.either(files, 1) })?
+    }
+    for e in p.project.entries.clone() {
+        if p.project.is_gone(e.n) { continue }
+        if e.what is .Mark { sign: .Wrong, on: .File { path, print, .. }, .. } {
+            if did.read.any({ f => f.path == path }) && p.print(run, path) == print {
+                p.tell(at, .Hound, run.clone(), .Linked { to: .File { path: path.clone(), line: 0, print: print.clone() }, tie: .BuildsOn, source: .Seen })?
+            }
+        }
+    }
+    p.remember(run, did)
+}
+
+priv fn set_of(names: Vec<str>) -> std.Set<str> {
+    let all: std.Set<str> = std.Set.new()
+    for name in names { let _ = all.insert(name.clone()) }
+    all
+}
+
+priv fn Loaded.remember(mut p: Loaded, run: core.Id, did: files.Files) {
+    for f in did.made() { if !core.is_by_hand(f.path) { p.writers.push_entry(f.key(), run.clone()) } }
+    for f in did.new { if !core.is_by_hand(f.path) { let _ = p.made.insert(f.path.clone()) } }
+    let program = core.script(p.project.started(run).command)
+    let (known, seen) = p.reads.remove(program) ?? (Set.new(), false)
+    for f in did.read { if core.is_by_hand(f.path) { let _ = known.insert(f.path.clone()) } }
+    p.reads.insert(program, (known, seen || !did.read.is_empty() && did.partly.is_empty()))
+}
+
+/// Every run that was going when a file was read that had changed while these were. Nobody can know more about
+/// who used what they made.
+fn Loaded.used(mut p: Loaded, from: Vec<core.Id>) -> Vec<core.Used> needs { std.sys.Fs } {
+    if from.is_empty() { return [] }
+    p.know_writers()
+    let found: Vec<core.Used> = []
+    for by in p.project.runs() {
+        if from.contains(by) { continue }
+        let made = p.did(by).read.filter { f => !core.is_by_hand(f.path) && (p.writers.get_cloned(f.key()) ?? []).any({ r => from.contains(r) }) }
+        if made.is_empty() { continue }
+        let maker = (p.writers.get_cloned(made[0].key()) ?? []).find { r => from.contains(r) }
+        found.push(core.Used { by: by.clone(), from: maker ?? from[0].clone(), through: core.either(made.map { f => f.path.clone() }, 1) })
+    }
+    found
+}
+
+/// Finds out which runs made which files, when that matters for the first time.
+fn Loaded.know_writers(mut p: Loaded) needs { std.sys.Fs } {
+    if p.knows_writers { return }
+    for r in p.project.runs() { p.remember(r, p.did(r)) }
+    p.knows_writers = true
+}
+
+/// The run that was going when a file got the content that it has, or "" if it was new since that run began. None if nobody
+/// was. Without a `top`, or if the file is gone, nobody can compare that any more, and any change while a run was going counts.
+fn Loaded.came(p: Loaded, path: str, top: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let by: Vec<core.Id> = []
+    if !top.is_empty() && files.stamp_of(top, path) is .Some(f) {
+        by = p.writers.get_cloned(f.key()) ?? []
+        if by.is_empty() && !core.is_by_hand(path) { by = p.project.runs().filter { r => p.project.state(r) == .Running && p.project.started(r).copy == p.copy_at(top) && p.project.entry(p.project.thread(r).opened).at.ms <= f.changed / 1_000_000 } }
+    } else { for (key, runs) in p.writers.entries() { if key.starts_with("$path ") { by.append_cloned(runs) } } }
+    if by.is_empty() { return .None }
+    .Some(if by.all({ r => p.did(r).new.any({ f => f.path == path }) }) { "" } else { "${by[by.len() - 1]}" })
+}
+
+/// The content that a file had when a run started, or nothing if hound didn't keep track of it.
+pub fn Loaded.print(p: Loaded, run: core.Id, path: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let found = p.prints(code.Saved { tree: p.project.started(run).code, big: p.did(run).big }, [path.clone()])
+    if found.is_empty() { "" } else { found[0].print.clone() }
+}
+
+/// The contents of those files that hound kept track of.
+fn Loaded.prints(p: Loaded, saved: code.Saved, paths: Vec<str>) -> Vec<core.Kept> needs { std.sys.Process } {
+    let all = saved.big.filter { k => paths.contains(k.path) }
+    if p.code is .Some(c) { all.append_move(c.prints(saved.tree, paths) ?? []) }
+    all
+}
+
+/// What is different in a run from the one before, and in an experiment from what it builds on.
+pub fn Loaded.changed(mut p: Loaded, id: core.Id) -> Option<page.Changed> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks, std.os.Libc } {
+    let pair: Option<(core.Id, core.Id)> = if id.kind() == .Experiment { p.project.step(id, p.project.behind(id) ?? []) } else if id.kind() == .Run && p.project.compared(id) is .Some(old) { .Some((old, id.clone())) } else { .None }
+    let .Some((since, run)) = pair else { return .None }
+    // Without the saved code the settings are still there.
+    p.open_code() ?? ()
+    p.know_writers()
+    // A page that follows a run asks for this four times a second. What git compares stays the same while it goes.
+    let (old, new) = (p.project.started(since).code, p.project.started(run).code)
+    if !p.changes.contains("$old $new") && !old.is_empty() && !new.is_empty() && p.code is .Some(c) {
+        if p.own_changes(c, run, since) is .Some(found) { p.changes.insert("$old $new", found) }
+    }
+    let rows = p.project.told(p.project.thread(run).parent, run, since, p.edits(run, since, "") ?? core.Edits {})
+    .Some(page.Changed { since, run, rows })
+}
+
+/// What the page tells about a run besides the record. Of what it printed the lines around one, or the last ones for 0.
+pub fn Loaded.ran(mut p: Loaded, run: core.Id, line: u64) -> page.Ran needs { std.sys.Fs, std.os.Libc } {
+    let did = if p.project.state(run) == .Running { files.Files {} } else { p.did(run) }
+    let read = [f.path.clone() for f in did.read if !did.late.contains(f.path)]
+    let screen = p.lines(run, line) ?? core.Screen.new(core.Spot {}, 1)
+    let there = line > 0 && line <= screen.last()
+    if line > 0 && !there { screen = p.lines(run, 0) ?? screen }
+    let (middle, half) = if there { (line, KEPT / 5) } else { (screen.last(), KEPT) }
+    let from = std.num.max(std.num.max(middle, half + 1) - half, screen.first)
+    page.Ran { read, pictures: did.pictures().len(), changed: did.changed(), late: did.late, new: [f.path.clone() for f in did.new], gone: did.gone, partly: did.partly, printed: screen.text(from, middle + half), first: from, line }
+}
+
+/// What a run did with files. Empty if nobody could see it, and only with the big ones while it is going.
+pub fn Loaded.did(p: Loaded, run: core.Id) -> files.Files needs { std.sys.Fs } {
+    read_json<files.Files>("${p.run_dir(run)}/files.json") ?? files.Files { big: (files.load("${p.run_dir(run)}/files.json") ?? files.Before {}).big }
+}

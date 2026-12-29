@@ -1,0 +1,42 @@
+namespace chat
+
+priv fn did(n: u64, kind: Kind, text: str, move output: Option<str>, minute: i64) -> Step {
+    Step { n, key: "$n", kind, who: .Agent, text: text.clone(), output, code: .None, at: .Some(core.Time { ms: minute * 60_000 }), source: 0 }
+}
+priv fn numbers(steps: Vec<Step>) -> str { std.text.join(["${s.n}" for s in steps], " ") }
+
+test "the work on an experiment goes from the command that opened it to its result" {
+    let .Some(e2) = core.Id.parse("e2") else { fail std.NotFound {} }
+    let steps: Vec<Step> = [
+        did(1, .Ran, "hound show e2", .None, 1), // of another project, long before
+        did(2, .Said, "now e2", .None, 99)
+        did(3, .Ran, "hound new x -u y", .Some("e2 opened in the project"), 100)
+        did(4, .Edited, "train.py", .None, 101)
+        did(5, .Ran, "hound done e2 good", .Some("e2 done"), 102)
+        did(6, .Said, "done", .None, 104)
+    ]
+    let opened = core.Time { ms: 100 * 60_000 + 50 }
+    assert numbers(work(steps, e2, opened, .Some(core.Time { ms: 102 * 60_000 + 50 }))) == "3 4 5"
+    assert numbers(work(steps, e2, opened, .None)) == "3 4 5 6"
+    assert numbers(work(steps.slice(0, 2), e2, opened, .None)) == ""
+}
+
+test "a step is shown once, as it is now" {
+    let c = core.Id.new(.Chat, 5)
+    let steps = latest([did(1, .Ran, "make\nmake it", .None, 1), did(2, .Said, "hi", .None, 2), did(1, .Ran, "make\nmake it", .Some("ok"), 1)])
+    assert numbers(steps) == "1 2"
+    assert listed(steps, c, core.Time { ms: 0 }, 0, false, "")[0].starts_with("c5:1      ran     make ...   (")
+    assert steps[0].full(c, core.Time { ms: 0 }, 0).contains("make it\noutput      \nok")
+    let waits: Vec<Step> = [did(1, .Other, "Poll {}", .None, 1), did(2, .Other, "Plan {\"a\":{}}", .None, 1), did(3, .Ran, "echo {}", .None, 1)]
+    assert listed(waits, c, core.Time { ms: 0 }, 0, false, "").len() == 2 && listed(waits, c, core.Time { ms: 0 }, 0, true, "").len() == 3
+    let many = [did(n, .Said, "x", .None, 1) for n in 1..101]
+    let short = listed(many, c, core.Time { ms: 0 }, 0, false, "hound show c5 --full")
+    assert short.len() == 61 && short[20] == "40 more: hound show c5 --full" && short[21].starts_with("c5:61 ")
+    assert listed(many, c, core.Time { ms: 0 }, 0, true, "").len() == 100
+}
+
+test "a head says where a chat works and who started it" {
+    let .Some(codex) = read_head(["{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/birds\",\"parent_thread_id\":\"t1\"}}"]) else { fail std.NotFound {} }
+    assert codex.dir == "/birds" && codex.parent == "t1"
+    assert read_head(["{\"type\":\"mode\"}", "no json"]) is .None
+}

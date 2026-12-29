@@ -1,0 +1,109 @@
+namespace page
+
+/// What stands in a row of the map.
+priv fn lane(html: str, id: str) -> str {
+    let from = html.find("id=\"lane-$id\"") ?? html.len()
+    html[from..html.find_from("<div class=\"lane\"", from) ?? html.len()].clone()
+}
+
+test "a row says the question and its answer, and a sign what came out and how sure that is" {
+    let s = Story.new()?
+    for q in ["q1", "q2"] { s.open("project", q, "about <b>$q")? }
+    for (q, e) in [("q1", "e1"), ("q2", "e2"), ("project", "e3")] { s.open(q, e, "title of <b>$e")? }
+    s.tell(agent(), "e2", .Linked { to: core.Place.parse("e1"), tie: .BuildsOn, source: .Said })?
+    s.result("e1", "**0.3 <i>of all**\n\nmore", [])?
+    s.result("q1", "It is the size.", [])?
+    let html = graph(s.p, look())
+    let (one, two) = (lane(html, "q1"), lane(html, "q2"))
+    assert one.contains("href=\"q1\"") && one.contains("<div class=\"q\">about &lt;b&gt;q1</div><div class=\"a\">It is the size.</div>")
+    assert one.contains("id=\"e1\" href=\"graph?at=e1\" aria-label=\"title of &lt;b&gt;e1\n0.3 &lt;i&gt;of all\nDone, not checked\"") && one.contains("<use class=\"i-said\" href=\"#i-said\">")
+    assert two.contains("<div class=\"a none\">") && two.contains("aria-label=\"title of &lt;b&gt;e2\nAn idea, nobody tried it yet\nOnly an idea\"") && two.contains("href=\"#i-open\"")
+    assert lane(html, "project").contains("Without a question") && html.contains("<path class=\"far\" id=\"e1-e2\" d=\"M0 ")
+    // The newest question comes first, and nobody needs a day twice.
+    assert (html.find("id=\"lane-q2\"") ?? 0) < (html.find("id=\"lane-q1\"") ?? 0) && html.split("<text ").len() == 2}
+
+test "the line to what stands on a wrong one is red, also from one that is long ago" {
+    let s = Story.new()?
+    s.open("project", "q1", "which?")?
+    for i in 1..=30 { s.open("q1", "e$i", "title of e$i")? }
+    for e in ["e1", "e2", "e30"] { s.result(e, "yes", [])? }
+    for (from, to) in [("e2", "e1.1"), ("e30", "e2.1")] { s.tell(agent(), from, .Linked { to: core.Place.parse(to), tie: .BuildsOn, source: .Said })? }
+    assert graph(s.p, look()).contains("+8<tspan class=\"tight\"> earlier</tspan>") && !graph(s.p, look()).contains("<path id=") && !graph(s.p, look()).contains("id=\"e1\"")
+    s.tell(.Owner, "e1", .Mark { sign: .Wrong, on: core.Place.parse("e1.1"), text: "64 are double" })?
+    s.tell(.Owner, "e30", .Mark { sign: .Checked, on: core.Place.parse("e30.1"), text: "looked" })?
+    let html = graph(s.p, look())
+    assert html.contains("<path class=\"fell\" id=\"e1-e2\"") && html.contains("<path id=\"e2-e30\"") && html.contains("+6<") && html.contains("href=\"#i-bad\"")
+    // A mistake is in sight also if nobody built on it.
+    assert html.contains("a mistake is passed on") && !html.contains("id=\"e4\"")
+    s.result("e4", "yes", [])?
+    s.tell(.Owner, "e4", .Mark { sign: .Wrong, on: core.Place.parse("e4.1"), text: "64 are double" })?
+    assert graph(s.p, look()).contains("+5<") && graph(s.p, look()).contains("id=\"e4\"")
+    // Also while a program runs there. Then its sign says that.
+    s.result("e5", "yes", [])?
+    s.tell(agent(), "e5", .Mark { sign: .Mistake, on: core.Place.parse("e5.1"), text: "64 are double" })?
+    s.tell(agent(), "e5", .Started { id: id("r1"), run: core.Start { command: ["python", "train.py"], host: "mac", code: "" } })?
+    assert graph(s.p, look()).contains("+4<") && graph(s.p, look()).contains("href=\"#i-work\"")
+}
+
+test "a line to one that was opened later looks different, and the signs at the top say so" {
+    let s = Story.new()?
+    s.open("project", "q1", "which?")?
+    for e in ["e1", "e2", "e3"] { s.open("q1", e, "title of $e")? }
+    s.tell(agent(), "e3", .Linked { to: core.Place.parse("e1"), tie: .BuildsOn, source: .Said })?
+    assert !graph(s.p, look()).contains("builds on a later one")
+    s.tell(agent(), "e1", .Linked { to: core.Place.parse("e2"), tie: .BuildsOn, source: .Said })?
+    let html = graph(s.p, look())
+    assert html.contains("<path class=\"back\" id=\"e2-e1\"") && html.contains("<path id=\"e1-e3\"") && html.contains("<i class=\"way back\"></i>builds on a later one")
+}
+
+test "the map names each day, and the time too if it covers less than three" {
+    for (step, times) in [(4 * 3_600_000i64, "06:00 12:00 15:00"), (DAY, "")] {
+        let s = Story.new()?
+        s.open("project", "q1", "which?")?
+        assert graph(s.p, look()).contains("No experiments yet.")
+        for i in 1..=4 {
+            s.open("q1", "e$i", "title of e$i")?
+            s.start += step
+        }
+        let html = graph(s.p, look())
+        let days = html[html.find("id=\"days\"")?..html.find("id=\"lines\"")?].clone()
+        assert days.split("<text ").len() == 5 && std.text.join([t.split("<")[0].clone() for t in days.split(">") if t.contains(":00<")], " ") == times
+    }
+}
+
+test "a line goes around the signs between its ends" {
+    let s = Story.new()?
+    s.open("project", "q1", "which?")?
+    for i in 1..=5 { s.open("q1", "e$i", "title of e$i")? }
+    for (from, to) in [("e2", "e1"), ("e3", "e1"), ("e4", "e2"), ("e5", "e4"), ("e5", "e3"), ("e4", "e1")] { s.tell(agent(), from, .Linked { to: core.Place.parse(to), tie: .BuildsOn, source: .Said })? }
+    let html = graph(s.p, look())
+    for line in ["id=\"e1-e2\" d=\"M0 16H237\"", "id=\"e1-e4\" d=\"M0 16C14 3 698 3 712 16\"", "id=\"e1-e3\" d=\"M0 16H0C20 16 9 36 29 36H475\"", "id=\"e3-e5\" d=\"M475 36H921C941 36 930 16 950 16H950\""] { assert html.contains(line) }
+}
+
+test "an experiment names what is around it, and stands beside the graph in short" {
+    let s = Story.new()?
+    s.open("project", "q1", "which?")?
+    for i in 1..=9 { s.open("q1", "e$i", "title of e$i")? }
+    for (from, to) in [("e2", "e1"), ("e3", "e1"), ("e4", "e1"), ("e5", "e1"), ("e6", "e1"), ("e1", "e2")] { s.tell(agent(), from, .Linked { to: core.Place.parse(to), tie: .BuildsOn, source: .Said })? }
+    let html = thread(s.p, look(), Open { id: id("e1") })
+    assert html.contains("<span>Goes on in</span>") && html.contains("href=\"e2\" title=\"e2 title of e2\"") && html.contains("href=\"graph?at=e1\">1 more</a>")
+    let both = graph(s.p, look(), .Some(id("e4")))
+    for part in ["id=\"map\"", "<span>e4</span>", "<span>Builds on</span>", "href=\"graph?at=e1\" title=\"e1 title of e1\"", "href=\"graph\" title=\"Close\"", "class=\"sign on\" id=\"e4\"", "class=\"its\" id=\"e1-e4\"", "href=\"e4\">Open it</a>"] { assert both.contains(part) }
+}
+
+test "no odd title ends the server or leaves its place in the graph" (seed: u64) {
+    let o = core.Odd.new(seed)
+    for _ in 0..5 {
+        let s = Story.new()?
+        s.open("project", "q1", "Is it?")?
+        for e in ["e1", "e2"] { s.open("q1", e, "first")? }
+        for (thread, what) in [("q1", "title"), ("e1", "title"), ("e2", "title"), ("q1", "result"), ("e1", "result")] {
+            // An entry that doesn't fit isn't written.
+            s.tell(.Owner, thread, if what == "title" { .Titled { title: o.text() } } else { .Result { text: o.near("**0.26** <b>bits</b>"), runs: [], file: .None } }) ?? ()
+        }
+        let html = graph(s.p, look())
+        assert html.split("<a class=\"sign\"").len() == 3 && !html.contains("<img")
+        for sign in html.split("aria-label=\"").filter({ part => part.contains("\"><svg x=") }) { assert sign[0..sign.find("\"") ?? 0].lines().len() <= 3 }
+        let _ = s.p.say_graph()
+    }
+}

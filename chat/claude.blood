@@ -1,0 +1,107 @@
+/// Claude Code, and pi, whose messages look alike. Calls made inside a script come after the script's own row, without a
+/// result text: their output is only in `toolUseResult`.
+namespace chat
+
+priv fn claude(mut r: Reader, row: std.json.DocNode, mut out: Vec<Step>) {
+    let (id, at, kind) = (string(row, "uuid"), time(row), string(row, "type"))
+    match kind {
+        "assistant" | "user" => {
+            let .Some(m) = row.get("message") else { return miss(mut r, "$kind without message") }
+            blocks(mut r, row, kind == "assistant", id, m, at, mut out)
+            if kind == "user" { claude_prompt(mut r, row, row, string(m, "content"), mut out) }
+        }
+        // Only a prompt that waited in line has this field. All others tell the model about its surroundings.
+        "attachment" => if row.get("attachment") is .Some(a) { if string(a, "type") == "goal_status" { goal(mut r, row, a, mut out) } else { claude_prompt(mut r, row, a, string(a, "prompt"), mut out) } },
+        "system" => add(mut r, blank(r, id, .Other, .Program, string(row, "content"), at), mut out),
+        // Nothing of the conversation. A queued prompt comes again once it is delivered.
+        "mode" | "permission-mode" | "session-owner" | "atis-latch" | "last-prompt" | "ai-title" | "tools-used" | "bridge-session" | "cost-state"
+            | "derived-from" | "frame-link" | "repl-mode" | "call-started" | "queue-operation" | "agent-name" | "continued-in" | "custom-title"
+            | "fork-context-ref" | "relocated" | "pr-link" => {}
+        name if name.starts_with("api-request") || name.starts_with("file-history-") || name.starts_with("data-flow-") || name.starts_with("artifact-") => {}
+        _ => miss(mut r, kind),
+    }
+}
+
+/// What an agent said and the calls it made.
+priv fn blocks(mut r: Reader, row: std.json.DocNode, agent: bool, id: str, m: std.json.DocNode, at: Option<core.Time>, mut out: Vec<Step>) {
+    let .Some(content) = m.get("content") else { return miss(mut r, "a message without content") }
+    let (i, each) = (0u64, content.elems())
+    while each.next(content) is .Some(b) {
+        match string(b, "type") {
+            "tool_use" | "server_tool_use" => if b.get("input") is .Some(input) { call(mut r, string(b, "id"), string(b, "name"), input, at, mut out) },
+            "toolCall" => if b.get("arguments") is .Some(input) { call(mut r, string(b, "id"), string(b, "name"), input, at, mut out) },
+            "text" if yes(row, "isApiErrorMessage") => add(mut r, blank(r, "$id:$i", .Other, .Program, string(b, "text"), at), mut out),
+            "text" if agent => add(mut r, blank(r, "$id:$i", .Said, .Agent, string(b, "text"), at), mut out),
+            "text" | "image" | "document" | "thinking" | "redacted_thinking" => {}
+            result if result.ends_with("tool_result") => claude_result(mut r, row, b, mut out),
+            other => miss(mut r, "block $other"),
+        }
+        i += 1
+    }
+}
+
+/// `origin` is the only sign of the owner that holds. `turnOrigin` is also "human" on summaries. What the owner types
+/// straight into a helper is always an attachment.
+priv fn claude_prompt(mut r: Reader, row: std.json.DocNode, about: std.json.DocNode, text: str, mut out: Vec<Step>) {
+    let (made, helper) = (yes(about, "isMeta") || yes(row, "isCompactSummary"), r.helper || yes(row, "isSidechain"))
+    let origin = string(about, "origin.kind")
+    let who: Who = if origin == "human" && !made && (!helper || string(row, "type") == "attachment") { .Owner }
+        else if origin == "peer" || origin == "coordinator" || (helper && !made) { .Agent }
+        else if string(row, "promptSource") == "sdk" { .Unsure } else { .Program }
+    prompt(mut r, string(row, "uuid"), who, text, time(row), mut out)
+}
+
+/// What the owner typed with /goal stands nowhere else, and it is logged again and again.
+priv fn goal(mut r: Reader, row: std.json.DocNode, a: std.json.DocNode, mut out: Vec<Step>) {
+    let text = string(a, "condition")
+    let key = "goal ${std.hash.xxh64(text, 0)}"
+    if !yes(a, "sentinel") || r.given.get_cloned(key) is .Some(old) && old.done { return }
+    prompt(mut r, key, if r.helper || yes(row, "isSidechain") { .Agent } else { .Owner }, text, time(row), mut out)
+    r.given.insert(key, Given { n: 0, print: 0, done: true })
+}
+
+priv fn claude_result(mut r: Reader, row: std.json.DocNode, b: std.json.DocNode, mut out: Vec<Step>) {
+    let key = string(b, "tool_use_id")
+    let step = r.open.remove(key) ?? blank(r, key, .Other, .Agent, "a result without its call", time(row))
+    let said = string(b, "content")
+    if yes(b, "is_error") { step.code = number_after(said[0..said.floor_char_boundary(40)], "Exit code ") }
+    if row.get("toolUseResult") is .Some(result) {
+        step.file = first(result, ["persistedOutputPath", "backgroundOutputPath", "outputFile"])
+        said = if result.get("stdout").is_some() { "${string(result, "stdout")}\n${string(result, "stderr")}".trim().clone() }
+            // A new file has no patch, it is all new. Neither has one that was written again as it was.
+            else if result.get("structuredPatch").is_some() {
+                let (patch, content) = (string(result, "structuredPatch"), string(result, "content"))
+                if !patch.is_empty() { patch } else { match string(result, "type") { "create" => marked("+", content), "update" => "", _ => content } }
+            }
+            else if !said.is_empty() { said }
+            else if !string(result, "file.base64").is_empty() { "[image]" }
+            else if result.get("file").is_some() || result.get("result").is_some() { first(result, ["file.content", "result"]) }
+            else { result.as_str() ?? result.encode() }
+    }
+    step.output = .Some(cut(said, OUTPUT))
+    if step.n == 0 { add(mut r, step, mut out) } else { out.push(step) }
+}
+
+/// pi. Its log doesn't say whether a prompt was typed or came from `pi -p` in a script.
+priv fn pi(mut r: Reader, row: std.json.DocNode, mut out: Vec<Step>) {
+    let (id, at) = (string(row, "id"), time(row))
+    let .Some(m) = row.get("message") else {
+        return match string(row, "type") {
+            "session" => if row.get("parentSession").is_some() { r.asker = .Agent },
+            "custom_message" => add(mut r, blank(r, id, .Told, .Program, string(row, "content"), at), mut out),
+            "compaction" | "custom" | "model_change" | "thinking_level_change" | "session_info" => {}
+            kind => miss(mut r, kind),
+        }
+    }
+    match string(m, "role") {
+        "user" => add(mut r, blank(r, id, .Told, r.asker, string(m, "content"), at), mut out),
+        "assistant" => { blocks(mut r, m, true, id, m, at, mut out); add(mut r, blank(r, "$id:error", .Other, .Program, string(m, "errorMessage"), at), mut out) }
+        "toolResult" => if r.open.remove(string(m, "toolCallId")) is .Some(step) {
+            let (said, ended) = (string(m, "content"), "Command exited with code ")
+            if yes(m, "isError") { step.code = number_after(said[std.text.rfind(said, ended) ?? said.len()..said.len()], ended) }
+            out.push(Step { output: .Some(cut(first(m, ["details.diff", "content"]), OUTPUT)), file: string(m, "details.fullOutputPath"), ..step })
+        } else { miss(mut r, "a result without its call") },
+        "system" => {}
+        role => miss(mut r, "message $role"),
+    }
+}

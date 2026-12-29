@@ -1,0 +1,72 @@
+namespace page
+
+priv fn post(text: str, pieces: Map<str, Piece>) -> str fails { core.Misfit } {
+    let story = Story.new()?
+    let h = Html.page()
+    h.pieces = pieces.clone()
+    h.wrote("", story.p, Voice.of(story.p, core.Id.project()), text, .Agent { chat: core.Id.new(.Chat, 1) })
+    h.done()
+}
+
+test "what a file says stays a text, in a table, in code and in a drawing" {
+    let evil = "<img src=x onerror=\"a\">"
+    let all: Map<str, Piece> = Map.new()
+    all.insert("a.csv", Piece { shape: .Table { rows: core.Rows { columns: [evil.clone()], rows: [[evil.clone()] for _ in 0..30] } }, from: "" })
+    all.insert("a.py", Piece { shape: .Code { from: 7, lines: [evil.clone()] }, from: "r1" })
+    let source = "flowchart LR\nA[\"<img src=x>\"] --> B\nstyle A fill:red\n"
+    let (svg, say) = sketch(source)?
+    all.insert(source.clone(), Piece { shape: .Drawing(svg), from: "" })
+    let html = post("![$evil](a.csv) ![b](a.py)\n\n```mermaid\n$source```", all)?
+    assert !html.contains("<img") && html.contains("all 30 rows") && html.contains("<span class=\"no\">7 </span>") && html.contains("file?at=a.csv")
+    assert say.starts_with("2 boxes: ") && say.ends_with("1 line between them") && html.contains("<svg") && !html.contains("red") && !html.contains("#1f2328")
+}
+
+test "a page of an agent stands in a closed frame, and only the first is open" {
+    let all: Map<str, Piece> = Map.new()
+    for name in ["a.html", "b.html"] { all.insert(name.clone(), Piece { shape: .Own, from: "" }) }
+    let html = post("![a](a.html)\n\n![b](b.html)", all)?
+    assert html.split("sandbox=\"allow-scripts\"").len() == 3 && html.split("<details open").len() == 2 && html.split("loading=\"lazy\"").len() == 3
+}
+
+test "what can't be shown is one sentence, and what nobody looked up is named" {
+    let all: Map<str, Piece> = Map.new()
+    all.insert("a.png", Piece { shape: .Gone { why: "hound didn't keep it" }, from: "" })
+    let html = post("![a](a.png)\n\n![b](b.png)", all)?
+    assert html.contains("can&#39;t be shown: hound didn&#39;t keep it") && html.contains("[picture &quot;b&quot;: b.png]")
+}
+
+test "a drawing that is none, or too big, says so" {
+    let many = "flowchart LR\n${std.text.join(["a$i --> a${i + 1}" for i in 0..2000], "\n")}"
+    for (source, says) in [("", "empty"), ("gantt\n", "can't draw"), ("flowchart LR\nA[", "line"), (many, "too big")] {
+        assert (try { sketch(source)?.1 } catch { core.Refusal { say } => say }).contains(says)
+    }
+}
+
+test "a chart names its colours and leads to its runs" {
+    let rows = core.read_rows("a.csv", "arm,n,s\nwith,3,x\nwithout,1,<y>\nwith,5,x\n")?
+    let run = core.Sample { run: core.Id.new(.Run, 6), of: core.Id.new(.Experiment, 1), how: .Some(.Code(0)), doubt: .None, hidden: false, settings: Map.new() }
+    let block = "title: Tokens\nrows: r6:a.csv\nx: arm\ny: n\ncolour: s\n"
+    let all: Map<str, Piece> = Map.new()
+    all.insert(block.clone(), Piece { shape: .Chart { title: "Tokens", drawn: core.Chart.parse(block)?.over_rows(rows, "r6", [run])? }, from: "r6" })
+    let html = post("```chart\n$block```", all)?
+    assert html.split("<circle").len() == 4 && html.contains("href=\"r6\"") && html.contains("&lt;y&gt; without: 1")
+    assert html.contains("<span class=\"c1\">x</span>") && html.contains("<g class=\"c2\">")
+}
+
+test "no odd drawing ends the server" (seed: u64) {
+    let o = core.Odd.new(seed)
+    let run = core.Sample { run: core.Id.new(.Run, 6), of: core.Id.new(.Experiment, 1), how: .Some(.Code(0)), doubt: .None, hidden: false, settings: Map.new() }
+    for _ in 0..12 {
+        for source in ["flowchart LR\n  A[one] -->|yes| B{two}\n  subgraph s\n  B --> C((3))\n  end\n", "sequenceDiagram\n  A->>B: hi\n  loop x\n  B-->>A: yes\n  end\n", "stateDiagram-v2\n  [*] --> A\n  A --> [*]\n", "pie title x\n  \"a\" : 3\n  \"b\" : 0.5\n", "classDiagram\n  A <|-- B\n  A : +int x\n"] { let _ = try sketch(o.near(source)) }
+        for text in ["step,n,s\n1,0.5,a\n", "step,n,s\n1,1e30,a\n1,1.7e30,b\n2,-1e30,<b>\n", "step,n,s\na,0,x\nb,1e-300,y\n"] {
+            let rows = core.read_rows("a.csv", o.near(text)) catch { core.Refusal { .. } => continue }
+            let block = "title: a\nrows: r6\nx: step\ny: n\ncolour: s\n"
+            let drawn = core.Chart.parse(block)?.over_rows(rows, "r6", [run.clone()]) catch { core.Refusal { .. } => continue }
+            let all: Map<str, Piece> = Map.new()
+            all.insert(block.clone(), Piece { shape: .Chart { title: "a", drawn }, from: "r6" })
+            let html = post("```chart\n$block```", all)?
+            // Only where numbers stand: a cell may say NaN.
+            for bad in ["x=\"NaN", "y=\"NaN", "MNaN", "x=\"inf", "y=\"inf"] { assert !html.contains(bad) }
+        }
+    }
+}

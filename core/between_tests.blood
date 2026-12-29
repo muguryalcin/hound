@@ -1,0 +1,188 @@
+namespace core
+
+/// c3 is a helper of c1, who made e1 and closed it.
+priv fn helper_day() -> Desk fails { Misfit, Refusal } {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "claude", session: "agent-7", parent: .Some(Id.new(.Chat, 1)) })?
+    d.chat = "c3"
+    d
+}
+
+test "a helper may check the work of its main agent, and its marks say whose helper it is" {
+    let d = helper_day()?
+    assert d.packet([]).parts[0].starts_with("NOW: a check (done, not checked)\ne1  ")
+    d.reads()?
+    assert d.mark("r1:1", "it says \"0.71\"", "mistake", "loss 0.71").contains("mistake on r1:1")
+    d.chat = "c2"
+    assert d.type("show e1").contains("(claude c3, a helper of c1, who works here, ")
+    // One that ran something for e1 worked there itself.
+    d.chat = "c3"
+    d.did("note e1 -d 'the old split stays'")?
+    assert d.mark("r1:1", "still \"0.71\"", "mistake", "loss 0.71").starts_with("NO your own chat worked on e1")
+}
+
+test "without a proof who typed it hound names both and lets nobody check" {
+    let d = helper_day()?
+    let e1 = Id.new(.Experiment, 1)
+    let either = Call { by: .Agent { chat: Id.new(.Chat, 1), unsure: true }, ..d.call() }
+    let n = d.project.write(either, either.by, e1, .Note { text: "it is slow", on: .None })?
+    assert d.project.who(d.project.entry(n).by, d.call().by) == "claude c1 or a helper"
+    assert d.project.who(d.project.entry(n).by, .Agent { chat: Id.new(.Chat, 1) }) == "claude c1 or a helper"
+    // It can be the work of a helper that was there, never of one that came later.
+    let _ = d.project.write(either, either.by, e1, .Decided { text: "the old split stays" })?
+    d.keep(.Met { id: Id.new(.Chat, 4), program: "claude", session: "agent-8", parent: .Some(Id.new(.Chat, 1)) })?
+    assert d.packet([]).parts[0].contains("you can't check it")
+    d.chat = "c4"
+    assert d.packet([]).parts[0].starts_with("NOW: a check")
+}
+
+test "what goes on in a later experiment is what that one builds on" {
+    let d = day()?
+    d.did("new later -u why -w later")?
+    d.did("done e1 'The leak drops. That goes on in e2'")?
+    assert d.project.grounds(Id.new(.Experiment, 1)).is_empty() && d.project.grounds(Id.new(.Experiment, 2)) == [Id.new(.Experiment, 1)]
+    // Once the later one has a result, an old answer can stand on it.
+    d.did("done e2 'It was the seed'")?
+    d.did("done e1 'Only a seed, see e2'")?
+    assert d.project.grounds(Id.new(.Experiment, 1)) == [Id.new(.Experiment, 2)]
+}
+
+test "a number with two digits belongs to no other experiment, and is told as one that no run has" {
+    let d = day()?
+    d.did("done e1 'it takes 0.2 seconds and leaks 0.412 bits'")?
+    d.did("new other -u why -w other")?
+    d.runs("e2", "r3", "python train.py", 0)?
+    d.did("done e2 'fine'")?
+    let c = Checked { wanted: wanted("0.2 seconds, 0.41 bits"), found: [false, false] }
+    let out = Lines.new("")
+    d.project.say_checked(d.project.result(Id.new(.Experiment, 2)) ?? 0, c, mut out)
+    assert out.text.contains("0.41 is the result of e1, 0.2 is nowhere in r3")
+}
+
+test "files that only a merge brought are not asked about" {
+    let d = day()?
+    let loss = Change { path: "loss.py", how: .Edited, added: 1, removed: 0 }
+    let out = Lines.new("")
+    d.project.say_changes(Id.new(.Run, 2), Id.new(.Run, 1), Edits { files: [loss], merged: 4 }, mut out)
+    assert out.text.contains("1 file, not mentioned: loss.py +1 -0. All")
+}
+
+test "what a helper may have done itself it can't check" {
+    let d = helper_day()?
+    let e1 = Id.new(.Experiment, 1)
+    let either = Call { by: .Agent { chat: Id.new(.Chat, 1), unsure: true }, ..d.call() }
+    d.project.read_part(d.call(), e1, 1, Packet { parts: ["x"] })?
+    // What it may have run while it read is only a look, a decision is work.
+    let n = d.project.write(either, either.by, e1, .Started { id: Id.new(.Run, 3), run: Start { command: ["true"], host: "mac", code: "" } })?
+    assert n > 0 && d.mark("r1:1", "it says \"0.71\"", "mistake", "loss 0.71").contains("mistake on r1:1")
+    let _ = d.project.write(either, either.by, e1, .Decided { text: "the old split stays" })?
+    let k = d.packet([]).parts[0].clone()
+    assert k.starts_with("NOW: a repair (1 comment to repair)") && k.contains("it says \"0.71\"") && !k.contains("HOW TO MARK") && !k.contains("REPORTS")
+    assert d.mark("r1:1", "still \"0.71\"", "mistake", "loss 0.71").starts_with("NO your own chat worked on e1, or hound can't tell")
+    // A stranger is none of them.
+    d.chat = "c2"
+    assert d.mark("r1:1", "still \"0.71\"", "mistake", "loss 0.71").contains("mistake on r1:1")
+}
+
+/// A command of c1 or one of its helpers.
+priv fn Desk.either(d: Desk) -> Call { Call { by: .Agent { chat: Id.new(.Chat, 1), unsure: true }, ..d.call() } }
+
+/// The log of this chat says that it typed an entry.
+priv fn Desk.typed(mut d: Desk, n: u64, chat: str) fails { Misfit } {
+    let (place, at) = (d.project.name(n), d.project.entry(n).at)
+    d.project.typed_by(Written { place }, Id.parse(chat) ?? Id.project(), 7, at)?
+}
+
+/// Somebody of the family opens so many parts of two, says that e1 holds, and ends. Returns the first entry of that and the last answer.
+priv fn Desk.checks(mut d: Desk, parts: u64) -> (u64, str) fails { Refusal } {
+    let (e1, from) = (Id.new(.Experiment, 1), d.project.entries.len() + 1)
+    for part in 1..=parts { d.project.read_part(d.either(), e1, part, Packet { parts: ["x", "y"] })? }
+    let _ = d.project.note(d.either(), "e1", "I ran it twice", .None, .Some("checked"), .None, NOTHING)?
+    (from, d.project.end_reading(d.either(), e1)?)
+}
+
+test "a reading and a mark count once the log says who it was, and only if they did no work there" {
+    let e1 = Id.new(.Experiment, 1)
+    for (chat, parts, counts) in [("c3", 2u64, true), ("c3", 1, false), ("c1", 2, false)] {
+        let d = helper_day()?
+        d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: e1.clone(), by: .Owner, what: .Mark { sign: .Wrong, on: Place.parse("r1"), text: "bad data" } })?
+        let (from, said) = d.checks(parts)?
+        assert said == "this counts as a check once hound knows who read, if that chat opened all 2 parts and did no work on e1"
+        assert d.project.stand(e1, d.call()).since == 0 && d.project.reader(e1, 0) is .None && !d.project.rows([e1.clone()])[0].doubt.is_empty()
+        assert d.type("show e1").contains("claude c1 or a helper: no check yet, because hound doesn't know who it was")
+        for n in from..=d.project.entries.len() { d.typed(n, chat)? }
+        assert (d.project.stand(e1, d.call()).since > 0) == counts && (d.project.reader(e1, 0) is .Some(_)) == counts
+        // The mark has a rule of its own work, not of the parts.
+        assert d.project.rows([e1.clone()])[0].doubt.is_empty() == (chat == "c3")
+        let show = d.type("show e1 --full")
+        assert show.contains(if counts { "claude c3, a helper of c1, who works here: 2 of 2 runs opened" } else if chat == "c3" { "who works here: no check, 1 of 2 parts opened" } else { "claude c1: no check, because c1 works here, 2 of 2 runs opened" })
+        assert show.contains("(claude c1, who works here, ") == (chat == "c1")
+    }
+}
+
+test "two unsure readers don't get into each other's way" {
+    let d = helper_day()?
+    let e1 = Id.new(.Experiment, 1)
+    d.keep(.Met { id: Id.new(.Chat, 4), program: "claude", session: "agent-8", parent: .Some(Id.new(.Chat, 1)) })?
+    let k = Packet { parts: ["x", "y"] }
+    assert (try d.project.end_reading(d.either(), e1)).is_err()
+    let from = d.project.entries.len() + 1
+    for part in [1u64, 1, 2] { d.project.read_part(d.either(), e1, part, k)? }
+    let _ = d.project.end_reading(d.either(), e1)?
+    assert d.project.packet(d.either(), e1, Work {}).parts[0].contains("Your check counts once hound knows who you are, if you did no work on e1.")
+    // The other one goes on after that, and leaves as many marks as the first.
+    d.project.read_part(d.either(), e1, 2, k)?
+    for i in 0..7 { assert d.project.note(d.either(), "r1:1", "it says $i", .Some("e1"), .Some("mistake"), .None, NOTHING)?.contains("mistake on") }
+    // One whose first part is still unsure can end it under its own name.
+    d.chat = "c4"
+    assert d.ends().starts_with("this counts as a check once")
+    let who = ["c3", "c4", "c3", "c3", "c4"]
+    for i in 0..5 { d.typed(from + i, who[i])? }
+    let checks = [d.project.entry(n).by.chat() for n in from..=d.project.entries.len() if d.project.checked_since(n) is .Some(_)]
+    assert checks == [Id.parse("c3"), Id.parse("c4")]
+}
+
+test "a mark says whose helper it was, also of a helper's helper" {
+    let d = helper_day()?
+    d.keep(.Met { id: Id.new(.Chat, 4), program: "claude", session: "agent-8", parent: .Some(Id.new(.Chat, 3)) })?
+    for chat in ["c3", "c4"] {
+        d.chat = chat.clone()
+        worked(d.mark("e1", "I ran it twice, says $chat", "checked", ""))?
+    }
+    d.chat = "c2"
+    let shown = d.type("show e1 --full")
+    assert shown.contains("(claude c3, a helper of c1, who works here, ") && shown.contains("(claude c4, a helper of c1, who works here, ")
+}
+
+test "a later experiment that has runs can be the evidence" {
+    let d = day()?
+    d.did("new later -u why -w later")?
+    d.runs("e2", "r3", "python train.py", 0)?
+    d.did("done e1 'No. That follows from the numbers of e2'")?
+    assert d.project.grounds(Id.new(.Experiment, 1)) == [Id.new(.Experiment, 2)] && d.project.grounds(Id.new(.Experiment, 2)).is_empty()
+}
+
+test "names in backticks and quotes are examples" {
+    let d = day()?
+    d.did("new later -u why -w later")?
+    d.did("note e2 -u 'it says `done e1` and ```r1```'")?
+    assert d.project.grounds(Id.new(.Experiment, 2)).is_empty()
+    d.did("note e2 -u 'type hound read e1, or (hound link e1 q9)'")?
+    assert d.project.grounds(Id.new(.Experiment, 2)).is_empty()
+    d.did("note e2 -u 'a line such as \"r1 failed\", or \"as e1 said\"'")?
+    assert d.project.grounds(Id.new(.Experiment, 2)).is_empty()
+    d.did("note e2 -u 'a lone ` and then e1'")?
+    assert d.project.grounds(Id.new(.Experiment, 2)) == [Id.new(.Experiment, 1)]
+    d.did("note e2 -u 'hound run e1 -- ls, but the hound run r1 gave 0.7'")?
+    assert d.project.grounds(Id.new(.Experiment, 2)) == [Id.new(.Experiment, 1), Id.new(.Run, 1)]
+}
+
+test "a helper without a known name is told of the parts, also if hound knows by now who opened one" {
+    let (d, e1) = (helper_day()?, Id.new(.Experiment, 1))
+    d.project.read_part(d.call(), e1, 1, Packet { parts: ["x", "y", "z"] })?
+    // A file that was opened last is no part of the check.
+    let _ = d.project.write(d.call(), d.call().by, e1, .Read { part: 0, of: 0, named: [Kept { path: "long.py", print: "abc" }] })?
+    let call = Call { by: By.Agent { chat: Id.new(.Chat, 1), unsure: true }, ..d.call() }
+    assert d.project.mark(call, e1, "e1", "it looks fine", "checked")?.ends_with(". Whoever began hound read e1 has to open all 3 parts")
+    assert d.project.end_reading(call, e1)?.contains("if that chat opened all 3 parts")
+}

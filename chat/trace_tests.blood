@@ -1,0 +1,38 @@
+namespace chat
+
+priv fn step(kind: Kind, text: str, output: str = "") -> Step { Step { n: 1, key: "k", kind, who: .Agent, text: text.clone(), output: .Some(output.clone()), code: .None, at: .None, source: 0 } }
+
+test "only a step that really added the line to this file counts as sure" {
+    let l = Line { path: "a.py", text: "lr = 3" }
+    assert step(.Edited, "Edit /birds/a.py", " x\n-lr = 1\n+    lr = 3").wrote(l) == [("/birds", true)] && step(.Edited, "Write a.py", "+import x\n+    lr = 3").wrote(l) == [("", true)]
+    // Older steps show a new file without signs. The folder says whether it is this file.
+    assert step(.Edited, "Write /birds/a.py", "import x\nlr = 3\n").wrote(l) == [("/birds", false)] && step(.Edited, "Edit /birds/docs/a.py", "+lr = 3").wrote(l) == [("/birds/docs", true)]
+    // Not new, gone, only moved, a failed edit, another file, or only read.
+    for (text, output) in [("Edit /birds/a.py", " lr = 3\n+x"), ("Edit /birds/a.py", "-lr = 3\n+x"), ("Edit /birds/a.py", "-lr = 3\n x\n+  lr = 3"), ("Edit /birds/a.py", "Error: String to replace not found in file.\nString: x\nlr = 3\ny"),
+        ("Edit /birds/a.pyx", "+lr = 3"), ("Edit /birds/aa.py", "+lr = 3"), ("apply_patch /birds/a.py", "lr = 3")] { assert step(.Edited, text, output).wrote(l).is_empty() }
+    assert step(.Looked, "Read /birds/a.py", "+lr = 3").wrote(l).is_empty()
+}
+
+test "a patch of Codex is read file by file, and a new and a deleted file have signs" {
+    let steps = read(.Codex, [r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"c3","changes":{"/b/a.py":{"type":"update","unified_diff":"@@ -1 +1,2 @@\n old = 1\n+new = 2\n"},"/b/b.py":{"type":"add","content":"in b\n"},"/b/c.py":{"type":"delete","content":"in c\n"}}}}}"#])?
+    let wrote = [steps[0].wrote(Line { path: path.clone(), text: text.clone() }).len() for (path, text) in [("a.py", "new = 2"), ("a.py", "old = 1"), ("a.py", "in b"), ("b.py", "in b"), ("c.py", "in c")]]
+    assert wrote == [1, 0, 0, 1, 0]
+}
+
+test "a file that Claude Code writes is new, or changed, or the same as before" {
+    let wrote: Vec<bool> = []
+    for result in [r#"{"type":"create","content":"lr = 3\nx","structuredPatch":[]}"#, r#"{"type":"update","content":"lr = 3\nx","structuredPatch":[]}"#, r#"{"type":"update","content":"lr = 3\nx","structuredPatch":[{"lines":[" lr = 3","+x"]}]}"#, r#""Error: File has not been read yet""#] {
+        let steps = read(.Claude, [r#"{"type":"assistant","uuid":"b","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"/b/a.py"}}]}}"#,
+            r#"{"type":"user","uuid":"d","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},"toolUseResult":RESULT}"#.replace("RESULT", result)])?
+        wrote.push(steps[1].wrote(Line { path: "a.py", text: "lr = 3" }) == [("/b", true)])
+    }
+    assert wrote == [true, false, false, false]
+}
+
+test "a script may have written a line, with any quotes around it, but not if it writes nothing" {
+    let l = Line { path: "a.py", text: "print(\"a\\n\")" }
+    assert step(.Ran, "cat <<E >a.py\nprint(\"a\\n\")\nE").may_have_written(l)
+    assert step(.Ran, "await write('a.py', 'print(\\\"a\\\\n\\\")')").may_have_written(l)
+    assert !step(.Ran, "grep 'print(\"a\\n\")' a.py").may_have_written(l) && !step(.Said, "write print(\"a\\n\")").may_have_written(l)
+    assert l.core() == "print(" && Line { path: "a", text: "ü = \"\"" }.core() == "ü = "
+}

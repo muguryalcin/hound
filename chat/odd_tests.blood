@@ -1,0 +1,61 @@
+namespace chat
+
+priv const LINES: [str; 13] = [
+    r#"{"type":"user","uuid":"a","timestamp":"2026-01-02T03:04:05.678Z","origin":{"kind":"human"},"cwd":"/birds","message":{"content":"try it"}}"#
+    r#"{"type":"attachment","uuid":"c","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":"wait"}}"#
+    r#"{"type":"assistant","uuid":"b","message":{"content":[{"type":"text","text":"I look"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"hound done e1 good"}}]}}"#
+    r#"{"type":"user","uuid":"d","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"Exit code 1\nno"}]},"toolUseResult":{"structuredPatch":[{"lines":["-a","+b"]}]}}"#
+    r#"{"type":"session_meta","payload":{"id":"s","cwd":"/birds","source":{"subagent":{}},"originator":"codex-tui","subagent_history_start_ordinal":3}}"#
+    r#"{"ordinal":7,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"i","content":[{"type":"text","text":"go"}]}}}"#
+    r#"{"type":"response_item","payload":{"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{\"cmd\":\"make\"}"}}"#
+    r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"Process exited with code 2\nOutput:\nbuilt"}}"#
+    r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"c3","changes":{"a.py":{"type":"update","unified_diff":"+b"}}}}}"#
+    r#"{"type":"session","version":3,"id":"s","parentSession":"p"}"#
+    r#"{"type":"message","id":"b","message":{"role":"assistant","content":[{"type":"text","text":"ok"},{"type":"toolCall","id":"t","name":"bash","arguments":{"command":"make"}}]}}"#
+    r#"{"type":"message","id":"c","message":{"role":"toolResult","toolCallId":"t","isError":true,"content":[{"type":"text","text":"bad\n\nCommand exited with code 2"}]}}"#
+    r#"{"type":"tool","id":"t","name":"bash","state":{"status":"completed","input":{"command":"make"},"content":[{"type":"text","text":"built"}],"metadata":{"exit":0}},"text":"go","time":{"created":5}}"#
+]
+
+/// What people and agents can see of these steps.
+priv fn show(steps: Vec<Step>, words: str) {
+    let (c, now) = (core.Id.new(.Chat, 1), core.Time { ms: 0 })
+    let _ = (quote(steps, words), listed(latest(steps), c, now, 180, false, words), work(steps, core.Id.new(.Experiment, 1), now, .None))
+    for s in steps { let _ = (s.full(c, now, 0), s.is_own()); assert s.n > 0 }
+}
+
+test "no odd log ends the server" (seed: u64) {
+    let o = core.Odd.new(seed)
+    for program in [Program.Claude, .Codex, .Pi] {
+        let (r, steps): (Reader, Vec<Step>) = (Reader.new(program, seed % 2 == 0), [])
+        for _ in 0..3 { for line in LINES {
+            let line = std.text.from_utf8_lossy(o.bytes(line))
+            steps.append_move(r.feed(line))
+            let _ = read_head([line])
+        } }
+        r = r.again(steps)
+        let _ = r.typed(["hound", o.text()])
+        show(steps, o.text())
+    }
+    let rows = Reader.new(.Opencode, false)
+    for i in 0..40 {
+        let data = o.near(LINES[12])
+        show(rows.feed_message(Message { seq: o.below(4), id: "m$i", kind: ["user", "assistant", data.clone()][o.below(3)].clone(), data: "{\"content\":[$data]}", parts: [data.clone()] }), "go")
+    }
+}
+
+test "no odd row ends the server" (seed: u64) {
+    let o = core.Odd.new(seed)
+    let r = Reader.new(.Antigravity, false)
+    for i in 0..60 {
+        let row: Vec<u8> = [8, [14u8, 15, 17, 23, 101, 21, 255][o.below(7)], o.below(2).to_u8()]
+        let call = field(1, std.bytes.of_str("t${o.below(3)}"), 0)
+        for (name, text) in [(2u64, "run_command"), (3, "{\"CommandLine\":\"make\"}")] { call.append_move(field(name, o.bytes(text), 0)) }
+        for name in [5u64, 19, 20, 24, 31, 114, 140] {
+            let inside: Vec<u8> = []
+            for k in [1u64, 2, 3, 4, 7, 8] { inside.append_move(if o.below(3) == 0 { field(k, o.bytes("words"), 0) } else { field(k, call, 0) }) }
+            row.append_move(field(name, inside, 0))
+        }
+        for _ in 0..o.below(3) { row[3 + o.below(row.len() - 3)] = o.below(256).to_u8() }
+        show(r.feed_payload(i, row.slice(0, row.len() - o.below(2) * o.below(row.len()))), "words")
+    }
+}

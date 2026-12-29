@@ -1,0 +1,7 @@
+# made by building and testing
+/build/
+/tmp/
+.blood/
+*.o
+/.claude/worktrees/
+__pycache__/

@@ -1,0 +1,142 @@
+/// The side of this machine for a run on another one. The holder holds it like any program, so what it prints is what
+/// the job printed.
+namespace app
+
+priv const FIRST: i32 = 250
+
+/// Which machine somebody means, as the owner or an agent wrote it down once.
+fn machine(home: str, name: str) -> core.Machine needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let (file, known) = ("$home/machines/$name.json", machines(home))
+    if !known.contains(name) { fail Refusal { why: "hound knows no machine $name${if known.is_empty() { "" } else { ", only ${std.text.join(known, ", ")}" }}. What to write into $file: hound help run" } }
+    let m = read_json<core.Machine>(file)?
+    if m.fault().is_empty() { m } else { fail Refusal { why: "$file: ${m.fault()}" } }
+}
+fn machines(home: str) -> Vec<str> needs { std.sys.Fs } { [e.name[0..e.name.len() - 5].clone() for e in std.sys.Fs.list("$home/machines") ?? [] if e.name.ends_with(".json")] }
+
+struct Away { dir: str, t: core.Trip, heard: i32, aim: core.Aim = .Follow, at: u64 = 0, code: u8 = 125, gone: u64 = 0, known: core.Job = core.Job {}, told: str = "" }
+
+/// Tells the server what the job does. A full disk doesn't stop it.
+fn Away.tell(mut a: Away, now: str) needs { std.sys.Fs } {
+    a.known.now = now.clone()
+    let text = std.json.encode(a.known)
+    if text == a.told { return }
+    std.sys.Fs.write_atomic("${a.dir}/job.json", text) ?? ()
+    a.told = text
+    ring_bell(std.path.normalize("${a.dir}/../../../../mail")) ?? ()
+}
+
+/// Waits so long, or until somebody wants the job to end.
+fn Away.stops(a: Away, ms: i32) -> bool needs { Machine } {
+    if hold.wait([(a.heard, false)], ms).items[0].revents == 0 { return false }
+    let numbers: [u8; 8] = [0; 8]
+    let _ = std.sys.read_raw(a.heard, mut numbers) ?? 0
+    true
+}
+
+/// Brings the code there, only what is missing. Returns what went wrong.
+fn Away.push(a: Away) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let t = a.t
+    let git = std.sys.argv_command(["git", "--git-dir=${t.git}", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=${t.ssh(false)}", "push", "-q", "--receive-pack=${t.receive(code.ATTRIBUTES)}", "${t.machine.ssh}:${t.home}/code.git", "${t.tree}:refs/hound/${t.run}-${t.tree}"])
+    let end = std.sys.Process.run_status(git)?
+    if end.status == std.sys.Exit.Code(0) { "" } else { "${end.stderr.trim().replace("\n", " ")} " }
+}
+
+/// Sends the script and takes the answer apart. Returns its last line, or nothing if the line broke.
+fn Away.listen(mut a: Away) -> str needs { Machine } fails { std.sys.IoError } {
+    let words = a.t.ssh(a.aim == .Stop).split(" ")
+    words.append_move([a.t.machine.ssh.clone(), "bash -c 'exec bash -ls 3>&1 >/dev/null'"])
+    // The holder ends our group after some seconds, and the job has to be stopped anyway.
+    let line = std.sys.spawn_io(std.sys.argv_command(words), std.sys.SpawnOptions { own_group: a.aim == .Stop, ..std.sys.SpawnOptions.piped() })?
+    if (try line.write_all(a.t.script(a.aim, a.at))).is_err() { std.sys.IoChild.abort(move line); return "" }
+    line.close_stdin()
+    let (bytes, last) = (std.bytes.Bytes.new(), "")
+    a.gone = 0
+    a.known.left = []
+    while last.is_empty() {
+        let .Some(end) = std.bytes.find_byte_opt(bytes.view_of(), '\n') else {
+            if (line.read_stdout_some(mut bytes) ?? 0) == 0 { break }
+            continue
+        }
+        let text = std.text.from_utf8_lossy(bytes.view_of()[0..end])
+        let (word, rest) = core.halves(text)
+        let (number, path) = core.halves(rest)
+        let size = std.num.parse_u64(number) ?? 0
+        bytes.consume(end + 1)
+        while (word == "out" || word == "file") && bytes.len() < size { if (line.read_stdout_some(mut bytes) ?? 0) == 0 { break } }
+        let part = std.num.min(size, bytes.len())
+        // Without a holder nobody hears it, and the job goes on.
+        let gone = word == "now" && hold.lost(a.dir)
+        match word {
+            "job" => a.known.id = rest
+            "now" => match core.phase(rest) {
+                _ if gone => last = "done"
+                .Waits => { a.gone = 0; a.tell("waits in the queue of ${a.t.name}, job ${a.known.id}") }
+                .Runs => { a.gone = 0; a.tell("") }
+                .Unknown => {}
+                // Over a network disk the end can come a minute late.
+                .Gone => { a.gone += 1; if a.gone == 4 { last = "gone $rest" } }
+            }
+            "out" => {
+                // Whoever read it may be gone, as in hound run ... | head. Without a holder nobody wanted the job to end.
+                if !(std.sys.Stdio.write_out_or_broken_pipe(bytes.view_of()[0..part]) ?? false) && a.aim == .Follow { if hold.lost(a.dir) { last = "done" } else { a.aim = .Stop }; break }
+                a.at += part
+                bytes.consume(part)
+            }
+            // Told at once, because the rest may not come through. Only the first counts: after a stop the job has an end too.
+            "over" | "stopped" if !a.known.trouble.is_empty() => {
+                if word == "over" { a.code = size.to_u8(); a.known.over = .Some(a.code) }
+                a.known.trouble = ""
+                a.tell("")
+            }
+            "end" => a.code = size.to_u8()
+            "file" if part == size && core.is_within(path) => {
+                let to = "${a.t.files}/$path"
+                try { std.sys.Fs.make_dir_all(std.path.parent(to) ?? a.t.files)?; std.sys.Fs.write_atomic(to, bytes.view_of()[0..size])? } catch { std.sys.IoError { kind, .. } => a.known.left.push("$path, because here: ${kind.message()}") }
+                bytes.consume(size)
+            }
+            "left" => a.known.left.push("$path, ${size_of(size / 1000)}")
+            "no" | "done" => last = text
+            _ => {}
+        }
+    }
+    std.sys.IoChild.abort(move line)
+    last
+}
+
+/// The role away: sends the code, starts the job and copies what it prints until its end. Returns the job's exit code.
+pub fn away(dir: str) -> u8 needs { Machine } fails { Refusal, std.sys.IoError, std.os.Errno } {
+    let a = Away { dir: dir.clone(), t: read_json<core.Trip>("$dir/away.json")?, heard: hold.Sys.hear([hold.INT, hold.TERM])? }
+    let (name, pause, asked) = (a.t.name.clone(), 0i32, false)
+    a.tell("sends its code to $name")
+    let trouble = a.push()?
+    if a.stops(0) { return 130 }
+    if !trouble.is_empty() { std.sys.Stdio.eprintln("hound: nothing was started on $name. $trouble"); return 125 }
+    loop {
+        if a.stops(pause) { a.aim = .Stop }
+        if a.aim == .Stop && !asked {
+            asked = true
+            // Said before it is tried, because the holder waits only ten seconds.
+            a.known.trouble = a.t.unstopped(a.known.id)
+            a.tell("")
+            pause = 0
+        }
+        if hold.lost(a.dir) { return 125 }
+        let before = a.at
+        let (word, why) = core.halves(a.listen()?)
+        match word {
+            "done" => { a.tell(""); return if a.aim == .Stop && a.known.over.is_none() { 130 } else { a.code } }
+            "no" => { std.sys.Stdio.eprintln("hound: $name says: $why"); a.tell(""); return 125 }
+            "gone" => {
+                std.sys.Stdio.eprintln("hound: job ${a.known.id} is gone from $name${if why.is_empty() { "" } else { " ($why)" }}, and nobody saw how it ended")
+                a.known.lost = true
+                a.aim = .Rest
+                pause = 0
+                continue
+            }
+            _ => {}
+        }
+        if a.aim == .Stop && !a.known.trouble.is_empty() && pause > 2 * FIRST { std.sys.Stdio.eprintln("hound: ${a.known.trouble}"); return 130 }
+        if a.aim == .Follow { a.tell("has no line to $name${if a.known.id.is_empty() { "" } else { ", job ${a.known.id}" }}") }
+        pause = if a.at > before || pause == 0 { FIRST } else { std.num.min(pause * 2, 60_000) }
+    }
+}

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Runs a heavy command as soon as one of a few places is free, so that many agents together
+# can't overload the Mac:  ./slot blood test
+# The number of places: HOUND_SLOTS, 4 if unset. Inside a slot, further calls run at once.
+[ $# -gt 0 ] || { echo "usage: ./slot COMMAND..." >&2; exit 2; }
+[ -z "${HOUND_IN_SLOT:-}" ] || exec "$@"
+export HOUND_IN_SLOT=1
+command -v lockf >/dev/null || exec "$@"
+dir="$HOME/.cache/hound-dev/slots"
+mkdir -p "$dir"
+while :; do
+    i=0
+    while [ $i -lt "${HOUND_SLOTS:-4}" ]; do
+        i=$((i + 1))
+        # lockf says 75 when somebody else holds this place, so a command's own 75 becomes 1.
+        lockf -k -s -t 0 "$dir/$i" sh -c '"$@"; code=$?; [ $code -ne 75 ] || code=1; exit $code' sh "$@"
+        code=$?
+        [ $code -eq 75 ] || exit $code
+    done
+    sleep 1
+done

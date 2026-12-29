@@ -1,0 +1,49 @@
+/// Texts that nobody expects, for the tests of all packages: whatever comes from outside can look like this, and
+/// none of it may end the server. The same seed gives the same texts again.
+namespace core
+
+priv const ODD: [str; 134] = [
+    "", " ", "  ", "\n", "\n\n", "\r\n", "\t", "\x00", "\x7f", "a", "A leak", "ışık", "Ünal", "İ", "жук", "中文字", "עברית", "हिन्दी", "e\u{301}", "🔥", "👩\u{200d}🔬"
+    "\u{2014}", "\u{2026}", "\u{201c}", "\u{feff}", "\u{2028}", "½", "٣", "\u{fffd}", "\u{10ffff}"
+    "0", "-1", "007", "0.26", ".5", "5.", "1e", "3e-4", "1e308", "-1e308", "5e-324", "1e999", "-1e999", "NaN", "inf", "41", "9999999999999999", "9223372036854775807", "-9223372036854775808"
+    "18446744073709551615", "18446744073709551616", "\x1b[31m", "\x1b[0m", "\x1b[", "\x1b[99999999999999999999A", "\x1b[9999999C", "\x1b[5A", "\x1b[2K", "\x1b]0;", "\r", "\x08"
+    "\"", "'", "`", "```", "\\", "\\u", "{", "}", "[", "]", "[]", "{}", ":", ": ", ",", ";", "=", "|", "|---|", "a|b", "# ", "## ", "- ", "1. ", "> ", "*", "**", "_", "[a](", ")", "![x](y.png)", "<b>", "<img src=", "<!--", "&", "&amp;", "$$", "%", "%ff", "%C4", "?", "#", "@"
+    "/", "../", "~/", "/etc/x", ".csv", "train.py:41", "train.py@ab:3", "e1", "e1.2", "e1.0", "e1.18446744073709551615", "r1:41", "r1:0", "r1:18446744073709551615", "c1:1", "q1", "project", "e0", "e18446744073709551615", "e99999999999999999999", "x1"
+    "--", "-", "-u", "--hours", "+", "@@ -1 +", "@@ -1,2 +18446744073709551615 @@", "to", "hound"
+]
+
+priv const NUMBERS: [str; 12] = ["0", "1", "3", "-1", "NaN", "5e-324", "1e308", "1e999", "9999999999999999", "9223372036854775807", "-9223372036854775808", "18446744073709551615"]
+
+pub struct Odd { priv rng: std.rand.Rng }
+
+pub fn Odd.new(seed: u64) -> Odd { Odd { rng: std.rand.seeded(seed) } }
+
+pub fn Odd.below(mut o: Odd, n: u64) -> u64 { o.rng.below(n) }
+
+pub fn Odd.text(mut o: Odd) -> str {
+    let s = ""
+    for _ in 0..o.below(6) { s.push(ODD[o.below(ODD.len())]) }
+    // A word without an end is rare, because everything takes longer with it.
+    if o.below(60) == 0 { s.push(std.text.repeat("ığ🔥x", 500)) }
+    s
+}
+
+pub fn Odd.number(mut o: Odd) -> str { NUMBERS[o.below(NUMBERS.len())].clone() }
+
+/// A text that is right except for a few places, so that it gets further than one that is odd all over.
+pub fn Odd.near(mut o: Odd, right: str) -> str {
+    let s = right.clone()
+    for _ in 0..o.below(3) + 1 {
+        let from = s.floor_char_boundary(o.below(s.len() + 1))
+        let to = std.num.max(from, s.floor_char_boundary(std.num.min(from + o.below(2) * o.below(12), s.len())))
+        s = "${s[..from]}${ODD[o.below(ODD.len())]}${s[to..]}"
+    }
+    s
+}
+
+/// The same as bytes that can be no text any more.
+pub fn Odd.bytes(mut o: Odd, right: str) -> Vec<u8> {
+    let b = std.bytes.of_str(o.near(right))
+    for _ in 0..o.below(4) { if !b.is_empty() { b[o.below(b.len())] = o.below(256).to_u8() } }
+    b.slice(0, b.len() - o.below(2) * o.below(b.len() + 1))
+}

@@ -1,0 +1,219 @@
+/// Gets a reader what is outside of the record: code, outputs and files. The core puts it together.
+namespace app
+
+/// More of one output isn't shown. Its file is still there.
+priv const MOST_OUTPUT: u64 = 64_000_000
+/// How many changed files of one run are shown. The others are named.
+priv const MOST_PATCHES: u64 = 12
+/// A file with more changed lines is only named.
+priv const MOST_LINES: u64 = 1_500
+/// git knows this one without having it: a folder with nothing in it.
+priv const EMPTY: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, end: bool, checks: Vec<str>) -> str needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+    let print = if core.Place.in_run(name) is .Some((.File { path, .. }, run)) { p.found_by(call, path, p.a_run("$run")?)?.1 } else if core.Place.parse(name) is .File { print, .. } { print.clone() } else { "" }
+    if !print.is_empty() {
+        let k = core.Packet.from_lines(core.printed_lines(p.content(print) ?? fail Refusal { why: "hound didn't keep $name" }))
+        let say = k.page(name, part)?
+        p.project.open_file(by, print, part, k.parts.len())?
+        return say
+    }
+    let id = p.project.named(name)?
+    if id.kind() == .Run {
+        let .Some(text) = p.printed(id) else { fail Refusal { why: "the output of $id is gone or too long. If it is there, it is in ${p.run_dir(id)}/out" } }
+        let k = core.Packet.from_lines(core.printed_lines(text))
+        let say = k.page(name, part)?
+        // Of a running one nobody has seen everything.
+        if p.project.state(id) == .Ended { p.project.read_part(by, id, part, k)? }
+        return say
+    }
+    if id.kind() != .Experiment { fail Refusal { why: "a reader reads an experiment, a run or a file of a run: hound read e48" } }
+    let file = p.packet_file(by, id)
+    if end {
+        let say = p.project.end_reading(by, id)?
+        // Other helpers of the same chat may still read it.
+        if !by.by.is_unsure() { std.sys.Fs.remove(file) ?? () }
+        return say
+    }
+    let kept = p.kept_packet(by, id, part)
+    if kept is .None && part > 1 && p.project.continues(id, by.by, part) { fail Refusal { why: "the parts that you began with are gone. Begin again with: hound read $id" } }
+    let k = if kept is .Some(k) { k.clone() } else { p.packet(call, by, id, checks) catch { code.GitError { text } => fail Refusal { why: text }, e => fail e } }
+    let say = k.page(name, part)?
+    // Only who checks has to have opened everything.
+    if k.is_check { p.project.read_part(by, id, part, k)? }
+    // One part that is no check, as the line to pass on, leaves the parts of a helper alone.
+    if kept is .None && (k.is_check || k.parts.len() > 1) {
+        std.sys.Fs.make_dir_all("${p.dir}/reads")?
+        std.sys.write_text(file, std.json.encode(k))?
+    }
+    say
+}
+
+/// All of a family share it, because hound can know the name of a helper at one part and not at the next.
+priv fn Loaded.packet_file(p: Loaded, by: core.Call, id: core.Id) -> str {
+    let family = if by.by.chat() is .Some(chat) { p.project.starters(chat) } else { [] }
+    "${p.dir}/reads/${if family.is_empty() { by.by.chat() ?? core.Id.project() } else { family[family.len() - 1].clone() }}-$id.json"
+}
+
+/// The parts that somebody has begun to read. Whoever begins a check gets new ones, or they would check what was there before.
+fn Loaded.kept_packet(p: Loaded, by: core.Call, id: core.Id, part: u64) -> Option<core.Packet> needs { std.sys.Fs } {
+    let k = read_json<core.Packet>(p.packet_file(by, id)) ?? return .None
+    if p.project.continues(id, by.by, part) || part > 1 && !k.is_check { .Some(k) } else { .None }
+}
+
+priv fn Loaded.packet(mut p: Loaded, call: Call, asked_by: core.Call, id: core.Id, checks: Vec<str>) -> core.Packet needs { Machine } fails { code.GitError, std.sys.IoError } {
+    let (s, top) = (p.project.stand(id, asked_by), p.folder_of(id))
+    let roots = [c.root for c in s.comments if c.turn == .Agent || c.chain[c.chain.len() - 1] > s.since]
+    let w = core.Work { folder: top.clone(), checks: checks.clone(), texts: p.texts_at(roots), named: if s.step == .Recheck { s.named.clone() } else { [] } }
+    let by = core.Call { moved: p.moved(top, roots, w.texts), ..asked_by.clone() }
+    if !p.project.needs_work(by.by, id, s) { return p.project.packet(by, id, w) }
+    if p.code is .Some(c) {
+        // Who changes code works in a copy, and there git knows what is new better than the runs do.
+        if top != p.options.top { p.code_since(c, top, id, if s.step == .Recheck { s.since } else { 0 }, mut w)? }
+    }
+    if w.change is .Some(_) || s.step == .Begin { return p.project.packet(by, id, w) }
+    p.know_writers()
+    w.runs = [p.look_at(call, run)? for run in p.project.runs_of(id) if s.step != .Recheck || p.project.arrived(run) > s.since]
+    w.missing = p.project.workers(id).filter { chat => !(std.sys.Fs.exists("${p.dir}/chats/$chat.json") ?? false) }
+    w.later = p.changed_later(id)?
+    p.project.packet(by, id, w)
+}
+
+/// How the code in a copy differs from the main branch, or from what the check saw that began with an entry, or else from the last run before it, without what a merge brought.
+priv fn Loaded.code_since(p: Loaded, c: code.Code, top: str, id: core.Id, before: u64, mut w: core.Work) needs { Machine } fails { code.GitError, std.sys.IoError } {
+    let starts = [r.clone() for r in p.project.runs_of(id) if p.project.started(r).copy == top && !p.project.started(r).code.is_empty()]
+    let more = if starts.is_empty() { [] } else { p.scripts(p.project.started(starts[starts.len() - 1]), top) }
+    let now = core.Start { command: [], host: "", code: c.save(top, more)?.tree, commit: c.commit(top).0 }
+    w.code = now.code.clone()
+    w.commit = now.commit.clone()
+    let main = c.since_main(top)
+    if main is .Some((theirs, tree, commit)) {
+        w.since = commit.clone()
+        w.branch = theirs.between(tree, now.code)
+    }
+    let (git, base, all): (code.Code, str, Vec<core.Change>) = (c.clone(), "", [])
+    starts.retain { r => p.project.thread(r).opened < before }
+    let old = p.project.checked_code(before)
+    if old is .None && starts.try_pop() is .Some(run) {
+        old = .Some(p.project.started(run))
+        w.after = .Some(run.clone())
+    }
+    // All of the branch is new to whoever gets it.
+    if old is .None { w.named = [] }
+    // What nobody opened can be another content now, or gone.
+    w.named = c.prints(now.code, [k.path.clone() for k in w.named])?
+    if old is .Some(old) {
+        if !old.commit.is_empty() { w.since = old.commit[0..7].clone() }
+        base = old.code.clone()
+        all = c.own_changes(top, old.commit, now, c.changes(base, now.code, false)?)
+    } else if main is .Some((theirs, tree, _)) {
+        git = theirs.clone()
+        base = tree.clone()
+        all = git.changes(base, now.code, false)?
+    }
+    // Then it is what differs between the runs.
+    if all.is_empty() { return }
+    all.sort_by { a, b => std.Ord.cmp((is_beside(a.path), a.path.clone()), (is_beside(b.path), b.path.clone())) }
+    let short = [f.path.clone() for f in all if f.added + f.removed <= MOST_LINES]
+    let texts = git.patches(base, now.code, ["-U3"], short)?
+    let prints = c.prints(now.code, [f.path.clone() for f in all])?
+    w.change = .Some([core.Patch { path: f.path.clone(), print: if prints.find({ k => k.path == f.path }) is .Some(k) { k.print.clone() } else { "" }, text: texts.get_cloned("a/${f.path} b/${f.path}") } for f in all])
+}
+
+/// Tests and documents are read after the code.
+priv fn is_beside(path: str) -> bool { core.is_test("", path) || path.ends_with(".md") || path.starts_with("docs/") }
+
+/// A run with what changed before it. Files that are still as a run left them are only named.
+priv fn Loaded.look_at(p: Loaded, call: Call, run: core.Id) -> core.Seen needs { Machine } fails { code.GitError, std.sys.IoError } {
+    let start = p.project.started(run)
+    let since = p.project.compared(run)
+    let old = if since is .Some(r) { p.project.started(r).code } else { EMPTY }
+    let seen = core.Seen { run: run.clone(), since: since.clone(), printed: p.printed(run) }
+    let .Some(c) = p.code else { return seen }
+    let did = p.did(run)
+    seen.partly = did.partly.clone()
+    let read = [f.path.clone() for f in did.read]
+    let saved: std.Set<str> = std.Set.new()
+    if !start.code.is_empty() { for k in c.prints(start.code, read.filter { f => !f.starts_with("/") })? { let _ = saved.insert(k.path.clone()) } }
+    seen.unsaved = read.filter { f => !saved.contains(f) }
+    if start.code.is_empty() || old.is_empty() { return seen }
+    let since_commit = if since is .Some(r) { p.project.started(r).commit } else { "" }
+    for f in c.own_changes(call.top, since_commit, start, c.changes(old, start.code)?) {
+        if since is .None && !read.contains(f.path) && !start.names(f.path) { continue }
+        if p.came(f.path, call.top) is .Some(by) { seen.made.push_entry(by, f.path.clone()) } else { seen.changes.push(f.clone()) }
+    }
+    // The program itself first, then what was edited, the biggest change first.
+    seen.changes.sort_by { a, b =>
+        let (x, y) = (rank(a, start), rank(b, start))
+        if x == y { std.Ord.cmp(b.added + b.removed, a.added + a.removed) } else { std.Ord.cmp(x, y) }
+    }
+    let first = [f.path.clone() for f in seen.changes]
+    let prints = p.prints(code.Saved { tree: start.code.clone(), big: [] }, first)
+    prints.append_move(p.prints(code.Saved { tree: old.clone(), big: [] }, first))
+    for i in 0..first.len() {
+        let print = if prints.find({ k => k.path == first[i] }) is .Some(k) { k.print.clone() } else { "" }
+        let text: Option<str> = if i < MOST_PATCHES { .Some(c.patch(old, start.code, first[i])?) } else { .None }
+        seen.patches.push(core.Patch { path: first[i].clone(), print, text })
+    }
+    seen
+}
+
+priv fn rank(f: core.Change, start: core.Start) -> u64 { if start.names(f.path) { 0 } else if f.how == .Edited { 1 } else { 2 } }
+
+/// What is different in the folder now from the last run behind the result.
+priv fn Loaded.changed_later(p: Loaded, id: core.Id) -> Vec<core.Change> needs { Machine } fails { code.GitError, std.sys.IoError } {
+    let .Some(n) = p.project.result(id) else { return [] }
+    let .Result { runs, .. } = p.project.entry(n).what else { return [] }
+    if runs.is_empty() { return [] }
+    let .Some(c) = p.code else { return [] }
+    let start = p.project.started(runs[runs.len() - 1])
+    let top = if start.copy.is_empty() { p.options.top.clone() } else { start.copy.clone() }
+    // A copy goes away when its work is done.
+    if start.code.is_empty() || !std.sys.Fs.exists(top)? { return [] }
+    c.changes(start.code, (c.save(top, p.scripts(start, top))?).tree)?.filter { f => p.came(f.path, top) is .None }
+}
+
+/// What a run printed.
+fn Loaded.printed(p: Loaded, run: core.Id) -> Option<str> needs { std.sys.Fs } {
+    let (f, bytes) = (pack.open("${p.run_dir(run)}/out") ?? return .None, std.bytes.Bytes.new())
+    if f.lengths.len() > MOST_OUTPUT || (try f.read(0, MOST_OUTPUT, mut bytes)).is_err() { return .None }
+    .Some(bytes.into_str_lossy())
+}
+
+fn Loaded.content(p: Loaded, print: str) -> Option<str> needs { std.sys.Process } {
+    let .Some(c) = p.code else { return .None }
+    try { .Some(std.text.from_utf8_lossy(c.read(print, "")?)) } catch { code.GitError { .. } | std.sys.IoError { .. } => .None }
+}
+
+/// What stands at a place that somebody wants to mark: an output, or a file as the runs of the experiment
+/// had it, the latest first, and then as it is now.
+fn Loaded.held(mut p: Loaded, call: Call, by: core.Call, place: str, on: Option<str>) -> Vec<core.Held> needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    let here = core.Place.parse(place)
+    if here is .Line { run, .. } | .Whole { id: run } {
+        let id = p.project.named("$run")?
+        if id.kind() != .Run { return [] }
+        let .Some(text) = p.printed(id) else { return [] }
+        return [core.Held { place: here, text: std.text.join(core.printed_lines(text), "\n") }]
+    }
+    let .File { path, line, print } = here else { return [] }
+    p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+    // Named from where the reader stands, or as hound names it.
+    let names = [std.text.strip_prefix(std.path.normalize(std.path.join(call.dir, path)), "${call.top}/") ?? path.clone(), path.clone()]
+    let runs = p.project.runs_of(p.project.marked_thread(place, on)?)
+    runs.reverse()
+    let (held, prints): (Vec<core.Held>, Vec<str>) = ([], [])
+    for run in runs {
+        for name in names {
+            let is = p.print(run, name)
+            if is.is_empty() || !is.starts_with(print) || prints.contains(is) { continue }
+            prints.push(is.clone())
+            if p.content(is) is .Some(text) { held.push(core.Held { place: .File { path: name.clone(), line, print: is }, text }) }
+        }
+    }
+    if by.files.get_cloned(0) is .Some(f) && !prints.contains(f.print) {
+        if print.is_empty() { p.keep(f.path, call.top)? }
+        if p.content(f.print) is .Some(text) { held.push(core.Held { place: .File { path: f.path.clone(), line, print: f.print.clone() }, text }) }
+    }
+    held
+}

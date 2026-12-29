@@ -1,0 +1,257 @@
+namespace core
+
+/// e1 of the usual day, made by claude c1, with a result. codex c2 is about to read it.
+fn read_day() -> Desk fails { Misfit, Refusal } {
+    let d = day()?
+    d.did("done e1 'The leak drops to 0.12 bits' --runs r1")?
+    d.chat = "c2"
+    d
+}
+
+fn Desk.call(d: Desk) -> Call {
+    let by = if Id.parse(d.chat) is .Some(chat) { By.Agent { chat } } else { By.Owner }
+    Call { by, now: d.now(), zone: 180, words: [], files: [], heard: 0 }
+}
+
+priv fn seen(run: str, printed: str) -> Seen { Seen { run: Id.parse(run) ?? Id.project(), since: .None, printed: .Some(printed.clone()) } }
+
+fn Desk.packet(d: Desk, runs: Vec<Seen>) -> Packet { d.project.packet(d.call(), Id.new(.Experiment, 1), Work { runs: runs.clone(), missing: [Id.new(.Chat, 1)] }) }
+
+/// Opens every part of e1.
+fn Desk.reads(mut d: Desk) fails { Refusal } { d.project.read_part(d.call(), Id.new(.Experiment, 1), 1, Packet { parts: ["x"], cut: [Id.new(.Run, 2)] })? }
+
+fn Desk.ends(mut d: Desk) -> str { d.project.end_reading(d.call(), Id.new(.Experiment, 1)) catch { Refusal { say } => "NO $say" } }
+
+const NOTHING: With = With { understood: [], said: Said { words: [] }, decided: [], tag: [] }
+
+/// A mark on e1. `says` is what hound kept of the place.
+fn Desk.mark(mut d: Desk, place: str, text: str, kind: str, says: str) -> str {
+    let on = match Place.parse(place) { .File { path, line, .. } => Place.File { path: path.clone(), line, print: std.text.repeat("ab", 20) }, on => on.clone() }
+    let held: Vec<Held> = if says.is_empty() { [] } else { [Held { place: on, text: says.clone() }] }
+    d.project.note(Call { held, ..d.call() }, place, text.trim(), .Some("e1"), .Some(kind.clone()), .None, NOTHING) catch { Refusal { say } => "NO $say" }
+}
+
+test "a packet has everything in order and the report last" {
+    let d = read_day()?
+    let text = d.packet([seen("r1", "step 1\rstep 2\n\x1b[32mloss 0.12\x1b[0m\n"), seen("r2", "")]).parts[0].clone()
+    let at: u64 = 0
+    for part in ["is data", "WHAT THE OWNER SAID", "| what if we drop it, please", "| 5 experiments, stop, 1 of 5", "| always use the new split", "UNDERSTOOD", "| We want to know whether",
+        "FACTS", "not used    r2", "no chat     hound didn't keep claude c1", "CODE CHANGES", "RUNS", "| python train.py --drop all", "     1|step 2\n     2|loss 0.12", "it printed nothing",
+        "REPORTS", "| The leak drops to 0.12 bits", "it stands on r1", "HOW TO MARK"] {
+        assert text[at..].contains(part)
+        at = text.find_from(part, at)?
+    }
+    d.chat = "c1"
+    assert d.packet([]).parts[0].contains("Your own chat worked on e1, so you can't check it. Pass this on to somebody else:\nGo on with e1: type hound read e1 and do what it says.")
+    // A helper whose name isn't known yet can be anybody, so it gets everything.
+    let either = Call { by: .Agent { chat: Id.new(.Chat, 1), unsure: true }, ..d.call() }
+    assert d.project.packet(either, Id.new(.Experiment, 1), Work { runs: [], missing: [] }).parts[0].contains("WHAT THE OWNER SAID")
+    assert std.text.split_whitespace(how_to_mark(Id.new(.Experiment, 1))).len() < 100
+}
+
+test "a long output is cut in the middle, and the packet says how to see the rest" {
+    let d = read_day()?
+    let k = d.packet([seen("r1", std.text.join(["line $i of the output" for i in 1..=2000], "\n")), seen("r2", "ok")])
+    assert k.cut == [Id.new(.Run, 1)]
+    let text = std.text.join(k.parts, "")
+    assert text.contains("     1|line 1 of") && text.contains("  2000|line 2000 of") && text.contains(" lines left out: hound read r1")
+    assert text.contains("cut outputs r1. In full: hound read r1")
+}
+
+test "a link between runs says what was seen, not who did it" {
+    let d = read_day()?
+    for (run, source) in [("r3", Source.Seen), ("r4", .Guessed)] {
+        d.runs("project", run, "python split.py", 0)?
+        let n = d.project.entries.len() + 1
+        let what = What.Linked { to: Place.parse(run), tie: .BuildsOn, source, through: "split.csv" }
+        d.project.add(Entry { n, at: d.now(), thread: Id.new(.Run, 2), by: .Hound, what })?
+    }
+    let text = d.packet([seen("r2", "")]).parts[0].clone()
+    assert text.contains("builds on   r3 of project: python split.py   (split.csv changed while r3 was going and was read while r2 was)")
+    assert text.contains("perhaps     builds on r4 of project")
+}
+
+test "parts are small enough for every agent and lose nothing" {
+    let long = std.text.repeat("ğ", 40_000)
+    let k = Packet.new(["one", long.clone(), std.text.repeat("x\n", 20_000)])
+    for part in k.parts { assert part.len() <= PART && !part.is_empty() }
+    assert std.text.join(k.parts, "").replace("\n", "") == "one$long${std.text.repeat("x", 20_000)}"
+    assert k.page("e1", 1)?.starts_with("e1, part 1 of ${k.parts.len()}\none") && Packet.new(["one"]).page("e1", 1)? == "one" && k.page("e1", 1)?.contains("hound read e1 --part 2, --part 3") && k.page("e1", 2)?.starts_with("e1, part 2 of ")
+    assert (try k.page("e1", 0)).is_err() && (try k.page("e1", 99)).is_err()
+}
+
+test "a patch has the line numbers of the new file" {
+    let lines = numbered_patch("diff --git a/x b/x\nindex 1..2\n--- a/x\n+++ b/x\n@@ -40,2 +40,2 @@ def f\n a\n-b\n+c\n")
+    assert lines == ["@@ -40,2 +40,2 @@ def f", "    40| a", "      |-b", "    41|+c"]
+}
+
+test "a mark is saved whatever its form, and says when its quote isn't there" {
+    let d = read_day()?
+    assert d.mark("r1:2", "It says 0.71 ${std.text.repeat("word ", 90)}", "mistake", "a\nloss 0.71") == "e1.6  mistake on r1:2. Whoever works on e1 answers it"
+    assert d.mark("r1:2", "It says \"loss  0.71\"", "mistake", "a\nloss 0.71") == "e1.7  mistake on r1:2. Whoever works on e1 answers it"
+    assert d.mark("r1:2", "It says \"0.17\"", "request", "a\nloss 0.71") == "e1.8  request on r1:2. Whoever works on e1 answers it. hound didn't find \"0.17\" there. There stands: loss 0.71"
+    let said = d.mark("train.py:1", "three is too much", "decision", "lr = 3")
+    assert said.contains("decision on train.py:1@abab") && said.ends_with(". There stands: lr = 3")
+    assert d.mark("r1", "It ran with \"--drop all\"", "mistake", "x").contains("on r1. Whoever works on e1 answers it")
+}
+
+test "a mark names a place that is there" {
+    let d = read_day()?
+    assert d.mark("r1:9", "wrong", "mistake", "a\nloss 0.71").starts_with("NO r1:9 has only 2 lines")
+    assert d.mark("train.py:1", "wrong", "mistake", "").starts_with("NO there is no train.py:1 here")
+    assert d.mark("e1.4", "wrong", "wrong", "").starts_with("NO wrong is no kind of comment")
+    assert d.mark("e1.9", "wrong", "mistake", "").starts_with("NO ")
+    assert d.mark("e1", " ", "mistake", "").starts_with("NO say it in a sentence")
+    assert d.mark("e1", "The answer is about another question", "mistake", "").contains("mistake on e1.5")
+}
+
+test "words that the owner never typed are the agent's, wherever they are shown" {
+    let d = read_day()?
+    d.chat = "c1"
+    let (id, from) = (Id.new(.Experiment, 1), d.project.entries.len() + 1)
+    let said = d.project.note(Call { unfound: ["use the old split"], ..d.call() }, "e1", "", .None, .None, .None, NOTHING)?
+    assert said.contains("not found   \"use the old split\" isn't in the chat")
+    assert !d.project.entry(from).by.is_owner() && !d.project.posts(id).any({ n => n >= from && d.project.entry(n).what is .Asked })
+    let words = "not found in the chat: \"use the old split\""
+    assert d.type("show e1").contains(words) && d.type("show e1.6").contains(words)
+    d.chat = "c2"
+    let text = std.text.join(d.packet([]).parts, "\n")
+    assert text.find(words)? > text.find("WHAT THE AGENT UNDERSTOOD")?
+    assert !text.contains("what you say")
+    // They don't make a reader one who worked there.
+    for text in ["wrong", "wrong again"] {
+        assert d.project.note(Call { unfound: ["more invented words"], ..d.call() }, "e1", text, .None, .Some("mistake"), .None, NOTHING)?.contains("mistake on e1.5")
+    }
+    assert d.project.note(d.call(), "e1", "also wrong", .None, .Some("mistake"), .None, With { decided: ["look at the runs first"], ..NOTHING })?.contains("mistake on e1.5")
+}
+
+test "a quote tells which content of a file is meant" {
+    let d = read_day()?
+    let held = [Held { place: .File { path: "a.py", line: 1, print: std.text.repeat(x, 20) }, text: text.clone() } for (x, text) in [("ab", "lr = 3"), ("cd", "lr = 1")]]
+    let call = Call { held, ..d.call() }
+    assert d.project.note(call, "a.py:1", "\"lr = 1\" is too small", .Some("e1"), .Some("mistake"), .None, NOTHING)?.contains("on a.py:1@cdcdcdc")
+    assert d.project.note(call, "a.py:1", "too big", .Some("e1"), .Some("mistake"), .None, NOTHING)?.contains("on a.py:1@abababa")
+}
+
+test "few marks: five, one look, and never on the own work" {
+    let d = read_day()?
+    let one = "It says \"0.71\""
+    assert d.mark("r1:1", one, "look", "0.71").starts_with("e1.")
+    assert d.mark("r1:1", "$one again", "look", "0.71").starts_with("NO there is only one look")
+    assert d.mark("r1:1", one, "mistake", "0.71") == "NO you have left this mark already"
+    for i in 0..4 { assert d.mark("r1:1", "$one $i", "mistake", "0.71").starts_with("e1.") }
+    assert d.mark("r1:1", "$one 9", "mistake", "0.71").starts_with("NO you have left 5 marks on e1")
+    assert d.type("show waiting") == "nothing waits for the owner"
+    d.chat = "c1"
+    assert d.mark("r1:1", one, "mistake", "0.71").starts_with("NO your own chat worked on e1")
+    assert d.mark("e1", "I ran it twice", "checked", "").starts_with("e1.11  checked e1.5. It is your own work, so a doubt stays")
+    d.chat = ""
+    assert d.mark("r1:1", "this looks odd", "mistake", "0.71") == "e1.12  mistake on r1:1"
+}
+
+test "a reading says what was opened, and never that it is fine" {
+    let d = read_day()?
+    assert d.ends().starts_with("NO you aren't reading e1")
+    d.reads()?
+    assert d.type("show e1").contains("read by     codex c2: not finished, 1 of 1 part opened")
+    worked(d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71"))?
+    d.reads()?
+    assert d.mark("r1:1", "It chose \"0.71\"", "decision", "0.71").contains("The owner decides")
+    assert d.ends() == "read by codex c2: 2 of 2 runs opened, 1 output cut, 2 marks\nAnswers to your marks come with your next hound command. To wait for them: hound wait e1"
+    d.runs("e1", "r3", "python more.py", 0)?
+    let show = d.type("show e1")
+    assert show.contains("codex c2: 2 of 3 runs opened, 1 output cut, 2 marks") && !show.contains("not finished")
+    d.reads()?
+    d.project.read_part(d.call(), Id.new(.Run, 2), 1, Packet { parts: ["x"] })?
+    assert d.ends().starts_with("read by codex c2: 3 of 3 runs opened, no marks")
+    assert d.mark("r1:1", "Again \"0.71\"", "mistake", "0.71").contains("answers it")
+}
+
+test "parts can be opened in any order, and all of them count" {
+    let (d, e1) = (read_day()?, Id.new(.Experiment, 1))
+    let k = Packet { parts: ["x", "y"], cut: [Id.new(.Run, 2)] }
+    let who = d.call().by
+    assert !d.project.continues(e1, who, 2)
+    d.project.read_part(d.call(), e1, 2, k)?
+    assert d.ends() == "NO part 1 of 2 is still unread: hound read e1 --part 1" && d.project.continues(e1, who, 1)
+    d.project.read_part(d.call(), e1, 1, k)?
+    // Once more would be another beginning.
+    assert !d.project.continues(e1, who, 1) && d.project.continues(e1, who, 2)
+    assert d.ends() == "read by codex c2: 2 of 2 runs opened, 1 output cut, no marks"
+}
+
+test "a reading with unread parts can't be closed" {
+    let d = read_day()?
+    let e1 = Id.new(.Experiment, 1)
+    let k = Packet { parts: ["x", "y"] }
+    d.project.read_part(d.call(), e1, 1, k)?
+    assert d.ends() == "NO part 2 of 2 is still unread: hound read e1 --part 2"
+    d.project.read_part(d.call(), e1, 2, k)?
+    assert d.ends() == "read by codex c2: 2 of 2 runs opened, no marks"
+}
+
+test "the owner says which marks were useful" {
+    let d = read_day()?
+    for (text, kind) in [("one \"0.71\"", "mistake"), ("two \"0.71\"", "mistake"), ("\"0.71\"", "look")] { worked(d.mark("r1:1", text, kind, "0.71"))? }
+    d.chat = ""
+    for line in ["answer e1.6 yes", "answer e1.7 yes", "answer e1.7 no", "answer e1.8 no"] { d.did(line)? }
+    assert d.type("show waiting") == "nothing waits for the owner\n\nmarks so far: mistake 1 useful, 1 not. look 0 useful, 1 not"
+}
+
+test "a result can stand on a run of another experiment, and a reader sees that one too" {
+    let d = read_day()?
+    d.chat = "c1"
+    d.did("new other -u why -u x --own x")?
+    d.runs("e2", "r3", "python score.py", 0)?
+    d.did("done e1 'score 0.93' --runs r1,r3")?
+    d.chat = "c2"
+    assert listed(d.project.runs_of(Id.new(.Experiment, 1))) == "r1, r2, r3"
+    assert d.packet([seen("r3", "score 0.93")]).parts[0].contains("\nr3 of e2  ok")
+    assert d.mark("r3:1", "It printed \"score 0.93\"", "mistake", "score 0.93").starts_with("e1.")
+}
+
+test "what isn't shown is named and counted" {
+    let d = read_day()?
+    let s = seen("r1", "")
+    s.unsaved = ["secret.yaml"]
+    s.partly = "3 files used after the run"
+    s.patches = [Patch { path: "a.py", print: "3fa9c1e0aa", text: .Some("@@ -0,0 +1 @@\n${std.text.repeat("+x = 1\n", 9_000)}") }, Patch { path: "b.py", print: "77a9c1e0aa", text: .None }, Patch { path: "big.bin", print: "", text: .None }]
+    s.changes = [Change { path: f.path.clone(), how: .New, added: 1, removed: 0 } for f in s.patches]
+    let k = d.packet([s])
+    let text = std.text.join(k.parts, "")
+    for part in ["not shown   secret.yaml. Read while r1", "not seen    r1: 3 files", "left out: hound read a.py@3fa9c1e", "NOT SHOWN: 2 changed files, because all is too long. Open each with hound read: 'b.py@77a9c1e' and big.bin (hound kept no content)"] { assert text.contains(part) }
+    assert k.cut_files == 1 && k.named.len() == 2
+    d.project.read_part(d.call(), Id.new(.Experiment, 1), 1, Packet { parts: ["x"], cut_files: 2 })?
+    assert d.ends() == "read by codex c2: 2 of 2 runs opened, 2 changed files cut, no marks"
+}
+
+test "a run that was still going doesn't count as opened" {
+    let d = read_day()?
+    let n = d.project.entries.len() + 1
+    let what = What.Started { id: Id.new(.Run, 3), run: Start { command: ["x"], host: "mac", code: "" } }
+    d.project.add(Entry { n, at: d.now(), thread: Id.new(.Experiment, 1), by: .Hound, what })?
+    d.reads()?
+    d.project.add(Entry { n: n + 2, at: d.now(), thread: Id.new(.Run, 3), by: .Hound, what: .Ended { how: .Code(3), ms: 9, files: .All } })?
+    assert d.ends().contains("2 of 3 runs opened")
+}
+
+test "what was checked exists, and a line stays a line" {
+    let d = read_day()?
+    assert d.mark("train.py:3", "fine", "checked", "a\nb\n").starts_with("NO train.py:3")
+    assert d.mark("train.py:2", "fine", "checked", "a\nb\n").ends_with("checked train.py:2@abababa")
+    assert d.mark("r1:77", "fine", "checked", "a").ends_with("has only 1 line")
+    assert d.mark("r1", "fine", "checked", "").ends_with("checked r1")
+}
+
+test "a run without an experiment can be marked, and a run given with --on means its experiment" {
+    let d = read_day()?
+    d.runs("project", "r3", "python loose.py", 0)?
+    let held: Vec<Held> = [Held { place: Place.parse("r3:1"), text: "loose out" }]
+    assert d.project.note(Call { held, ..d.call() }, "r3:1", "says \"loose out\"", .None, .Some("mistake"), .None, NOTHING)?.starts_with("r3.")
+    assert "${d.project.marked_thread("train.py", .Some("r1"))?}" == "e1"
+}
+
+test "a reader is told what an open mistake does and where the rest goes" {
+    let say = how_to_mark(Id.new(.Experiment, 1))
+    assert say.contains("While open, the answer looks wrong") && say.contains("look: what can wait, once, or only in your answer")
+}

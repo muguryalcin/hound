@@ -1,0 +1,305 @@
+namespace app
+
+priv const DOOR: http.Door = http.Door { port: 4717, key: "k3" }
+
+fn typed(first: str, heads: Vec<str>, body: str = "") -> http.Ask {
+    let all: Vec<str> = ["$first HTTP/1.1"]
+    all.append_cloned(heads)
+    all.push("Content-Length: ${body.len()}\r\n\r\n$body")
+    let heard = http.Heard {}
+    heard.bytes.push_str(std.text.join(all, "\r\n"))
+    let .Some(a) = heard.all() else { assert false }
+    a
+}
+
+priv fn status(first: str, heads: Vec<str>) -> str { if DOOR.refuses(typed(first, heads)) is .Some(no) { no.status } else { "in" } }
+
+priv fn Server.get(mut s: Server, at: str, desk: u64 = 0) -> Option<http.Reply> needs { Machine } { s.visit(desk, -1, typed("GET $at", [])) }
+
+priv fn Server.text(mut s: Server, at: str) -> str needs { Machine } { if s.get(at) is .Some(r) { std.text.from_utf8_lossy(r.body) } else { "waits" } }
+
+priv fn Server.click_on(mut s: Server, words: Vec<str>) -> http.Reply needs { Machine } {
+    s.visit(0, -1, typed("POST /aa/do", [], std.json.encode(words))) ?? http.said("waits", "")
+}
+
+test "a request is understood once all of it is there" {
+    let heard = http.Heard {}
+    for piece in ["POST /aa/seen?e1=7&all HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r", "\n\r", "\nabc"] {
+        heard.bytes.push_str(piece)
+        assert heard.all() is .None
+    }
+    heard.bytes.push_str("d")
+    let .Some(a) = heard.all() else { assert false }
+    assert a.post && a.path == "/aa/seen" && a.word("e1") == "7" && a.body == "abcd"
+}
+
+test "only a browser with the key gets in, and only from our own page" {
+    let (host, ours, key) = ("Host: hound.localhost:4717", "Origin: http://hound.localhost:4717", "Cookie: a=b; hound-4717=k3")
+    assert status("GET /", [host.clone(), key.clone()]) == "in"
+    assert status("POST /aa/do", [host.clone(), ours.clone(), key.clone()]) == "in"
+    let wrong: Vec<Vec<str>> = [[host.clone(), ours.clone()], [host.clone(), "Cookie: hound-4717=k4"], [host.clone(), "Cookie: hound-4718=k3"], ["Host: evil.com:4717", key.clone()], [host.clone(), "Origin: http://127.0.0.1:3000", key.clone()]]
+    for heads in wrong { assert status("GET /", heads) == "403 Forbidden" }
+    assert status("POST /aa/do", [host.clone(), key.clone()]) == "403 Forbidden"
+    assert status("POST /aa/do?key=k3", [host.clone(), ours.clone()]) == "403 Forbidden"
+    let .Some(line) = DOOR.refuses(typed("GET /aa/r1?line=5&key=k3", [host.clone()])) else { assert false }
+    assert line.also[0].1 == "http://hound.localhost:4717/aa/r1?line=5"
+    let .Some(first) = DOOR.refuses(typed("GET /aa/e1?key=k3", [host.clone()])) else { assert false }
+    assert first.status == "303 See Other" && first.also[0].1 == "http://hound.localhost:4717/aa/e1" && first.also[1].1.starts_with("hound-4717=k3; ")
+    // A cookie for these names would go to every server on this machine.
+    for name in ["127.0.0.1", "localhost"] {
+        let .Some(on) = DOOR.refuses(typed("GET /aa/?key=k3", ["Host: $name:4717"])) else { assert false }
+        assert on.also == [("Location", "http://hound.localhost:4717/aa/?key=k3")]
+        assert status("POST /aa/do", ["Host: $name:4717", ours.clone(), key.clone()]) == "403 Forbidden"
+    }
+}
+
+test "a click is a command of the owner, and a refused one says why" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        assert s.click_on(["note", "project", "--", "-5 is odd"]).status == "200 OK"
+        let record = std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?
+        assert record.contains("\"who\":\"owner\"") && record.contains("-5 is odd")
+        let no = s.click_on(["note", "e9", "--", "x"])
+        assert no.status == "400 Bad Request" && std.text.from_utf8_lossy(no.body).contains("e9")
+        assert s.click_on(["run", "--", "ls"]).status == "400 Bad Request"
+        assert s.text("/aa/graph?at=q9").contains("No experiments yet") && s.text("/page.css").contains("#map") && s.text("/page.js").contains("#map")
+        assert lines("aa") == 2
+    }
+}
+
+test "whoever types only a name into Find is taken there" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        assert s.click_on(["new", "the split"]).status == "200 OK" && s.click_on(["note", "e1", "a smew"]).status == "200 OK"
+        for (typed, to) in [("e1", "e1"), ("E1.1", "e1#e1.1")] {
+            let .Some(r) = s.get("/aa/find?q=$typed") else { assert false }
+            assert r.status == "303 See Other" && r.also == [("Location", to.clone())]
+        }
+        for words in ["e9", "project", "smew"] { assert s.text("/aa/find?q=$words").contains("id=\"found\"") }
+    }
+}
+
+test "the first click on delete tells what goes, and only the second one does it" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        assert s.click_on(["new", "the split"]).status == "200 OK" && s.click_on(["note", "e1", "a SECRET"]).status == "200 OK"
+        std.sys.write_text("/aa/.hound/files/e1/plan.md", "SECRET")?
+        assert s.text("/aa/e1").contains("[&quot;delete&quot;,&quot;e1&quot;]") && s.text("/aa/e1").contains("[&quot;delete&quot;,&quot;e1.1&quot;]")
+        let record = std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?
+        assert std.text.from_utf8_lossy(s.click_on(["delete", "e1"]).body).contains("hound delete e1 --yes")
+        assert std.sys.Fs.read_text("/h/projects/aa/record.jsonl")? == record
+        assert std.text.from_utf8_lossy(s.click_on(["delete", "e1", "--yes"]).body).contains("deleted e1: 1 experiment, 1 post")
+        assert !std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?.contains("SECRET") && !std.sys.Fs.exists("/aa/.hound/files/e1")?
+        assert s.click_on(["note", "project", "--", "goes on"]).status == "200 OK" && lines("aa") == 5
+        assert s.click_on(["delete", "e1"]).status == "400 Bad Request"
+    }
+}
+
+test "what the owner saw is kept, and an older page takes nothing back" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        let a: Option<Caller> = .Some(Caller { program: "claude", session: "1" })
+        let _ = s.ask("/h/mail", "/aa", a, ["new", "the split", "--own", "x", "-u", WHY])?
+        let _ = s.ask("/h/mail", "/aa", a, ["note", "e1", "look here"])?
+        let all = lines("aa") - 1
+        let _ = s.visit(0, -1, typed("POST /aa/seen?e1=${all - 1}", []))
+        assert s.text("/aa/e1").contains("new since you were here")
+        for n in ["$all", "2", "99"] { let _ = s.visit(0, -1, typed("POST /aa/seen?e1=$n", [])) }
+        let p = Loaded.load("/h", "aa")?
+        assert p.seen().get_cloned(core.Id.new(.Experiment, 1)) == .Some(all)
+        assert !s.text("/aa/e1").contains("new since you were here")
+        // An open page still marks what was new when it was opened.
+        assert s.text("/aa/e1?seen=e1%3A${all - 1}").contains("new since you were here")
+    }
+}
+
+/// The lines that a comment points at, as the page quotes them.
+priv fn quoted(page: str) -> str {
+    let parts = page.split("class=\"source\">")
+    if parts.len() > 1 { parts[1].split("</figure>")[0].clone() } else { "" }
+}
+test "a line that a run is just printing is quoted once the run is over" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        let r1 = core.Id.new(.Run, 1)
+        let p = s.take("aa")?
+        p.tell(core.Time { ms: 1000 }, .Hound, core.Id.project(), .Started { id: r1.clone(), run: core.Start { command: ["fit"], host: "mac", code: "" } })?
+        p.tell(core.Time { ms: 1000 }, .Owner, r1.clone(), .Note { text: "right?", on: .Some(core.Place.parse("r1:1")) })?
+        p.flush()?
+        s.projects.insert("aa", p)
+        std.sys.Fs.make_dir_all("/h/projects/aa/runs/r1")?
+        std.sys.write_text("/h/projects/aa/runs/r1/out", "epoch 1 lo")?
+        assert quoted(s.text("/aa/r1?to=r1.1")).contains("r1:1") && !quoted(s.text("/aa/r1?to=r1.1")).contains("epoch")
+        std.sys.write_text("/h/projects/aa/runs/r1/out", "epoch 1 loss 0.3\n")?
+        p = s.take("aa")?
+        p.tell(core.Time { ms: 2000 }, .Hound, r1, .Ended { how: .Code(0), ms: 1000, files: .All })?
+        p.flush()?
+        s.projects.insert("aa", p)
+        assert quoted(s.text("/aa/r1?to=r1.1")).contains("epoch 1 loss 0.3")
+    }
+}
+
+test "a page waits for news, and the fifth is told to come again" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        for desk in 0..4 { assert s.get("/aa/changes?since=0&of=", desk) is .None }
+        assert s.get("/aa/changes?since=0&of=", 4) is .Some(r) && r.status.starts_with("503")
+        assert s.told().is_empty()
+        let _ = s.click_on(["note", "project", "--", "news"])
+        let told = s.told()
+        assert told.len() == 4 && std.text.from_utf8_lossy(told[0].1.body) == "1"
+        assert s.get("/aa/changes?since=0&of=") is .None && s.told().len() == 1
+    }
+}
+
+test "a page asks for the numbers it lacks, shows them once they are read, and puts threads side by side" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        let a: Option<Caller> = .Some(Caller { program: "claude", session: "1" })
+        let _ = s.ask("/h/mail", "/aa", a, ["new", "the split", "--own", "x", "-u", "We want to know whether the old split hides the leak, so we make a new one and measure again."])?
+        let p = s.take("aa")?
+        p.tell(core.Time { ms: 1000 }, .Hound, core.Id.new(.Experiment, 1), .Started { id: core.Id.new(.Run, 1), run: core.Start { command: ["fit"], host: "mac", code: "" } })?
+        p.tell(core.Time { ms: 2000 }, .Hound, core.Id.new(.Run, 1), .Ended { how: .Code(0), ms: 1000, files: .All })?
+        p.flush()?
+        s.projects.insert("aa", p)
+        std.sys.Fs.make_dir_all("/h/projects/aa/runs/r1")?
+        std.sys.write_text("/h/projects/aa/runs/r1/out", "epoch 1 loss 0.3\nepoch 2 loss 0.2\n")?
+        assert !s.text("/aa/e1").contains("id=\"plots\"")
+        assert s.errands.len() == 1
+        let _ = s.errands[0].clone().run()
+        assert s.text("/aa/e1").contains("id=\"line-0-r1\"") && s.text("/aa/compare?of=e1&of=r1&of=e1").contains(">0.2</td>") && s.text("/aa/compare?of=e1,r1").contains("data-of=\"e1,r1\"")
+        // A view of the owner is a page of its own with no way out, and gets the same runs.
+        std.sys.Fs.make_dir_all("/aa/.hound/views")?
+        std.sys.write_text("/aa/.hound/views/last.html", "<!-- curves: loss --><p>mine")?
+        assert s.ask("/h/mail", "/aa", a, ["view", "e1", "gone"])?.contains("there is no /aa/.hound/views/gone.html") && s.ask("/h/mail", "/aa", a, ["view", "e1", "../last"])?.contains("a view has a name")
+        let _ = s.ask("/h/mail", "/aa", a, ["view", "e1", "last"])?
+        assert s.text("/aa/r1").contains("src=\"view?name=last&amp;at=") && !s.text("/aa/project").contains("<iframe")
+        assert s.get("/aa/view?name=last") is .Some(r) && r.policy.starts_with("sandbox allow-scripts; default-src 'none';") && std.text.from_utf8_lossy(r.body).ends_with("<p>mine") && r.also.contains(http.NOWHERE)
+        std.sys.write_text("/aa/.hound/views/long.html", std.text.repeat("x", 1_000_001))?
+        assert s.ask("/h/mail", "/aa", a, ["view", "e1", "long"])?.contains("over 1 MB")
+        assert s.text("/aa/rows?view=last&of=e1").contains("\"curves\":{\"loss\":[[")
+        for path in ["view?name=gone", "view?name=../../h/server", "rows?view=gone&of=e1", "rows?view=last&of=e9"] { assert s.get("/aa/$path") is .Some(r) && r.status == "404 Not Found" }
+        // They are read once, and the page of the project has no plots.
+        assert s.errands.len() == 1 && !s.text("/aa/project").contains("id=\"plots\"")
+        for of in ["e1,e9", "", "nothing"] { assert s.get("/aa/compare?of=$of") is .Some(r) && r.status == "404 Not Found" }
+        // A run without an experiment has its plots on its own page, and the room for everybody has none.
+        p = s.take("aa")?
+        p.tell(core.Time { ms: 3000 }, .Hound, core.Id.project(), .Started { id: core.Id.new(.Run, 2), run: core.Start { command: ["fit"], host: "mac", code: "" } })?
+        p.tell(core.Time { ms: 4000 }, .Hound, core.Id.new(.Run, 2), .Ended { how: .Code(0), ms: 1000, files: .All })?
+        p.flush()?
+        s.projects.insert("aa", p)
+        std.sys.Fs.make_dir_all("/h/projects/aa/runs/r2")?
+        std.sys.write_text("/h/projects/aa/runs/r2/out", "epoch 1 loss 0.3 leak 0.1\nepoch 2 loss 0.2 leak 0.4\nepoch 3 loss 0.1 leak 0.5\n")?
+        let _ = s.text("/aa/r2")
+        let _ = s.errands[1].clone().run()
+        assert s.text("/aa/r2").contains("id=\"line-1-r2\"") && !s.text("/aa/project").contains("id=\"plots\"")
+    }
+}
+
+test "a file is shown, never run, and only from inside the project" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        for name in ["a.html", "a.svg", "secret"] { std.sys.write_text("/aa/$name", "<script>1</script>")? }
+        std.sys.write_text("/aa/a.bin", "\0")?
+        std.sys.write_text("/aab", "other")?
+        std.sys.Fs.symlink("/aab", "/aa/link")?
+        assert s.text("/aa/file?at=a.html%3A1").contains("<li class=\"at\"><span class=\"no\">1 </span>&lt;script&gt;")
+        for (name, kind) in [("a.svg", "image/svg+xml"), ("a.bin", "application/octet-stream")] {
+            assert s.get("/aa/file?at=$name") is .Some(r) && r.kind == kind && r.policy == http.THEIRS
+        }
+        for at in ["../aab", "/aab", "link", "..%2Fbb%2F.hound%2Fproject.json"] { assert s.text("/aa/file?at=$at").contains("outside of the project") }
+        for at in ["/aa/file?at=nothing", "/aa/c1", "/aa/e9", "/../aa/", "/cc/"] { assert s.get(at) is .Some(r) && r.status == "404 Not Found" }
+    }
+}
+
+test "an answer that a click doesn't wait for is thrown away" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        assert s.click_on(["find", "owls"]).status == "200 OK"
+        let .Search { key, .. } = s.errands[0].clone() else { assert false }
+        s.back(.Found { key, said: .Ok("no owls") })?
+        assert s.found.is_empty()
+    }
+}
+
+test "a home for a try leaves the port of the owner's page alone" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("hound-door")?
+        defer t.close()?
+        let (line, door) = open_door(t.path())?
+        std.sys.Net.close_quiet(move line)
+        assert door.port > FIRST_PORT + 50
+    }
+}
+
+test "the last port of all is no reason to end" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("hound-door")?
+        defer t.close()?
+        std.sys.write_text(t.join("server.json")?, "{\"port\":65535,\"key\":\"k\"}")?
+        // Somebody else can have it.
+        let said = try { let (line, door) = open_door(t.path())?; std.sys.Net.close_quiet(move line); "${door.port}" } catch { Refusal { why } => why, e => fail e }
+        assert said.contains("65535")
+    }
+}
+
+test "a page that stays open seldom asks for numbers that nobody can write down" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        let p = s.take("aa")?
+        p.tell(core.Time { ms: 1000 }, .Hound, core.Id.project(), .Started { id: core.Id.new(.Run, 1), run: core.Start { command: ["fit"], host: "mac", code: "" } })?
+        let key = p.run_dir(core.Id.new(.Run, 1))
+        for _i in 0..5 {
+            s.keep_drawing(p, "r1")
+            s.back(.Found { key: key.clone(), said: .Err(Refusal { why: "the disk is full" }) })?
+        }
+        assert s.errands.len() == 3
+        // A minute later it tries once more, and now it works.
+        s.failed.insert(key.clone(), (3, now() - 60_000))
+        s.keep_drawing(p, "r1")
+        assert s.errands.len() == 4
+        s.back(.Found { key: key.clone(), said: .Ok("") })?
+        s.keep_drawing(p, "r1")
+        assert s.errands.len() == 5
+    }
+}
+
+test "what a killed server left half written goes, and nothing else" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("hound-sweep")?
+        defer t.close()?
+        let top = std.sys.Fs.resolve(t.path())?
+        for dir in ["home/copies", "home/mail", "birds/mail", "other/mail"] { std.sys.Fs.make_dir_all("$top/$dir")? }
+        std.sys.Fs.symlink("$top/other", "$top/link")?
+        let go = ["home/.old.blood-tmp-1-1", "home/mail/old.reply", "home/mail/.old.json", "birds/mail/old.reply"]
+        let stay = ["home/.new.blood-tmp-1-1", "home/old.json", "home/copies/.old.blood-tmp-1-1", "home/mail/new.reply", "birds/mail/bell-old", "other/mail/old.reply"]
+        let names: Vec<str> = []
+        for name in go { names.push(name.clone()) }
+        for name in stay { names.push(name.clone()) }
+        for name in names {
+            std.sys.write_text(t.join(name)?, "x")?
+            if name.contains("old") { let _ = tool(t.path(), ["touch", "-t", "202601010000", name.clone()])? }
+        }
+        sweep("$top/home", ["$top/home/mail", "$top/gone/mail", "$top/birds/mail", "$top/link/mail"])
+        assert names.filter { name => std.sys.Fs.exists("$top/$name") ?? false } == stay
+    }
+}
+
+test "a program that writes into checkpoints is no check" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        let a: Option<Caller> = .Some(Caller { program: "claude", session: "1" })
+        let _ = s.ask("/h/mail", "/aa", a, ["new", "the split", "--own", "x", "-u", "We want to know whether the old split hides the leak, so we make a new one and measure again."])?
+        std.sys.write_text("/aa/.hound/project.json", "{\"name\":\"aa\",\"check\":[\"./check\"]}")?
+        let p = s.take("aa")?
+        p.tell(core.Time { ms: 1000 }, .Hound, core.Id.new(.Experiment, 1), .Started { id: core.Id.new(.Run, 1), run: core.Start { command: ["fit", "--out", "./checkpoints"], host: "mac", code: "" } })?
+        p.tell(core.Time { ms: 2000 }, .Hound, core.Id.new(.Run, 1), .Ended { how: .Code(0), ms: 1000, files: .All })?
+        p.flush()?
+        s.projects.insert("aa", p)
+        std.sys.Fs.make_dir_all("/h/projects/aa/runs/r1")?
+        std.sys.write_text("/h/projects/aa/runs/r1/out", "epoch 1 loss 0.3\nepoch 2 loss 0.2\n")?
+        let _ = s.text("/aa/r1")
+        let _ = s.errands[0].clone().run()
+        assert s.text("/aa/r1").contains("id=\"plots\"")
+    }
+}

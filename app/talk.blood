@@ -1,0 +1,102 @@
+/// What comments need from outside of the record: files as they are now, and what a repair changed.
+namespace app
+
+/// More files, or longer ones, would hold up everybody else.
+priv const MOST_FILES: u64 = 6
+priv const LONGEST: u64 = 4_194_304
+
+/// The files that these comments point at, as they were then, by their prints. One git for all.
+fn Loaded.texts_at(mut p: Loaded, comments: Vec<u64>) -> Map<str, str> needs { Machine } {
+    let prints: Vec<str> = []
+    for n in comments { for on in p.project.entry(n).what.places() { if on is .File { print, .. } && !print.is_empty() && !prints.contains(print) { prints.push(print.clone()) } } }
+    if prints.is_empty() { return Map.new() }
+    p.open_code() ?? ()
+    if p.texts is .Some((asked, texts)) && asked == prints { return texts.clone() }
+    let .Some(c) = p.code else { return Map.new() }
+    let texts = c.contents(prints) ?? return Map.new()
+    p.texts = .Some((prints, texts.clone()))
+    texts
+}
+
+/// What became of the lines that these comments point at: the place, and ` (now line 44)` or nothing.
+fn Loaded.moved(p: Loaded, top: str, comments: Vec<u64>, texts: Map<str, str>) -> Vec<(str, str)> needs { Machine } {
+    let all: Vec<(str, str)> = []
+    for n in comments {
+        for on in p.project.entry(n).what.places() {
+            let .File { path, line, print } = on else { continue }
+            if print.is_empty() || all.len() == MOST_FILES { continue }
+            let size = if (try std.sys.Fs.stat("$top/$path")) is .Ok(s) { s.len } else { all.push(("$on", " (not in this folder)")); continue }
+            let old: Option<str> = if size > LONGEST { .None } else { texts.get_cloned(print) }
+            let now = if old is .None { "" } else { std.text.from_utf8_lossy(std.sys.Fs.read("$top/$path") ?? []) }
+            all.push(("$on", if old is .Some(was) { core.line_now(was, now, line) } else { " (not compared with now)" }))
+        }
+    }
+    all
+}
+
+/// Reads the lines of files and outputs that somebody points at in a thread, as hound kept them. Each only once, with one git for all.
+fn Loaded.read_lines(mut p: Loaded, id: core.Id) needs { Machine } {
+    let (places, prints, threads): (Vec<core.Place>, Vec<str>, Vec<core.Id>) = ([], [], p.project.thread(id).inside.filter { t => t.kind() == .Run })
+    threads.push(id.clone())
+    for t in threads {
+        for n in p.project.posts(t) {
+            let on = match p.project.entry(n).what { .Note { on: .Some(on), .. } | .Mark { on, .. } => on.clone(), _ => continue }
+            if !(on is .File | .Line) || p.lines.contains("$on") { continue }
+            // Half a line would be kept.
+            if on is .Line { run, .. } && p.project.state(run) == .Running { continue }
+            if on is .File { print, .. } && !print.is_empty() && !prints.contains(print) { prints.push(print.clone()) }
+            places.push(on)
+        }
+    }
+    let texts: Map<str, str> = Map.new()
+    if !prints.is_empty() { p.open_code() ?? (); if p.code is .Some(c) { texts = c.contents(prints) ?? Map.new() } }
+    for on in places {
+        let (rows, line): (Vec<str>, u64) = match on {
+            .File { print, line, .. } => ((texts.get_cloned(print) ?? "").split("\n"), line),
+            .Line { run, line } => (core.printed_lines(p.printed(run) ?? ""), line),
+            _ => continue,
+        }
+        // With the two before and after it, somebody sees what is meant.
+        let (from, to) = (std.num.max(line, 3) - 3, std.num.min(line + 2, rows.len()))
+        p.lines.insert("$on", if line == 0 || line > rows.len() { "" } else { std.text.join([core.short(row, 160) for row in rows.slice(from, to)], "\n") })
+    }
+}
+
+/// Keeps the file that somebody comments on, because later only this content tells which line was meant, and says what stands there.
+fn Loaded.keep_line(mut p: Loaded, call: Call, by: core.Call, place: str) -> Option<str> needs { Machine } fails { Refusal, std.sys.IoError } {
+    let on = core.Place.parse(place)
+    if on is .Line { run, line } {
+        let screen = p.lines(run, line) ?? return .None
+        if screen.last() < line { fail Refusal { why: "$run printed only ${core.some(screen.last(), "line")}" } }
+        return .Some(screen.text(line, line)[0].clone())
+    }
+    let .File { line, print, .. } = on else { return .None }
+    let .Some(f) = by.files.get_cloned(0) else { return .None }
+    if print.is_empty() { p.keep(f.path, call.top)? }
+    let lines = (p.content(f.print) ?? fail Refusal { why: "hound didn't keep $place" }).lines()
+    if line > lines.len() { fail Refusal { why: "${f.path} has only ${core.some(lines.len(), "line")}" } }
+    if line == 0 { .None } else { .Some(lines[line - 1].clone()) }
+}
+
+/// What hound saw of a repair: how the run ended and what changed since the last one before the comment. Never that it is right.
+fn Loaded.saw(mut p: Loaded, top: str, place: str, repair: str) -> str needs { Machine } {
+    let (on, by) = (core.Place.parse(place), core.Place.parse(repair))
+    if !p.project.there(on) || !p.project.there(by) { return "" }
+    let comment = p.project.chain_of(p.project.post_at(on) ?? return "")[0]
+    let at = if by is .Whole { id } { p.project.thread(id).opened } else { p.project.post_at(by) ?? return "" }
+    let seen: Vec<str> = if at < comment { ["$repair is older than this"] } else { [] }
+    if by is .Whole { id: run } && run.kind() == .Run {
+        seen.push("$run ${core.said(p.project.state(run))}")
+        p.open_code() ?? ()
+        p.know_writers()
+        let to = p.project.thread(run).parent
+        let before = p.project.runs_of(to).filter { r => r != run && p.project.thread(r).opened < comment && core.script(p.project.started(r).command) == core.script(p.project.started(run).command) }
+        if before.try_pop() is .Some(old) {
+            let edits = p.edits(run, old, top)
+            let rows = ["$name $change" for (name, change, _) in p.project.told(to, run, old, edits.clone() ?? core.Edits {})]
+            if rows.is_empty() { rows.push(if edits is .None { "no saved code to compare" } else { "nothing changed since $old" }) }
+            seen.push(core.short(std.text.join(rows, ", "), 200))
+        }
+    }
+    std.text.join(seen, ", ")
+}

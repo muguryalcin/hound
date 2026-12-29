@@ -1,0 +1,108 @@
+namespace app
+
+priv fn id(text: str) -> core.Id { core.Id.parse(text) ?? core.Id.project() }
+priv fn done(n: u64, kind: chat.Kind, text: str, output: str = "") -> chat.Step {
+    chat.Step { n, key: "k$n $text", kind, who: if kind == .Typed { .Owner } else { .Agent }, text: text.clone(), output: if output.is_empty() { .None } else { .Some(output.clone()) }, code: .None, at: .Some(core.Time { ms: n.to_i64() * 1000 }), source: 0 }
+}
+
+/// Two chats of a project `aa`. The second is a helper of the first.
+priv fn chats(first: Vec<chat.Step>, second: Vec<chat.Step>) needs { std.sys.Fs } fails { Refusal, core.Misfit, std.sys.IoError } {
+    // Again with other steps.
+    if std.sys.Fs.exists("/h")? { std.sys.Fs.remove_tree("/h")?; std.sys.Fs.remove_tree("/aa/.hound")? }
+    for dir in ["/h/mail", "/aa/app"] { std.sys.Fs.make_dir_all(dir)? }
+    let _ = create_project("/h", "/aa")?
+    std.sys.write_text("/aa/app/a.py", "import x\nlr = 3\n}\nseen = 1\nnew = 2\n")?
+    let p = Loaded.load("/h", "aa")?
+    p.tell(core.Time { ms: 1 }, .Hound, core.Id.project(), .Met { id: id("c1"), program: "claude", session: "c1", parent: .None })?
+    p.tell(core.Time { ms: 1 }, .Hound, core.Id.project(), .Met { id: id("c2"), program: "claude", session: "c2", parent: .Some(id("c1")) })?
+    p.tell(core.Time { ms: 2500 }, .Agent { chat: id("c2") }, core.Id.project(), .Opened { id: id("e1"), title: "the rate" })?
+    p.tell(core.Time { ms: 2500 }, .Agent { chat: id("c2") }, id("e1"), .Understood { text: "faster may be better" })?
+    p.flush()?
+    std.sys.Fs.make_dir_all("/h/projects/aa/chats")?
+    for (name, steps) in [("c1", first.clone()), ("c2", second.clone())] {
+        let read = Progress { session: name.clone(), reader: chat.Reader.new(.Claude, false) }
+        read.reader.steps = steps.len()
+        keep_steps("/h/projects/aa/chats/$name", steps, mut read.words, mut read.outs)?
+        std.sys.write_text("/h/projects/aa/chats/$name.json", std.json.encode(read))?
+    }
+}
+
+priv fn why(line: u64) -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sys } fails { Refusal, std.sys.IoError } {
+    Search { question: "", home: "/h", name: "aa", top: "/aa", chats: true, all: false, fenced: false, asker: .None, now: core.Time { ms: 90_000 }, zone: 0, why: .Some(Wanted { paths: ["app/a.py"], line }) }.run()?
+}
+
+test "a line leads to the oldest edit that brought it, its experiment and the owner's words, also when the chat is packed" {
+    provide { Quiet, hold.Sys } {
+        chats([done(1, .Typed, "try a higher rate"), done(5, .Typed, "thanks"), done(6, .Edited, "Edit /aa/app/a.py", "-x\n+lr = 3")],
+            [done(1, .Ran, "grep 'lr = 3' app/a.py"), done(3, .Edited, "Edit /aa/app/a.py", " import x\n+lr = 3"), done(4, .Ran, "cat <<E >app/a.py\nseen = 1\nE")])?
+        for packed in [false, true] {
+            if packed { for c in ["c1", "c2"] { assert pack_one("/h/projects/aa", "chats/$c").is_empty() } }
+            let say = why(2)?
+            assert say.contains("written in  c2:3, ") && say.contains("the oldest of 2 that fit. The next: c1:6")
+            assert say.contains("experiment  e1") && (packed || say.contains("owner       c1:1, ") && say.contains("\"try a higher rate\""))
+            // What the experiment quotes of the owner says more than their last message. A comment on another one is no work there.
+            let p = Loaded.load("/h", "aa")?
+            if !packed {
+                p.tell(core.Time { ms: 2600 }, .Passed { chat: id("c1"), step: 1, said: "higher rate" }, id("e1"), .Asked { text: "make it learn faster" })?
+                p.tell(core.Time { ms: 2700 }, .Agent { chat: id("c1") }, core.Id.project(), .Opened { id: id("e2"), title: "another" })?
+                p.tell(core.Time { ms: 2800 }, .Agent { chat: id("c2") }, id("e2"), .Note { text: "looks odd", on: .None })?
+                p.flush()?
+            }
+            assert why(2)?.contains("experiment  e1") && why(2)?.contains("owner       e1.2, c1:1: \"make it learn faster\"")
+            // A script proves nothing, and what nobody wrote stays unknown.
+            assert why(4)?.contains("perhaps in  c2:4, ") && why(4)?.contains("can't tell whether it brought the line into this file")
+            assert why(5)?.contains("unknown. No edit in 2 chats") && why(3)?.contains("unknown. A line without words")
+        }
+        let past: Option<str> = try why(9)
+        assert past is .None
+    }
+}
+
+test "the page of a long chat shows the steps around one and leads on" {
+    provide { Quiet, hold.Sys } {
+        let steps = [done(n, if n == 2500 { .Typed } else if n % 10 == 0 { .Said } else { .Ran }, "step <$n>", if n == 2499 { std.text.repeat("long ", 9000) } else { "" }) for n in 1..=5000]
+        chats(steps, [])?
+        let p = Loaded.load("/h", "aa")?
+        p.options.chats = true
+        let look = page.Look { name: "aa", now: core.Time { ms: 9_000_000 }, zone: 0, seen: Map.new(), projects: [] }
+        let html = std.text.from_utf8_lossy(p.saved(mut look, id("c1"), typed("GET /aa/c1?at=2500", []))?.body)
+        assert std.text.count(html, "step &lt;") >= 200 && html.contains("id=\"2400\"") && html.contains("id=\"2599\"") && !html.contains("id=\"2600\"")
+        assert html.contains("2399 earlier steps") && html.contains("2401 later steps") && html.contains("class=\"msg at\" id=\"2500\"")
+        assert html.contains("<p class=\"owner\">step &lt;2500&gt;</p>") && html.contains("c1?out=2499") && html.len() < 200_000
+        assert std.text.from_utf8_lossy(p.saved(mut look, id("c1"), typed("GET /aa/c1?out=2499", []))?.body).len() > 45_000
+        assert std.text.from_utf8_lossy(p.saved(mut look, id("c1"), typed("GET /aa/c1?", []))?.body).contains("id=\"5000\"")
+        let gone: Option<http.Reply> = try p.saved(mut look, id("c9"), typed("GET /aa/c1?", []))
+        assert gone is .None
+    }
+}
+
+test "an edit of another file with the same end of its path doesn't count, and one without a time shows no date" {
+    provide { Quiet, hold.Sys } {
+        for dir in ["/aa/docs/app", "/copy/.hound"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("/copy/.hound/project.json", "{\"name\":\"aa\"}")?
+        let other = done(2, .Edited, "Edit /aa/docs/app/a.py", "+lr = 3")
+        chats([other.clone()], [])?
+        assert why(2)?.contains("written in  unknown")
+        chats([other, done(3, .Edited, "Edit /gone/app/a.py", "+lr = 3"), chat.Step { at: .None, ..done(4, .Edited, "Edit /copy/app/a.py", "+lr = 3") }], [])?
+        // Nobody knows what a folder that is gone was.
+        assert why(2)?.contains("perhaps in  c1:3, ") && why(2)?.contains("c1:4 surely did")
+        chats([chat.Step { at: .None, ..done(4, .Edited, "Edit /copy/app/a.py", "+lr = 3") }], [])?
+        assert why(2)?.contains("written in  c1:4: Edit") && why(2)?.contains("doesn't say when") && !why(2)?.contains("2255")
+    }
+}
+
+test "no odd number in the address of a chat ends the server" {
+    provide { Quiet, hold.Sys } {
+        chats([done(1, .Typed, "go"), done(2, .Said, std.text.repeat("ü", 10_100))], [])?
+        let p = Loaded.load("/h", "aa")?
+        p.options.chats = true
+        let look = page.Look { name: "aa", now: core.Time { ms: 9_000_000 }, zone: 0, seen: Map.new(), projects: [] }
+        for n in ["18446744073709551615", "18446744073709551616", "9223372036854775808", "99", "2", "1", "0", "-1", "", "x", "1e3", "%C3%BC"] {
+            let html = std.text.from_utf8_lossy(p.saved(mut look, id("c1"), typed("GET /aa/c1?at=$n", []))?.body)
+            assert html.contains("id=\"1\"") && html.contains("id=\"2\"") && html.contains("200 bytes more, all of it")
+            let whole: Option<http.Reply> = try p.saved(mut look, id("c1"), typed("GET /aa/c1?out=$n", []))
+            // A number that is no step is refused, and what is no number shows the page.
+            assert whole.is_none() == (n == "9223372036854775808" || n == "18446744073709551615" || n == "99")
+        }
+    }
+}

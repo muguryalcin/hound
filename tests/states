@@ -1,0 +1,59 @@
+# name | record and how many of its lines | a command, or an address with width and dark | words that must be there | ...
+# A record is tests/NAME.jsonl. Each run in it gets a folder with twelve printed lines, and without an end it is going on.
+# A command that ends badly is wrong, unless `exit 1` is one of its words.
+
+# Pages
+all-projects | concepts | / | concepts
+empty | empty | /empty/ | Nothing here yet
+one | concepts:9 | /concepts/ | 1 new answer
+waits | concepts | /concepts/ | 2 things need you | A mistake was found | At work now | 2 programs are running
+waits-phone | concepts | /concepts/ 390 | 2 things need you
+waits-dark | concepts | /concepts/ dark | 2 things need you
+question | concepts | /concepts/q9 | is it the side channel? | Talk
+question-narrow | concepts | /concepts/q9 1100 | is it the side channel?
+project | concepts | /concepts/project | No answer yet | Answered
+done | concepts | /concepts/e48 | nobody keeps it | How it went | last work here
+done-dark | concepts | /concepts/e48 dark | nobody keeps it
+new | concepts | /concepts/e48?seen=e48:150 | How it went
+asks | concepts | /concepts/e49 | Two of the 28 hard concepts | asks you: 
+done-phone | concepts | /concepts/e48 390 | nobody keeps it | How it went
+going | concepts | /concepts/r294 | epoch 12 | loss over epoch
+compare | concepts | /concepts/compare?of=e41&of=e48 | loss over epoch
+graph | concepts | /concepts/graph 1440 | How it hangs together | is it the side channel?
+pieces | pieces | /pieces/e1 | Last loss for each learning rate | 6 runs, r1 to r6 | loss over lr
+pieces-phone | pieces | /pieces/e1 390 dark | Loss while it learns
+roles | roles | /roles/e2 | left 3 comments: Must fix. | repaired 2 of 3, declined 1 | checked it, nothing to repair
+roles-open | roles | /roles/e2?to=e2.11 | Comment | 1 of 3
+roles-now | roles | /roles/ | Rain is next | No open questions for you | At work now | 3 new answers | 1 program is running
+roles-now-phone | roles | /roles/ 390 dark | At work now
+everybody | roles | /roles/project | It holds until you take it back
+roles-phone | roles | /roles/e2 390 dark | Checked twice, nothing open
+graph-thread | concepts | /concepts/graph?at=e48 1440 | nobody keeps it | Open it
+graph-dark | concepts | /concepts/graph 1440 dark | is the split clean?
+long | long:9 | /long/e1 | asks you: 
+earlier | long | /long/e1 | after 1 earlier one
+long-phone | long | /long/ 390 | need
+idea | concepts | /concepts/e45 | Yes, try it
+why-wrong | concepts | /concepts/e48?to=e48.3&wrong | Conversation
+find-page | concepts | /concepts/find?q=leak | Found in | In programs and posts
+file | concepts | /concepts/e48?to=train.py:41 | Comment
+
+# Commands
+overview | concepts | hound | OPEN QUESTIONS
+overview-empty | empty | hound
+show | concepts | hound show e48 | under q9
+show-pieces | pieces | for r in 1 2 3 4 5 6; do hound show r$r >/dev/null; done; hound show e1 && hound show e1 --full && hound show e1.10 | chart "Loss while it learns" | didn't keep this content | 6 lines over epoch
+draw | pieces | printf '%s\n' 'Dots:' '```chart' 'title: Loss at the end' 'rows: e1' 'x: lr' 'y: loss' '```'|hound note e1 -; printf '```chart\ntitle: a\nrows: e1\nx: rate\ny: loss\n```'|hound note e1 -; hound note e1 '![a](r1:b.png)' | 6 dots | there is no column rate | left no b.png | exit 1
+show-long | long:9 | hound show e1 | nowhere
+show-run | concepts | hound show r214 | failed with 1
+show-lists | concepts | hound show runs && hound show waiting && hound show ideas | r294
+show-graph | concepts | hound show graph | q9
+show-json | concepts | hound show e48 --json | "e48"
+find | concepts | hound find leak | e48 | 1 comment to repair
+read | empty | hound new "the split" --own "to see it" -u "We want to know whether the split is clean, because a bird in both parts makes every number too good. This reads the split and counts the birds in it." && echo bird,1 >a.csv && hound run e1 -- cat a.csv && hound done e1 "it reads the split" && hound read e1 | bird,1
+diff | empty | hound new "the split" --own "to see it" -u "We want to know whether the split is clean, because a bird in both parts makes every number too good. This reads the split and counts the birds in it." && echo lr = 1 >a.py && hound run e1 -- true a.py --lr 1; hound wait r1; echo lr = 2 >a.py; hound run e1 -- true a.py --lr 2; hound diff r1 r2; hound diff r1 r2 a.py | lr = 2
+wrong | concepts | hound wrong r207 "used the old split" && hound show e41 | check again
+refusals | concepts | hound show e999; hound new x; hound done e48; hound delete e48; hound limit q9 9; hound run e42 -- true; hound nonsense | there is no e999 | exit 2
+a-day | empty | hound new "the split" --own "to see it" -u "We want to know whether the split is clean, because a bird in both parts makes every number too good. This reads the split and counts the birds in it." && echo bird,1 >a.csv && hound run e1 -- cat a.csv && hound run e1 -- sh -c "echo loss 0.5; exit 3"; hound wait r2; echo bird,2 >a.csv; hound run e1 -- cat a.csv; hound diff r1 r3 a.csv; hound done e1 "it reads the split" --runs r1; hound show e1 | bird,1 | 1 ended badly
+help | empty | hound --help | Every day
+skill | empty | hound skill && hound skill views | hound new

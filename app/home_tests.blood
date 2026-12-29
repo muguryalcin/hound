@@ -1,0 +1,49 @@
+namespace app
+
+priv fn tried(what: str, on: str) -> str needs { std.sys.Fs } {
+    try {
+        match what {
+            "create" => create_project("/h", on)?,
+            "find" => (find_project(on)?).name,
+            _ => (read_options("/h", on)?).top,
+        }
+    } catch {
+        Refusal { why } => why
+        std.sys.IoError { path, kind } => io_text(path, kind)
+    }
+}
+
+test "a new project gets both sides and a free name" {
+    provide { std.sys.MemFs } {
+        for dir in ["/h", "/a/My Birds (2)/src", "/b/my-birds-2"] { std.sys.Fs.make_dir_all(dir)? }
+        assert create_project("/h", "/a/My Birds (2)")? == "my-birds-2"
+        assert create_project("/h", "/b/my-birds-2")? == "my-birds-2-2"
+        let found = find_project("/a/My Birds (2)/src")?
+        assert found.name == "my-birds-2"
+        assert found.top == "/a/My Birds (2)"
+        assert read_options("/h", found.name)? == Options { top: found.top, chats: false }
+        assert (Loaded.load("/h", found.name)?).project.entries.len() == 0
+        assert tried("create", "/a/My Birds (2)").contains("already belongs to the project my-birds-2")
+    }
+}
+
+test "a crash in the middle of creating is finished by the next try" {
+    provide { std.sys.MemFs } {
+        for dir in ["/h", "/a/birds"] { std.sys.Fs.make_dir_all(dir)? }
+        assert create_project("/h", "/a/birds")? == "birds"
+        std.sys.Fs.remove("/h/projects/birds/options.json")?
+        assert tried("options", "birds").contains("hound init")
+        assert create_project("/h", "/a/birds")? == "birds"
+    }
+}
+
+test "a name from a stranger's repository can't leave our folder" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/a/.hound")?
+        assert tried("find", "/a").contains("hound init")
+        for name in ["../../x", "", "a b", "Birds"] {
+            std.sys.write_text("/a/.hound/project.json", "{\"name\":\"$name\"}")?
+            assert tried("find", "/a").contains("only small letters")
+        }
+    }
+}

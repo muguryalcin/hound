@@ -1,0 +1,7 @@
+// Turns a project into finished HTML. It has no access to files, clock or network.
+Package {
+    name: "page"
+    caps: []
+    test_caps: [.Fs]
+    deps: [Dep { name: "core" }, Dep { name: "chat" }, Dep { name: "html", source: .Blood }, Dep { name: "md", source: .Blood }, Dep { name: "mermaid", source: .Blood }]
+}

@@ -1,0 +1,47 @@
+namespace core
+
+/// A moment, in milliseconds since 1970. In the record it is written as `2026-12-28T17:40:28.209Z`.
+@derive(Copy, Eq, Ord)
+pub struct Time { pub ms: i64 }
+
+impl std.Show for Time {
+    fn show(x: Time, mut s: str) { s.push(std.time.format_rfc3339(std.time.Timestamp { ns: x.ms * 1_000_000 })) }
+}
+
+/// The time of a command that begins now: later than the last entry, so no two commands share a moment. That tells apart what each
+/// of them wrote. A clock that was set back by a second or more counts as it is.
+pub fn Time.after(now: Time, last: Time) -> Time { if last >= now && last.ms < now.ms + 1_000 { Time { ms: last.ms + 1 } } else { now } }
+
+pub fn Time.parse(text: str) -> Time fails { std.Malformed } {
+    Time { ms: std.time.parse_rfc3339(text)?.ns / 1_000_000 }
+}
+
+priv fn Time.at(t: Time, zone: i64) -> std.time.DateTime {
+    std.time.at_offset(std.time.Timestamp { ns: t.ms * 1_000_000 }, zone * 60)
+}
+
+/// How people say it: `23:14` today, `Tue 23:14` this week, `9 Dec` before. `zone` is in minutes.
+pub fn Time.said(t: Time, now: Time, zone: i64) -> str {
+    let there = t.at(zone)
+    let ago = std.time.days_from_civil(now.at(zone).date) - std.time.days_from_civil(there.date)
+    std.time.format_civil(there, if ago == 0 { "%H:%M" } else if ago > 0 && ago < 7 { "%a %H:%M" } else { "%e %b" }).trim()
+}
+
+pub fn Time.day(t: Time, zone: i64) -> str { std.time.format_civil(t.at(zone), "%e %b").trim() }
+
+/// The eighth of a day by the time it begins: `15:00` until 18 o'clock.
+pub fn Time.part(t: Time, zone: i64) -> str {
+    let there = t.ms + zone * 60_000
+    std.time.format_civil(Time { ms: there - there % 10_800_000 }.at(0), "%H:%M")
+}
+
+impl std.Json for Time {
+    fn to_json(x: Time, mut out: [u8], mut at: u64) { std.Json.to_json("$x", mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Time fails { std.json.Bad } { Time.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Time fails { std.json.Bad } {
+        let start = at
+        let text = std.Json.from_json_at<str>(bytes, mut at, depth)?
+        Time.parse(text) catch { std.Malformed { .. } => fail std.json.Bad { at: start, expected: "a time", found: .Str } }
+    }
+    fn absent() -> Time fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a time", found: .Missing } }
+}

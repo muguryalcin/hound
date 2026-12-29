@@ -1,0 +1,113 @@
+/// Marks: comments that say what kind they are. Few, and answered by whoever works there.
+namespace core
+
+priv const MOST_MARKS: u64 = 5
+
+/// A text that stands at a place: what a run printed, or a file as one of the runs had it or as it is now.
+pub struct Held { pub place: Place, pub text: str }
+
+/// Writes a comment with a kind into the experiment that somebody read, and says where it went.
+fn Project.mark(mut p: Project, call: Call, id: Id, place: str, text: str, kind: str) -> str fails { Refusal } {
+    let kinds: Vec<Sign> = [.Mistake, .Decision, .Request, .Look, .Checked]
+    let .Some(sign) = kinds.find { s => said(s) == kind } else {
+        fail no("$kind is no kind of comment. There are mistake, decision, request, look and checked")
+    }
+    if text.is_empty() { fail no("say it in a sentence: hound note $place \"...\" --as $kind") }
+    // Red on the page has to mean that something is wrong.
+    let can_wait = sign == .Mistake && begins_with_can_wait(text)
+    if can_wait { sign = .Look }
+    let (to, stands) = p.aimed(call, id, place, quoted(text))?
+    if sign == .Checked {
+        let n = p.write(call, call.by, id, .Mark { sign, on: to.clone(), text: text.clone() })?
+        let left: Vec<u64> = []
+        for r in p.readings(id, call.by) { left = if r.end == 0 { p.unread(id, call.by, r).0 } else { [] } }
+        // Several helpers share the name of an unsure one, so nobody can say which parts this one opened.
+        let of = p.parts_begun(id, call.by) ?? 1
+        let own = if call.by.is_unsure() { ". It counts once hound knows who typed this, if that chat did no work there${if of < 2 { "" } else { ". Whoever began hound read $id has to open all $of parts" }}" } else if p.is_no_check(n) { ". It is your own work, so a doubt stays until the owner or another chat says that it holds" } else if left.get_cloned(0) is .Some(part) { ". Your check of $id counts once you opened the rest and ended it: hound read $id --part $part, at last hound read $id --end" } else { "" }
+        return "${p.name(n)}  checked ${to.brief()}$own"
+    }
+    if p.has_worked(call.by, id) { fail no("your own chat worked on $id, or hound can't tell whether it did, so somebody else has to check it, also a helper of yours: hound read $id. What you looked at yourself: --as checked") }
+    let mine = p.posts(id).filter { n => p.entry(n).by == call.by && p.asks(n) }
+    // The owner knows what is worth their time. Of several helpers nobody knows yet who left how many.
+    if call.by != .Owner && !call.by.is_unsure() {
+        if mine.len() >= MOST_MARKS { fail no("you have left $MOST_MARKS marks on $id, and that is the most. hound undo ${p.name(mine[MOST_MARKS - 1])} takes the last one back") }
+        if sign == .Look && !can_wait && mine.any({ n => p.entry(n).what is .Mark { sign: .Look, .. } }) { fail no("there is only one look for each reader. Is this one a mistake, a decision or a request?") }
+    }
+    if mine.any({ n => p.entry(n).what is .Mark { on: old, text: said, .. } && old == to && said == text }) { fail no("you have left this mark already") }
+    let n = p.write(call, call.by, id, .Mark { sign, on: to.clone(), text: text.clone() })?
+    let where = match sign { _ if call.by == .Owner => "", .Decision => ". The owner decides", .Look => ". It stays in the thread", _ => ". Whoever works on $id answers it" }
+    "${p.name(n)}  ${said(sign)} on ${to.brief()}$where$stands${if can_wait { "\nkept as look: what can wait is no mistake" } else { "" }}"
+}
+
+priv fn begins_with_can_wait(text: str) -> bool {
+    let words = [w.trim_bytes({ b => !std.text.is_ascii_alnum(b) }).lower() for w in std.text.split_whitespace(text)]
+    words.len() > 1 && words[0] == "can" && words[1] == "wait"
+}
+
+/// The thread that a mark is written into: the experiment that somebody read.
+pub fn Project.marked_thread(p: Project, place: str, on: Option<str>) -> Id fails { Refusal } {
+    let id = if on is .Some(name) { p.named(name)? } else {
+        match Place.parse(place) {
+            .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => p.named("$id")?,
+            _ => fail no("say which experiment you read: --on e48"),
+        }
+    }
+    if id.kind() == .Run && p.thread(id).parent != Id.project() { p.thread(id).parent.clone() } else { id }
+}
+
+/// The exact place, and what to say of it. If a file had several contents, a quote tells which one is meant.
+priv fn Project.aimed(p: Project, call: Call, id: Id, place: str, quotes: Vec<str>) -> (Place, str) fails { Refusal } {
+    let on = Place.parse(place)
+    let line = match on { .Line { line, .. } | .File { line, .. } => line, _ => 0 }
+    let texts = call.held.clone()
+    if on is .Post { id: at, .. } | .Line { run: at, .. } | .Whole { id: at } && (at.kind() == .Run || on is .Post) {
+        let near = p.path(id)
+        near.append_move(p.within(id))
+        near.append_move(p.runs_of(id))
+        if !near.contains(p.named("$at")?) { fail no("$place isn't in $id. --on says which experiment you read") }
+        if p.post_at(on) is .Some(n) { texts = [Held { place: on.clone(), text: p.text(n) }] }
+        if on is .Whole { .. } { for i in 0..texts.len() { texts[i].text.push("\n${p.title(at)}") } }
+    }
+    if texts.is_empty() { return (p.place(call, place)?, "") }
+    let there = texts.filter { h => line <= h.text.lines().len() }
+    if there.is_empty() { fail no("$place has only ${some(texts[0].text.lines().len(), "line")}") }
+    let says = [if line == 0 { h.text.clone() } else { h.text.split("\n")[line - 1].clone() } for h in there]
+    let fits = says.find_index { said => quotes.any { q => holds(said, q) } }
+    let missing = if quotes.is_empty() || fits is .Some(_) { "" } else { ". hound didn't find \"${short(quotes[0], 80)}\" there" }
+    // Lines of code are named by their numbers, so whoever took the wrong one sees it.
+    let stands = if line > 0 && (on is .File || !missing.is_empty()) { ". There stands: ${short(says[fits ?? 0].trim(), 200)}" } else { "" }
+    (there[fits ?? 0].place.clone(), "$missing$stands")
+}
+
+/// What stands in double quotes, straight or curly. Less than three letters tell nothing.
+priv fn quoted(text: str) -> Vec<str> {
+    let parts = text.replace("\u{201c}", "\"").replace("\u{201d}", "\"").split("\"")
+    // Without a second one at the end, the last part is no quote.
+    [parts[i].trim() for i in 0..parts.len() - 1 if i % 2 == 1 && parts[i].trim().len() > 2]
+}
+
+/// Whether a text has these words. Spaces and line ends may differ.
+priv fn holds(text: str, quote: str) -> bool {
+    std.text.join(std.text.split_whitespace(text), " ").contains(std.text.join(std.text.split_whitespace(quote), " "))
+}
+
+/// Whether an entry is a mark that points at something, and not one that says it was checked.
+pub fn Project.asks(p: Project, n: u64) -> bool { p.entry(n).what is .Mark { sign: .Mistake | .Decision | .Request | .Look, .. } }
+
+/// How the owner answered marks, by kind. It says which kinds are worth reading.
+fn Project.mark_counts(p: Project) -> str {
+    let counts: Vec<str> = []
+    for sign in [Sign.Mistake, .Decision, .Request, .Look] {
+        let (useful, not) = (0u64, 0u64)
+        for t in p.threads {
+            for n in p.posts(t.id) {
+                if !(p.entry(n).what is .Mark { sign: s, .. } && s == sign) { continue }
+                let last: Option<bool> = .None
+                for m in p.posts(t.id) { if p.entry(m).what is .Answered { on, yes: .Some(yes), .. } && !(p.entry(m).by is .Agent) && on == p.name(n) { last = .Some(yes) } }
+                if last is .Some(yes) { if yes { useful += 1 } else { not += 1 } }
+            }
+        }
+        if useful + not > 0 { counts.push("${said(sign)} $useful useful, $not not") }
+    }
+    std.text.join(counts, ". ")
+}

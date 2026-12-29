@@ -1,0 +1,77 @@
+/// How the work on a thread went. What one agent did at a stretch is a round, and what the owner wrote stands alone.
+namespace core
+
+/// `also` are others who look the same to a reader, such as a second chat that built with the first.
+pub struct Round { pub by: By, pub also: Vec<By> = [], pub posts: Vec<Post>, pub from: Time, pub to: Time }
+
+/// What came of a round, counted and in words. "closed" are the comments of others that it answered.
+pub struct Sum { pub say: str = "", pub runs: u64 = 0, pub failed: u64 = 0, pub comments: u64 = 0, pub closed: u64 = 0, pub answers: bool = false, pub checks: bool = false }
+
+pub fn Project.rounds(p: Project, room: Room) -> Vec<Round> {
+    let all: Vec<Round> = []
+    for x in room.posts {
+        if x.weight == .Thread { continue }
+        let (first, to, at) = (p.entry(x.n), p.entry(x.all[x.all.len() - 1]).at, all.len())
+        if at > 0 && !first.by.is_owner() && p.look_same(first.by, all[at - 1].by, first.thread) && first.at.ms - all[at - 1].to.ms < AN_HOUR {
+            all[at - 1].posts.push(x.clone())
+            all[at - 1].to = to
+            if !first.by.is_same(all[at - 1].by) && !all[at - 1].also.any({ by => by.is_same(first.by) }) { all[at - 1].also.push(first.by.clone()) }
+        }
+        else { all.push(Round { by: first.by.clone(), posts: [x.clone()], from: first.at, to }) }
+    }
+    all
+}
+
+/// Whether two are one for whoever reads how it went: the same agent, or two that built it together.
+priv fn Project.look_same(p: Project, a: By, b: By, id: Id) -> bool { a.is_same(b) || [a.clone(), b.clone()].all({ by => by.chat() is .Some(_) && !by.is_owner() && p.role(by, id) == .Builder }) && p.known_as(a, id).split(" ")[0] == p.known_as(b, id).split(" ")[0] }
+
+/// Of "c1 or a helper" hound doesn't know which one it was.
+pub fn By.is_same(by: By, other: By) -> bool { by.chat() == other.chat() && by.is_owner() == other.is_owner() && by.is_unsure() == other.is_unsure() }
+
+pub fn Project.sum(p: Project, room: Room, r: Round) -> Sum {
+    let (s, texts, say, decided, last) = (Sum {}, Vec.new<u64>(), Vec.new<str>(), Vec.new<u64>(), p.result(p.entry(r.posts[0].n).thread) ?? 0)
+    let (clean, asked, stands, older, closed) = (true, Vec.new<u64>(), false, 0u64, 0u64)
+    let found: Vec<u64> = []
+    for x in r.posts {
+        if x.weight == .Repaired { let (did, closed, _) = p.repaired(room, x); s.closed += closed; say.push(did.clone()); continue }
+        let small: Vec<u64> = []
+        for n in x.all {
+            match p.entry(n).what {
+                .Started { id, .. } => { s.runs += 1; if p.how(id) is .Some(how) && (how.failed() || how == .Code(0) && p.breaks(id)) { s.failed += 1 } }
+                .Decided => decided.push(n),
+                .Result => { s.answers = true; if n == last { stands = true } else { older += 1 } }
+                // The names in an answer are links, and stand in it.
+                .Linked if s.answers => {}
+                // Its comments can stand in talks that began before.
+                .ReadEnd if p.checked_since(n) is .Some(_) => { s.checks = true; closed = p.unopened(p.checked_since(n) ?? n).len(); if p.has_comments(n) { clean = false } }
+                // That is about one place. Only the end of a reading is a check of all of it.
+                .Mark { sign: .Checked, on, .. } => say.push(if p.is_no_check(n) { "looked at ${on.brief()}" } else { "found ${on.brief()} right" }),
+                .Asks => asked.push(n),
+                .Limit { of, most, .. } => say.push("${p.verb(n).0} of ${amount(of, most)}"),
+                _ => if p.is_remark(n) { found.push(n) } else if x.weight == .Said { texts.push(n) } else { small.push(n) },
+            }
+        }
+        if !small.is_empty() { say.push(p.did(Post { n: small[0], weight: x.weight, id: x.id.clone(), all: small })) }
+    }
+    if s.answers { say.insert(0, if !stands { if older == 1 { "wrote an earlier answer" } else { "wrote $older earlier answers" } } else if older == 0 { "wrote the answer" } else { "wrote the answer after ${some(older, "earlier one")}" }) ?? () }
+    s.comments = found.len()
+    // What was said comes last, because it ends like a sentence.
+    let quotes: Vec<str> = []
+    if !found.is_empty() { quotes.push("left ${if found.len() == 1 { "a comment" } else { some(found.len(), "comment") }}: ${p.begins(found[0])}") } else if s.checks { say.push(if closed > 0 { "checked it, ${not_opened(closed)}" } else if clean { "checked it, nothing to repair" } else { "checked it" }) }
+    if !asked.is_empty() {
+        let waits = asked.any { n => !p.is_answered(n) }
+        let q = if waits { asked.filter { n => !p.is_answered(n) } } else { asked }
+        let said: Option<u64> = if waits { .None } else { p.chain_of(q[0]).find { n => n > q[0] && p.entry(n).by.is_owner() } }
+        quotes.push("${if waits { "asks" } else { "asked" }} you${if q.len() == 1 { "" } else { " ${q.len()} things" }}: ${p.begins(q[0])}${if said is .Some(n) { " You said: ${p.begins(n)}" } else { "" }}")
+    }
+    if decided.len() == 1 && s.runs == 0 && say.is_empty() && quotes.is_empty() { texts = decided.clone() } else if !decided.is_empty() { say.push("decided ${some(decided.len(), "thing")}") }
+    if s.runs > 0 { say.push("ran ${some(s.runs, "program")}${if s.failed > 0 { ", ${s.failed} failed" } else { "" }}") }
+    if !texts.is_empty() { say.push(if say.is_empty() && quotes.is_empty() { "${p.verb(texts[0]).0}: ${p.begins(texts[0])}" } else { "wrote ${some(texts.len(), "note")}" }) }
+    if quotes.len() == 2 { quotes[1] = capital(quotes[1]) }
+    if !quotes.is_empty() { say.push(std.text.join(quotes, " ")) }
+    s.say = std.text.join(say, ", ")
+    s
+}
+
+/// What an entry says first, in one line.
+priv fn Project.begins(p: Project, n: u64) -> str { short(unmarked(first_sentence(unpieced(p.text(n)).0)), 160) }

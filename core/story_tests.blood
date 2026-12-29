@@ -1,0 +1,39 @@
+namespace core
+
+priv fn told(links: Vec<(str, str)>, count: u64) -> Project fails { Misfit } {
+    let p = Project.new()
+    for i in 1..=count { p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: Id.project(), by: .Owner, what: .Opened { id: Id.new(.Experiment, i), title: "e$i" } })? }
+    for (from, to) in links { p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: Id.parse(from) ?? Id.project(), by: .Owner, what: .Linked { to: Place.parse(to), tie: .BuildsOn, source: .Said } })? }
+    p
+}
+
+test "what falls first is told apart from what stands on it" {
+    let p = told([("e2", "e1"), ("e3", "e2")], 4)?
+    p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: Id.new(.Experiment, 1), by: .Owner, what: .Result { text: "no", runs: [], file: .None } })?
+    p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: Id.new(.Experiment, 1), by: .Owner, what: .Mark { sign: .Wrong, on: Place.parse("e1.1"), text: "64 are" } })?
+    assert p.fallen(p.doubts()).len() == 1
+}
+
+test "a long text begins with its first line, never with a heading, and what is cut goes on in the rest" {
+    assert headline("It is 0.26.\n\nMore of it.") == ("It is 0.26.", "More of it.")
+    assert headline("## Result\n\nThe leak drops.\n\nMore.") == ("The leak drops.", "More.") && headline("# Alone") == ("Alone", "")
+    let long = "SGD vs. Adam makes no difference for the leak, ${std.text.repeat("and that holds for every layer, ", 6)}as far as we know."
+    assert headline(long) == ("", long)
+    assert headline("| a | b |\n|---|---|") == ("", "| a | b |\n|---|---|") && headline("") == ("", "")
+}
+
+test "a quote that nobody could check says no yes for the owner" {
+    let p = told([], 1)?
+    let e1 = Id.new(.Experiment, 1)
+    for i in 1..=2 { p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: Id.project(), by: .Hound, what: .Met { id: Id.new(.Chat, i), program: "claude", session: "$i", parent: .None } })? }
+    for (by, what) in [
+        (By.Agent { chat: Id.new(.Chat, 1) }, What.Result { text: "it drops", runs: [], file: .None }), (.Agent { chat: Id.new(.Chat, 2) }, .Mark { sign: .Look, on: Place.parse("e1.1"), text: "one seed" })
+        (.Quoted { chat: Id.new(.Chat, 1), said: "fine" }, .Answered { on: Place.parse("e1.2"), yes: .Some(false) }), (.Quoted { chat: Id.new(.Chat, 1), said: "yes" }, .Answered { on: Place.parse("e1.1"), yes: .Some(true) })
+    ] { p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: e1.clone(), by: by.clone(), what: what.clone() })? }
+    assert p.rows([e1.clone()])[0].verdict is .None
+}
+
+test "what nobody tested is told apart from what came out" {
+    assert untested("It drops.\n\nNot tested: a phone.") == ("It drops.", "Not tested: a phone.") && untested("It drops. **Not tested:** a phone.") == ("It drops.", "**Not tested:** a phone.")
+    for whole in ["It drops.", "It **drops**", "Not tested: a phone.\n\nIt drops.", "- It drops\n- Not tested: a phone"] { assert untested(whole) == (whole.clone(), "") }
+}

@@ -1,0 +1,208 @@
+/// The pieces of posts: keeps their files as they are now, tells who writes what hound draws, and gets a page what it shows.
+namespace app
+
+priv const PICTURE: u64 = 10_000_000
+/// So many pictures of a run are kept, together at most as big as one may be. The next command waits for that.
+priv const PICTURES: u64 = 6
+/// More of them on one page are named and not drawn.
+priv const DRAWN: u64 = 24
+priv const LINES: u64 = 200
+
+/// The command with the files and runs of this moment in its texts, and what hound drew of them. So a post of an agent stays as
+/// it was, whichever command wrote it. None: numbers have to be read first.
+fn Server.posted(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> Option<(core.Command, str)> needs { Machine } fails { Refusal, core.Refusal } {
+    let (args, drew) = (core.in_our_words(call.args)?, "")
+    let typed = args.clone()
+    // A list begins with a dash too, and after a new line it is no option.
+    if c.takes_text() { for i in 0..args.len() { if args[i] == "-" { args[i] = "\n${call.text}" } } }
+    if call.caller is .Some(_) && !(c is .Run | .Find) {
+        for i in 0..args.len() {
+            if core.pieces(args[i], true).get_cloned(0) is .Some(x) { fail Refusal { why: "${x.line()} stands in a heading or a table, and the page can't show it there. Put it into a paragraph" } }
+            for x in core.pieces(args[i]) {
+                let .Some((y, going)) = s.pinned(mut p, call, x)? else { return .None }
+                if !args[i].contains(x.raw()) && !args[i].contains(y.raw()) { fail Refusal { why: "hound can't find ${x.line()} in the text again. Write ![caption](name) without other signs in the caption, and a chart outside of lists and quotes" } }
+                args[i] = args[i].replace(x.raw(), y.raw())
+                let (_, say, _) = p.piece(y, true)?
+                let line = y.line()
+                drew.push("shows       ${line[1..line.len() - 1]}. $say$going\n")
+            }
+        }
+    }
+    .Some((if args == typed { c.clone() } else { read_command(args)? }, drew))
+}
+
+/// The piece with the print of its file, or the runs that are over, and which ones go on.
+priv fn Server.pinned(mut s: Server, mut p: Loaded, call: Call, x: core.Piece) -> Option<(core.Piece, str)> needs { Machine } fails { Refusal, core.Refusal } {
+    if x.form == .Drawing { return .Some((x.clone(), "")) }
+    if x.form != .Chart { return .Some((core.Piece { key: "${p.pin(call, x.file())?}", ..x.clone() }, "")) }
+    let c = core.Chart.parse(x.key)?
+    let .Some(ids) = c.threads() else {
+        c.rows = "${p.pin(call, x.file())?}"
+        return .Some((core.Piece { key: c.text(), ..x.clone() }, ""))
+    }
+    for id in ids { let _ = p.project.named("$id")? }
+    let runs = p.project.inside(ids)
+    let going = runs.filter { r => p.project.state(r) == .Running }
+    runs.retain { r => !going.contains(r) }
+    if runs.is_empty() { fail Refusal { why: "no run of ${c.rows} is over yet" } }
+    for run in runs { if s.numbers(p, call, run) is .None { return .None } }
+    c.rows = core.listed(runs)
+    .Some((core.Piece { key: c.text(), ..x.clone() }, if going.is_empty() { "" } else { ". Not in it, because still going: ${core.listed(going)}" }))
+}
+
+/// Finds the content that is meant, and keeps it. Of what runs wrote hound only has the time and the size, so that works
+/// as long as nobody has changed it since.
+priv fn Loaded.pin(mut p: Loaded, call: Call, r: core.Ref) -> core.Ref needs { Machine } fails { Refusal, core.Refusal } {
+    if !r.print.is_empty() { return r.clone() }
+    if r.run is .Some(run) { let _ = p.project.named("$run")? }
+    let most = if r.form() == .Picture { PICTURE } else { TEXT }
+    try {
+        p.open_code()?
+        let .Some(c) = p.code else { fail Refusal { why: "hound keeps no files here" } }
+        let (top, path) = (call.top.clone(), std.text.strip_prefix(std.path.normalize(std.path.join(call.dir, r.path)), "${call.top}/") ?? r.path.clone())
+        let writer = r.run.clone()
+        if r.run is .Some(run) {
+            let start = p.project.started(run)
+            if !start.copy.is_empty() { top = start.copy.clone() }
+            let made = p.did(run).made()
+            let names: Vec<str> = [r.path.clone(), std.path.normalize(std.path.join(start.dir, r.path))]
+            let .Some(stamp) = made.find({ f => names.contains(f.path) }) else {
+                for name in names { let print = p.print(run, name); if !print.is_empty() { return core.Ref { path: name.clone(), print, ..r.clone() } } }
+                fail Refusal { why: "$run left no ${r.path}. ${if made.is_empty() { "It left no files that hound saw" } else { "It left ${core.counted([f.path.clone() for f in made], false)}" }}" }
+            }
+            path = stamp.path.clone()
+            if files.stamp_of(top, path) != .Some(stamp) { fail Refusal { why: "$path has changed since $run wrote it, or is gone, and hound didn't keep it. Run it again, or show the file as it is now: $path without $run" } }
+        } else {
+            // An agent keeps its files in the folder of the experiment.
+            let own = ".hound/files/${(call.args.get_cloned(1) ?? "").split(".")[0]}/${r.path}"
+            if !std.sys.Fs.exists("$top/$path")? && std.sys.Fs.exists("$top/$own")? { path = own }
+            if files.stamp_of(top, path) is .Some(is) { for run in p.project.runs() { if p.did(run).made().contains(is) { writer = .Some(run.clone()) } } }
+        }
+        // Follows links and ".." first, and then looks where that leads.
+        let real = std.sys.Fs.resolve(std.path.join(top, path)) catch { _ => fail Refusal { why: "there is no $path in ${p.name}" } }
+        if !real.starts_with("${std.sys.Fs.resolve(top)?}/") { fail Refusal { why: "$path is outside of the project" } }
+        let is = std.sys.Fs.stat(real) catch { _ => fail Refusal { why: "there is no $path in ${p.name}" } }
+        if !(is.kind is .File) { fail Refusal { why: "$path is no file" } }
+        if is.len > most { fail Refusal { why: "$path has ${is.len / 1_000_000} MB. A picture may have 10 MB and everything else 1 MB. Write a smaller file with only what matters" } }
+        core.Ref { run: writer, path, print: (c.keep(real)?).print, ..r.clone() }
+    } catch {
+        code.GitError { text } => fail Refusal { why: text }
+        std.sys.IoError { path, kind } => fail Refusal { why: io_text(path, kind) }
+        e => fail e
+    }
+}
+
+/// Keeps the newest pictures that were made while a run was going, because the next one writes over them.
+fn Loaded.keep_pictures(mut p: Loaded, run: core.Id, at: core.Time) needs { Machine } fails { core.Misfit } {
+    let call = Call { at, typed: at, caller: .None, dir: p.options.top.clone(), top: p.options.top.clone(), fenced: false }
+    let (tried, left) = (0u64, PICTURE)
+    for f in p.did(run).pictures() {
+        if tried == PICTURES { return }
+        let r = core.Ref { run: .Some(run.clone()), path: f.path.clone() }
+        if f.size > left { continue }
+        // What turns out to be no picture took its time too.
+        tried += 1
+        left -= f.size
+        r = p.pin(call, r) catch { Refusal { .. } | core.Refusal { .. } => continue }
+        let _ = p.piece(core.Piece { form: .Picture, key: "$r" }, true) catch { Refusal { .. } | core.Refusal { .. } => continue }
+        p.tell(at, .Hound, run.clone(), .File { file: core.Kept { path: r.path.clone(), print: r.print.clone() } })?
+    }
+}
+
+/// What a piece shows, what hound says about it to those who can't see it, and the runs that it is from. Pictures and
+/// pages are only looked into when they are `fresh`.
+fn Loaded.piece(mut p: Loaded, x: core.Piece, fresh: bool) -> (page.Shape, str, Vec<core.Id>) needs { Machine } fails { Refusal, core.Refusal } {
+    if x.form == .Drawing { let (svg, say) = page.sketch(x.key)?; return (.Drawing(svg), say, []) }
+    if x.form == .Chart {
+        let c = core.Chart.parse(x.key)?
+        let (drawn, runs) = p.chart(c)?
+        return (.Chart { title: c.title.clone(), drawn: drawn.clone() }, drawn.say, runs)
+    }
+    let r = x.file()
+    let runs = r.runs()
+    if !fresh && x.form == .Picture { return (.Picture, "", runs) }
+    if !fresh && x.form == .Page { return (.Own, "", runs) }
+    let bytes = p.kept(r)?
+    let text = if x.form == .Picture { "" } else { std.text.from_utf8_lossy(bytes) }
+    match x.form {
+        .Picture => (.Picture, core.picture(r.path, bytes)?, runs),
+        .Page => (.Own, "hound can't see whether it works. It gets nothing from the network", runs),
+        .Table => {
+            let rows = core.read_rows(r.path, text)?
+            let say = "${core.some(rows.rows.len(), "row")}, columns: ${std.text.join(rows.columns, ", ")}${if rows.left.is_empty() { "" } else { ". Left out: ${std.text.join(rows.left, "; ")}" }}"
+            (.Table { rows }, say, runs)
+        }
+        _ => {
+            let lines = text.lines()
+            let (from, to) = (std.num.max(r.from, 1), if r.from == 0 { lines.len() } else { r.to })
+            if to > lines.len() || to < from { fail Refusal { why: "${r.path} has only ${core.some(lines.len(), "line")}" } }
+            if to - from >= LINES || bytes.contains(0) { fail Refusal { why: "${r.path} is ${if bytes.contains(0) { "no text" } else { "too long to show. Name the lines that matter, at most $LINES: ${r.path}#40-52" }}" } }
+            (.Code { from, lines: [l.clone() for l in lines.slice(from - 1, to)] }, "lines $from to $to of ${lines.len()}, the first: ${core.short(lines[from - 1].trim(), 80)}", runs)
+        }
+    }
+}
+
+/// Its rows are in a file, or one run printed them, or they are the numbers that runs left.
+priv fn Loaded.chart(mut p: Loaded, c: core.Chart) -> (core.Drawn, Vec<core.Id>) needs { Machine } fails { Refusal, core.Refusal } {
+    let .Some(ids) = c.threads() else {
+        let r = core.Ref.parse(c.rows)
+        let base = p.project.samples(r.runs())
+        if base.is_empty() { base.push(core.Sample { run: core.Id.project(), of: core.Id.project(), how: .Some(.Code(0)), doubt: .None, hidden: false, settings: Map.new() }) }
+        return (c.over_rows(core.read_rows(r.path, std.text.from_utf8_lossy(p.kept(r)?))?, r.brief(), base)?, r.runs())
+    }
+    let runs = p.project.inside(ids)
+    if runs.is_empty() { fail Refusal { why: "${c.rows} has no runs yet" } }
+    if runs.len() == 1 && p.printed(runs[0]) is .Some(text) && text.len() <= TEXT && (try core.read_rows("${runs[0]}", text)) is .Ok(rows) && rows.columns.contains(c.x) && rows.columns.contains(c.y) {
+        return (c.over_rows(rows, "what ${runs[0]} printed", p.project.samples(runs))?, runs)
+    }
+    let all = p.measured(runs)
+    p.read_curves_of(mut all, [c.y.clone()])
+    (c.over_runs(all, runs.len())?, runs)
+}
+
+priv fn Loaded.kept(mut p: Loaded, r: core.Ref) -> Vec<u8> needs { Machine } fails { Refusal } {
+    try {
+        p.open_code()?
+        let .Some(c) = p.code else { fail Refusal { why: "hound keeps no files here" } }
+        if c.size(r.print)? > PICTURE { fail Refusal { why: "${r.path} is too big" } }
+        c.read(r.print, "")?
+    } catch { Refusal { why } => fail Refusal { why }, _ => fail Refusal { why: "hound didn't keep this content of ${r.path}" } }
+}
+
+priv fn Loaded.pieces_in(p: Loaded, n: u64) -> Vec<core.Piece> { if p.project.entry(n).by.is_owner() || p.project.is_gone(n) { [] } else { core.pieces(p.project.text(n)) } }
+
+/// What each piece in a post, or in a whole thread, says in numbers.
+fn Loaded.say_pieces(mut p: Loaded, name: str, mut out: core.Lines) needs { Machine } {
+    let place = core.Place.parse(name)
+    let posts: Vec<u64> = if place is .Whole { id } && p.project.has(id) { p.project.posts(id) } else if p.project.post_at(place) is .Some(n) { [n] } else { [] }
+    for n in posts {
+        for x in p.pieces_in(n) {
+            let say = try { p.piece(x, true)?.1 } catch { Refusal { why } | core.Refusal { say: why } => "can't be shown: $why" }
+            out.add("shows", "${p.project.name(n)} ${x.line()} $say")
+        }
+    }
+}
+
+/// What the posts on the page of a thread show, by what stands in the text: what waits for the owner, then its own posts
+/// and those of its runs, then those of its room. The latest come first.
+fn Loaded.pieces(mut p: Loaded, id: core.Id, look: page.Look) -> Map<str, page.Piece> needs { Machine } {
+    let (all, posts): (Map<str, page.Piece>, Vec<u64>) = (Map.new(), [p.project.wants(n) for n in p.project.waiting()])
+    let threads: Vec<core.Id> = [id.clone()]
+    threads.append_move(p.project.thread(id).inside.filter { t => t.kind() == .Run })
+    if id.kind() == .Run { threads.push(p.project.thread(id).parent.clone()) }
+    threads.push(p.project.room_of(id))
+    for t in threads { let own = p.project.posts(t); own.reverse(); posts.append_move(own) }
+    for n in posts {
+        for x in p.pieces_in(n) {
+            if all.contains(x.key) || all.len() == DRAWN { continue }
+            let y: (page.Shape, str, Vec<core.Id>) = p.piece(x, false) catch { Refusal { why } | core.Refusal { say: why } => (.Gone { why }, "", []) }
+            all.insert(x.key.clone(), page.Piece { shape: y.0.clone(), from: match x.form { .Drawing => "", .Code | .Page if y.2.is_empty() => "As it was when this was written", _ => p.project.origin(y.2, look.now, look.zone) } })
+        }
+    }
+    all
+}
+
+/// `own?at=`: a page of an agent for its frame.
+fn Loaded.own_page(mut p: Loaded, at: str) -> http.Reply needs { Machine } fails { Refusal } {
+    http.Reply { policy: http.VIEW, also: [http.NOWHERE], ..http.whole("text/html", page.view(std.text.from_utf8_lossy(p.kept(core.Ref.parse(at))?))) }
+}

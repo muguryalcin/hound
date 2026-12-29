@@ -1,0 +1,221 @@
+/// Makes a program of an owner's rule and asks it about runs. Agents write these files, and the server sits outside of
+/// every sandbox. So the compiler gets a copy in a package that may do nothing, and compiler and program sit in fences.
+namespace app
+
+/// How long a rule may think about one run, and about all earlier ones, in nanoseconds.
+priv const ONE: u64 = 1_000_000_000
+const ALL: u64 = 20_000_000_000
+
+/// A rule on its way to a program. One that is asked `before` a start and holds runs back sees no end.
+/// Workers can't look at variables, so the server says where the compiler is.
+pub struct Trial { home: str, source: str, before: bool, compiler: Option<str>, path: str }
+
+priv fn trial(home: str, source: str, before: bool) -> Trial needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    let places = "${std.sys.home_dir() ?? ""}/.blood/bin:$path".split(":").filter { dir => dir.starts_with("/") && (std.sys.Fs.exists("$dir/blood") ?? false) }
+    Trial { home: home.clone(), source: source.clone(), before, compiler: places.get_cloned(0).map { move dir => "$dir/blood" }, path }
+}
+
+/// Tries it on every run of a project that is over, or on every answer.
+fn Trial.run(t: Trial, name: str, code: Option<code.Code>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, std.os.Libc } fails { Refusal, std.sys.IoError } {
+    let program = t.make()?
+    let p = Loaded.glance(t.home, name, code)?
+    if core.is_on_answers(t.source) {
+        let ids = p.project.within(core.Id.project()).filter { id => p.project.result(id) is .Some(_) }
+        return core.outcome(ids, verdicts(program, [p.claim(id, p.options.top) for id in ids], ALL), "answer")
+    }
+    p.know_writers()
+    let runs = p.project.runs().filter { r => p.project.state(r) == .Ended }
+    core.outcome(runs, verdicts(program, std.tasks.par_map_dynamic(runs, 8, { r => std.json.encode(p.case(r, "")) }), ALL))
+}
+
+/// What a rule sees of the last answer in a thread, as the line that it reads.
+priv fn Loaded.claim(p: Loaded, id: core.Id, top: str) -> str needs { std.sys.Fs } {
+    let numbers: Map<core.Id, core.Numbers> = Map.new()
+    let result = p.project.result(id) ?? 1
+    for r in p.project.runs_for(result) { let known: Option<core.Numbers> = try read_json<core.Numbers>("${p.run_dir(r)}/numbers.json"); if known is .Some(n) { numbers.insert(r.clone(), n) } }
+    let claim = p.project.claim(result, numbers)
+    if p.project.entry(result).what is .Result { file: .Some(f), .. } { claim.text.push("\n${read_note("${p.home_for(top, f.path)}/${f.path}")}") }
+    std.json.encode(claim)
+}
+
+/// Asks the rules about an answer that was just written. False: the numbers of its runs aren't read yet.
+fn Server.judge(mut s: Server, mut p: Loaded, call: Call, by: core.Call, id: core.Id, because: str, mut out: core.Lines) -> bool needs { Machine } fails { core.Refusal } {
+    let held = s.held(p, id, true)
+    if held.is_empty() { return true }
+    for r in p.project.runs_for(p.project.result(id) ?? 1) { if s.numbers(p, call, r) is .None { return false } }
+    p.project.judged(by, id, ask_rules(held, [id.clone()], [p.claim(id, call.top)]), because, mut out)?
+    true
+}
+
+/// What a rule sees of a run.
+fn Loaded.case(p: Loaded, run: core.Id, top: str) -> core.Case needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, std.os.Libc } {
+    let (changes, read, made): (Option<core.Edits>, Option<Vec<str>>, Option<Vec<str>>) = (.Some(core.Edits {}), .None, .None)
+    if p.project.compared(run) is .Some(since) { changes = p.edits(run, since, top) }
+    let did: Option<files.Files> = try read_json("${p.run_dir(run)}/files.json")
+    if did is .Some(d) && d.partly.is_empty() { read = .Some([f.path.clone() for f in d.read]); made = .Some([f.path.clone() for f in d.made()]) }
+    p.project.case(run, changes, read, made)
+}
+
+priv fn print_of(text: str) -> str { std.enc.hex_str(std.hash.blake3(text)[0..16]) }
+
+/// Compiles a rule once and keeps the program next to its text. After an update of hound the next run does it again.
+fn Trial.make(t: Trial) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refusal, std.sys.IoError } {
+    // Another hound can put something else around the same rule.
+    let program = "${t.home}/rules/${print_of(t.source)}-${print_of("${core.rule_files("", t.before)}")[0..8]}"
+    if std.sys.Fs.exists(program)? { return program }
+    let .Some(compiler) = t.compiler else {
+        fail Refusal { why: "a rule is a small Blood program, and there is no Blood compiler here. Install it from https://github.com/anomalyco/blood, then type this again" }
+    }
+    make_private("${t.home}/rules")?
+    // Two errands can make the same one.
+    let work = "$program.${std.sys.Clock.now()}"
+    defer { std.sys.Fs.remove_tree(work) ?? () }
+    for (path, text) in core.rule_files(t.source, t.before) {
+        std.sys.Fs.make_dir_all(std.path.parent("$work/src/$path") ?? work)?
+        std.sys.write_text("$work/src/$path", text)?
+    }
+    let ground = core.Ground { tops: [work.clone()], temp: [], home: work.clone(), hound: t.home.clone() }
+    let off: Vec<(core.Barrier, bool)> = [(.Network, false), (.Writes, false)]
+    let words: Vec<str> = ["/usr/bin/sandbox-exec", "-p", core.rules(core.Id.project(), off, ground, false)]
+    if std.os.linux() { words = [core.BWRAP]; words.append_move(mounts(off, ground, false, "$work/src")?); words.append_move(["--unshare-pid", "--proc", "/proc", "--die-with-parent", "--"]) }
+    words.append_move([compiler.clone(), "--db", "$work/db", "build", "host.main", "-o", "$work/program"])
+    let command = std.sys.argv_command(words)
+    command.cwd = "$work/src"
+    command.env = .Some(["HOME=$work", "TMPDIR=$work", "BLOOD_OFFLINE=1", "PATH=${t.path}"])
+    std.sys.timeout(mut command, 120_000_000_000)
+    let out = std.sys.run_batch([command], 1)?[0].clone()
+    if out.status != .Code(0) {
+        let said = "${out.stdout}${out.stderr}".trim().replace("$work/src/", "")
+        let end = if t.before { ". With --ask or --stop it has no `end`, because nobody knows that before a start" } else { "" }
+        fail Refusal { why: "the rule doesn't compile. hound skill rules says what it can use$end.\n${said[0..said.floor_char_boundary(std.num.min(said.len(), 1500))]}" }
+    }
+    std.sys.write_text("${t.home}/rules/${print_of(t.source)}.blood", t.source)?
+    // A Mac looks at a new program before its first start, which takes a third of a second or more. The rule isn't slow because of that.
+    let _ = verdicts("$work/program", [""], 10_000_000_000)
+    std.sys.Fs.rename("$work/program", program)?
+    program
+}
+
+/// Asks a program about runs or answers, one JSON line each, in a process of its own. If it dies, that one gets no verdict and
+/// another process goes on with the next.
+fn verdicts(program: str, lines: Vec<str>, limit: u64) -> Vec<core.Verdict> needs { std.sys.Clock, std.sys.Process } {
+    let said: Vec<core.Verdict> = []
+    let end = std.sys.Clock.now() + limit
+    while said.len() < lines.len() {
+        let now = std.sys.Clock.now()
+        if now >= end { said.push(.CantTell("the rule took too long")); continue }
+        let command = std.sys.argv_command(core.sealed(program, std.os.linux()))
+        command.env = .Some([])
+        std.sys.timeout(mut command, end - now)
+        let left = lines.slice(said.len(), lines.len())
+        let (text, why) = ("", "the rule took too long")
+        try { text = printed(command, std.text.join(left, "\n"), left.len() * 4096)? } catch { std.sys.IoError { path, kind } => if kind != .TimedOut { why = io_text(path, kind) } }
+        for line in text.lines() {
+            if (try std.json.decode<core.Verdict>(line)) is .Ok(v) { said.push(v); continue }
+            why = if text.contains("step_budget_exceeded") { "the rule doesn't come to an end" } else { "the rule crashed: ${core.short(line, 160)}" }
+            break
+        }
+        if said.len() < lines.len() { said.push(.CantTell(why)) }
+    }
+    said
+}
+
+/// What a program prints, up to `most` bytes. The rest is dropped with the program.
+priv fn printed(command: std.sys.Command, input: str, most: u64) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stderr: .MergeStdout, ..std.sys.SpawnOptions.piped() })?
+    // One that dies early doesn't read everything. Its last words say why.
+    child.write_all(input) ?? ()
+    child.close_stdin()
+    let out = std.bytes.Bytes.new()
+    let ended = try { while out.len() < most && child.read_stdout_some(mut out)? > 0 {} }
+    std.sys.IoChild.abort(move child)
+    ended?
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// What rules say about runs, without those that are fine.
+fn ask_rules(held: Vec<(u64, Trial)>, runs: Vec<core.Id>, cases: Vec<str>) -> Vec<core.Ruling> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let said = std.tasks.par_map_dynamic(held, 1, { h =>
+        let why = ""
+        try { return verdicts(h.1.make()?, cases, ONE) } catch { Refusal { why: text } => why = text, std.sys.IoError { path, kind } => why = io_text(path, kind) }
+        cases.map { _ => core.Verdict.CantTell(why.clone()) }
+    })
+    let out: Vec<core.Ruling> = []
+    for i in 0..held.len() {
+        for k in 0..runs.len() {
+            if said[i][k] is .Broken(why) | .CantTell(why) { out.push(core.Ruling { rule: held[i].0, run: runs[k].clone(), broken: said[i][k] is .Broken, why: core.short(why, 200) }) }
+        }
+    }
+    out
+}
+
+/// The rules about runs that hold for a thread, or those about answers.
+fn Server.held(s: Server, p: Loaded, to: core.Id, answers: bool = false) -> Vec<(u64, Trial)> needs { std.sys.Env, std.sys.Fs } {
+    let all = [(rule, trial(s.home, std.sys.Fs.read_text("${s.home}/rules/$print.blood") ?? "", before)) for (rule, print, before) in p.project.rules(to)]
+    all.filter { h => core.is_on_answers(h.1.source) == answers }
+}
+
+/// Has the rules asked again when a run is over: now its files and its end are known.
+fn Server.ask_at_end(mut s: Server, mut p: Loaded, run: core.Id, at: core.Time) needs { Machine } {
+    let held = s.held(p, run)
+    if held.is_empty() { return }
+    p.open_code() ?? ()
+    s.begin("end ${p.run_dir(run)}", .End { name: p.name.clone(), run: run.clone(), at, held, case: p.case(run, ""), rulings: [] })
+}
+
+/// Writes down what they said.
+fn Server.end_said(mut s: Server, name: str, run: core.Id, at: core.Time, rulings: Vec<core.Ruling>) needs { Machine } fails { Refusal, core.Misfit, std.sys.IoError } {
+    let _ = s.found.remove("end ${s.home}/projects/$name/runs/$run")
+    let p = s.take(name)?
+    for r in rulings {
+        let rule = p.project.name(r.rule)
+        if p.project.posts(run).any({ n => p.project.entry(n).what is .Judged { rule: old, .. } && old == rule }) { continue }
+        p.tell(at, .Hound, run.clone(), .Judged { rule, broken: r.broken, why: r.why.clone() })?
+    }
+    p.flush()?
+    s.projects.insert(name.clone(), p)
+}
+
+/// `hound rule e48 one-thing --ask`. None as long as it is tried.
+fn Server.rule(mut s: Server, mut p: Loaded, call: Call, by: core.Call, c: core.Command) -> Option<str> needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+    let .Rule { name, rule, force: said, .. } = c else { return .None }
+    let force = said ?? fail Refusal { why: "say what it does when it is broken: --tell, --ask for a reason, or --stop" }
+    can_fence()?
+    p.open_code() ?? ()
+    let t = trial(s.home, rule_text(call.top, rule)?, force != .Tell)
+    let (key, print) = ("${call.typed.ms} rule ${print_of(t.source)} ${t.before} ${p.name}", print_of(t.source))
+    let .Some(tried) = s.fetched(key, .Try { key: key.clone(), trial: t, name: p.name.clone(), code: p.code.clone() })? else { return .None }
+    .Some(p.project.rule(by, name, rule, force, print, tried)?)
+}
+
+/// A move can't be a way around a rule that holds runs back.
+fn Server.move_to(mut s: Server, mut p: Loaded, by: core.Call, name: str, to: str) -> str needs { Machine } fails { Refusal, core.Refusal } {
+    let (id, before) = (p.project.named(name)?, p.project.rules(p.project.named(name)?).map { r => r.0 })
+    let say = p.project.move_to(by, name, to)?
+    let all = p.project.within(id)
+    all.push(id)
+    for answers in [false, true] {
+        let held = s.held(p, p.project.named(to)?, answers).filter { h => h.1.before && !before.contains(h.0) && !by.by.is_owner() }
+        if held.is_empty() { continue }
+        p.open_code() ?? ()
+        p.know_writers()
+        let ids = all.filter { t => if answers { p.project.result(t) is .Some(_) } else { t.kind() == .Run } }
+        for r in ask_rules(held, ids, [if answers { p.claim(t, p.options.top) } else { std.json.encode(p.case(t, "")) } for t in ids]) {
+            let text = "${p.project.rule_name(r.rule)}${if r.broken { "" } else { " can't tell about ${r.run}" }}: ${r.why}"
+            if r.broken { fail Refusal { why: "not moved: ${r.run} breaks $text. Only the owner can move it there" } }
+            say.push("\nrule        $text")
+        }
+    }
+    say
+}
+
+/// The text of a rule. A link could lead to a file that its writer may not read, and the compiler would quote it.
+fn rule_text(top: str, name: str) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let file = "$top/.hound/rules/$name.blood"
+    if name.is_empty() || !std.bytes.of_str(name).all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }) { fail Refusal { why: "a rule is named like its file in .hound/rules, without .blood: only letters, numbers, - and _" } }
+    if !std.sys.Fs.exists(file)? { fail Refusal { why: "there is no $file. hound skill rules says how to write one" } }
+    let is = std.sys.Fs.stat(file)?
+    if std.sys.Fs.resolve(file)? != "${std.sys.Fs.resolve(top)?}/.hound/rules/$name.blood" || is.kind != .File || is.len > 65_536 { fail Refusal { why: "$file has to be a plain file under 64 KB, and no link" } }
+    std.sys.Fs.read_text(file) catch { Malformed { .. } => fail Refusal { why: "$file is no text" }, e => fail e }
+}

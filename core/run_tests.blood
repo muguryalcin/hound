@@ -1,0 +1,202 @@
+namespace core
+
+/// What the agent reads when it starts a program. `code` stands for the state of the files.
+fn Desk.start(mut d: Desk, name: str, command: str, code: str = "", because: str = "", rulings: Vec<Ruling> = []) -> str {
+    let by = if Id.parse(d.chat) is .Some(chat) { By.Agent { chat } } else { By.Owner }
+    let call = Call { by, now: d.now(), zone: 180, words: [], files: [], heard: 0 }
+    let before = d.project.entries.len()
+    try {
+        let start = Start { command: command.split(" "), host: "mac", code: code.clone(), because: because.clone() }
+        let twin = d.project.alike(start, 5).find { r => d.project.started(r).code == code }
+        let (run, say) = d.project.start(call, Id.parse(name) ?? Id.project(), start, twin)?
+        d.project.judged(call, run, rulings, because, mut say)?
+        say.text
+    } catch { Refusal { say } => { d.project.rewind(before); "NO $say" } }
+}
+
+fn Desk.end(mut d: Desk, run: str, code: u8 = 0) fails { Misfit } {
+    let n = d.project.entries.len() + 1
+    d.project.add(Entry { n, at: d.now(), thread: Id.parse(run) ?? Id.project(), by: .Hound, what: .Ended { how: .Code(code), ms: 420_000, files: .All } })?
+}
+
+test "a limit stops the next experiment and not the ones that are counted" {
+    let d = day()?
+    d.did("new b --under q1 -u why -u b -w b")?
+    d.chat = ""
+    d.did("limit q1 1")?
+    d.chat = "c1"
+    assert d.start("e1", "python train.py --lr 3").starts_with("r3 started for e1")
+    assert d.start("e2", "python train.py") == "NO not started: 1 of 1 experiment used in q1. Only the owner can change this limit"
+    assert d.start("q1", "python train.py").starts_with("NO not started: 1 of 1 experiment used")
+    d.chat = ""
+    d.did("limit q1 1 --ask")?
+    d.chat = "c1"
+    assert d.start("e2", "python train.py").ends_with("If it has to be, say why: --because \"...\"")
+    assert d.start("e2", "python train.py", "", "seeds were missing") == "r4 started for e2\nlimit       1 of 1 experiment used in q1\nlast time   6m"
+}
+
+test "a rule tells, asks or stops, and one that can't tell never holds a run back" {
+    let (d, r3) = (day()?, Id.new(.Run, 3))
+    for (force, says) in [(Force.Tell, "r3 started for e1\nrule        committed: 2 files"), (.Reason, "NO not started: committed: 2 files. If it has to be"), (.Stop, "NO not started: committed: 2 files. Only the owner can change this rule")] {
+        let n = d.project.entries.len() + 1
+        d.project.add(Entry { n, at: d.now(), thread: Id.project(), by: .Owner, what: .Rule { name: "committed", force } })?
+        assert d.start("e1", "./a.sh", "", "", [Ruling { rule: n, run: r3.clone(), broken: true, why: "2 files" }]).starts_with(says)
+        assert d.start("e1", "./b.sh", "", "", [Ruling { rule: n, run: r3.clone(), broken: false, why: "no git" }]).contains("can't tell: no git") == (force != .Tell)
+    }
+    assert d.type("show r3").contains("broken rule committed: 2 files")
+}
+
+test "hound says when just this ran before or is running" {
+    let d = day()?
+    assert d.start("e1", "python train.py --lr 3", "a") == "r3 started for e1\nlast time   6m"
+    assert d.start("e1", "python train.py --lr 3", "a").contains("\nrunning now r3 runs the same command for e1. To wait for it instead: hound stop r4, hound wait r3")
+    d.end("r3")?
+    d.end("r4", 1)?
+    let again = d.start("e1", "python train.py --lr 3", "a")
+    assert again.contains("\nran already r4 ran the same command for e1, ") && again.contains(": failed with 1, 7m. The code and the files that it read and wrote are as they were")
+    assert !d.start("e1", "python train.py --lr 3", "b").contains("ran already")
+}
+
+test "an idea and a run hold no runs" {
+    let d = day()?
+    d.did("new later --idea")?
+    assert d.start("e2", "x") == "NO e2 is only an idea. Say first how you read it: hound new e2 -u \"...\""
+    assert d.start("r1", "x").starts_with("NO a run belongs to an experiment: hound run e1")
+}
+
+test "a run is compared with the last one of its experiment that did the same, else with none" {
+    let d = day()?
+    d.did("new 'like the first' -u why -u 'like e1, with a smaller batch' -w x --from e1")?
+    for command in ["python train.py --lr 9", "python leak.py", "python train.py --drop hard"] { worked(d.start("e2", command))? }
+    worked(d.start("project", "python train.py"))?
+    worked(d.start("project", "python train.py"))?
+    assert [d.project.compared(Id.new(.Run, n)) for n in 3..=7] == [.None, .None, .Some(Id.new(.Run, 3)), .None, .None]
+    assert script(["bash", "-c", "ls out"]) != script(["bash", "-c", "wc -l b"]) && script(["bash", "-lc", "ls out"]) == "bash -lc ls out"
+}
+
+test "what changed since another run is one line" {
+    let d = day()?
+    d.did("new 'like the first' -u why -u 'a smaller batch' -w x")?
+    worked(d.start("e2", "python train.py --drop hard --seed 2"))?
+    let out = Lines.new("")
+    let files: Vec<Change> = [
+        Change { path: "train.py", how: .Edited, added: 1, removed: 1, lines: [Line { n: 41, name: "batch", before: "64", after: "32" }] },
+        Change { path: "src/losses.py", how: .Edited, added: 14, removed: 3 },
+        Change { path: "new.py", how: .New, added: 9, removed: 0 },
+    ]
+    let made: Map<str, Vec<str>> = Map.new()
+    made.push_entry("", "out/model.pt")
+    made.push_entry("r2", "out/loss.csv")
+    d.project.say_changes(Id.new(.Run, 3), Id.new(.Run, 1), Edits { files, made, aside: ["notes.md", "README.md"] }, mut out)
+    assert out.text == "\nchanged     since r1: --drop all -> hard, --seed nothing -> 2, 3 files, not mentioned: src/losses.py +14 -3 and new.py new, changed while r2 ran: out/loss.csv. All: hound diff r1 r3"
+    let (aside, same) = (Lines.new(""), Lines.new(""))
+    d.project.say_changes(Id.new(.Run, 3), Id.new(.Run, 1), Edits { aside: ["README.md"] }, mut aside)
+    assert aside.text.contains("--seed nothing -> 2, README.md, and hound saw no run of train.py read that.")
+    d.project.say_changes(Id.new(.Run, 2), Id.new(.Run, 2), Edits {}, mut same)
+    assert same.text == ""
+}
+
+test "a run without an experiment is no way around a limit" {
+    let d = day()?
+    d.did("new b --under q1 -u why -u b -w b")?
+    d.chat = ""
+    d.did("limit q1 2")?
+    d.chat = "c1"
+    assert d.start("q1", "python a.py").starts_with("r3 started")
+    assert d.start("q1", "python a.py").starts_with("NO not started: 2 of 2 experiments used in q1")
+    assert d.start("project", "python a.py").starts_with("r4 started")
+    assert d.type("move r4 e2") == "NO not moved: 3 of 2 experiments used in q1"
+    d.chat = ""
+    assert d.type("move r4 e2") == "r4 is now in e2"
+}
+
+test "what was deleted counts for nothing" {
+    let d = day()?
+    d.chat = ""
+    d.did("new b --under q1 -u why -u b")?
+    let at = d.now()
+    d.project.add(Entry { n: d.project.entries.len() + 1, at, thread: Id.project(), by: .Owner, what: .Deleted { on: .Whole { id: Id.new(.Experiment, 1) } } })?
+    d.did("limit q1 1")?
+    assert d.start("e2", "python a.py").starts_with("r3 started")
+    d.did("limit q1 9")?
+    assert d.start("e1", "python a.py") == "NO r4 can't start in e1" && d.type("note e1 x") == "NO e1 was deleted"
+}
+
+test "one that runs matters more than a later one that failed" {
+    let d = day()?
+    worked(d.start("e1", "python a.py"))?
+    worked(d.start("e1", "python a.py"))?
+    d.end("r4", 1)?
+    assert d.start("e1", "python a.py").contains("running now r3 runs the same command")
+}
+
+test "what somebody types anew in the same experiment is no slip, a changed file can be one" {
+    let d = day()?
+    let (_, _) = (d.start("e1", "python train.py --lr 1"), d.start("e1", "python train.py --lr 3"))
+    let out = Lines.new("")
+    d.project.say_changes(Id.new(.Run, 4), Id.new(.Run, 3), Edits { files: [Change { path: "conf.yaml", how: .Edited, added: 1, removed: 1 }] }, mut out)
+    assert out.text.contains("since r3: --lr 1 -> 3, 1 file, not mentioned: conf.yaml +1 -1. All")
+    let (_, gone, same) = (d.start("e1", "python train.py"), Lines.new(""), Lines.new(""))
+    d.project.say_changes(Id.new(.Run, 5), Id.new(.Run, 4), Edits { merged: 2 }, mut gone)
+    assert gone.text.contains("since r4: --lr 3 -> nothing, 2 files of a merge. All")
+    d.project.say_changes(Id.new(.Run, 5), Id.new(.Run, 5), Edits { aside: ["README.md"] }, mut same)
+    assert same.text.contains("since r5: only README.md, and")
+}
+
+test "a folder that runs only leave files in is no setting, one that they read is" {
+    let d = day()?
+    d.did("new other -u why -u other -w x")?
+    worked(d.start("e2", "python train.py --data a --out x"))?
+    d.did("new third -u why -u third -w x")?
+    worked(d.start("e3", "python train.py --data b --out y"))?
+    let e = Edits { left: ["a/cache.bin", "x/model.pt"], read: ["a/1.csv"] }
+    let rows = d.project.told(Id.new(.Experiment, 3), Id.new(.Run, 4), Id.new(.Run, 3), e)
+    assert [r.0.clone() for r in rows] == ["--data"]
+}
+
+test "a word counts as said if somebody wrote it, in the title too" {
+    let d = day()?
+    d.did("new 'a smaller lr' -u 'like e1, only the hard ones lose it, the training stays the same' -w x --from e1")?
+    worked(d.start("e2", "python train.py --lr 1 --drop hard --k 3"))?
+    let out = Lines.new("")
+    let files: Vec<Change> = [
+        Change { path: "train.py", how: .Edited, added: 1, removed: 1, lines: [Line { n: 41, name: "batch", before: "64", after: "32" }] },
+        Change { path: "train.py", how: .Edited, added: 5, removed: 1 },
+        Change { path: "stays.py", how: .New, added: 5, removed: 0 },
+    ]
+    d.project.say_changes(Id.new(.Run, 3), Id.new(.Run, 1), Edits { files }, mut out)
+    assert out.text.contains("--k nothing -> 3, 3 files, not mentioned: train.py:41 batch 64 -> 32 and train.py +5 -1. All")
+}
+
+test "settings are read in every spelling" {
+    let a = "uv run python train.py out --lr 0.1 --seed=3 epochs=5 --fast --set a --set b".split(" ")
+    let b = "uv run python train.py out2 --lr -1 --seed 3 epochs=6 --set c --set b".split(" ")
+    assert settings(named(a), named(b)).filter { s => s.1 != s.2 } == [("argument 1", "out", "out2"), ("--lr", "0.1", "-1"), ("epochs", "5", "6"), ("--fast", "on", "nothing"), ("--set", "a b", "c b")]
+}
+
+test "a program is known by its script" {
+    let same = ["python train.py --lr 3", ".venv/bin/python train.py", "env LR=0.1 python3.12 train.py", "uv run --with torch==2.1 train.py", "bash -c|cd x && python train.py"]
+    for line in same { assert script(line.replace("|", " ").split(" ")) == "train.py" }
+    assert script("python -m birds.train --lr 3".split(" ")) == "birds.train"
+    assert script("make data".split(" ")) == "make data" && script("./fit --fast".split(" ")) == "./fit"
+}
+
+test "a file that changed ties its reader to the runs of its own line of work, else perhaps to all" {
+    let d = day()?
+    d.did("new closer --from e1 -u why -u closer -w x")?
+    d.did("new other -u why -u other -w x")?
+    d.runs("e2", "r3", "python train.py", 0)?
+    d.runs("e3", "r4", "python plot.py", 0)?
+    let runs = [Id.new(.Run, 1), Id.new(.Run, 2), Id.new(.Run, 3), Id.new(.Run, 4)]
+    assert d.project.makers(runs[2], [runs[0].clone(), runs[3].clone()]) == ([runs[0].clone()], true)
+    assert d.project.makers(runs[3], [runs[0].clone(), runs[1].clone()]) == ([runs[0].clone(), runs[1].clone()], true)
+    assert d.project.makers(runs[3], [runs[0].clone(), runs[2].clone()]) == ([runs[0].clone(), runs[2].clone()], false)
+    let what = What.Linked { to: .Whole { id: runs[0].clone() }, tie: .BuildsOn, source: .Guessed, through: "out.csv" }
+    d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: runs[3].clone(), by: .Hound, what })?
+    assert d.type("show e3").contains("\nperhaps     builds on r1 of e1: ")
+}
+
+test "people and agents write programs, settings and notes, programs write the rest" {
+    assert ["a/train.py", "conf/Base.YAML", "notes.md", "model_config.json"].all({ path => is_by_hand(path) })
+    assert !["out/loss.csv", "model.pt", "out/log.txt", "configs/result.json"].any({ path => is_by_hand(path) })
+}

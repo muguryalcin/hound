@@ -1,0 +1,287 @@
+/// Hands every command to its part. The core decides, this file gets it what is outside: files, chats and
+/// programs.
+namespace app
+
+/// What the server needs from the world outside.
+pub bundle Machine = { hold.Machine, std.sys.Env, std.tasks.Tasks, Processes }
+
+/// A refused command leaves nothing behind, the server sees to that.
+pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, given: core.Command) -> Reply needs { Machine } fails { Refusal, core.Refusal, core.Misfit, std.sys.IoError } {
+    let .Some(by) = s.facts(mut p, call, given)? else { return .Later }
+    let c = p.project.with_last_run(by, given, p.copy_at(call.top))?
+    for name in c.looks() { if core.Id.parse(name) is .Some(id) && p.project.has(id) { p.looks(by.by, id) } }
+    p.works(call.top, c.works_on())
+    if c is .Note { place, on, r#as: kind, .. } { if kind is .Some(_) { by.held = p.held(call, by, place, on)? } else { by.line = p.keep_line(call, by, place)? } }
+    if c is .Answer { place, fixed: .Some(repair), .. } { by.saw = p.saw(call.top, place, repair) }
+    match c {
+        .Show { name, full, steps, json } if steps || core.Place.parse(name) is .Step || core.Place.parse(name) is .Whole { id } && id.kind() == .Chat && !p.project.may_be_commit(name) => {
+            let say = p.show_steps(by, name, full)?
+            .Now(Answer { code: 0, out: if json { "${as_text(say)}\n" } else { p.tell_news(by, c, say) } })
+        }
+        .Run { words, because, bg, on } => {
+            let (names, command) = ([w.path.display_safe() for w in words if !w.after_double_dash], c.program())
+            if names.len() > 1 || command.is_empty() { fail Refusal { why: "put -- in front of the program: hound run e48 -- python train.py" } }
+            let answer = s.start(mut p, call, by, names.get_cloned(0) ?? "", command, because ?? "", on ?? "")?
+            let news = p.tell_news(by, c, "")
+            let whole = Answer { err: "${answer.err}$news", ..answer }
+            if !whole.begun || bg { .Now(whole) } else { .Begun(whole) }
+        }
+        .Fence { name, what, open, said } => {
+            let answer = p.project.run(by, .Fence { name: name.clone(), what: fenced_off(what, call, p.options.top)?, open, said: said.clone() })?
+            p.hears(by.by, answer.heard)
+            .Now(Answer { code: 0, out: "${answer.say}\n" })
+        }
+        .Rule => {
+            let .Some(say) = s.rule(mut p, call, by, c)? else { return .Later }
+            .Now(Answer { code: 0, out: p.tell_news(by, c, say) })
+        }
+        .Move { name, to } => .Now(Answer { code: 0, out: p.tell_news(by, c, s.move_to(mut p, by, name, to)?) }),
+        .Wait { name } => {
+            let id: Option<core.Id> = if name is .Some(typed) { .Some(p.project.named(typed)?) } else { .None }
+            if id is .Some(id) && id.kind() == .Run {
+                if p.project.state(id) == .Running && p.project.interrupts(by, call.typed.ms) is .Some(say) { return .Now(Answer { code: 1, out: p.tell_news(by, c, "$id goes on, and the owner wrote something. To wait again: hound wait $id\n$say") }) }
+                if p.project.state(id) == .Running || s.found.contains("end ${p.run_dir(id)}") { return .Later }
+                let out = core.Lines.new(p.project.show(by, "$id", false)?)
+                let .Some(n) = s.numbers(p, call, id) else { return .Later }
+                n.say(id, false, mut out)
+                return .Now(Answer { code: 0, out: p.tell_news(by, c, out.text) })
+            }
+            let .Some(say) = p.project.waited(by, id, call.typed.ms) else { return .Later }
+            if id is .Some(at) && at.kind() == .Experiment { say.push(p.project.hand_on(by, at)); p.project.told_stand(by, at) }
+            .Now(Answer { code: 0, out: p.tell_news(by, c, say) })
+        }
+        .Stop { run } => {
+            let id = p.a_run(run)?
+            if p.project.state(id) == .Running {
+                let _ = hold.stop(p.run_dir(id))
+                return .Later
+            }
+            if p.project.over(id) is .Some(end) && end.ms < call.typed.ms { fail Refusal { why: "$run is over already. Look at it with: hound show $run" } }
+            let job = read_json<core.Job>("${p.run_dir(id)}/job.json") ?? core.Job {}
+            if job.over is .Some(code) { return .Now(Answer { code: 0, out: p.tell_news(by, c, "$run had ended with $code already") }) }
+            p.tell(call.at, by.by.clone(), id, .Note { text: "stopped", on: .None })?
+            .Now(Answer { code: 0, out: p.tell_news(by, c, if job.trouble.is_empty() { "$run is stopped" } else { "$run is over here, but ${job.trouble}" }) })
+        }
+        .Attach { run } => {
+            let id = p.a_run(run)?
+            if p.project.state(id) != .Running { fail Refusal { why: "$run is over. Look at it with: hound show $run" } }
+            .Now(Answer { code: 0, run: p.run_dir(id) })
+        }
+        .Find { words, also, chats, outputs, all, json } => {
+            if all && call.fenced { fail Refusal { why: "from inside a sandbox hound only looks into its own project. Leave out --all" } }
+            let question = std.text.join(words, " ")
+            if core.Query.new(question, also).list.is_empty() { fail Refusal { why: "say what you look for with names, settings or error texts: hound find dropout --also p=0.1,overfit" } }
+            let key = "${call.typed.ms} ${by.by.chat() ?? core.Id.project()} ${call.top} ${call.fenced} $question ${std.text.join(also, " ")} $chats $outputs $all $json"
+            let search = Search { question, also: also.clone(), home: s.home.clone(), name: p.name.clone(), top: call.top.clone(), chats: chats || outputs, outputs, all, json, fenced: call.fenced, asker: call.caller.clone(), now: by.now, zone: by.zone }
+            let .Some(found) = s.fetched(key, .Search { key: key.clone(), search, program: s.program.clone() })? else { return .Later }
+            .Now(Answer { code: 0, out: if json { "$found\n" } else { p.tell_news(by, c, found) } })
+        }
+        .Why { place } => {
+            if !p.options.chats { fail Refusal { why: "hound doesn't read the chats of this project. The owner can allow it: hound options --chats on" } }
+            let .File { path, line, print: "" } = core.Place.parse(place) else { fail Refusal { why: "name one line of a file: hound why app/chats.blood:120. For a run or a post: hound show r214" } }
+            let key = "${call.typed.ms} why ${by.by.chat() ?? core.Id.project()} ${call.top} $place"
+            let search = Search { question: "", home: s.home.clone(), name: p.name.clone(), top: call.top.clone(), chats: true, all: false, fenced: call.fenced, asker: .None, now: by.now, zone: by.zone, why: .Some(Wanted { paths: call.paths(path), line }) }
+            let .Some(said) = s.fetched(key, .Search { key: key.clone(), search, program: s.program.clone() })? else { return .Later }
+            .Now(Answer { code: 0, out: p.tell_news(by, c, said) })
+        }
+        .Read { name: typed, part, end } => {
+            // Of a post its thread.
+            let name = if core.Place.parse(typed) is .Post { id, .. } { "$id" } else { typed.clone() }
+            let checks: Vec<str> = []
+            if !end && core.Id.parse(name) is .Some(id) && id.kind() == .Experiment && p.project.has(id) && p.kept_packet(by, id, part) is .None {
+                let .Some(lines) = s.checks(mut p, call, id) else { return .Later }
+                checks = lines
+            }
+            .Now(Answer { code: 0, out: p.tell_news(by, c, p.read(call, by, name, part, end, checks)?) })
+        }
+        .Copy { name, remove } => {
+            // Nothing but the folder goes to the output: cd "$(hound copy e48)"
+            let (out, err) = p.copy_for(call, name, remove)?
+            .Now(Answer { code: 0, out, err: "$err${p.tell_news(by, c, "")}" })
+        }
+        .Delete { name, yes, seen } => {
+            // As long as something is packed.
+            let .Some(lock) = std.sys.Fs.try_lock_path("${p.dir}/tidy")? else { return .Later }
+            defer std.sys.Fs.Lock.release(move lock)
+            let .Some(beside) = std.sys.Fs.try_lock_path("${p.dir}/compare")? else { return .Later }
+            defer std.sys.Fs.Lock.release(move beside)
+            let say = p.delete(by, name, yes, seen)?
+            if yes && p.options.chats { s.follow(mut p)? }
+            .Now(Answer { code: 0, out: "$say\n" })
+        }
+        .Tidy => {
+            let key = "${call.typed.ms} tidy ${p.name}"
+            let .Some(before) = s.chats.tidies.get_cloned(key) else {
+                s.chats.tidies.insert(key, size_of(disk([p.dir.clone()])))
+                s.chats.packs.append_move(p.packable(std.i64.MAX))
+                s.chats.unpacked.retain { x => x.0 != p.dir }
+                return .Later
+            }
+            if !s.chats.packs.is_empty() || s.chats.busy.starts_with("pack ") { return .Later }
+            p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+            let .Some(say) = s.fetched(key, .Tidy { key: key.clone(), dir: p.dir.clone(), before, code: p.code.clone() })? else { return .Later }
+            let _ = s.chats.tidies.remove(key)
+            for (dir, why) in s.chats.unpacked { if dir == p.dir { say.push("\nnot packed   $why") } }
+            .Now(Answer { code: 0, out: p.tell_news(by, c, say) })
+        }
+        .Init => .Now(Answer { code: 0, out: "${p.switch_on(call, by)?}\n" })
+        .Options => .Now(Answer { code: 0, out: "${p.change_options(call, by, c)?}\n" })
+        .Off => .Now(Answer { code: 0, out: "${p.switch_off(by)?}\n" })
+        .View { view, .. } => {
+            let _ = p.read_view(view)?
+            let answer = p.project.run(by, c)?
+            p.hears(by.by, answer.heard)
+            .Now(Answer { code: 0, out: "${answer.say}\n" })
+        }
+        .Open { names } => {
+            let leaf = ""
+            if names.len() > 1 {
+                for n in names { let _ = p.project.named(n)? }
+                leaf = "compare?of=${std.text.join(names, ",")}"
+            } else if names.get_cloned(0) is .Some(n) {
+                let place = core.Place.parse(n)
+                let thread = match place { .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => "$id", _ => n.clone() }
+                if !(place is .Whole { id } | .Step { chat: id, .. } && id.kind() == .Chat && p.project.there(place)) { let _ = p.project.named(thread)? }
+                let .Some(at) = page.address(place) else { fail Refusal { why: "there is no page for $n yet" } }
+                leaf = at
+            }
+            .Now(s.address("${p.name}/$leaf", call.fenced)?)
+        }
+        .Overview => {
+            let .Some(checks) = s.checks(mut p, call, core.Id.project()) else { return .Later }
+            let say = p.project.overview(by)
+            if p.project.within(core.Id.project()).is_empty() { say.push("\n${core.first_steps(p.options.from_sandbox)}") }
+            let head = say.find("\n") ?? say.len()
+            .Now(Answer { code: 0, out: p.tell_news(by, c, "${say[0..head]}${with_checks("", checks)}${say[head..]}") })
+        }
+        .Show { name, pr: true, .. } => {
+            let .Some(checks) = s.checks(mut p, call, p.project.named(name)?) else { return .Later }
+            .Now(Answer { code: 0, out: "${p.for_pr(name, checks)?}\n" })
+        }
+        // News would be no data. The next command tells it.
+        .Show { name, full, json, .. } => {
+            let checks: Vec<str> = []
+            let is_commit = p.project.may_be_commit(name)
+            if !json && (is_commit || core.Id.parse(name) is .Some(id) && id.kind() == .Experiment && p.project.has(id)) {
+                let of = if is_commit { core.Id.project() } else { core.Id.parse(name) ?? core.Id.project() }
+                let .Some(lines) = s.checks(mut p, call, of, if is_commit { name } else { "" }) else { return .Later }
+                checks = lines
+                if is_commit && !checks.is_empty() && p.project.at_commit(name).is_empty() { return .Now(Answer { code: 0, out: p.tell_news(by, c, with_checks("no run started at commit $name", checks)) }) }
+            }
+            let n = core.Numbers {}
+            if core.Id.parse(name) is .Some(id) && id.kind() == .Run {
+                let .Some(known) = s.numbers(p, call, p.a_run(name)?) else { return .Later }
+                n = known
+            }
+            if json { return .Now(Answer { code: 0, out: "${p.show_data(call, by, name, n)?}\n" }) }
+            let answer = p.show(call, by, name, full, n)?
+            let kept = if name == "project" { "\n${p.say_kept()}" } else { "" }
+            .Now(Answer { out: p.tell_news(by, c, "${with_checks(answer.out, checks)}$kept"), ..answer })
+        }
+        .Diff { a, b, file } => {
+            let (first, second) = p.project.pair(p.project.behind(p.project.named(a)?)?, p.project.behind(p.project.named(b)?)?)
+            let numbers = core.Lines.new("")
+            if file is .None {
+                let .Some(old) = s.numbers(p, call, first) else { return .Later }
+                let .Some(new) = s.numbers(p, call, second) else { return .Later }
+                core.compare(old, new, mut numbers)
+            }
+            .Now(Answer { code: 0, out: p.tell_news(by, c, "${p.diff(call, a, b, file)?}${numbers.text}") })
+        }
+        .Done { name, text, file, runs, because, with } => {
+            let .Some(checks) = s.checks(mut p, call, p.project.named(name)?) else { return .Later }
+            let title = ""
+            if by.files.get_cloned(0) is .Some(f) {
+                if f.path.starts_with("..") { fail Refusal { why: "${f.named} is outside of the project. Copy it into ${by.home}.hound/files/$name" } }
+                title = title_of(f.path, read_note("${p.home_for(call.top, f.path)}/${f.path}"))
+            }
+            let out = core.Lines.new(p.project.done(by, name, text ?? title, file, runs, with)?)
+            let id = p.project.named(name)?
+            let .Some(checked) = s.check_result(mut p, call, by, p.project.result(id) ?? 0) else { return .Later }
+            if !s.judge(mut p, call, by, id, because ?? "", mut out)? { return .Later }
+            if file is .Some(_) { p.keep(by.files[0].path, p.home_for(call.top, by.files[0].path))? }
+            p.project.say_checked(p.project.result(id) ?? 0, checked, mut out)
+            .Now(Answer { code: 0, out: p.tell_news(by, c, "${with_checks(out.text, checks)}${p.project.hand_on(by, id)}") })
+        }
+        _ => {
+            let answer = p.project.run(by, c)?
+            if c is .New { .. } {
+                let id = p.project.threads[p.project.threads.len() - 1].id
+                std.sys.Fs.make_dir_all("${p.options.top}/.hound/files/$id")?
+                p.hears(by.by, answer.heard)
+                // Nothing but the name goes to the output: e=$(hound new "...") && hound run $e -- python train.py
+                return .Now(Answer { code: 0, out: "$id\n", err: "${answer.say}\n" })
+            }
+            p.hears(by.by, answer.heard)
+            .Now(Answer { code: 0, out: "${answer.say}\n" })
+        }
+    }
+}
+
+priv fn with_checks(say: str, checks: Vec<str>) -> str {
+    let out = core.Lines.new(say)
+    for line in checks { out.add("check", line) }
+    out.text
+}
+
+/// The first line of a file that is a result, or its name.
+fn title_of(path: str, text: str) -> str {
+    let line = text.lines().find { l => !std.text.trim_matches(l, "#-= \t\r").is_empty() }
+    core.short(std.text.trim_matches(line ?? path, "# "), 200)
+}
+
+/// Keeps the content that a file has now.
+fn Loaded.keep(p: Loaded, path: str, top: str) needs { std.sys.Fs, std.sys.Process } fails { Refusal, std.sys.IoError } {
+    let .Some(c) = p.code else { return }
+    let _ = c.keep(std.path.join(top, path)) catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+}
+
+fn Loaded.a_run(p: Loaded, name: str) -> core.Id fails { Refusal, core.Refusal } {
+    let id = p.project.named(name)?
+    if id.kind() != .Run { fail Refusal { why: "$name is no run. hound show runs lists what is running" } }
+    id
+}
+
+/// What is new for this chat, under what a command says.
+priv fn Loaded.tell_news(mut p: Loaded, by: core.Call, c: core.Command, move say: str) -> str needs { std.sys.Fs } {
+    let answer = p.project.with_news(by, c, say)
+    p.hears(by.by, answer.heard)
+    if answer.say.is_empty() { "" } else { "${answer.say.trim_start()}\n" }
+}
+
+/// Everything that the core has to know about a command, or nothing if it has to wait for a chat.
+priv fn Server.facts(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> Option<core.Call> needs { Machine } fails { Refusal, core.Misfit, std.sys.IoError } {
+    let (by, words, unfound): (core.By, Vec<core.Words>, Vec<str>) = (.Owner, [core.Words { by: .Owner, text: said.clone() } for said in c.quotes()], [])
+    if call.caller is .Some(caller) {
+        if s.is_asking(call, caller) { return .None }
+        let .Some((typist, unsure, n)) = s.typist(p, call, caller) else { return .None }
+        let ids = p.met()
+        let id = s.meet(mut p, typist, mut ids)?
+        by = .Agent { chat: id.clone(), unsure }
+        p.step = if n > 0 { .Some(.Step { chat: id.clone(), n }) } else { .None }
+        let .Some(found) = s.find_words(p, call, typist, id, c)? else { return .None }
+        words = found.0.clone()
+        unfound = found.1.clone()
+    }
+    let looked: Vec<core.Looked> = []
+    for f in c.files() {
+        let typed = std.path.normalize(std.path.join(call.dir, f.path))
+        let path = std.text.strip_prefix(typed, "${call.top}/") ?? f.path
+        // From a copy an agent names what it put into the project's own folder.
+        if typed.starts_with("${p.options.top}/.hound/files/") { path = typed[p.options.top.len() + 1..].clone() }
+        p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
+        let print = if !f.print.is_empty() { f.print.clone() } else if p.code is .Some(git) { git.now("${p.home_for(call.top, path)}/$path") } else { "" }
+        if print.is_empty() { continue }
+        let runs = p.project.runs().filter { r => p.did(r).read.any({ f => f.path == path }) && p.print(r, path) == print }
+        looked.push(core.Looked { named: f.path.clone(), path, print, runs })
+    }
+    let used = if c is .Wrong { name, .. } { p.used(p.project.runs_behind(core.Place.parse(name))) } else { [] }
+    let comments = p.project.turns(by)
+    if !(c is .Check) { comments.truncate(3) } // Other commands show only two.
+    for name in c.looks() { if core.Id.parse(name) is .Some(id) && p.project.has(id) { for chain in p.project.talks(id) { comments.append_cloned(chain) } } }
+    let home = if call.top == p.options.top { "" } else { "${p.options.top}/" }
+    .Some(core.Call { home, moved: p.moved(call.top, comments, p.texts_at(comments)), by, now: call.at, typed: core.in_our_words(call.args) ?? [], zone: zone_at(call.at), words, unfound, files: looked, used, own: p.typed_in(call.top), heard: p.heard(by) })
+}
+
+/// Minutes east of Greenwich.
+fn zone_at(at: core.Time) -> i64 needs { std.sys.Clock } { (std.sys.Clock.zone_offset(std.time.Timestamp { ns: at.ms * 1_000_000 }) ?? 0) / 60 }

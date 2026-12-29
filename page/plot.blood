@@ -1,0 +1,263 @@
+/// Plots as finished SVG, and the table under a comparison. Every line and every point is a run and leads to it.
+namespace page
+
+priv const WIDTH: f64 = 760.0
+priv const HEIGHT: f64 = 226.0
+priv const LEFT_EDGE: f64 = 58.0
+/// The names of the lines stand to the right of this.
+priv const RIGHT_EDGE: f64 = 636.0
+priv const TOP_EDGE: f64 = 10.0
+priv const BOTTOM_EDGE: f64 = 198.0
+/// About how many points a plot may have. More of them are smaller than a pixel, and a page has to stay small.
+priv const POINTS: u64 = 2_000
+/// The style sheet has so many colours that everybody can tell apart. More experiments are grey.
+priv const COLOURS: u64 = 6
+/// With more runs a page has only one plot, and its lines go from pixel to pixel.
+pub const MANY: u64 = 100
+
+/// What a page shows of the numbers of some runs.
+pub struct Shown {
+    pub all: Vec<core.Sample>
+    /// How many runs there are. Not all of them have to be in `all`.
+    pub of: u64
+    pub names: Vec<str>
+    /// The numbers that are drawn. The others are links.
+    pub drawn: Vec<str>
+    /// The address of the page, up to where the name of a number goes.
+    pub at: str
+}
+
+priv fn place(x: f64) -> str { let s = ""; std.text.push_f64_trimmed(mut s, x, 1); s }
+
+fn Html.plots(mut h: Html, p: core.Project, s: Shown) {
+    // Of one run all of them stand in a table, open on its own page if they are few.
+    let one = s.of == 1 && s.all.len() == 1
+    let rest = s.names.filter { name => one || !s.drawn.contains(name) }
+    let plots: Vec<core.Plot> = []
+    for name in s.drawn {
+        let plot = core.plot(s.all, name)
+        // One number is no plot. The run and its row say it.
+        if plot.lines || plot.traces.len() > 1 { plots.push(plot) }
+    }
+    // On the page of a thread its programs lead to the numbers that nobody drew.
+    if s.names.is_empty() || plots.is_empty() && !one && !h.here.is_empty() { return }
+    h.el("section", "", [("id", "plots")]) { h =>
+        for i in 0..plots.len() { h.plot(p, s, plots[i].clone(), i) }
+        if rest.is_empty() { return }
+        h.el("details", "", if one && rest.len() < 9 && h.here == "${s.all[0].run}" { [("id", "plots-rest"), ("open", "")] } else { [("id", "plots-rest")] }) { h =>
+            h.put("summary", "", core.some(rest.len(), if one { "number" } else { "more number" }))
+            if one { return h.el("table") { h => for name in rest { if s.all[0].numbers.get_cloned(name) is .Some(n) { h.el("tr") { h => h.put("td", "m", name); h.put("td", "", n.text()) } } } } }
+            for name in rest {
+                let to = "${s.at}plot="
+                std.url.encode_component(mut to, name)
+                h.link("m", name, to)
+                h.say(" ")
+            }
+        }
+    }
+}
+
+priv fn Html.plot(mut h: Html, p: core.Project, s: Shown, move plot: core.Plot, i: u64) {
+    let runs = [s.all[t.at].clone() for t in plot.traces]
+    let from = core.sources(runs)
+    for t in mut plot.traces { t.group = from.find_index({ id => id == s.all[t.at].of }) ?? 0 }
+    plot.groups = ["$id" for id in from]
+    let (x, y) = axes(plot)
+    h.el("figure", "plot", [("id", "plot-$i")]) { h =>
+        h.el("figcaption") { h =>
+            h.put("b", "m", plot.name)
+            h.say(over(plot, x, y))
+            let (hollow, silent) = (runs.any({ r => !r.is_sound() }), plot.silent(s.all))
+            if s.of > 1 || !silent.is_empty() { h.put("small", "", "${core.count_runs(runs, s.of)}${if hollow { ", drawn hollow" } else { "" }}$silent") }
+            if from.len() > 1 {
+                h.el("p") { h =>
+                    for k in 0..std.num.min(from.len(), COLOURS) {
+                        h.el("a", "c${s.colour(from[k])}", [("href", "${from[k]}")]) { h => h.say("${from[k]} ${core.short(p.title(from[k]), 40)}") }
+                    }
+                    if from.len() > COLOURS { h.put("span", "c0", "${from.len() - COLOURS} more") }
+                }
+            }
+        }
+        h.canvas(s.all, Drawing { plot: plot.clone(), i, x, y, changed: core.differing(s.all), colours: [s.colour(id) for id in from] })
+    }
+}
+
+/// A chart that an agent asked for.
+fn Html.chart(mut h: Html, title: str, d: core.Drawn, i: u64) {
+    let ((x, y), groups) = (axes(d.plot), d.plot.groups.clone())
+    h.el("figcaption") { h =>
+        h.put("b", "", title)
+        h.put("small", "", "${d.plot.name}${over(d.plot, x, y)}")
+        if groups.len() > 1 { h.el("p") { h => for g in 0..std.num.min(groups.len(), COLOURS) { h.put("span", "c${g + 1}", core.short(groups[g], 40)) }; if groups.len() > COLOURS { h.put("span", "c0", "${groups.len() - COLOURS} more") } } }
+    }
+    h.canvas(d.all, Drawing { plot: d.plot.clone(), i, x, y, changed: core.differing(d.all), colours: [if g < COLOURS { g + 1 } else { 0 } for g in 0..std.num.max(groups.len(), 1)], spots: d.spots.clone() })
+}
+
+priv fn axes(plot: core.Plot) -> (core.Axis, core.Axis) {
+    let (xs, ys): (Vec<f64>, Vec<f64>) = ([], [])
+    for t in plot.traces {
+        for (x, y) in t.points { xs.push(x); ys.push(y) }
+        if t.lost is .Some(x) { xs.push(x) }
+    }
+    let x = if plot.places.is_empty() { core.Axis.new(xs, if plot.lines { std.f64.INFINITY } else { 100.0 }, if plot.lines { 0.0 } else { 0.04 }, LEFT_EDGE, RIGHT_EDGE) }
+        else { core.Axis { low: -0.5, high: plot.places.len().to_f64() - 0.5, log: false, from: LEFT_EDGE, to: RIGHT_EDGE } }
+    (x, core.Axis.new(ys, 1000.0, 0.04, BOTTOM_EDGE, TOP_EDGE))
+}
+
+/// ` over lr on a log scale`
+priv fn over(plot: core.Plot, x: core.Axis, y: core.Axis) -> str {
+    "${if y.log { " on a log scale" } else { "" }}${if plot.over.is_empty() { "" } else { " over ${std.text.trim_matches(plot.over, "-")}${if x.log { " on a log scale" } else { "" }}" }}"
+}
+
+priv fn Html.canvas(mut h: Html, all: Vec<core.Sample>, d: Drawing) {
+    let plot = d.plot.clone()
+    h.el("svg", "", [("viewBox", "0 0 ${place(WIDTH)} ${place(HEIGHT)}"), ("role", "group"), ("class", if plot.traces.len() > 12 { "many" } else { "" }), ("aria-label", "${plot.name} of ${core.some(plot.traces.len(), if d.spots.is_empty() { "run" } else { "point" })}")]) { h =>
+        h.grid(d)
+        // Where names stand already.
+        let named: Vec<(f64, f64)> = []
+        for g in 0..d.colours.len() {
+            let own = plot.traces.filter { t => t.group == g }
+            // Those that end early lie above the others, or nobody could read their names.
+            own.sort_by { a, b => std.Ord.cmp(b.end(), a.end()) }
+            let before = named.len()
+            h.el("g", "c${d.colours[g]}") { h =>
+                for t in own {
+                    let first = if named.len() == before { plot.groups.get_cloned(g) ?? "" } else { "" }
+                    let name = if !d.spots.is_empty() { core.short(first, 18) } else if !d.is_full() || d.colours.len() == 1 { d.name(all[t.at], t.lost is .Some(_)) } else { first }
+                    h.trace(all[t.at], d, t, name, mut named)
+                }
+            }
+        }
+    }
+}
+
+/// The colour belongs to the experiment, also in a plot that some of the others aren't in.
+priv fn Shown.colour(s: Shown, id: core.Id) -> u64 {
+    let i = core.sources(s.all).find_index({ x => x == id }) ?? COLOURS
+    if i < COLOURS { i + 1 } else { 0 }
+}
+
+/// One plot while it is drawn. `changed` are the settings that aren't the same in all runs of the page.
+priv struct Drawing { plot: core.Plot, i: u64, x: core.Axis, y: core.Axis, changed: Vec<str>, colours: Vec<u64>, spots: Vec<str> = [] }
+
+priv fn Html.grid(mut h: Html, d: Drawing) {
+    let (x, y, plot) = (d.x, d.y, d.plot.clone())
+    let lines = ""
+    for (v, text) in y.labels() {
+        lines.push("M${place(LEFT_EDGE)} ${place(y.at(v))}H${place(RIGHT_EDGE)}")
+        h.put("text", "left", text, [("x", place(LEFT_EDGE - 8.0)), ("y", place(y.at(v) + 4.0))])
+    }
+    h.put("path", "grid", "", [("d", lines)])
+    let bottom = [(x.at(v), text.clone()) for (v, text) in x.labels() if plot.places.is_empty()]
+    for i in 0..plot.places.len() { if i % (plot.places.len() / 12 + 1) == 0 { bottom.push((x.at(i.to_f64()), core.short(plot.places[i], 14))) } }
+    for (at, text) in bottom { h.put("text", "under", text, [("x", place(at)), ("y", place(BOTTOM_EDGE + 20.0))]) }
+}
+
+priv fn Html.trace(mut h: Html, run: core.Sample, d: Drawing, t: core.Trace, name: str, mut named: Vec<(f64, f64)>) {
+    let (x, y) = (d.x, d.y)
+    let most = std.num.max(POINTS / d.plot.traces.len(), 16)
+    let points = if t.points.len() > most { core.thinned(t.points, 2 * t.points.len() / most + 1, { p => p.1 }) } else { t.points.clone() }
+    // Rows of a file that no run wrote lead nowhere.
+    let key = if d.spots.is_empty() { "${run.run}" } else { "${t.at}" }
+    let more: Vec<(str, str)> = if run.run == core.Id.project() { [] } else { [("href", "${run.run}")] }
+    // Nobody wants to press Tab three hundred times to get to the posts.
+    if d.is_full() { more.push(("tabindex", "-1")) }
+    h.el("a", if run.is_sound() { "" } else { "hollow" }, more) { h =>
+        h.put("title", "", if d.spots.is_empty() { d.about(run) } else { d.spots[t.at].clone() })
+        let end = if points.is_empty() { (x.at(t.lost ?? 0.0), BOTTOM_EDGE) } else { (x.at(points[points.len() - 1].0), y.at(points[points.len() - 1].1)) }
+        if points.len() > 1 {
+            let (path, scale, from): (str, f64, (f64, f64)) = ("M", if d.plot.traces.len() > MANY { 1.0 } else { 10.0 }, (0.0, 0.0))
+            for k in 0..points.len() {
+                let to = (std.f64.round(x.at(points[k].0) * scale), std.f64.round(y.at(points[k].1) * scale))
+                if k > 0 { path.push(if k == 1 { "l" } else { " " }) }
+                path.push("${place((to.0 - from.0) / scale)} ${place((to.1 - from.1) / scale)}")
+                from = to
+            }
+            h.put("path", "", "", [("id", "line-${d.i}-$key"), ("d", path)])
+            // Two pixels are hard to hit.
+            h.put("use", "", "", [("href", "#line-${d.i}-$key")])
+        }
+        if !points.is_empty() && (!d.plot.lines || !d.is_full() || !run.is_sound() || points.len() == 1) { h.put("circle", "", "", [("cx", place(end.0)), ("cy", place(end.1)), ("r", "4")]) }
+        if t.lost is .Some(at) { h.put("path", "lost", "", [("d", "M${place(x.at(at) - 4.0)} ${place(end.1 - 4.0)}l8 8m0 -8l-8 8")]) }
+        let from = x.at(t.end()) + 9.0
+        if d.plot.lines && !name.is_empty() && !named.any({ n => std.f64.abs(n.0 - from) < 110.0 && std.f64.abs(n.1 - end.1) < 17.0 }) {
+            named.push((from, end.1))
+            h.put("text", "", name, [("x", place(from)), ("y", place(end.1 + 4.0))])
+        }
+    }
+}
+
+/// Too many lines for a dot and a name each.
+priv fn Drawing.is_full(d: Drawing) -> bool { d.plot.traces.len() > 12 }
+
+/// `r3 lr 0.1`: a run, and what makes it different if that is one thing only. A long name is left out, or the value would be cut.
+priv fn Drawing.name(d: Drawing, run: core.Sample, lost: bool) -> str {
+    let name = "${run.run}"
+    if d.changed.len() == 1 {
+        let value = run.setting(d.changed[0])
+        let full = "$name ${std.text.trim_matches(d.changed[0], "-")} $value"
+        name = if full.len() <= 18 { full } else if name.len() + value.len() < 18 { "$name $value" } else { name }
+    }
+    "$name${if lost { " NaN" } else { "" }}"
+}
+
+/// Everything about a run that a pointer on its line asks for.
+priv fn Drawing.about(d: Drawing, run: core.Sample) -> str {
+    let settings = ["\n$x ${run.setting(x)}" for x in d.changed.slice(0, std.num.min(8, d.changed.len()))]
+    "${run.run} for ${run.of}, ${run.says()}\n${d.plot.name} ${(run.numbers.get_cloned(d.plot.name) ?? core.Series { file: "", name: "" }).text()}${std.text.join(settings, "")}"
+}
+
+/// Several threads side by side: their curves in one plot, then a row for each run with the settings that differ.
+pub fn compare(p: core.Project, look: Look, ids: Vec<core.Id>, s: Shown) -> str {
+    let names = core.listed(ids)
+    frame(p, look, Known.of(p, look), Frame { title: names.clone(), here: "compare", way: [("Side by side", "")], of: names.replace(" ", "") }) { h => h.el("div", "col wide", [("id", "sides")]) { h => h.sides(p, look, ids, s) } }
+}
+
+priv fn Html.sides(mut h: Html, p: core.Project, look: Look, ids: Vec<core.Id>, s: Shown) {
+    h.put("h1", "", "Side by side", [("id", "name")])
+    h.el("ul", "sub", [("id", "of")]) { h => for id in ids { h.el("li") { h => h.link(if id.kind() == .Run { "u m" } else { "u" }, core.short(p.title(id), 120), "$id"); h.id(id) } } }
+    h.plots(p, s)
+    let same = p.same_pictures(if ids.len() > 1 { [p.inside([id.clone()]) for id in ids] } else { [[r.run.clone()] for r in s.all] })
+    if !same.is_empty() {
+        h.el("section", "", [("id", "pictures")]) { h =>
+            for (name, of) in same.slice(0, std.num.min(look.most, same.len())) {
+                h.put("h2", "", name)
+                h.el("div", "pics") { h => for (run, x) in of.slice(0, std.num.min(6, of.len())) { h.el("figure") { h => h.picture(x, "$name of $run"); h.el("figcaption") { h => h.names(p, core.Id.project(), "$run in ${p.thread(run).parent}") } } } }
+            }
+        }
+    }
+    let (settings, most) = (core.differing(s.all), std.num.min(look.most, s.all.len()))
+    let telling = s.names.filter { name => core.weight(name) > 0 }
+    let numbers = telling.slice(0, std.num.min(8, telling.len()))
+    h.el("section", "", [("id", "table")]) { h =>
+        h.put("h2", "", "${core.count_runs(s.all, s.of)}. Only the settings that differ, and the last value of each number")
+        h.el("table") { h =>
+            h.el("tr") { h =>
+                for head in ["run", "for", "ended"] { h.put("th", "", head) }
+                for name in settings { h.put("th", "m", name) }
+                for name in numbers { h.put("th", "m n", name) }
+            }
+            for r in s.all.slice(0, most) {
+                h.el("tr", "", [("id", "run-${r.run}")]) { h =>
+                    h.el("td") { h => h.link("", "${r.run}", "${r.run}") }
+                    h.el("td") { h => h.link("", "${r.of}", "${r.of}") }
+                    h.put("td", if r.doubt is .Some(_) || r.failed() { "bad" } else { "" }, r.says())
+                    for name in settings { h.put("td", "m", if r.settings.contains(name) { r.setting(name) } else { "" }) }
+                    for name in numbers { h.put("td", "n", if r.numbers.get_cloned(name) is .Some(n) { n.ending() } else { "" }) }
+                }
+            }
+        }
+        if s.all.len() > most { h.link("rest", "${s.all.len() - most} more", "${s.at}all") }
+    }
+}
+
+/// How the main number of a run went so far.
+fn Html.spark(mut h: Html, s: Shown) {
+    if s.drawn.is_empty() { return }
+    let traces = core.plot(s.all, s.drawn[0]).traces
+    if traces.is_empty() || traces[0].points.len() < 2 { return }
+    let points = core.thinned(traces[0].points, 2 * traces[0].points.len() / 60 + 1, { p => p.1 })
+    let (x, y) = (core.Axis.new([p.0 for p in points], std.f64.INFINITY, 0.0, 1.0, 239.0), core.Axis.new([p.1 for p in points], 1000.0, 0.04, 24.0, 2.0))
+    let path = std.text.join(["${place(x.at(a))} ${place(y.at(b))}" for (a, b) in points], " ")
+    h.el("svg", "spark", [("viewBox", "0 0 240 26"), ("role", "img"), ("aria-label", s.drawn[0].clone())]) { h => h.put("path", "", "", [("d", "M$path")]) }
+}

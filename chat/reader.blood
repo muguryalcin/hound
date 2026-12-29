@@ -1,0 +1,108 @@
+/// Follows one log. It can be written down between two lines and go on later from there.
+namespace chat
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "snake_case")
+pub enum Program { Claude, Codex, Pi, Opencode, Antigravity }
+
+@derive(Eq, std.Json)
+pub struct Reader {
+    pub program: Program
+    /// How many bytes of the file are read, and the number of the last step.
+    pub at: u64 = 0
+    pub steps: u64 = 0
+    /// Lines that this reader doesn't understand, by type.
+    pub odd: Map<str, u64> = Map.new()
+    /// Another agent started this chat.
+    priv helper: bool = false
+    /// Who writes the prompts from now on, when they don't say so one by one.
+    priv asker: Who = .Unsure
+    /// Codex: the chat's own id, whether a program started this turn, and where a helper's copy of its parent ends.
+    priv session: str = ""
+    priv scripted: bool = false
+    priv start: u64 = 0
+    /// The last commands that speak of hound, to know who typed one.
+    priv calls: Vec<Step> = []
+    /// The number of the last command of any kind.
+    priv last: u64 = 0
+    /// Calls that wait for their result.
+    priv open: Map<str, Step> = Map.new()
+    /// For databases, where a row can still change after it was read, and for a file that was written anew.
+    priv given: Map<str, Given> = Map.new()
+}
+@derive(Copy, Eq, std.Json) priv struct Given { n: u64, print: u64, done: bool }
+
+/// `helper` says that another agent started this chat. Not every log says it itself.
+pub fn Reader.new(program: Program, helper: bool) -> Reader { Reader { program, helper, asker: if helper { .Agent } else { .Unsure } } }
+/// Starts over with a log that was written anew. A step that is known by its key keeps its number.
+pub fn Reader.again(r: Reader, steps: Vec<Step>) -> Reader {
+    let new = Reader.new(r.program, r.helper)
+    new.steps = r.steps
+    for s in steps { new.given.insert(s.key.clone(), Given { n: s.n, print: 0, done: false }) }
+    new
+}
+/// Whether one of the last calls holds the words of this command together: 2 if it still runs, 1 if it is over, because a
+/// script can go on after its call has an answer. Then when it began and the number of its step, or 0 if that isn't sure: two
+/// that still run can hold the same words, and a script that began later, or is still open, can type those of a call that is over.
+pub fn Reader.typed(r: Reader, args: Vec<str>) -> (u64, core.Time, u64) {
+    let (best, several, words) = ((0u64, core.Time { ms: 0 }, 0u64), false, bare(std.text.join(args, "")))
+    for step in r.calls {
+        if !std.text.contains(bare(step.text), words) { continue }
+        // Codex keeps a call that has its answer, but without its text.
+        let fits: u64 = if r.open.get_view(step.key) is .Some(open) && !open.text.is_empty() { 2 } else { 1 }
+        several = several || fits == 2 && best.0 == 2
+        best = std.num.max(best, (fits, step.at ?? core.Time { ms: 0 }, step.n))
+    }
+    let alone = r.last == best.2 && !r.open.entries().any { e => e.1.kind == .Ran && e.1.n != best.2 }
+    (best.0, best.1, if best.0 == 2 && !several || best.0 == 1 && alone { best.2 } else { 0 })
+}
+/// Whether a command of this chat is still going.
+pub fn Reader.is_running(r: Reader) -> bool { r.open.entries().any { e => e.1.kind == .Ran && !e.1.text.is_empty() } }
+/// Without what a shell or a script puts around words.
+priv fn bare(text: str) -> str { std.text.from_utf8_lossy([b for b in std.bytes.of_str(text) if std.text.is_ascii_alnum(b) || b >= 0x80]) }
+/// Takes the next full line of a file, without its newline.
+pub fn Reader.feed(mut r: Reader, line: str) -> Vec<Step> {
+    let out: Vec<Step> = []
+    try {
+        let doc = std.json.Doc.parse(line)?
+        match r.program {
+            .Claude => claude(mut r, doc.root(), mut out),
+            .Codex => codex(mut r, doc.root(), mut out),
+            .Pi => pi(mut r, doc.root(), mut out),
+            .Opencode | .Antigravity => miss(mut r, "a line, but this program keeps rows"),
+        }
+    } catch { std.json.Bad { .. } => miss(mut r, "no json") }
+    r.at += line.len() + 1
+    out
+}
+priv fn miss(mut r: Reader, kind: str) { r.odd.insert(kind.clone(), (r.odd.get_cloned(kind) ?? 0) + 1) }
+/// A step without a number.
+priv fn blank(r: Reader, key: str, kind: Kind, who: Who, text: str, at: Option<core.Time>) -> Step {
+    Step { n: 0, key: if key.is_empty() { "at ${r.at}" } else { key.clone() }, kind, who, text: cut(text), output: .None, code: .None, at, source: r.at }
+}
+priv fn add(mut r: Reader, move step: Step, mut out: Vec<Step>) {
+    if step.text.is_empty() && step.output.is_none() { return }
+    if r.given.get_cloned(step.key) is .Some(old) { return out.push(Step { n: old.n, ..step }) }
+    r.steps += 1
+    out.push(Step { n: r.steps, ..step })
+}
+/// A call whose result comes later. Its text is never empty, so `add` leaves out none.
+priv fn call(mut r: Reader, key: str, tool: str, input: std.json.DocNode, at: Option<core.Time>, mut out: Vec<Step>) {
+    add(mut r, blank(r, key, kind_of(tool), .Agent, call_text(tool, input), at), mut out)
+    let step = out[out.len() - 1].clone()
+    if step.kind == .Ran { r.last = step.n }
+    if step.kind == .Ran && std.text.contains(step.text, "hound") {
+        r.calls.push(step.clone())
+        if r.calls.len() > 5 { r.calls = r.calls.slice(1, 6) }
+    }
+    r.open.insert(key.clone(), step)
+}
+/// A step of a row. If the row was read before, the step keeps its number and only comes again when it changed.
+priv fn put(mut r: Reader, move step: Step, mut out: Vec<Step>) {
+    let (print, done) = (std.hash.xxh64(std.json.encode(step), 0), step.output.is_some())
+    let old = r.given.get_cloned(step.key) ?? Given { n: 0, print: 0, done: false }
+    // An answer read again still holds the call without its result.
+    if step.text.is_empty() || old.print == print || (old.done && !done) { return }
+    if old.n == 0 { r.steps += 1; old.n = r.steps }
+    r.given.insert(step.key.clone(), Given { n: old.n, print, done })
+    out.push(Step { n: old.n, ..step })
+}

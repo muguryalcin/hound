@@ -1,0 +1,89 @@
+#!/bin/bash
+# Everything that has to hold before a change gets in. GitHub runs the same file.
+#   ./check          all of it
+#   ./check --fast   without the tests that start the whole program
+cd "$(dirname "$0")" || exit 2
+export PATH="$HOME/.blood/bin:$PATH" BLOOD_JOBS="${BLOOD_JOBS:-4}"
+failed=0
+# hound writes down whether this passed, if it is on here and may write. HOUND_RUN says what it holds: "r31 ./check".
+recorded() { case "${HOUND_RUN#* }" in ./check | ./slot) return 0 ;; esac; return 1; }
+if ! recorded && [ -w "${HOUND_HOME:-$HOME/.hound}/mail" ] && hound options >/dev/null 2>&1; then
+    # An older hound doesn't say it.
+    HOUND_RUN="r0 ./check" exec hound run -- ./check "$@"
+fi
+
+step() {
+    name=$1
+    shift
+    start=$(date +%s)
+    if said=$("$@" 2>&1); then
+        printf 'ok    %-7s %ss\n' "$name" $(($(date +%s) - start))
+    else
+        mkdir -p tmp && echo "$said" >"tmp/$name.said"
+        printf 'FAIL  %s: all of it is in tmp/%s.said\n%.8000s\n' "$name" "$name" "$said"
+        return 1
+    fi
+}
+
+lint() {
+    # blood lint is content with advice. We are not.
+    found=$(blood lint --dead) && case $found in "ok: 0 lint findings"*) return 0 ;; esac
+    echo "$found" | sed '/^only tests use it/,/^total/d'
+    return 1
+}
+
+words() {
+    # The owner reads all of it: no long dashes, no curly quotes.
+    ! LC_ALL=C git grep -nIP --untracked '\xe2\x80[\x93\x94\x9c\x9d]' -- . ':!*/package.lock'
+}
+
+rules() {
+    size=$(wc -c <AGENTS.md)
+    [ "$size" -le 4500 ] || { echo "AGENTS.md has $size bytes, 4500 are allowed: cut a line or turn one into a check"; return 1; }
+    # The help shows only the first line of the comment above an option.
+    ! awk '/^ +\/\/\// { if (was) print FILENAME ":" FNR ": the help of an option has to stand in one line"; was = 1; next } { was = 0 }' core/command.blood | grep .
+}
+
+style() {
+    # What docs/style.md leaves to a program. Each line prints only what is wrong.
+    found=$(
+        # What odd_tests.blood types may be refused.
+        git grep -nE --untracked '^([^/]|/[^/])*let _ = \(?d\.(type|as|mark|start|checked|ends|rule)\(' -- '*_tests.blood' ':!*/odd_tests.blood' | sed 's/$/   <- nobody sees it if this is refused: worked(d.as("c2", "..."))?/'
+        git ls-files -co --exclude-standard '*.blood' | grep -v _tests | xargs awk '
+            FNR == 1 { raw = 0 } /r#+"/ && !/"#/ { raw = 1 } raw { if (/"#/) raw = 0; next } /^ *\/\// { next }
+            { line = $0; gsub(/"[^"]*"/, "", line); n = gsub(/&&|\|\||; |(^|[^a-z])(if|for|while|match) /, "", line) }
+            n > 7 { print FILENAME ":" FNR ": " n " steps in one line. Leave early with continue or return, or name the parts with let" }'
+        git grep -nE --untracked '[])a-z]\.[0-9](\[|\.[0-9])' -- '*.blood' ':!*_tests.blood' | sed 's/$/   <- a part of a part has no name: make it a struct, or take it apart with let (a, b)/'
+        git grep -nE --untracked '\.(end|say|state|sign|fate)(\([a-z]*\))?(\.(starts_with|contains|split)\("| [!=]= ")' -- core page ':!*_tests.blood' | sed 's/$/   <- this decides on words made for people: ask the entry or an enum/'
+        # Only a wait of our own, in one line. One inside quotes belongs to a program of the test.
+        grep -nE "^[^#'\"]*(while|until) [^'\"]*; do sleep [0-9.]+; done" tests/run | sed 's/^/tests\/run:/; s/$/   <- this never ends if it goes wrong: soon COMMAND/'
+        [ "$(wc -c <docs/style.md)" -le 4000 ] || echo "docs/style.md is over 4000 bytes: cut a rule or turn one into a check"
+        for name in $(grep -oE '\bp\.[a-z_]+' docs/style.md | sort -u | cut -c3-); do
+            git grep -q --untracked "fn Project\.$name(" -- core || echo "docs/style.md names p.$name, which is not in core/: name what decides it now"
+        done
+    )
+    [ -z "$found" ] || { echo "$found"; return 1; }
+}
+
+# Shell functions can't go through ./slot, so the whole check takes one place.
+if [ -z "${HOUND_IN_SLOT:-}" ]; then exec ./slot ./check "$@"; fi
+step types blood check || exit 1 # the rest would only repeat it
+# They mostly wait, so they go beside the others. Each is a group of its own (-m), so all of it can be ended.
+along() { set -m; step "$@" </dev/null & set +m; all="$all $!"; }
+trap 'for one in $all; do kill -- "-$one" 2>/dev/null; while kill -0 -- "-$one" 2>/dev/null; do sleep 0.05; done; done' EXIT
+trap 'exit 130' INT TERM HUP
+# Not beside the build: on GitHub that takes all cores, and a test that compiles rules ran out of its 30 s. It did on a busy Mac too.
+step build sh -c 'mkdir -p build && blood build app.main -o build/hound' || exit 1
+# A server ends when its program is a new one, so no part may build it again while another one uses it.
+export HOUND_BUILT=1
+along tests blood test --timeout 120
+along looks sh -c './see --wrong && tests/clicks.py'
+along signs tests/signs.py
+if [ "${1:-}" != --fast ] && [ -x tests/run ]; then along whole tests/run; fi
+step lint lint || failed=1
+step words words || failed=1
+step rules rules || failed=1
+step style style || failed=1
+for one in $all; do wait "$one" || failed=1; done
+all=
+exit $failed

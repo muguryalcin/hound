@@ -1,0 +1,111 @@
+namespace core
+
+test "the owner's yes to an idea is news for the chat that had it, and stands first until somebody begins" {
+    let d = Desk.new()?
+    d.did("new 'the last layer' --idea")?
+    d.did("new 'two layers' --idea")?
+    assert d.type("check") == "nothing new" && !d.type("list").contains("IDEAS THAT THE OWNER WANTS")
+    worked(d.as("", "answer e1 yes"))?
+    d.did("answer e2 no")?
+    let news = d.as("c1", "check")
+    assert news.starts_with("NEWS\n") && !news.contains("YOUR TURN")
+    assert news.contains("to the idea \"the last layer\". To begin: hound new e1 -u \"...\"") && news.contains("to the idea \"two layers\". To take it off the list: hound hide e2")
+    assert d.type("check") == "nothing new"
+    // Whose idea it was stands in the record already.
+    assert d.project.on_idea(d.project.entries.len() - 1) is .None
+    assert d.type("new e1 -u why").starts_with("e1 opened")
+    worked(d.as("", "answer e1 yes"))?
+    assert d.project.on_idea(d.project.entries.len()) is .None
+}
+
+test "at most three wanted ideas have a name in the overview, and one without a word is only counted" {
+    let d = Desk.new()?
+    for i in 1..=5 { worked(d.as("c1", "new 'idea $i' --idea"))? }
+    for i in 1..=4 { worked(d.as("", "answer e$i yes"))? }
+    let all = d.as("c2", "")
+    assert all.contains("IDEAS THAT THE OWNER WANTS, AND NOBODY HAS BEGUN") && std.text.count(all, "   hound new e") == 3
+    assert all.contains("IDEAS NOBODY TRIED YET")
+}
+
+test "a disagreement stands on both sides and at the question above, and goes with one of them" {
+    let d = day()?
+    d.did("done e1 'It drops' --runs r1")?
+    d.did("new other --under q1 -u why --own 'to see'")?
+    d.did("done e2 'It stays'")?
+    assert d.type("link e2 e1 --as disagrees").contains("e1") && d.project.disputes(Id.project()).is_empty()
+    assert d.type("show e1").contains("disagree    e1 and e2, side by side: hound diff e1 e2   (e2 other: It stays)")
+    assert d.type("show e2").contains("disagree    e1 and e2, side by side: hound diff e1 e2   (e1 without the side channel: It drops)")
+    assert d.type("show q1").contains("disagree    e1 and e2, side by side: hound diff e1 e2\n")
+}
+
+test "a thread says who works on it since when, until an hour passed or it is done" {
+    let d = day()?
+    assert d.type("show e1").contains("now         in work by you since ")
+    let (since, last) = (d.project.at_work(Id.new(.Experiment, 1), d.now())[0].1, d.project.entry(d.project.entries.len()).at)
+    // The work before a long pause was another time.
+    assert since.ms <= last.ms && d.project.at_work(Id.new(.Experiment, 1), Time { ms: last.ms + 3_700_000 }).is_empty()
+    d.did("done e1 'It drops'")?
+    assert d.project.at_work(Id.new(.Experiment, 1), d.now()).is_empty()
+}
+
+test "a wish of an agent for the whole project waits for the owner, and one of the owner is news" {
+    let d = day()?
+    assert d.as("c1", "note project 'always use seed 3'").contains("It holds once the owner says yes")
+    let n = d.project.entries.len()
+    assert d.project.waiting() == [n] && !d.type("show e1").contains("always use seed 3")
+    worked(d.as("", "answer ${d.project.name(n)} yes"))?
+    assert d.project.waiting().is_empty() && d.project.agreed(n) is .Some(_)
+    d.did("note project 'write short'")?
+    let news = d.as("c1", "check")
+    assert news.contains("write short") && !news.contains("YOUR TURN")
+    // A call is no wish.
+    worked(d.as("c2", "tag e1 x"))?
+    worked(d.as("c1", "note project '@c2 are you there?'"))?
+    assert d.project.waiting().is_empty()
+}
+
+test "pictures with one name stand together, from each side the newest" {
+    let d = day()?
+    d.runs("e1", "r3", "python plot.py", 0)?
+    for (run, path) in [("r1", "a/loss.png"), ("r2", "a/loss.png"), ("r2", "map.png"), ("r3", "b/loss.png")] {
+        let n = d.project.entries.len() + 1
+        d.project.add(Entry { n, at: d.now(), thread: Id.parse(run) ?? Id.project(), by: .Hound, what: .File { file: Kept { path: path.clone(), print: "" } } })?
+    }
+    let same = d.project.same_pictures([[Id.new(.Run, 1), Id.new(.Run, 2)], [Id.new(.Run, 3)]])
+    assert same.len() == 1 && same[0].0 == "loss.png" && ["${x.0}" for x in same[0].1] == ["r2", "r3"]
+    // They are on the page of the run, and nothing that somebody said.
+    assert !d.type("show r2").contains("map.png")
+}
+
+test "a comment of the owner on a line of a file is no note for the whole project" {
+    let d = day()?
+    worked(d.as("", "note z.py:1 --on project 'what is this?'"))?
+    let n = d.project.entries.len()
+    assert !d.project.holding(Id.new(.Experiment, 1)).contains(n) && !d.as("c1", "").split("NOTES FOR THE WHOLE PROJECT")[1].contains("what is this?")
+    // It still waits for an agent.
+    assert d.project.all_open().any({ one => one.0 == n && one.1 != .Owner })
+}
+
+test "a question or an idea of the owner is news once for every main chat, and ends its wait" {
+    let d = day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "claude", session: "helper", parent: .Some(Id.new(.Chat, 1)) })?
+    for chat in ["c1", "c2", "c3"] { worked(d.as(chat, "check"))? }
+    let before = d.project.entries.len()
+    worked(d.as("", "new 'which seed?' --question"))?
+    worked(d.as("", "new 'two seeds' --idea --under q1"))?
+    for (chat, ends) in [("c1", true), ("c2", true), ("c3", false)] {
+        let by = By.Agent { chat: Id.parse(chat) ?? Id.project() }
+        let said = d.project.waited(Call { by, heard: before, ..d.call() }, .None, std.i64.MAX) ?? ""
+        assert said.contains("opened q2: which seed?") == ends && said.contains("opened e2: two seeds") == ends
+        let news = d.as(chat, "check")
+        assert news.contains("opened q2: which seed?") == ends && news.contains("opened e2: two seeds") == ends && !news.contains("YOUR TURN")
+        assert d.type("check") == "nothing new"
+    }
+}
+
+test "a yes to an idea that was hidden is refused, a no is not" {
+    let d = Desk.new()?
+    d.did("new 'the last layer' --idea")?
+    d.did("hide e1 'too dear'")?
+    assert d.as("", "answer e1 yes").starts_with("NO e1 is hidden") && !d.type("answer e1 no").starts_with("NO")
+}

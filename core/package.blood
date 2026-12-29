@@ -1,0 +1,7 @@
+// Everything that can be decided from data. It has no access to files, clock or network,
+// and the compiler refuses code that asks for it.
+Package {
+    name: "core"
+    caps: []
+    deps: [Dep { name: "ansi", source: .Blood }, Dep { name: "csv", source: .Blood }, Dep { name: "md", source: .Blood }, Dep { name: "toml", source: .Blood }, Dep { name: "yaml", source: .Blood }]
+}

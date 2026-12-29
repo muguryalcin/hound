@@ -1,0 +1,42 @@
+# The title and the description of a pull request. A file of its own, because it also runs when only the
+# text was edited: in check.yml that would stop a running check, or hide a failed one behind a skipped one.
+name: text
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+concurrency:
+  group: text-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions: {}
+jobs:
+  text:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Title and description follow the template
+        shell: python
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          import os, re, sys
+          title = os.environ["TITLE"]
+          body = re.sub(r"<!--.*?-->", "", os.environ["BODY"].replace("\r", ""), flags=re.S)
+          wrong = []
+          if len(title) > 72:
+              wrong.append(f"the title has {len(title)} characters, 72 are allowed")
+          if not re.fullmatch(r"(feat|fix|docs|chore|refactor|test)(\((core|app|chat|page)\))?: [a-z].*[^.\s]", title):
+              wrong.append('the title has to look like "fix(core): keep the limit" or "docs: explain a run"')
+          top = body.split("\n## ")[0]
+          for name in ["New", "Look at", "Not tested"]:
+              if not re.search(rf"^\*\*{name}:\*\*\s*(?!\s|\*\*(New|Look at|Not tested):)\S", top, re.M):
+                  wrong.append(f'"**{name}:**" is missing or empty at the top')
+          if len(top.split()) > 120:
+              wrong.append(f"the part above the first heading has {len(top.split())} words, 120 are allowed")
+          for name in ["Decisions", "Verification"]:
+              if not re.search(rf"^## {name}\n\s*(?!\s|## |🤖)\S", body, re.M):
+                  wrong.append(f'"## {name}" is missing or empty')
+          if re.search("[\N{EN DASH}\N{EM DASH}]", title + body):
+              wrong.append("there is a long dash in the text")
+          if wrong:
+              sys.exit("\n".join(wrong) + "\nThe form is in .github/pull_request_template.md. Fix it with: gh pr edit")
