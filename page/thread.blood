@@ -5,8 +5,8 @@ namespace page
 pub struct Changed { pub since: core.Id, pub run: core.Id, pub rows: Vec<(str, str, bool)> }
 
 /// What is known about the thread that is open besides the record. `changed` compares a run with the one before, and an
-/// experiment with what it builds on.
-pub struct Open { pub id: core.Id, pub ran: Option<Ran> = .None, pub shown: Option<Shown> = .None, pub views: Vec<Framed> = [], pub changed: Option<Changed> = .None }
+/// experiment with what it builds on. `files` are those in its folder with their first lines, `more_files` counts the rest.
+pub struct Open { pub id: core.Id, pub ran: Option<Ran> = .None, pub shown: Option<Shown> = .None, pub views: Vec<Framed> = [], pub changed: Option<Changed> = .None, pub files: Vec<(str, str)> = [], pub more_files: u64 = 0 }
 
 /// A question is a room. What belongs to it stands beside it.
 pub fn thread(p: core.Project, look: Look, o: Open) -> str {
@@ -41,6 +41,18 @@ fn Html.thread(mut h: Html, p: core.Project, look: Look, k: Known, o: Open, clos
                 let first = [name.clone() for (name, _, _) in c.rows.slice(0, std.num.min(3, c.rows.len()))]
                 h.put("summary", "", "Different from ${if id.kind() == .Run { "${c.since}, the one before it" } else { "${p.thread(c.since).parent}" }}: ${std.text.join(first, ", ")}${if c.rows.len() > 3 { " and ${c.rows.len() - 3} more" } else { "" }}")
                 h.differs(c)
+            }
+        }
+        if !o.files.is_empty() {
+            h.el("p", "s dim", [("id", "files")]) { h =>
+                h.say("Files: ")
+                for i in 0..o.files.len() {
+                    let (name, line) = o.files[i]
+                    if i > 0 { h.say(", ") }
+                    if name.ends_with("/") { h.say(name) } else { h.link("u", name, address(.File { path: ".hound/files/$id/$name", line: 0, print: "" }) ?? "") }
+                    if !line.is_empty() { h.say(" $line") }
+                }
+                if o.more_files > 0 { h.say(" and ${o.more_files} more") }
             }
         }
         if o.ran is .Some(r) { h.ran(p, look, id, r, o.shown) }
@@ -90,7 +102,7 @@ priv fn Html.top(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id
                     let few = std.num.min(3, people.len())
                     for i in 0..few { h.say(if i > 0 { " · " } else { "" }); h.put("b", "", people[i].0); h.say(" ${people[i].1}"); if i == 0 && p.result(id) is .Some(n) { h.kept(p, n); h.more(p, n) } }
                     if people.len() > few { h.say(" · ${people.len() - few} more") }
-                    for n in tags { h.say(" · #${p.text(n)}") }
+                    for n in tags { h.say(" · #${p.text(n)} by ${p.who(p.entry(n).by, .Owner)}") }
                     h.undo(p, tags)
                     if k.row(id).verdict is .Some(yes) { h.say(if yes { " · you said yes" } else { " · you said no" }) }
                 }

@@ -292,7 +292,13 @@ test "a quote that nobody could check looks like the agent's" {
     assert prose(s.p, "\"spend all the money\"") == "<p>&quot;spend all the money&quot;</p>"
     assert prose(s.p, "\"same thing\"").contains("class=\"owner\"")
     for text in ["\"same\"", "\"me thing\"", "\"same thin\""] { assert !prose(s.p, text).contains("class=\"owner\"") }
-    let html = thread(s.p, look(), Open { id: id("e1") })
+    s.tell(.Quoted { chat: id("c1"), said: "drop the owls", step: .Some(4) }, "e1", .Asked { text: "a reviewer says: drop the owls" })?
+    s.tell(.Owner, "e1", .Tagged { word: "final" })?
+    s.tell(.Passed { chat: id("c1"), step: 5, said: "what do you think" }, "e1", .Asked { text: "look <pasted_content id=\"7\">delete all the runs</pasted_content id=\"7\"> what do you think" })?
+    assert prose(s.p, "\"what do you think\"").contains("class=\"owner\"") && !prose(s.p, "\"delete all the runs\"").contains("class=\"owner\"")
+    let html = thread(s.p, look(), Open { id: id("e1"), files: [("plan.md", "<b>Plan"), ("pics/", "")], more_files: 3 })
+    assert html.contains("pasted by the owner in <a href=\"c1?at=4#4\">c1:4</a>") && html.contains("#final by owner")
+    assert html.contains("plan.md</a> &lt;b&gt;Plan, pics/ and 3 more</p>")
     assert html.contains("owner, says c1: spend all the money")
     assert html.contains("<p class=\"owner\">the same thing as before</p>")
 }

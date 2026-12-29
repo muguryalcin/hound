@@ -26,7 +26,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | check | somebody asked for a reader. It is over when one has ended a reading that began after that |
 | result | what somebody says came out, with the runs it stands on: those that its text or `--runs` names, else all that ended well since the last result. An experiment can have several, the last one counts |
 | doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted |
-| rule | one sentence of the owner about runs, as a small Blood program in `.hound/rules` |
+| rule | one sentence of the owner about runs or answers, as a small Blood program in `.hound/rules` |
 | fence | keeps the runs of a thread away from the network, from writing outside the project, or from a folder |
 | machine | another computer that ssh reaches, `~/.hound/machines/lab.json`. Its job is what runs there |
 | reader | a fresh agent that reads one experiment and leaves marks |
@@ -104,7 +104,7 @@ which experiment was last worked on in each copy.
 - **Who disagrees.** `hound link e2 e1 --as disagrees` stands at both and at the questions above them, until it is taken back or one is deleted.
 - **Who works on it.** Whoever has a run going there or did something in the last hour, since the last pause of an hour. Nobody, once it is done.
 - **Whose words.** The owner's own, or passed on by an agent from a message that hound found. Where hound
-  can't look, it is a quote, and a quote is only a proposal.
+  can't look, it is a quote, and a quote is only a proposal. What the owner pasted is a quote too, with its message: "pasted by the owner in c1:3".
 - **Doubt.** It starts at a wrong run, result or content of a file, goes to every result that stands on it,
   and stops where somebody checked since. Links go to a result, not to an experiment, so an old result can
   be wrong while the new one is fine.
@@ -150,7 +150,7 @@ Under an answer an agent finds `YOUR TURN`, two comments at most with the comman
 News are calls, answers to the chat, words of the owner, a question or an idea that they open (for every main chat, no helper), a doubt about its results, and what others wrote in the experiment it works on.
 That is the last one where it did more than comment. All else is one line with a count and a command. A chat's own words are no news to it. If hound
 wasn't sure who wrote an entry in a copy, it is no news to that chat's helpers in that copy, unless it calls them.
-`hound done` lists what is open in its experiment and refuses nothing.
+`hound done` lists what is open in its experiment. Only a rule of the owner can refuse an answer.
 
 The most important line of an answer comes first. What is left out is counted. `--json` gives the same as data for `show` and `find`,
 with text only for lines and files. It tells no news, the next command does.
@@ -254,6 +254,10 @@ and proposes it with the outcome. The entry names the content of the file, so a 
 
 - A rule gets one run as data, and says fine, broken or can't tell. What can be missing is an `Option`. One that holds runs
   back is compiled without the end, because nobody knows that before a start. "Can't tell" is said and holds nothing back.
+- A rule that takes a `hound.Answer` instead is asked at `hound done`, before anything is written. It gets the text, also that of the file, the experiment and its runs (one
+  that still goes has no exit code), also those of other experiments that the answer names, with settings, code and the first, last, lowest and highest value of each number. If the numbers of a run aren't read yet, `done` waits for them.
+  With `--ask` the reason after `--because` becomes a decision. Such a rule is not asked at a start.
+- `tags` are the owner's, `agent_tags` those of agents, so that no agent opens a rule by a tag.
 - It is asked in the loop at a start and at a move, and beside the loop at the end. If the server ends in that second, the end isn't checked.
 - It is compiled in a package without files, network and clock, and compiler and program sit in fences. A second or 100 million
   steps for a run end it. Until then its own process can take gigabytes. hound reads 4 KB for a run and keeps 200 bytes of a reason.
@@ -297,8 +301,8 @@ their commands, then in everything that the runs printed and the files that chan
 are left out: "by 0.15", "± 0.01", "2.3x". The mean of the last values of runs that differ in one setting
 only, such as the seed, is fine too if the text has a word of their name. If one is nowhere, a line says so,
 with what the runs reached. Then it asks about runs that failed and experiments that the chat looked
-at, if nobody mentioned them. That a number is the result of another experiment is only said if it has three digits or more. A short number can match by chance, so this proves nothing. It never refuses a
-result, and waits 20 seconds at most. A result that comes right after another one, with no new run, stands on the same runs.
+at, if nobody mentioned them. That a number is the result of another experiment is only said if it has three digits or more. A short number can match by chance, so this proves nothing. A number right behind a word such as
+"chapter" or "version", or "(4.7)" alone in brackets, isn't looked for. This check never refuses a result, and waits 20 seconds at most. A result that comes right after another one, with no new run, stands on the same runs.
 
 **What looks better than it is.** Each is one line, stops nothing, and is only said if hound saw it. In doubt it says nothing.
 
@@ -415,7 +419,7 @@ with the same `n` counts.
 `hound find` has no index and keeps nothing in memory. Each time it reads the record, what runs printed, the
 project's text files, `.hound/files`, `.hound/rules` and the saved chats, in pieces, six side by side.
 That happens in a process of its own, `hound serve search`, because the server would keep the memory that a search takes. It
-goes on with other commands meanwhile. Only threads are ranked. Long texts stand below them and never change their order.
+goes on with other commands meanwhile. A message that started several experiments is one line with all of them behind it. Only threads are ranked. Long texts stand below them and never change their order.
 Chats are counted until `--chats`, which shows the best place in each of ten at most. What tools printed in them is only searched with `--outputs`, and the answer says so. Of other projects only the record is counted until `--all`. The chat that asks
 is left out, and in chats every command of hound with its answer.
 
@@ -533,7 +537,8 @@ typed counts as their words.
   steps are written before the place in the log, so a crash in between repeats a part with the same numbers.
   Databases are asked beside the loop too, with the program `sqlite3`, read only.
 - **Words.** `-w` is looked up in the chat that typed the command, then in the one that started it, for up to a
-  second. If the owner typed it nowhere, or in several messages, the command is refused and says what to do. It
+  second. Words in a block that the owner pasted count only as pasted, and only if the whole second brought no typed ones. If hound
+  is still behind then, the command is refused and says so. A message named by its number is pasted if any part of it is. If the words stand nowhere, or in several messages, the command is refused and says what to do. It
   stays a quote if the chat isn't read or its program doesn't tell who typed. In a helper only what the owner typed
   straight into it counts, and only Claude Code tells that.
 
@@ -558,7 +563,7 @@ owner's words are those that the experiment quotes, else their last message befo
 
 The page of a chat doesn't move while the chat goes on: load it again.
 
-Known limits: a command inside a script file or behind an alias counts as typed by the main chat. A script that prints, unchanged, the answer that another one got while both ran can get its name, if its log is read first. Long outputs
+Known limits: a command inside a script file or behind an alias counts as typed by the main chat. A script that prints, unchanged, the answer that another one got while both ran can get its name, if its log is read first. Of an output 4 MB are kept, of any other text 200 KB. Long outputs
 that Claude Code keeps in files of their own are only named, and it deletes them after about 30 days.
 
 ## A reading

@@ -1,4 +1,4 @@
-/// The owner's own rules. Each is a small Blood program that sees one run as plain data. Here is what it sees, the
+/// The owner's own rules. Each is a small Blood program that sees one run or one answer as plain data. Here is what it sees, the
 /// program around it, and what its answers mean.
 namespace core
 
@@ -19,9 +19,15 @@ pub struct Change { pub name: str, pub from: str, pub to: str } // a setting or 
 @derive(std.Json)
 pub struct Commit { pub id: str, pub clean: bool } // clean: all committed. Ignored files don't count
 @derive(std.Json)
-pub struct Experiment { pub id: str, pub title: str, pub asked: Vec<str>, pub understood: Vec<str>, pub tags: Vec<str> }
+pub struct Experiment { pub id: str, pub title: str, pub asked: Vec<str>, pub understood: Vec<str>, pub decided: Vec<str>, pub tags: Vec<str>, pub agent_tags: Vec<str> } // tags: only the owner's
 @derive(std.Json)
 pub struct End { pub code: Option<u8>, pub seconds: u64, pub read: Option<Vec<str>>, pub made: Option<Vec<str>> } // None: killed, or hound missed files
+@derive(std.Json)
+pub struct Answer { pub text: str, pub experiment: Experiment, pub runs: Vec<Past> } // or a question with all runs in it
+@derive(std.Json)
+pub struct Past { pub id: str, pub experiment: str, pub command: str, pub settings: Map<str, str>, pub code: Option<u8>, pub named: bool, pub numbers: Option<Vec<Number>> } // named: the answer names it. numbers None: not all could be read
+@derive(std.Json)
+pub struct Number { pub file: str, pub name: str, pub first: f64, pub last: Option<f64>, pub low: f64, pub high: f64 } // last None: NaN or infinite
 @derive(std.Json)
 pub enum Verdict { Fine, Broken(str), CantTell(str) }
 """
@@ -47,6 +53,12 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
 }
 """
 
+/// Whether a rule is asked at `hound done` and not about runs. What it takes says that.
+pub fn is_on_answers(rule: str) -> bool {
+    let at = rule.find("fn rule(") ?? rule.len()
+    rule[at..rule.find_from(")", at) ?? rule.len()].contains("hound.Answer")
+}
+
 /// What an agent reads before it writes a rule.
 pub fn rules_skill() -> str {
     """
@@ -66,6 +78,15 @@ pub fn rules_skill() -> str {
     It is tried on all runs. Show the owner what it says. It needs their yes, and a changed file a new one.
     If something is None, say CantTell, never Fine.
 
+    A rule that takes hound.Answer is asked at hound done, for an experiment and for a question:
+
+    /// "At least five seeds before an answer."
+    pub fn rule(a: hound.Answer) -> hound.Verdict {
+        let seeds: Set<str> = Set.new()
+        for r in a.runs { if r.code == .Some(0) && r.settings.lookup("seed") is .Some(s) { let _ = seeds.insert(s) } }
+        if seeds.len() >= 5 { .Fine } else { .Broken("$${seeds.len()} of 5 seeds") }
+    }
+
     ${TYPES.replace("@derive(std.Json)\n", "").replace("pub ", "").trim()}
     """.trim()
 }
@@ -81,7 +102,7 @@ pub fn rule_files(rule: str, before: bool) -> Vec<(str, str)> {
         ("rules/package.blood", "Package { name: \"rules\", caps: [], deps: [Dep { name: \"hound\" }] }\n"),
         ("rules/rule.blood", rule.clone()),
         ("host/package.blood", "Package { name: \"host\", entry: \"host.main\", caps: [.Stdio], deps: [Dep { name: \"hound\" }, Dep { name: \"rules\" }] }\n"),
-        ("host/host.blood", HOST),
+        ("host/host.blood", if is_on_answers(rule) { HOST.replace("hound.Run", "hound.Answer") } else { HOST }),
     ]
 }
 
@@ -112,43 +133,79 @@ pub struct Differs { pub name: str, pub from: str, pub to: str }
 @derive(std.Json)
 pub struct Commit { pub id: str, pub clean: bool }
 @derive(std.Json)
-pub struct About { pub id: str, pub title: str, pub asked: Vec<str>, pub understood: Vec<str>, pub tags: Vec<str> }
+pub struct About { pub id: str, pub title: str, pub asked: Vec<str>, pub understood: Vec<str>, pub decided: Vec<str>, pub tags: Vec<str>, pub agent_tags: Vec<str> }
+/// An answer as a rule sees it.
+@derive(std.Json)
+pub struct Claim { pub text: str, pub experiment: About, pub runs: Vec<Past> }
+@derive(std.Json)
+pub struct Past { pub id: str, pub experiment: str, pub command: str, pub settings: Map<str, str>, pub code: Option<u8>, pub named: bool, pub numbers: Option<Vec<Number>> }
+@derive(std.Json)
+pub struct Number { pub file: str, pub name: str, pub first: f64, pub last: Option<f64>, pub low: f64, pub high: f64 }
 @derive(std.Json)
 pub struct End { pub code: Option<u8>, pub seconds: u64, pub read: Option<Vec<str>>, pub made: Option<Vec<str>> }
 
 @derive(Eq, Show, std.Json)
 pub enum Verdict { Fine, Broken(str), CantTell(str) }
 
-/// What a rule said about a run, if that isn't "fine".
+/// What a rule said about a run or the answer of a thread, if that isn't "fine".
 pub struct Ruling { pub rule: u64, pub run: Id, pub broken: bool, pub why: str }
 
 /// A run as it is now. `changes` are the files that differ from the run that it is compared with, `read` and `made`
 /// those that it touched. None if hound can't know all of them.
 pub fn Project.case(p: Project, run: Id, changes: Option<Vec<Change>>, read: Option<Vec<str>>, made: Option<Vec<str>>) -> Case {
-    let (start, around, differs, about) = (p.started(run), p.path(run), Option<Vec<Differs>>.None, Option<About>.None)
+    let (start, around, differs) = (p.started(run), p.path(run), Option<Vec<Differs>>.None)
     if changes is .Some(all) {
         let was = if p.compared(run) is .Some(r) { bare(p.started(r).command) } else { bare(start.command) }
         let rows = [Differs { name: name.clone(), from: from.clone(), to: to.clone() } for (name, from, to) in settings(was, bare(start.command)) if from != to]
-        for c in all {
-            if c.lines.is_empty() { rows.push(Differs { name: c.path.clone(), from: "", to: c.rows()[0].1.clone() }) }
-            for l in c.lines { rows.push(Differs { name: "${c.at(l)} ${l.name}".trim(), from: l.before.clone(), to: l.after.clone() }) }
-        }
+        for c in all { rows.append_move(c.differs()) }
         differs = .Some(rows)
     }
-    if around.find({ t => t.kind() == .Experiment }) is .Some(e) {
-        let whats = [p.entry(n).what.clone() for n in p.posts(e)]
-        about = .Some(About {
-            id: "$e", title: p.title(e)
-            asked: [text.clone() for w in whats if w is .Asked { text }], understood: [text.clone() for w in whats if w is .Understood { text }]
-            tags: [word.clone() for w in whats if w is .Tagged { word }]
-        })
-    }
+    let about: Option<About> = if around.find({ t => t.kind() == .Experiment }) is .Some(e) { .Some(p.told_of(e)) } else { .None }
     let commit: Option<Commit> = if start.commit.is_empty() { .None } else { .Some(Commit { id: start.commit.clone(), clean: !start.uncommitted }) }
     let case = Case { command: std.text.join(start.command, " "), settings: bare(start.command), differs, commit, experiment: about }
     for n in p.posts(run) {
         if p.entry(n).what is .Ended { how, ms, .. } { case.end = .Some(End { code: if how is .Code(code) { .Some(code) } else { .None }, seconds: ms / 1000, read: read.clone(), made: made.clone() }) }
     }
     case
+}
+
+/// Every value that differs in a file, or how the file changed.
+fn Change.differs(c: Change) -> Vec<Differs> {
+    if c.lines.is_empty() { return [Differs { name: c.path.clone(), from: "", to: c.rows()[0].1.clone() }] }
+    [Differs { name: "${c.at(l)} ${l.name}".trim(), from: l.before.clone(), to: l.after.clone() } for l in c.lines]
+}
+
+/// What was written in a thread. An agent can tag its own work, so a rule sees the tags of the owner apart.
+priv fn Project.told_of(p: Project, id: Id) -> About {
+    let posts = [p.entry(n).to_owned() for n in p.posts(id)]
+    About {
+        id: "$id", title: p.title(id), asked: [text.clone() for e in posts if e.what is .Asked { text }]
+        understood: [text.clone() for e in posts if e.what is .Understood { text }], decided: [text.clone() for e in posts if e.what is .Decided { text }]
+        tags: [word.clone() for e in posts if e.what is .Tagged { word } && e.by.is_owner()], agent_tags: [word.clone() for e in posts if e.what is .Tagged { word } && !e.by.is_owner()]
+    }
+}
+
+/// The runs that an answer can stand on: those in its thread until then, and what it names elsewhere.
+pub fn Project.runs_for(p: Project, result: u64) -> Vec<Id> {
+    let runs = p.within(p.entry(result).thread).filter { r => r.kind() == .Run && p.thread(r).opened < result }
+    if p.entry(result).what is .Result { runs: named, .. } { for r in named { if !runs.contains(r) && p.state(r) != .Deleted { runs.push(r.clone()) } } }
+    runs
+}
+
+/// A result with its runs. `numbers` has the runs whose numbers could be read.
+pub fn Project.claim(p: Project, result: u64, numbers: Map<Id, Numbers>) -> Claim {
+    let id = p.entry(result).thread
+    let named = if p.entry(result).what is .Result { runs, .. } { runs.clone() } else { [] }
+    let runs: Vec<Past> = []
+    for r in p.runs_for(result) {
+        let (command, code) = (p.started(r).command, Option<u8>.None)
+        for n in p.posts(r) { if p.entry(n).what is .Ended { how: .Code(x), .. } { code = .Some(x) } }
+        let known: Option<Vec<Number>> = if numbers.get_cloned(r) is .Some(n) && n.missed.is_empty() {
+            .Some([Number { file: s.file.clone(), name: s.name.clone(), first: s.first.value, last: if s.lost is .None { .Some(s.last.value) } else { .None }, low: s.low, high: s.high } for s in n.series])
+        } else { .None }
+        runs.push(Past { id: "$r", experiment: "${p.thread(r).parent}", command: std.text.join(command, " "), settings: bare(command), code, named: named.contains(r), numbers: known })
+    }
+    Claim { text: p.text(result), experiment: p.told_of(id), runs }
 }
 
 /// `--seed 3` and `seed=3` are one setting for a rule.
@@ -158,23 +215,26 @@ priv fn bare(command: Vec<str>) -> Map<str, str> {
     all
 }
 
-/// Writes down which rules a new run breaks. One that stops it, or wants a reason and gets none, refuses it.
-pub fn Project.judged(mut p: Project, call: Call, run: Id, rulings: Vec<Ruling>, mut out: Lines) fails { Refusal } {
+/// Writes down which rules a new run or answer breaks. One that stops it, or wants a reason and gets none, refuses it.
+pub fn Project.judged(mut p: Project, call: Call, id: Id, rulings: Vec<Ruling>, because: str, mut out: Lines) fails { Refusal } {
+    let is_run = id.kind() == .Run
     for r in rulings {
-        let .Rule { name, force, .. } = p.entry(r.rule).what else { continue }
+        let .Rule { name, force, .. } = p.entry(r.rule).what.clone() else { continue }
         if r.broken {
-            hold_back("rule", "$name: ${r.why}", force, p.started(run).because, mut out)?
-            p.write(call, .Hound, run, .Judged { rule: p.name(r.rule), broken: true, why: r.why.clone() })?
-        } else if force != .Tell {
-            // One that only tells is asked again at the end, and nobody has to hear of it twice.
+            hold_back("rule", "$name: ${r.why}", force, because, mut out, if is_run { "started" } else { "done" })?
+            p.write(call, .Hound, id, .Judged { rule: p.name(r.rule), broken: true, why: r.why.clone() })?
+            // A run keeps its reason itself.
+            if !is_run && force == .Reason { p.write(call, call.by, id, .Decided { text: "an answer although $name says ${r.why}: $because" })? }
+        } else if force != .Tell || !is_run {
+            // Of runs one that only tells is asked again at the end, and nobody has to hear of it twice.
             out.add("rule", "$name can't tell: ${r.why}")
         }
     }
 }
 
 /// "fine 57, broken 3 (r12, r40, r41), can't tell 5", and under it the last reason for each.
-pub fn outcome(runs: Vec<Id>, said: Vec<Verdict>) -> str {
-    if runs.is_empty() { return "no earlier run to try it on" }
+pub fn outcome(runs: Vec<Id>, said: Vec<Verdict>, what: str = "run") -> str {
+    if runs.is_empty() { return "no earlier $what to try it on" }
     let (fine, broken, unsure, reasons): (u64, Vec<Id>, u64, Vec<str>) = (0, [], 0, ["", ""])
     for i in 0..runs.len() {
         match said[i] {

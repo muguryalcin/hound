@@ -137,6 +137,7 @@ pub fn Project.who(p: Project, by: By, asks: By) -> str {
     match by {
         .Owner => "owner",
         .Passed { chat, step, .. } => "owner in $chat:$step",
+        .Quoted { chat, step: .Some(step), .. } => "pasted by the owner in $chat:$step",
         .Quoted { chat, .. } => "owner, says $chat",
         .Agent { chat, unsure } => {
             if asks == by && !unsure { return "you" }
@@ -374,8 +375,13 @@ pub fn Project.show(p: Project, call: Call, name: str, full: bool) -> str fails 
         if Place.parse(name) is .Post { id, n } { return p.show_post(call, p.named("$id")?, n)? }
         return p.show_thread(call, p.named(name)?, full)
     }
+    let over = p.runs().filter { r => p.state(r) == .Ended && !p.is_hidden(r) }.len()
+    if ids.is_empty() && name == "runs" && over > 0 { return "none is running, $over ${if over == 1 { "is" } else { "are" }} over" }
     if ids.is_empty() { "no $name" } else { std.text.join([row.text() for row in p.rows(ids)], "\n") }
 }
+
+/// Whose tag it is, for behind its word.
+fn Project.tagged_by(p: Project, n: u64, asks: By) -> str { if p.entry(n).what is .Tagged { " (${p.who(p.entry(n).by, asks)})" } else { "" } }
 
 fn Project.show_post(p: Project, call: Call, id: Id, n: u64) -> str fails { Refusal } {
     let posts = p.thread(id).posts
@@ -396,7 +402,7 @@ fn Project.brief(p: Project, n: u64) -> str {
 /// things, and of what was understood and what came out more than the first line.
 priv fn Project.shortened(p: Project, n: u64) -> str {
     let (e, text) = (p.entry(n), in_words(p.text(n)).trim())
-    if e.what is .Asked && e.by is .Passed { said, .. } {
+    if e.what is .Asked && e.by.message() is .Some((_, _, said)) {
         for line in text.lines() {
             let at = line.lower().find(said.lower()) ?? continue
             return if at < 100 { short(line, 300) } else { "... ${short(line[line.floor_char_boundary(at)..], 300)}" }
@@ -416,6 +422,8 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     if id != Id.project() { out.text.push("\n${p.where_is(id)}${if p.is_hidden(id) { ", hidden" } else { "" }}") }
     if id.kind() is .Question | .Experiment && p.entry(p.thread(id).opened).from is .Some(step) { out.add("opened in", "$step   hound show $step") }
     if !row.doubt.is_empty() { out.add("check again", row.doubt) }
+    let tags = ["${p.text(n)}${p.tagged_by(n, call.by)}" for n in p.posts(id) if p.entry(n).what is .Tagged]
+    if !tags.is_empty() { out.add("tags", std.text.join(tags, ", ")) }
     for (a, b) in p.disputes(id) {
         let other = if a == id { b.clone() } else { a.clone() }
         out.add("disagree", "$a and $b, side by side: hound diff $a $b${if a == id || b == id { "   ($other ${p.rows([other])[0].line})" } else { "" }}")
@@ -517,6 +525,12 @@ pub fn Project.waiting(p: Project) -> Vec<u64> {
     for t in p.threads { for n in p.posts(t.id) { if p.is_proposal(n) && p.agreed(n) is .None && !p.is_answered(n) && !waiting.contains(n) { waiting.push(n) } } }
     waiting.sort_by { a, b => std.Ord.cmp(b, a) }
     waiting
+}
+
+/// What to type in a project where nothing happened yet.
+pub fn first_steps(from_sandbox: bool) -> str {
+    let out = "next        ask your agent for an experiment. It learns the rest with: hound skill\nby hand     hound new \"Does it help?\", then hound run e1 -- PROGRAM. hound open shows the page"
+    if from_sandbox { out } else { "$out\ncodex       can't start runs in its sandbox until you type: hound options --from-sandbox on" }
 }
 
 /// Where the project stands.

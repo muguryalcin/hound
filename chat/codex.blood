@@ -29,7 +29,7 @@ priv fn codex(mut r: Reader, row: std.json.DocNode, mut out: Vec<Step>) {
             step.code = number_after(head, if head.contains("Exit code: ") { "Exit code: " } else { "Process exited with code " })
             // The item can still come, at the latest when the turn ends. It only needs the number.
             r.open.insert(id.clone(), Step { text: "", ..step.clone() })
-            out.push(Step { output: .Some(cut(said)), ..step })
+            out.push(Step { output: .Some(cut(said, OUTPUT)), ..step })
         },
         "task_complete" | "turn_aborted" => r.open.retain { _, step => !step.text.is_empty() },
         "agent_message" => add(mut r, blank(r, string(p, "id"), .Told, .Agent, string(p, "content"), at), mut out),
@@ -50,7 +50,7 @@ priv fn codex_item(mut r: Reader, item: std.json.DocNode, at: Option<core.Time>,
             // The shell and its options come first.
             step = Step { kind: .Ran, text: "exec", ..step }
             if item.get("command") is .Some(words) && words.len() > 0 && words.at(words.len() - 1) is .Some(last) { step.text = cut(flat(last)) }
-            if item.get("aggregated_output").is_some() { step.output = .Some(cut(string(item, "aggregated_output"))) }
+            if item.get("aggregated_output").is_some() { step.output = .Some(cut(string(item, "aggregated_output"), OUTPUT)) }
             if item.get("exit_code") is .Some(code) { step.code = code.as_i64() }
         }
         "FileChange" => if item.get("changes") is .Some(changes) {
@@ -62,15 +62,15 @@ priv fn codex_item(mut r: Reader, item: std.json.DocNode, at: Option<core.Time>,
                 if diff.is_empty() { diff = marked(if string(change.value, "type") == "delete" { "-" } else { "+" }, content) }
                 diffs.push("*** ${change.key_str()}\n$diff\n")
             }
-            step.output = .Some(cut(diffs))
+            step.output = .Some(cut(diffs, OUTPUT))
         },
         "ImageView" | "WebSearch" | "Extension" => {
             step = Step { kind: .Looked, text: "$kind ${first(item, ["path", "query"])}", ..step }
-            if item.get("results") is .Some(results) { step.output = .Some(cut(results.encode())) }
+            if item.get("results") is .Some(results) { step.output = .Some(cut(results.encode(), OUTPUT)) }
         }
         "McpToolCall" | "DynamicToolCall" => {
             if item.get("arguments") is .Some(input) { step.text = cut("${string(item, "tool")} ${input.encode()}") }
-            step.output = .Some(cut(first(item, ["result.content", "content_items"])))
+            step.output = .Some(cut(first(item, ["result.content", "content_items"]), OUTPUT))
         }
         "Reasoning" | "ContextCompaction" | "SubAgentActivity" => return,
         _ => return miss(mut r, "item $kind"),

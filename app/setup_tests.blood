@@ -22,7 +22,7 @@ test "init makes a project of the whole repository, once, and the server knows i
         std.sys.write_text("/home/me/birds/CLAUDE.md", "Be quick.\n")?
         let say = s.type("/home/me/birds/src", ["init"], true)?
         assert say.starts_with("hound is on in the project birds, /home/me/birds, since ")
-        assert say.contains(" by codex c1\n") && say.contains("birds/.hound/project.json") && say.ends_with("next        hound skill\n")
+        assert say.contains(" by codex c1\n") && say.contains("birds/.hound/project.json") && say.contains("with: hound skill\nby hand     hound new") && say.ends_with("type: hound options --from-sandbox on\n")
         assert text("/home/me/birds/AGENTS.md") == "Be kind.\n\n$ORDER\n"
         assert text("/home/me/birds/CLAUDE.md") == "Be quick.\n\n$ORDER\n"
         assert s.folders == ["/home/me/birds/.hound/mail"]
@@ -33,6 +33,7 @@ test "init makes a project of the whole repository, once, and the server knows i
         assert text("/home/me/birds/CLAUDE.md") == "Be quick.\n\n$ORDER\n"
         assert text("/home/me/.hound/projects/birds/options.json") == before
         assert s.type("/home/me/birds", ["note", "project", "x"])?.contains("project.2")
+        assert s.type("/home/me/birds", [])?.contains("\nnext        ask your agent")
     }
 }
 

@@ -214,6 +214,8 @@ data() { "$hound" "$@" --json | python3 -c "import json, sys; print(eval(sys.arg
 look="d['started']['what']['id'], d['files']['read'][0]['path']"; is "a run as data" "('r14', 'src/split.csv')" "$(data show r14)"
 look="d['birds']['threads'][0]['row']['id']"; is "a search as data" "e1" "$(data find split)"
 look="d['text']"; is "a line as data" "r13:2" "$(data show r13:2)"
+printf '# The first plan\nmore\n' >"$box/birds/.hound/files/e1/plan.md"; printf 'a\0b' >"$box/birds/.hound/files/e1/z.bin"
+is "the files of an experiment" 'files       in .hound/files/e1: plan.md "The first plan", z.bin' "$("$hound" show e1)"
 is "in one file" "+bird,2" "$("$hound" diff r13 r14 split.csv)"
 is "seen, not who did it" "  changed   1 file: src/in.txt" "$("$hound" show r10)"
 is "with both runs" "  changed       r11 " "$("$hound" show in.txt | grep -B9 r10)"
@@ -799,6 +801,16 @@ agrees "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule $strict never --stop" 
 is "a move is no way around a rule" "not moved: r" "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' move $(sed -n 's/ started for.*//p' "$box/err") $strict" 2>&1)"
 rule seeds '.Fine'
 is "a changed file changes nothing before a new yes" "not started: seeds" "$("$hound" run "$ruled" -- true 2>&1)"
+
+rule five 'if a.text.contains("seven birds") { return .Fine }; let good = [r.id.clone() for r in a.runs if r.code == .Some(0)]; if good.len() < 5 { .Broken("${good.len()} of 5 runs") } else { .Fine }'
+sed -i.old 's/r: hound.Run/a: hound.Answer/' "$box/birds/.hound/rules/five.blood"
+agrees "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule $strict five --ask" | tee "$box/out" | sed -nE 's/.*hound answer (.*) yes/\1/p')"
+is "a rule about answers is tried on them" "five for $strict: " "$(cat "$box/out")"
+is "it holds an answer back" "not done: five: 0 of 5 runs" "$("$hound" done "$strict" "It works" 2>&1)"
+is "and nothing was written" "[]" "[$("$hound" show "$strict" | grep 'It works')]"
+printf '# The answer\n\nIt works.\n\nAlso for seven birds.\n' >"$box/birds/.hound/files/$strict/answer.md"
+is "a rule reads the whole file" "$strict done" "$("$hound" done "$strict" --file "$box/birds/.hound/files/$strict/answer.md" 2>&1)"
+is "until there is a reason" "rule        five: 0 of 5 runs" "$("$hound" done "$strict" "It works" --because "no more birds" 2>&1)"
 
 # Without its folder a server ends by itself.
 "$hound" show project >/dev/null

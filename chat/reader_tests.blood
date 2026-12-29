@@ -79,13 +79,13 @@ test "what a reader doesn't understand is counted by type" {
 }
 
 test "a long output is cut and says how much is missing" {
-    let long = std.text.repeat("ä", 100_005)
+    let long = std.text.repeat("ä", OUTPUT / 2 + 5)
     let steps = read(.Claude, [
         r#"{"type":"assistant","uuid":"b","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a"}}]}}"#,
         r#"{"type":"user","uuid":"d","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"LONG"}]}}"#.replace("LONG", long),
     ])?
     let .Some(output) = steps[1].output else { fail std.json.Bad { at: 0, expected: "an output", found: .Missing } }
-    assert output.ends_with("ä\n[hound left out 10 bytes]") && output.len() < LONGEST + 50
+    assert output.ends_with("ä\n[hound left out 10 bytes]") && output.len() < OUTPUT + 50
 }
 
 test "Codex: an item says more than its call, whichever comes first" {

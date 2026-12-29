@@ -42,8 +42,17 @@ priv fn tally(found: [Match], query: Query) -> Vec<u64> {
     counts
 }
 
+/// Messages of the owner that came into threads several times, by chat and step, with their entries. In every card one of them
+/// would push all others down.
+priv fn Project.copied(p: Project) -> Map<str, Vec<u64>> {
+    let all: Map<str, Vec<u64>> = Map.new()
+    for e in p.entries { if e.what is .Asked && e.by.message() is .Some((chat, step, said)) && !said.is_empty() && !p.is_gone(e.n) && !p.is_hidden(e.thread) { all.push_entry("$chat:$step", e.n) } }
+    all.retain { _, ns => ns.len() > 1 }
+    all
+}
+
 /// What people and agents wrote about the work. Of a question or an experiment it is on the card.
-priv fn is_told(what: What) -> bool { what is .Asked | .Own | .Understood | .Decided | .Result | .Mark | .Answered }
+priv fn is_told(what: What) -> bool { what is .Tagged | .Asked | .Own | .Understood | .Decided | .Result | .Mark | .Answered }
 
 /// The best stretch of a line: what its words weigh, where the line begins, and the stretch.
 priv fn passage(text: str, found: [Match], weights: [f64]) -> (f64, u64, str) {
@@ -102,9 +111,17 @@ pub fn asks_hound(command: str) -> bool {
     false
 }
 
-/// The commands of runs and what is on no card: notes, tags, and what was said to a run or to the whole project.
+/// The commands of runs and what is on no card: notes, what was said to a run or to the whole project, and messages that
+/// started several experiments.
 pub fn Project.lines(p: Project, query: Query) -> Vec<LongText> {
     let found: Vec<LongText> = []
+    for ns in p.copied().values_view() {
+        let seen = look(p.name(ns[0]), p.entry(ns[0]).at, p.text(ns[0]), query)
+        let ids = [p.entry(n).thread.clone() for n in ns]
+        ids.dedup()
+        // It would be on their cards, and there one word is enough.
+        if seen.counts.any({ c => c > 0 }) { found.push(LongText { score: std.num.max(seen.score, query.need()), line: "${seen.line}   (the owner, in ${few(["$id" for id in ids])})", ..seen }) }
+    }
     let threads: Vec<Id> = [Id.project()]
     threads.append_move(p.within(Id.project()))
     for id in threads {
@@ -112,12 +129,12 @@ pub fn Project.lines(p: Project, query: Query) -> Vec<LongText> {
         for n in p.posts(id) {
             let (place, text) = match p.entry(n).what {
                 .Started { id: r, run: start } if !p.is_hidden(r) => (Place.Whole { id: r.clone() }, "${p.text(n)} ${start.because}"),
-                .Note | .Asks | .Tagged | .File => (p.name(n), p.text(n)),
+                .Note | .Asks | .File => (p.name(n), p.text(n)),
                 what if is_told(what) && (id.kind() is .Run | .Project) => (p.name(n), p.text(n)),
                 _ => continue,
             }
             let seen = look(place, p.entry(n).at, text, query)
-            if seen.counts.any({ c => c > 0 }) { found.push(LongText { place, ..seen }) }
+            if seen.counts.any({ c => c > 0 }) { found.push(LongText { place, line: "${seen.line}${p.tagged_by(n, .Hound)}", ..seen }) }
         }
     }
     found
@@ -125,13 +142,15 @@ pub fn Project.lines(p: Project, query: Query) -> Vec<LongText> {
 
 /// One card for each question and experiment that isn't hidden.
 pub fn Project.cards(p: Project) -> Vec<Card> {
-    let cards: Vec<Card> = []
+    let (cards, copied): (Vec<Card>, Map<str, Vec<u64>>) = ([], p.copied())
     for id in p.within(Id.project()) {
         if id.kind() == .Run || p.is_hidden(id) { continue }
         let card = Card { id: id.clone(), title: p.title(id), head: "", text: "", posts: [] }
         for n in p.posts(id) {
             if !is_told(p.entry(n).what) { continue }
-            let line = p.text(n).replace("\n", " ")
+            // Of a copied message only the words that were quoted here.
+            let quoted = if p.entry(n).what is .Asked && p.entry(n).by.message() is .Some((chat, step, said)) && copied.contains("$chat:$step") { said } else { "" }
+            let line = (if quoted.is_empty() { p.text(n) } else { quoted }).replace("\n", " ")
             card.text.push("$line\n")
             card.posts.push(n)
             if card.head.is_empty() || p.entry(n).what is .Result { card.head = line }
@@ -179,10 +198,13 @@ pub fn rank(cards: [Card], query: Query) -> Vec<Hit> {
     hits
 }
 
+/// What a long text has to weigh, or every second one would be a hit.
+priv fn Query.need(q: Query) -> f64 { std.num.min((q.asked + 1) / 2, 3).to_f64() }
+
 /// The best, the newest first among equals, how many more there are, and how many have too few of the words. A chat that goes on from another
 /// one begins with a copy of it, so the same line at the same moment counts once.
 priv fn best_of(texts: Vec<LongText>, query: Query, most: u64) -> (Vec<LongText>, u64, u64) {
-    let need = std.num.min((query.asked + 1) / 2, 3).to_f64()
+    let need = query.need()
     let seen: std.Set<str> = std.Set.new()
     let good = texts.filter { t => t.score >= need && t.score > 0.0 && (!(t.place is .Step { .. }) || seen.insert("${t.at.ms} ${t.line}")) }
     good.sort_by { a, b => std.Ord.cmp((b.score, b.at), (a.score, a.at)) }
@@ -211,7 +233,7 @@ pub fn Project.find(p: Project, query: Query, texts: Vec<LongText>, chats: Vec<L
         fits, counts, missed: missed.clone(), texts: best_texts, more_texts, chats: best_chats, more_chats
         left: if few + few_steps > 0 { ["${some(few + few_steps, "text")} with too few of the words"] } else { [] }
         threads: [FoundThread { row: rows[i].clone(), score: best[i].score, without: [query.list[w].clone() for w in best[i].lacks if w < query.asked],
-            line: if best[i].post is .Some(n) { "${p.name(n)} ${p.entry(n).what.label()}: ${best[i].line}" } else { "" } } for i in 0..best.len()]
+            line: if best[i].post is .Some(n) { "${p.name(n)} ${p.entry(n).what.label()}: ${best[i].line}${p.tagged_by(n, .Hound)}" } else { "" } } for i in 0..best.len()]
         more_threads: hits.len() - best.len()
         looked: "${some(experiments, "experiment")}, ${some(cards.len() - experiments, "question")}, $looked${if hidden > 0 { ", not at $hidden hidden" } else { "" }}"
     }

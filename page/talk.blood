@@ -142,7 +142,8 @@ fn Html.entry(mut h: Html, p: core.Project, look: Look, id: core.Id, v: Voice, n
     let (e, all) = (p.entry(n), p.message(n))
     h.place(p, look, id, n)
     // In full it stands only once, in the room.
-    if all.len() > 1 && id.kind() == .Experiment && e.by is .Passed { said, .. } {
+    if all.len() > 1 && id.kind() == .Experiment && e.by.message() is .Some((_, _, said)) {
+        if e.by is .Quoted { h.put("p", "s dim", p.who(e.by, .Owner)) }
         h.wrote("text", p, v, if said.is_empty() { core.short(p.text(n), 200) } else { said.clone() }, e.by)
         let room = p.room_of(id)
         h.el("p", "s", []) { h => h.link("u", "The whole message, it started ${all.len()} threads", if all.find({ m => p.entry(m).thread == room }) is .Some(m) { "$room#${p.name(m)}" } else { "$room#asked-${p.name(all[0])}" }) }

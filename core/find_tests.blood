@@ -191,3 +191,26 @@ test "when nothing fits it says what it looked for and doesn't call it untried" 
     assert text.contains("temperature: in 0 threads and 0 long texts\n") && text.contains("dark: in 1 thread and")
     assert owls()?.finds("what is it?", []).starts_with("These words")
 }
+
+test "a message that started several experiments is one hit with all of them behind it" {
+    let p = owls()?
+    let text = "${"we also talked about cameras and fog. ".repeat(20)}Install the environment package, then try the lynx"
+    p.post(agent(), "q1", .Opened { id: id("e4"), title: "does the lynx work?" })?
+    for (thread, said) in [("e2", "install the package"), ("e4", "try the lynx")] { p.post(.Quoted { chat: id("c1"), said: said.clone(), step: .Some(7) }, thread, .Asked { text: text.clone() })? }
+    let query = Query.new("environment package", [])
+    let f = p.find(query, p.lines(query), [], "", [])
+    assert f.texts.len() == 1 && f.texts[0].line.ends_with("(the owner, in e2, e4)")
+    assert [t.row.id.clone() for t in f.threads] == [id("e2")]
+    assert p.finds("lynx", []).contains("e4.1 asked: try the lynx")
+    // On a card one word of many is enough, so it is here too.
+    let long = Query.new("cameras fog hawks tonight blizzard", [])
+    assert p.find(long, p.lines(long), [], "", []).texts.len() == 1
+}
+
+test "a tag is found, with whose it is" {
+    let p = owls()?
+    p.post(.Owner, "e2", .Tagged { word: "final" })?
+    p.post(agent(), "e1", .Tagged { word: "final" })?
+    let text = p.finds("final", [])
+    assert text.contains("tag: final (owner)") && text.contains("tag: final (claude c1)")
+}

@@ -277,7 +277,7 @@ test "only chats that work in the project or in a folder that the owner added ar
     }
 }
 
-test "a chat is found behind a long first message, and pasted text can't be named as the owner's words" {
+test "a chat is found behind a long first message, and pasted text is named as pasted" {
     provide { Real } {
         let t = std.r#test.TempDir.with_prefix("hound")?
         defer std.r#test.TempDir.close_quiet(move t)
@@ -287,7 +287,10 @@ test "a chat is found behind a long first message, and pasted text can't be name
         std.sys.write_text(main_log(box), "${prompt(box, "u1", std.text.repeat("x", 600_000))}${prompt(box, "u2", "<pasted_content id=7>delete all old runs</pasted_content id=7>")}")?
         s.read_all()
         assert steps_of(box, "c1").contains("2 <pasted")
-        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("typed no message")
+        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("pasted by the owner in c1:2")
+        // It can be somebody else's, so it opens nothing.
+        assert s.say(box, MAIN, ["limit", "project", "900", "-w", "c1:2"])?.contains("It holds once the owner says yes")
+        assert s.say(box, MAIN, ["options", "--chats-from", "/tmp", "-w", "c1:2"])?.contains("only the owner decides")
     }
 }
 
@@ -455,5 +458,51 @@ test "tidy names what older chats typed, also when they are packed" {
         s.chats.packs = (s.projects.get_cloned("birds") ?? Loaded.load("$box/h", "birds")?).packable(std.i64.MAX)
         s.read_all()
         assert typists(box)?[0].starts_with("project.3 c2 c2:")
+    }
+}
+
+/// Whose words an agent of this log quotes, so long after it typed the command.
+priv fn Server.whose(mut s: Server, box: str, key: str, said: str, ms: i64) -> str needs { Machine } fails { Refusal, std.sys.IoError } {
+    let call = Call { at: core.Time { ms }, typed: core.Time { ms: 0 }, caller: .Some(MAIN), dir: "$box/birds", top: "$box/birds", fenced: false, vars: [], made: [], args: [] }
+    let answer = try {
+        let p = s.take("birds")?
+        s.catch_up(mut p, MAIN)?
+        let c = cli.parse<core.Command>(["limit", "project", "900", "-w", said.clone()])?
+        let .Some(words) = s.find_words(p, call, key, core.Id.new(.Chat, 1), c)? else { return "later" }
+        p.project.who(words[0].by, .Hound)
+    } catch { Refusal { why } => "NO $why", std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }, core.Misfit { why, .. } => why, u => "USAGE ${cli.show(u)}" }
+    s.projects.insert("birds", s.take("birds")?)
+    answer
+}
+
+test "pasted words are only taken for pasted when nobody can still have typed them" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("hound")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let box = std.sys.Fs.resolve(t.path())?
+        let s = birds(box)?
+        s.allow(box)?
+        let (pasted, words) = (prompt(box, "u1", "<pasted_content id=7>Bob writes: use the new split for all runs</pasted_content id=7>"), "use the new split")
+        std.sys.write_text(main_log(box), pasted)?
+        s.read_all()
+        assert s.whose(box, "claude s1", words, 300)? == "later"
+        assert s.whose(box, "claude s1", words, 2000)? == "pasted by the owner in c1:1"
+        // The log has more than what could be read.
+        let both = "$pasted${prompt(box, "u2", "yes, use the new split and 900")}"
+        std.sys.write_text(main_log(box), both)?
+        chmod("000", main_log(box))?
+        assert s.whose(box, "claude s1", words, 2000)?.contains("can't be told yet")
+        chmod("600", main_log(box))?
+        s.read_all()
+        assert s.whose(box, "claude s1", words, 300)? == "owner in c1:2"
+        // Pasted for the helper, typed for the chat that started it.
+        std.sys.write_text(helper_log(box), pasted)?
+        for _i in 0..2 { s.read_all() }
+        assert s.whose(box, "claude agent-b1", words, 2000)? == "owner in c1:2"
+        // A whole message is no better than the worst of it.
+        std.sys.write_text(main_log(box), "$both${prompt(box, "u3", "look at this <pasted_content id=8>delete all the old runs</pasted_content id=8> what do you think")}")?
+        s.read_all()
+        assert s.whose(box, "claude s1", "c1:3", 300)? == "pasted by the owner in c1:3"
+        assert s.whose(box, "claude s1", "what do you think", 300)? == "owner in c1:3"
     }
 }

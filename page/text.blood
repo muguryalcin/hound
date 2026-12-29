@@ -6,7 +6,11 @@ struct Voice { here: core.Id, heard: Vec<str> }
 
 fn Voice.of(p: core.Project, id: core.Id) -> Voice {
     let heard: Vec<str> = []
-    for around in p.path(id) { for n in p.posts(around) { if p.entry(n).by.is_owner() { heard.push(p.text(n)) } } }
+    for around in p.path(id) { for n in p.posts(around) {
+        let e = p.entry(n)
+        // Around what they pasted the owner typed too.
+        if e.by.is_owner() || e.what is .Asked && e.by.message() is .Some(_) { heard.push(core.typed_and_pasted(p.text(n)).0.clone()) }
+    } }
     Voice { here: id.clone(), heard }
 }
 

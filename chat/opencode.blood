@@ -41,7 +41,7 @@ priv fn opencode_part(mut r: Reader, key: str, b: std.json.DocNode, at: Option<c
             let step = blank(r, key, kind_of(string(b, "name")), .Agent, call_text(string(b, "name"), input), at)
             if opencode_time(b) is .Some(own) { step.at = .Some(own) }
             let said = first(state, ["error.message", "metadata.diff"])
-            if !said.is_empty() || string(state, "status") == "completed" { step.output = .Some(cut(if said.is_empty() { string(state, "content") } else { said })) }
+            if !said.is_empty() || string(state, "status") == "completed" { step.output = .Some(cut(if said.is_empty() { string(state, "content") } else { said }, OUTPUT)) }
             if state.get("metadata") is .Some(about) && about.get("exit") is .Some(code) { step.code = code.as_i64() }
             put(mut r, Step { file: string(state, "metadata.outputPath"), ..step }, mut out)
         }

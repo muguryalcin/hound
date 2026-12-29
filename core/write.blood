@@ -30,7 +30,7 @@ pub fn Call.owner(call: Call) -> Option<By> {
     let said = call.words[0].text
     match call.words[0].by {
         .Passed { chat, step, .. } => .Some(.Passed { chat: chat.clone(), step, said: said.clone() }),
-        .Quoted { chat, .. } => .Some(.Quoted { chat: chat.clone(), said: said.clone() }),
+        .Quoted { chat, step, .. } => .Some(.Quoted { chat: chat.clone(), said: said.clone(), step }),
         _ => .None,
     }
 }
@@ -69,7 +69,9 @@ pub fn Project.open(mut p: Project, call: Call, c: New) -> str fails { Refusal }
     for f in from { p.build_on(call, id, f)? }
     let out = Lines.new("$id opened ${p.where_is(id)}")
     p.say_title(id, mut out)
-    for w in call.words { out.add("asked", "\"${short(w.text, 200)}\"") }
+    for w in call.words {
+        out.add("asked", if w.by is .Quoted { said, step: .Some(_), .. } { "\"${short(said, 200)}\", ${p.who(w.by, call.by)}" } else { "\"${short(w.text, 200)}\"" })
+    }
     p.say_grounds(id, 0, mut out)
     p.say_beside(id, mut out)
     p.say_holding(call, id, mut out)
@@ -284,7 +286,7 @@ pub fn Project.answer(mut p: Project, call: Call, place: str, answer: str, fixed
     }
     let n = p.write(call, by, id, .Answered { on: on.clone(), yes, text: if is_verdict(said) { "" } else { said.trim() }, fixed: repair, saw: call.saw.clone() })?
     if by is .Quoted && p.post_at(on) is .Some(post) && p.waiting().contains(post) {
-        return "${p.tells(n)}\nIt doesn't hold yet: hound can't find these words of the owner. They can type it: hound answer $on \"$answer\""
+        return "${p.tells(n)}\nIt doesn't hold yet: ${if by.message() is .Some(_) { "what the owner pasted can be somebody else's" } else { "hound can't find these words of the owner" }}. They can type it: hound answer $on \"$answer\""
     }
     p.tells(n)
 }
@@ -344,8 +346,10 @@ pub fn Project.undo(mut p: Project, call: Call, post: str, why: str) -> str fail
 
 pub fn Project.limit(mut p: Project, call: Call, name: str, most: u64, hours: bool, force: str) -> str fails { Refusal } {
     let id = p.named(name)?
-    let n = p.write(call, call.owner() ?? call.by, id, .Limit { of: if hours { .Hours } else { .Experiments }, most, force: strength(force)? })?
-    "$id: ${p.use_of(n, call.now)}${p.waits(n)}"
+    let strong = strength(force)?
+    let n = p.write(call, call.owner() ?? call.by, id, .Limit { of: if hours { .Hours } else { .Experiments }, most, force: strong })?
+    let then = match strong { .Tell => "starts, and hound says that it is over the limit", .Reason => "only starts with a reason: --because", .Stop => "won't start" }
+    "$id: ${p.use_of(n, call.now)}. ${if hours { "A run after that" } else { "Experiment number ${most + 1}" }} $then${p.waits(n)}"
 }
 
 priv fn strength(text: str) -> Force fails { Refusal } {

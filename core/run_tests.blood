@@ -9,7 +9,7 @@ fn Desk.start(mut d: Desk, name: str, command: str, code: str = "", because: str
         let start = Start { command: command.split(" "), host: "mac", code: code.clone(), because: because.clone() }
         let twin = d.project.alike(start, 5).find { r => d.project.started(r).code == code }
         let (run, say) = d.project.start(call, Id.parse(name) ?? Id.project(), start, twin)?
-        d.project.judged(call, run, rulings, mut say)?
+        d.project.judged(call, run, rulings, because, mut say)?
         say.text
     } catch { Refusal { say } => { d.project.rewind(before); "NO $say" } }
 }

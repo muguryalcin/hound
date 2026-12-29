@@ -100,9 +100,9 @@ pub fn Project.room_of(p: Project, id: Id) -> Id { p.path(id).find({ t => t.kind
 /// The entries with which one message of the owner came into a room. It can have started five experiments.
 pub fn Project.message(p: Project, n: u64) -> Vec<u64> {
     let .Asked = p.entry(n).what else { return [n] }
-    let .Passed { chat, step, .. } = p.entry(n).by else { return [n] }
+    let .Some((chat, step, _)) = p.entry(n).by.message() else { return [n] }
     let room = p.room_of(p.entry(n).thread)
-    [e.n for e in p.entries if e.what is .Asked && e.by is .Passed { chat: c, step: s, .. } && c == chat && s == step && !p.is_gone(e.n) && p.room_of(e.thread) == room]
+    [e.n for e in p.entries if e.what is .Asked && e.by.message() is .Some((c, s, _)) && c == chat && s == step && !p.is_gone(e.n) && p.room_of(e.thread) == room]
 }
 
 /// Messages that started several experiments of a room, each once.

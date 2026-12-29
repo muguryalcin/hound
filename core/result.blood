@@ -58,6 +58,7 @@ pub fn wanted(given: str) -> Vec<Wanted> {
         if [" by", "±", "+/-", "\u{2212}"].any({ word => before.trim_end().ends_with(word) }) { continue }
         if ["x", "times", "point", "points", "pp", "percentage"].any({ word => unit == word }) || after.starts_with("×") { continue }
         let percent = after.starts_with("%") || unit == "percent"
+        if !percent && is_chapter(before, digits, text[to..]) { continue }
         if !percent && !digits.contains(".") && !digits.contains("e") { continue }
         let power = match unit { "k" | "K" => 3.0, "M" => 6.0, "B" => 9.0, _ => 0.0 }
         let name = "$digits${if percent { "%" } else if power > 0.0 { unit.clone() } else { "" }}"
@@ -70,6 +71,13 @@ pub fn wanted(given: str) -> Vec<Wanted> {
         all.push(Wanted { text: name, value, slack: 0.500000001 * std.f64.pow(10.0, power - decimals), percent: percent || value > 1.0 })
     }
     all
+}
+
+/// Whether a number names a place in a text: "chapter 4.7", or "(4.7)" alone in brackets. "Best version: 0.913" was measured.
+priv fn is_chapter(before: str, digits: str, after: str) -> bool {
+    let words = std.text.split_whitespace(before.lower())
+    let last = std.text.trim_matches(words.get_cloned(std.num.max(words.len(), 1) - 1) ?? "", "(")
+    digits.byte(0) != '0' && (["chapter", "section", "figure", "fig.", "table", "appendix", "equation", "version", "§"].any({ w => w == last }) || before.ends_with("(") && after.starts_with(")") && digits.len() == 3 && digits.byte(1) == '.')
 }
 
 /// Whether a value is what somebody meant. The sign is often in the words.

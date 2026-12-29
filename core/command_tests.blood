@@ -195,7 +195,7 @@ test "only the owner answers, limits and takes back what they said" {
     assert d.type("answer e1 later -w later") == "e1.10  answer on e1.8: later"
     assert d.type("undo q1.1").starts_with("NO q1.1 is the owner's")
     assert d.type("undo e1.3").starts_with("NO e1.3 can't be taken back")
-    assert d.type("limit q1 900") == "q1: 1 of 900 experiments used. It holds once the owner says yes"
+    assert d.type("limit q1 900") == "q1: 1 of 900 experiments used. Experiment number 901 won't start. It holds once the owner says yes"
     d.chat = ""
     assert d.type("").contains("WAITING FOR YOU\n  q1.3  limit: 900 experiments, stop")
     assert d.type("answer q1.3 maybe") == "NO q1.3 is a proposal: answer it with yes or no"

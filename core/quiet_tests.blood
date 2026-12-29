@@ -108,3 +108,13 @@ test "a run that still goes is none that ended badly" {
     d.project.say_checked(d.call(), d.project.result(Id.new(.Experiment, 1)) ?? 0, Checked {}, mut out)
     assert out.text == ""
 }
+
+test "tags, limits and an empty list say what somebody asks next" {
+    let d = day()?
+    assert d.type("show runs") == "none is running, 2 are over"
+    let _ = d.type("tag e1 sweep")
+    d.chat = ""
+    let _ = d.type("tag e1 final")
+    assert d.type("show e1").contains("tags        sweep (claude c1), final (owner)")
+    assert d.type("limit e1 4 --hours --force reason") == "e1: 0 of 4 hours used. A run after that only starts with a reason: --because"
+}

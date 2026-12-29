@@ -24,8 +24,9 @@ pub enum By {
     /// An agent passed on what the owner said, and hound found the message. `said` is empty when the
     /// text of the post is their words.
     Passed { chat: Id, step: u64, @std.Json(omit_empty) said: str = "" }
-    /// An agent says that the owner said it, in a chat that hound can't read.
-    Quoted { chat: Id, said: str }
+    /// An agent says that the owner said it, in a chat that hound can't read. With a `step` hound found it there, but in
+    /// something that the owner pasted.
+    Quoted { chat: Id, said: str, @std.Json(omit_empty) step: Option<u64> = .None }
     /// `unsure`: a helper of this chat can have typed it too, and nothing tells which.
     Agent { chat: Id, unsure: bool = false }
     Hound
@@ -33,6 +34,15 @@ pub enum By {
 
 /// Whether the owner stands behind it. A quote doesn't count, or an agent could loosen a limit for itself.
 pub fn By.is_owner(by: By) -> bool { by is .Owner | .Passed { .. } }
+
+/// The message of the owner that hound found: its chat, its step and the words that were quoted.
+pub fn By.message(by: By) -> Option<(Id, u64, str)> {
+    match by {
+        .Passed { chat, step, said } => .Some((chat.clone(), step, said.clone())),
+        .Quoted { chat, step: .Some(step), said } => .Some((chat.clone(), step, said.clone())),
+        _ => .None,
+    }
+}
 
 @derive(Eq, std.Json)
 @std.Json(tag: "kind", rename_all: "snake_case")

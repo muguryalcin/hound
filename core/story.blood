@@ -113,3 +113,19 @@ pub fn Project.told_since(p: Project, id: Id, seen: u64) -> Vec<u64> {
             is .Own | .Understood | .Decided | .Note | .Result | .File | .Asks | .Answered | .Mark | .Limit | .Rule | .Fence
     }
 }
+
+/// What the owner typed, and what they pasted. That can be somebody else's, and could hold an end mark without the id.
+pub fn typed_and_pasted(text: str) -> (str, str) {
+    let (kept, pasted, at) = ("", "", 0u64)
+    while at < text.len() {
+        let start = text.find_from("<pasted_content", at) ?? text.len()
+        kept.push("${text[at..start]} ")
+        let open = text.find_from(">", start) ?? text.len()
+        let close = "${text[start..open].clone().replace("<pasted", "</pasted")}>"
+        let last = if std.text.contains(close, " id=") { std.text.rfind(text, close) ?? 0 } else { 0 }
+        let to = if last > open { last } else { text.len() }
+        if open < to { pasted.push("${text[open + 1..to]} ") }
+        at = if last > open { last + close.len() } else { text.len() }
+    }
+    (kept, pasted)
+}

@@ -36,6 +36,10 @@ pub fn Loaded.show(mut p: Loaded, call: Call, by: core.Call, name: str, full: bo
             _ => {
                 let out = core.Lines.new(p.project.show(by, name, full)?)
                 if core.Id.parse(name) is .Some(id) && id.kind() == .Experiment { p.say_later(id, mut out)? }
+                if core.Id.parse(name) is .Some(id) {
+                    let (files, more) = p.files_in(id)
+                    if !files.is_empty() { out.add("files", "in .hound/files/$id: ${std.text.join(["$file${if line.is_empty() { "" } else { " \"$line\"" }}" for (file, line) in files], ", ")}${if more > 0 { " and $more more" } else { "" }}") }
+                }
                 if full || core.Place.parse(name) is .Post { .. } { p.say_pieces(name, mut out) }
                 Answer { code: 0, out: out.text }
             }
@@ -44,6 +48,20 @@ pub fn Loaded.show(mut p: Loaded, call: Call, by: core.Call, name: str, full: bo
         code.GitError { text } => fail Refusal { why: text }
         e => fail e
     }
+}
+
+/// What lies in the folder of a thread: at most five names, each with the first line if it is a text, and how many more there are.
+fn Loaded.files_in(p: Loaded, id: core.Id) -> (Vec<(str, str)>, u64) needs { std.sys.Fs } {
+    let dir = "${p.options.top}/.hound/files/$id"
+    let all = (std.sys.Fs.list(dir) ?? []).filter { e => !e.name.starts_with(".") }
+    all.sort_by { a, b => std.Ord.cmp(a.name, b.name) }
+    let files: Vec<(str, str)> = []
+    for e in all.slice(0, std.num.min(5, all.len())) {
+        // A link could lead to something private.
+        let head: Vec<u8> = if e.kind is .File { (stretch("$dir/${e.name}", 0, 2000) ?? ([], 0)).0 } else { [] }
+        files.push(("${e.name}${if e.kind is .Dir { "/" } else { "" }}", if head.contains(0) { "" } else { core.short(title_of("", std.text.from_utf8_lossy(head)), 80) }))
+    }
+    (files, all.len() - files.len())
 }
 
 priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, full: bool, numbers: core.Numbers) -> Answer
@@ -55,7 +73,7 @@ priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, 
     if p.project.compared(run) is .Some(since) {
         let before = out.text.len()
         p.say_since(run, since, call.top, mut out)
-        if out.text.len() == before { out.add("changed", "nothing that hound can see since $since") }
+        if out.text.len() == before { out.add("changed", "no file that hound can see since $since") }
     }
     p.say_later(run, mut out)?
     numbers.say(run, full, mut out)

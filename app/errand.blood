@@ -46,7 +46,7 @@ fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Clock, std.s
             .List { program, db, logs }
         }
         .Look { key, look, .. } => { let hits = look.run(); .Look { key, look, hits } }
-        .End { name, run, at, held, case, .. } => { let rulings = ask_rules(held, [run.clone()], [case.clone()]); .End { name, run, at, held, case, rulings } }
+        .End { name, run, at, held, case, .. } => { let rulings = ask_rules(held, [run.clone()], [std.json.encode(case)]); .End { name, run, at, held, case, rulings } }
         .Same { name, left, pairs } => { for x in mut pairs { x.count(left) }; .Same { name, left, pairs } }
         done => done
     }

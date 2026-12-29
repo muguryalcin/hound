@@ -548,7 +548,7 @@ priv fn Part.read_file(mut p: Part) -> Vec<chat.Step> needs { std.sys.Fs } fails
 }
 
 /// So much of a file from here on, and how long all of it is.
-priv fn stretch(path: str, at: u64, most: u64) -> (Vec<u8>, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn stretch(path: str, at: u64, most: u64) -> (Vec<u8>, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
     let len = std.sys.Fs.size(fd)?
@@ -619,7 +619,7 @@ fn Server.find_words(s: Server, p: Loaded, call: Call, key: str, me: core.Id, c:
     for said in c.quotes() {
         let (line, looked, behind) = (if p.options.chats { s.chats.line(key) } else { [] }, false, false)
         let (late, unread) = (false, false)
-        let found: Option<core.Words> = .None
+        let (found, pasted): (Option<core.Words>, Option<(core.Id, chat.Quote)>) = (.None, .None)
         for one in line {
             let .Some(part) = s.chats.parts.get_view("${p.name} $one") else { unread = true; continue }
             behind = behind || s.is_behind(p.name, one)
@@ -628,26 +628,44 @@ fn Server.find_words(s: Server, p: Loaded, call: Call, key: str, me: core.Id, c:
             late = late || part.log.program is .Claude | .Codex
             // Not every program tells what was typed. Then nobody can say that it wasn't.
             looked = looked || !typed.is_empty()
-            let hit = if core.Place.parse(said) is .Step { chat: id, n } && id == part.id {
-                if typed.find({ t => t.n == n && t.is_own() }) is .Some(t) { chat.Quote.Found { n, text: t.text.clone() } } else { chat.Quote.NotThere }
-            } else { chat.quote(typed, said) }
-            match hit {
-                .Found { n, text } => { found = .Some(core.Words { by: .Passed { chat: part.id.clone(), step: n, said: said.clone() }, text }); break }
-                .Several { ns } => {
-                    let names = std.text.join(["${part.id}:$n" for n in ns.slice(0, std.num.min(ns.len(), 5))], ", ")
-                    fail Refusal { why: "\"$said\" fits ${ns.len()} messages of the owner, the latest first: $names. Quote more words in a row, or name the message: -w ${part.id}:${ns[0]}" }
-                }
-                .NotThere => {}
+            if core.Place.parse(said) is .Step { chat: id, n } && id == part.id {
+                // Its number doesn't say which part is meant, so one pasted part is enough.
+                if typed.find({ t => t.n == n }) is .Some(t) { found = said_in(id, said, .Found { n, text: t.text.clone(), pasted: t.text.contains("<pasted_content") })?; break }
+                continue
             }
+            let hit = chat.quote(typed, said)
+            // The owner can have typed the same in the next chat, or a moment ago.
+            if hit.is_pasted() { if pasted is .None { pasted = .Some((part.id.clone(), hit)) }; continue }
+            found = said_in(part.id, said, hit)?
+            if found is .Some(_) { break }
         }
         if found is .Some(w) { words.push(w); continue }
         if (late || behind) && call.at.ms - call.typed.ms < MOMENT { return .None }
+        if pasted is .Some((id, hit)) {
+            if behind || unread { fail Refusal { why: "the owner pasted \"$said\" in $id. Whether they also typed it can't be told yet, because hound hasn't read all of their messages. Type this again in a moment, or leave -w out" } }
+            if said_in(id, said, hit)? is .Some(w) { words.push(w); continue }
+        }
         if looked && !behind && !unread {
             fail Refusal { why: "the owner typed no message with \"$said\" in ${me}. Quote a few words in a row exactly as they stand there. If they didn't say it, leave -w out" }
         }
         words.push(core.Words { by: .Quoted { chat: me.clone(), said: said.clone() }, text: said.clone() })
     }
     .Some(words)
+}
+
+/// The words that a chat holds, with whose they are.
+priv fn said_in(id: core.Id, said: str, hit: chat.Quote) -> Option<core.Words> fails { Refusal } {
+    match hit {
+        .Found { n, text, pasted } => {
+            let by: core.By = if pasted { .Quoted { chat: id.clone(), step: .Some(n), said: said.clone() } } else { .Passed { chat: id.clone(), step: n, said: said.clone() } }
+            .Some(core.Words { by, text: text.clone() })
+        }
+        .Several { ns, .. } => {
+            let names = std.text.join(["$id:$n" for n in ns.slice(0, std.num.min(ns.len(), 5))], ", ")
+            fail Refusal { why: "\"$said\" fits ${ns.len()} messages of the owner, the latest first: $names. Quote more words in a row, or name the message: -w $id:${ns[0]}" }
+        }
+        .NotThere => .None
+    }
 }
 
 /// `hound show e48 --steps`, `hound show c5` and `hound show c5:120`.

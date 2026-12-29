@@ -178,7 +178,8 @@ priv fn Loaded.beside(mut p: Loaded, id: core.Id, mut look: page.Look, a: http.A
     let runs = if id.kind() is .Question | .Project { p.project.thread(id).inside.filter { r => r.kind() == .Run } } else { p.drawn("$id") }
     let shown = p.shown(runs, "$id?", a.word("plot"), look.most)
     let ran: Option<page.Ran> = if id.kind() == .Run { .Some(p.ran(id, http.number(a.word("line")))) } else { .None }
-    page.Open { id: id.clone(), ran, shown: .Some(shown), views: p.framed(id), changed: p.changed(id) }
+    let (files, more_files) = p.files_in(id)
+    page.Open { id: id.clone(), ran, shown: .Some(shown), views: p.framed(id), changed: p.changed(id), files, more_files }
 }
 
 /// What the README of the project says first.

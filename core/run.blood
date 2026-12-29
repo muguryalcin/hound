@@ -63,10 +63,11 @@ pub fn Project.start(mut p: Project, call: Call, to: Id, start: Start, same: Opt
     (id, out)
 }
 
-/// Says what stands in the way of a run, or refuses it.
-fn hold_back(label: str, text: str, force: Force, because: str, mut out: Lines) fails { Refusal } {
-    if force == .Stop { fail no("not started: $text. Only the owner can change this $label") }
-    if force == .Reason && because.is_empty() { fail no("not started: $text. If it has to be, say why: --because \"...\"") }
+/// Says what stands in the way of a run or an answer, or refuses it.
+fn hold_back(label: str, text: str, force: Force, because: str, mut out: Lines, what: str = "started") fails { Refusal } {
+    let lost = if what == "done" { ". Nothing was written, so keep your text" } else { "" }
+    if force == .Stop { fail no("not $what: $text. Only the owner can change this $label$lost") }
+    if force == .Reason && because.trim().is_empty() { fail no("not $what: $text. If it has to be, say why: --because \"...\"$lost") }
     out.add(label, text)
 }
 

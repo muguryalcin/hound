@@ -6,44 +6,40 @@ namespace chat
 pub enum Quote {
     /// `text` is the whole message. The caller records and shows all of it, never the quoted words alone: a quote
     /// can leave out the "don't" in front of it.
-    Found { n: u64, text: str }
+    /// `pasted`: the words stand only in what the owner pasted, which can be somebody else's.
+    Found { n: u64, text: str, pasted: bool = false }
     /// Different messages fit, the newest first.
-    Several { ns: Vec<u64> }
+    Several { ns: Vec<u64>, pasted: bool = false }
     NotThere
 }
 
+pub fn Quote.is_pasted(q: Quote) -> bool { q is .Found { pasted: true, .. } | .Several { pasted: true, .. } }
+
 /// Finds the message in which the owner typed these words. Case, spaces and punctuation don't matter. One or two
-/// words have to be the whole message, because "yes" and "go on" stand in many.
+/// words have to be the whole message, because "yes" and "go on" stand in many. What they typed goes before what they pasted.
 pub fn quote(steps: Vec<Step>, words: str) -> Quote {
+    let typed = search(steps, words, false)
+    if typed is .NotThere { search(steps, words, true) } else { typed }
+}
+
+priv fn search(steps: Vec<Step>, words: str, pasted: bool) -> Quote {
     let (want, seen) = (plain(words), Set.new<u64>())
     let hits: Vec<(Step, Vec<str>)> = []
     for i in 0..steps.len() {
         let step = steps[steps.len() - 1 - i]
         if step.kind != .Typed || !seen.insert(step.n) { continue }
-        let have = plain(own(step.text))
+        let parts = core.typed_and_pasted(step.text)
+        let have = plain(if pasted { parts.1 } else { parts.0 })
         if holds(have, want) { hits.push((step.clone(), have)) }
     }
     // The same message twice is one message, but a short one can answer another question each time.
     let same = want.len() > 2 && (hits.find_index { h => h.1 != hits[0].1 }).is_none()
-    if hits.is_empty() { .NotThere } else if hits.len() == 1 || same { .Found { n: hits[0].0.n, text: hits[0].0.text.clone() } } else { .Several { ns: [h.0.n for h in hits] } }
+    if hits.is_empty() { .NotThere } else if hits.len() == 1 || same { .Found { n: hits[0].0.n, text: hits[0].0.text.clone(), pasted } } else { .Several { ns: [h.0.n for h in hits], pasted } }
 }
 
 /// Whether a message has anything that the owner didn't paste.
-pub fn Step.is_own(s: Step) -> bool { s.kind == .Typed && !own(s.text).trim().is_empty() }
+pub fn Step.is_own(s: Step) -> bool { s.kind == .Typed && !core.typed_and_pasted(s.text).0.trim().is_empty() }
 
-/// What the owner pasted into a message was written by somebody else, and could hold an end mark without the id.
-priv fn own(text: str) -> str {
-    let (kept, at) = ("", 0u64)
-    while at < text.len() {
-        let start = text.find_from("<pasted_content", at) ?? text.len()
-        kept.push("${text[at..start]} ")
-        let open = text.find_from(">", start) ?? text.len()
-        let close = "${text[start..open].clone().replace("<pasted", "</pasted")}>"
-        let last = if std.text.contains(close, " id=") { std.text.rfind(text, close) ?? 0 } else { 0 }
-        at = if last > open { last + close.len() } else { text.len() }
-    }
-    kept
-}
 /// The words in small letters. An apostrophe joins. A number in front of another one keeps a space, or "1, 2" would be "12".
 priv fn plain(text: str) -> Vec<str> {
     let all = [c for c in "  ${std.text.lower(text).replace("−", "-")}  ".chars() if c != '\'' && c != 0x2019]

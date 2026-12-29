@@ -16,13 +16,36 @@ priv fn trial(home: str, source: str, before: bool) -> Trial needs { std.sys.Env
     Trial { home: home.clone(), source: source.clone(), before, compiler: places.get_cloned(0).map { move dir => "$dir/blood" }, path }
 }
 
-/// Tries it on every run of a project that is over.
+/// Tries it on every run of a project that is over, or on every answer.
 fn Trial.run(t: Trial, name: str, code: Option<code.Code>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, std.os.Libc } fails { Refusal, std.sys.IoError } {
     let program = t.make()?
     let p = Loaded.glance(t.home, name, code)?
+    if core.is_on_answers(t.source) {
+        let ids = p.project.within(core.Id.project()).filter { id => p.project.result(id) is .Some(_) }
+        return core.outcome(ids, verdicts(program, [p.claim(id, p.options.top) for id in ids], ALL), "answer")
+    }
     p.know_writers()
     let runs = p.project.runs().filter { r => p.project.state(r) == .Ended }
-    core.outcome(runs, verdicts(program, std.tasks.par_map_dynamic(runs, 8, { r => p.case(r, "") }), ALL))
+    core.outcome(runs, verdicts(program, std.tasks.par_map_dynamic(runs, 8, { r => std.json.encode(p.case(r, "")) }), ALL))
+}
+
+/// What a rule sees of the last answer in a thread, as the line that it reads.
+priv fn Loaded.claim(p: Loaded, id: core.Id, top: str) -> str needs { std.sys.Fs } {
+    let numbers: Map<core.Id, core.Numbers> = Map.new()
+    let result = p.project.result(id) ?? 1
+    for r in p.project.runs_for(result) { let known: Option<core.Numbers> = try read_json<core.Numbers>("${p.run_dir(r)}/numbers.json"); if known is .Some(n) { numbers.insert(r.clone(), n) } }
+    let claim = p.project.claim(result, numbers)
+    if p.project.entry(result).what is .Result { file: .Some(f), .. } { claim.text.push("\n${read_note("${p.home_for(top, f.path)}/${f.path}")}") }
+    std.json.encode(claim)
+}
+
+/// Asks the rules about an answer that was just written. False: the numbers of its runs aren't read yet.
+fn Server.judge(mut s: Server, mut p: Loaded, call: Call, by: core.Call, id: core.Id, because: str, mut out: core.Lines) -> bool needs { Machine } fails { core.Refusal } {
+    let held = s.held(p, id, true)
+    if held.is_empty() { return true }
+    for r in p.project.runs_for(p.project.result(id) ?? 1) { if s.numbers(p, call, r) is .None { return false } }
+    p.project.judged(by, id, ask_rules(held, [id.clone()], [p.claim(id, call.top)]), because, mut out)?
+    true
 }
 
 /// What a rule sees of a run.
@@ -72,10 +95,9 @@ fn Trial.make(t: Trial) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Proces
     program
 }
 
-/// Asks a program about runs, in a process of its own. If it dies, that run gets no answer and another process goes on
-/// with the next one.
-fn verdicts(program: str, cases: Vec<core.Case>, limit: u64) -> Vec<core.Verdict> needs { std.sys.Clock, std.sys.Process } {
-    let lines = [std.json.encode(c) for c in cases]
+/// Asks a program about runs or answers, one JSON line each, in a process of its own. If it dies, that one gets no verdict and
+/// another process goes on with the next.
+fn verdicts(program: str, lines: Vec<str>, limit: u64) -> Vec<core.Verdict> needs { std.sys.Clock, std.sys.Process } {
     let said: Vec<core.Verdict> = []
     let end = std.sys.Clock.now() + limit
     while said.len() < lines.len() {
@@ -111,7 +133,7 @@ priv fn printed(command: std.sys.Command, input: str, most: u64) -> str needs { 
 }
 
 /// What rules say about runs, without those that are fine.
-fn ask_rules(held: Vec<(u64, Trial)>, runs: Vec<core.Id>, cases: Vec<core.Case>) -> Vec<core.Ruling> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+fn ask_rules(held: Vec<(u64, Trial)>, runs: Vec<core.Id>, cases: Vec<str>) -> Vec<core.Ruling> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     let said = std.tasks.par_map_dynamic(held, 1, { h =>
         let why = ""
         try { return verdicts(h.1.make()?, cases, ONE) } catch { Refusal { why: text } => why = text, std.sys.IoError { path, kind } => why = io_text(path, kind) }
@@ -126,8 +148,10 @@ fn ask_rules(held: Vec<(u64, Trial)>, runs: Vec<core.Id>, cases: Vec<core.Case>)
     out
 }
 
-fn Server.held(s: Server, p: Loaded, to: core.Id) -> Vec<(u64, Trial)> needs { std.sys.Env, std.sys.Fs } {
-    [(rule, trial(s.home, std.sys.Fs.read_text("${s.home}/rules/$print.blood") ?? "", before)) for (rule, print, before) in p.project.rules(to)]
+/// The rules about runs that hold for a thread, or those about answers.
+fn Server.held(s: Server, p: Loaded, to: core.Id, answers: bool = false) -> Vec<(u64, Trial)> needs { std.sys.Env, std.sys.Fs } {
+    let all = [(rule, trial(s.home, std.sys.Fs.read_text("${s.home}/rules/$print.blood") ?? "", before)) for (rule, print, before) in p.project.rules(to)]
+    all.filter { h => core.is_on_answers(h.1.source) == answers }
 }
 
 /// Has the rules asked again when a run is over: now its files and its end are known.
@@ -168,16 +192,19 @@ fn Server.rule(mut s: Server, mut p: Loaded, call: Call, by: core.Call, c: core.
 fn Server.move_to(mut s: Server, mut p: Loaded, by: core.Call, name: str, to: str) -> str needs { Machine } fails { Refusal, core.Refusal } {
     let (id, before) = (p.project.named(name)?, p.project.rules(p.project.named(name)?).map { r => r.0 })
     let say = p.project.move_to(by, name, to)?
-    let held = s.held(p, p.project.named(to)?).filter { h => h.1.before && !before.contains(h.0) && !by.by.is_owner() }
-    if held.is_empty() { return say }
-    p.open_code() ?? ()
-    p.know_writers()
-    let runs = p.project.within(id)
-    if id.kind() == .Run { runs.push(id) } else { runs.retain { r => r.kind() == .Run } }
-    for r in ask_rules(held, runs, [p.case(run, "") for run in runs]) {
-        let text = "${p.project.rule_name(r.rule)}${if r.broken { "" } else { " can't tell about ${r.run}" }}: ${r.why}"
-        if r.broken { fail Refusal { why: "not moved: ${r.run} breaks $text. Only the owner can move it there" } }
-        say.push("\nrule        $text")
+    let all = p.project.within(id)
+    all.push(id)
+    for answers in [false, true] {
+        let held = s.held(p, p.project.named(to)?, answers).filter { h => h.1.before && !before.contains(h.0) && !by.by.is_owner() }
+        if held.is_empty() { continue }
+        p.open_code() ?? ()
+        p.know_writers()
+        let ids = all.filter { t => if answers { p.project.result(t) is .Some(_) } else { t.kind() == .Run } }
+        for r in ask_rules(held, ids, [if answers { p.claim(t, p.options.top) } else { std.json.encode(p.case(t, "")) } for t in ids]) {
+            let text = "${p.project.rule_name(r.rule)}${if r.broken { "" } else { " can't tell about ${r.run}" }}: ${r.why}"
+            if r.broken { fail Refusal { why: "not moved: ${r.run} breaks $text. Only the owner can move it there" } }
+            say.push("\nrule        $text")
+        }
     }
     say
 }

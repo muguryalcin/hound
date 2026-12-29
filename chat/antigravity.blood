@@ -26,7 +26,7 @@ pub fn Reader.feed_payload(mut r: Reader, idx: u64, payload: [u8]) -> Vec<Step> 
             kind => if wire(payload, [5, 4])?.len() == 0 { miss(mut r, "step $kind") } else {
                 let step = antigravity_call(r, wire(payload, [5, 4])?, at)?
                 let error = words(payload, [31, 3])?
-                step.output = .Some(cut(if error.is_empty() { words(payload, [140, 2, 1])? } else { error }))
+                step.output = .Some(cut(if error.is_empty() { words(payload, [140, 2, 1])? } else { error }, OUTPUT))
                 // Protobuf leaves out a zero, so a command without a code ended well or not at all.
                 let code = number(wire(payload, [140, 2, 3, 10, 3])?, 3)?
                 if code > 0 && code < 1_000_000 { step.code = .Some(code.to_i64()) }

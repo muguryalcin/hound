@@ -111,7 +111,7 @@ priv const DELETED: str = "deleted"
 priv fn By.bare(by: By) -> By {
     match by {
         .Passed { chat, step, .. } => .Passed { chat: chat.clone(), step },
-        .Quoted { chat, .. } => .Quoted { chat: chat.clone(), said: "" },
+        .Quoted { chat, step, .. } => .Quoted { chat: chat.clone(), said: "", step },
         _ => by.clone(),
     }
 }

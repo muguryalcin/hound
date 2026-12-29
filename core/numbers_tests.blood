@@ -216,3 +216,9 @@ test "a file can be the result" {
     let n = d.project.result(Id.new(.Experiment, 1)) ?? 0
     assert d.project.entry(n).what is .Result { file: .Some(f), .. } && f.path == "proposal.md"
 }
+
+test "a number of a chapter was measured by nobody" {
+    assert wanted("as chapter 4.7 says, see (4.7) and Section 12.3, Table 2.1").is_empty()
+    assert [w.text.clone() for w in wanted("falls to (0.3), or 4.7 bits (91.4) in chapter 3 at 2.5")] == ["0.3", "4.7", "91.4", "2.5"]
+    assert [w.text.clone() for w in wanted("Best version: 1.913, final table: 1.777, section 0.555, sections 1.5 and chapter 4.7")] == ["1.913", "1.777", "0.555", "1.5"]
+}

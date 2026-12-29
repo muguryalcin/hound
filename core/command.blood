@@ -46,6 +46,8 @@ pub enum Command {
         /// The runs behind it. Without this: those that the text names, else all that ended well since the last result
         @cli.Command(delimiter: ",")
         runs: Vec<str>
+        /// Why it is an answer although a rule is against it
+        because: Option<str>
         with: With
     }
     /// A thread, a run, a post, a file or a commit. Also: questions, experiments, ideas, runs, loose, hidden, waiting, graph
@@ -504,7 +506,7 @@ priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails {
         .Overview => p.overview(call),
         .New(new) => p.open(call, new)?,
         .Note { place, text, on, title, with } => p.note(call, place, text ?? "", on, title, with)?,
-        .Done { name, text, file, runs, with } => p.done(call, name, text ?? "", file, runs, with)?,
+        .Done { name, text, file, runs, with, .. } => p.done(call, name, text ?? "", file, runs, with)?,
         .Show { name, full, .. } => p.show(call, name, full)?,
         .Check => "nothing new",
         .Ask { name, question, or, check } => p.ask(call, name, question, or, check)?,

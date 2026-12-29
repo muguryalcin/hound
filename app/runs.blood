@@ -47,7 +47,7 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     let ready = core.Call { now: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, ..by.clone() }
     let (run, say) = p.project.start(ready, to, start, twin)?
     let held = s.held(p, to)
-    if !held.is_empty() { p.project.judged(ready, run, ask_rules(held, [run.clone()], [p.case(run, call.top)]), mut say)? }
+    if !held.is_empty() { p.project.judged(ready, run, ask_rules(held, [run.clone()], [std.json.encode(p.case(run, call.top))]), because, mut say)? }
     // Writing stays closed for a run from inside a sandbox, whatever was opened.
     let fences = p.project.fences(to).filter { f => !(call.fenced && f.0 == .Writes) }
     if call.fenced {

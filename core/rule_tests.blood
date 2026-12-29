@@ -57,5 +57,51 @@ test "the outcome counts every run and gives a reason" {
 test "a rule needs one force, and its guide is short" {
     assert cli.parse<Command>("rule e1 seeds --ask".split(" "))?.force()? == .Reason
     for flags in ["", " --ask --stop"] { assert (try cli.parse<Command>("rule e1 seeds$flags".split(" "))?.force()) is .Err(_) }
-    assert rules_skill().len() < 1536
+    assert rules_skill().len() < 2560
+}
+
+test "a rule about answers sees every run with its settings and numbers, and the owner's tags apart" {
+    let (d, e1) = (day()?, Id.new(.Experiment, 1))
+    let _ = d.type("tag e1 final")
+    let _ = d.type("done e1 'The leak falls to 0.12' --runs r1")
+    let n = d.project.result(e1) ?? 0
+    d.chat = ""
+    let _ = d.type("tag e1 checked")
+    d.runs("e1", "r3", "python late.py", 0)?
+    let numbers: Map<Id, Numbers> = Map.new()
+    let series: Vec<Series> = [Series { file: "", name: "loss", lost: .Some(3) }, Series { file: "a.csv", name: "leak", last: Point { at: 9, value: 0.12 } }]
+    numbers.insert(Id.new(.Run, 1), Numbers { series })
+    numbers.insert(Id.new(.Run, 2), Numbers { series: [], missed: ["a.csv, it changed"] })
+    let c = d.project.claim(n, numbers)
+    assert c.text == "The leak falls to 0.12" && c.experiment.tags == ["checked"] && c.experiment.agent_tags == ["final"]
+    assert [r.id.clone() for r in c.runs] == ["r1", "r2"] && [r.named for r in c.runs] == [true, false] && c.runs[1].numbers is .None
+    assert c.runs[0].numbers is .Some(all) && all[0].last is .None && all[1].last == .Some(0.12) && c.runs[0].settings.lookup("drop") == .Some("all")
+}
+
+test "a broken rule holds an answer back until there is a reason" {
+    let (d, e1) = (day()?, Id.new(.Experiment, 1))
+    let n = d.project.entries.len() + 1
+    d.project.add(Entry { n, at: d.now(), thread: e1.clone(), by: .Owner, what: .Rule { name: "seeds", force: .Reason } })?
+    let call = Call { by: .Agent { chat: Id.new(.Chat, 1) }, now: d.now(), zone: 0, words: [], files: [], heard: 0 }
+    let (ruling, out): (Vec<Ruling>, Lines) = ([Ruling { rule: n, run: e1.clone(), broken: true, why: "1 of 5" }], Lines.new(""))
+    let no = try d.project.judged(call, e1, ruling, "", mut out)
+    assert no is .Err(r) && r.say.starts_with("not done: seeds: 1 of 5. If it has to be, say why: --because") && r.say.ends_with("Nothing was written, so keep your text")
+    let blank = try d.project.judged(call, e1, ruling, "  ", mut out)
+    assert blank is .Err(_)
+    d.project.judged(call, e1, ruling, "no more birds", mut out)?
+    let shown = d.type("show e1")
+    assert shown.contains("broken rule seeds: 1 of 5") && shown.contains("an answer although seeds says 1 of 5: no more birds")
+}
+
+test "what a rule takes says what it is about" {
+    assert is_on_answers("/// hound.Run\npub fn rule(a: hound.Answer) -> hound.Verdict { .Fine }")
+    for text in ["/// not hound.Answer\npub fn rule(r: hound.Run) -> hound.Verdict { .Fine }", "", "fn rule("] { assert !is_on_answers(text) }
+}
+
+test "a rule about an answer sees the runs that it names in other experiments" {
+    let d = day()?
+    assert d.type("new other -u why --own 'to see'").starts_with("e2 opened")
+    assert d.type("done e2 'It works because of both' --runs r1,r2").starts_with("e2 done")
+    let c = d.project.claim(d.project.result(Id.new(.Experiment, 2)) ?? 0, Map.new())
+    assert [(r.id.clone(), r.experiment.clone(), r.named) for r in c.runs] == [("r1", "e1", true), ("r2", "e1", true)]
 }
