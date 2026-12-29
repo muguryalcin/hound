@@ -14,15 +14,6 @@ test "a comment never makes a link, what somebody understood, decided or found o
     assert d.project.grounds(e2) == [Id.new(.Experiment, 1)]
 }
 
-test "a list says that work went on after a result" {
-    let d = day()?
-    assert d.project.rows([Id.new(.Experiment, 1)])[0].text().contains("no result yet")
-    let _ = d.type("done e1 'r1 says 0.12 bits'")
-    d.runs("e1", "r3", "python train.py", 0)?
-    let row = d.project.rows([Id.new(.Experiment, 1)])[0].text()
-    assert row.contains("worked on since") && !row.contains("no result yet")
-}
-
 test "news is what is for a chat, and the rest is one line" {
     let d = day()?
     let _ = d.type("new 'first' -u why -u x -w x")

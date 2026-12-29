@@ -22,7 +22,7 @@ TABS = 2 # one takes a quarter longer, a third one saves only 0.2 s
 # The words, and all that the picture is made from.
 LOOK = """(async () => {
   const files = await Promise.all(['/page.css', '/page.js'].map(async f => (await fetch(f)).text())), page = document.documentElement
-  return { status: performance.getEntriesByType('navigation')[0].responseStatus, words: document.body.innerText, from: [page.outerHTML, ...files], tall: Math.min(Math.max(page.scrollHeight, ...[...document.querySelectorAll('.scroll')].map(s => s.scrollHeight - s.clientHeight + innerHeight)), 8000) }
+  return { status: performance.getEntriesByType('navigation')[0].responseStatus, words: document.body.innerText, from: [page.outerHTML, ...files], tall: Math.min(Math.max(page.scrollHeight, ...[...document.querySelectorAll('.scroll, .room, .panel')].map(s => s.scrollHeight - s.clientHeight + innerHeight)), 8000) }
 })()"""
 # Before and after side by side, from the first row that differs to the last one. Chrome can read its own pictures.
 JOIN = """(async (...both) => {

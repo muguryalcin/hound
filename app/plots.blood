@@ -34,8 +34,8 @@ fn Loaded.shown(mut p: Loaded, runs: Vec<core.Id>, at: str, want: str, most: u64
     let (names, drawn): (Vec<str>, Vec<str>) = (core.all_numbers(all), [])
     if runs.len() > most { return page.Shown { all, of: runs.len(), names, drawn, at: at.clone() } }
     if names.contains(want) { drawn.push(want.clone()) }
-    // Three hundred lines weigh as much as the rest of the page three times over. On the page of the project they are folded away.
-    let plots = if all.len() > page.MANY || at == "project?" { 1u64 } else { 2 }
+    // Three hundred lines weigh as much as the rest of the page three times over.
+    let plots = if all.len() > page.MANY { 1u64 } else { 2 }
     for name in names { if drawn.len() < plots && core.weight(name) > 0 && !core.is_table(all, name) && !drawn.contains(name) { drawn.push(name.clone()) } }
     p.read_curves_of(mut all, drawn)
     page.Shown { all, of: runs.len(), names, drawn, at: at.clone() }

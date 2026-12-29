@@ -100,7 +100,7 @@ pub fn Row.text(r: Row) -> str {
     if !r.doubt.is_empty() { signs.push("check again") }
     if !r.end.is_empty() { signs.push(r.end.clone()) }
     if r.state is .Running | .Idea { signs.push(if r.state == .Idea { "idea" } else if r.instead.is_empty() { "running" } else { r.instead.clone() }) }
-    if !r.stand.is_empty() { signs.push(r.stand.clone()) } else if r.id.kind() == .Experiment && r.state == .Open { signs.push(if r.answered { "worked on since" } else { "no result yet" }) }
+    if !r.stand.is_empty() { signs.push(r.stand.clone()) }
     let line = "${wide("${r.id}", 5)}${r.line}"
     if signs.is_empty() { line } else { "${wide(line, 74)}${std.text.join(signs, ", ")}" }
 }
@@ -426,9 +426,10 @@ priv fn Project.shortened(p: Project, n: u64) -> str {
 
 fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     let row = p.rows([id.clone()])[0].clone()
-    let out = Lines.new("$id  ${short(row.title, 200)}   ${if !row.end.is_empty() { row.end } else if !row.instead.is_empty() { row.instead } else { said(row.state) }}")
+    let stands = id.kind() == .Experiment && row.state is .Open | .Done
+    let out = Lines.new("$id  ${short(row.title, 200)}${if stands { "" } else { "   ${if !row.end.is_empty() { row.end } else if !row.instead.is_empty() { row.instead } else { said(row.state) }}" }}")
     if id != Id.project() { out.text.push("\n${p.where_is(id)}${if p.is_hidden(id) { ", hidden" } else { "" }}") }
-    if id.kind() == .Experiment { out.add("now", p.stand(id, call).say) }
+    if stands { out.add("now", p.stand(id, call).say) }
     if id.kind() is .Question | .Experiment && p.entry(p.thread(id).opened).from is .Some(step) { out.add("opened in", "$step   hound show $step") }
     if !row.doubt.is_empty() { out.add("check again", row.doubt) }
     let tags = ["${p.text(n)}${p.tagged_by(n, call.by)}" for n in p.posts(id) if p.entry(n).what is .Tagged]
@@ -441,7 +442,7 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     if kept.len() > 0 { out.add("kept back", "marks of others, until you are done: hound read $id --end") }
     // Of a comment that is answered one line is enough, and an open one is there with every word, or with fewer if a result came after it or there are many.
     let (answered, open): (Map<u64, u64>, std.Set<u64>) = (Map.new(), std.Set.new())
-    if !full { for (chain, is_open) in p.comments(id) { for n in chain { if is_open { let _ = open.insert(n) } else { answered.insert(n, if n == chain[0] { chain[chain.len() - 1] } else { 0 }) } } } }
+    if !full { for (chain, turn) in p.comments(id) { if !(p.entry(chain[0]).what is .Asks) { for n in chain { if turn != .Nobody || chain.len() == 1 { let _ = open.insert(n) } else { answered.insert(n, if n == chain[0] { chain[chain.len() - 1] } else { 0 }) } } } } }
     let posts = p.posts(id).filter { n => !(p.entry(n).what is .Opened | .Started | .Ended | .Met | .Typed | .Tagged) && (full || !(p.entry(n).what is .Titled | .TakenBack) && !p.is_kept(n)) && !p.is_step(n) && !kept.contains(n) && answered.get_cloned(n) != .Some(0) }
     // What came out stands above how it came about.
     if !full && p.result(id) is .Some(n) { posts.retain { m => m != n }; posts.insert(0, n) ?? () }

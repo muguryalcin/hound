@@ -28,8 +28,10 @@ server takes that for now on its pages, so that `./see` can compare pictures. Ev
 Without Chrome or Chromium `./see` compares only what commands print, and says so.
 
 **What it says.** Every sentence comes from the record. Only what a project is about can also come from outside: if nobody
-wrote it with `hound`, it is the first paragraph in the first 8 KB of its `README.md`. The first page has an answer for every
-question. A thread is new as long as an agent wrote something in it
+wrote it with `hound`, it is the first paragraph in the first 8 KB of its `README.md`. 
+**The first page** says what happened, and what now: what `hound done project "..."` wrote and when, what fell, what needs the owner,
+where somebody is at work, and the questions with new answers. At work is a thread where something runs, or where an agent did something in the last 15 minutes
+and no answer or end of a check came since. A thread is new as long as an agent wrote something in it
 after its page was open. Under the owner's words stands who saw them first, or that nobody has yet. Under an answer stands what the
 checks say about the code, if one ever ran. That is compared beside the loop when the page opens and after every new entry, so
 on a page that stays open it can be older than the files. The three dots hide or delete a thread and take
@@ -40,26 +42,31 @@ live updates. The page of all projects only shows.
 **Rooms and threads.** The page has the areas `#rail`, `#room` and then `#side` or `#panel`. Every link works without the
 script. With it a click fetches the page and swaps the areas by their ids, so the room stays where it was scrolled.
 `core/room.blood` decides what the talk is: what somebody said, what only happened, and what stands below what. Small things
-of one author in a row are one line, and so are decisions or remarks that they wrote within two minutes one post. A
+of one author in a row are one line, and what an agent decided, understood or wrote within ten minutes is one post. All runs between two posts are one line, whoever
+started them. The comments of a check are one post with a line for each, the answers of one agent to them another one, and each answer also stands below its comment. A
 message of the owner that started several experiments stands in full only in the room. A long text shows its beginning, and a page only
 its newest part. The rest is behind "show all". What waits for the owner stands above the field to write, one at a time.
 What is half written is kept in the browser's tab, by the name of the post or thread it answers. If a question is over while somebody
 answers it, their words go to the field for everybody, but the cursor doesn't. `@` in the field lists the agents that can be called.
 Under 1,240 pixels `#side` folds to the line `#fold` under the head, and opens over the page.
 
-**Words of trust.** "Checked" stands only at an answer that somebody began to read after it was written. "Settled" stands at a remark
-that the owner closed, or that is said to be fixed in a run that ended well. Else the page says who answered, and how that run ended.
+**Roles.** `Project.role` in `core/room.blood` says who somebody is in a thread. Who opened it and left the work to others is the lead, who only read
+and commented the checker, who began after the first comment and repaired something the repairer. Everybody else has the name of their program, also "c1 or a helper", because hound doesn't know who of them it was. Each role has one face and one
+colour. The chat stands behind it as a link.
 
-**Graph.** A lane for each question, its experiments beside it, and a line from each to what builds on it. The column is one more
+**Words of trust.** The head of an experiment, its card, the graph and the first page have the line of `core/stand.blood`, the same as `hound read`. "Check again" stands before it if the answer rests on a mistake. "Checked" stands only at an answer that somebody began to
+read after it was written. A comment says which run it was repaired in and how that ended, and the post of the repair says so if nobody has checked it again.
+
+**Graph.** A lane for each question, its experiments beside it, and a line from each to what builds on it, also to one that its opening sentence (`--own`) names. Lines between two questions are faint until somebody points at one of their ends. The column is one more
 than that of the deepest one it builds on. What builds on nothing is in the first. In its lane an experiment hangs on one ground: from the same question,
 then the deepest, then the latest. The head of an experiment follows the same rule, `Project.ties`. Of two
-that name each other the later one builds on the earlier one. A lane folds to dots if every answer in it was read, nothing in it is doubted, running or without an
+that name each other the later one builds on the earlier one. A lane folds to dots if every answer in it was read, nothing in it has to be repaired or checked again, is running or without an
 answer, and nothing waits for the owner. In each column it shows the latest 16 dots and counts the others. Only experiments in the lists are
 drawn: what builds on a run without an experiment, on a question or on something hidden has no line for that. The head of its thread
 names it, and so does `hound show graph`. The head names three of each and counts the others. A click on a card opens the thread beside the graph.
 
 **Plots.** The page of a run or an experiment shows the two most telling numbers, with more than 60 runs only a link to all
-of them side by side. There it is one number with more than 100 runs, and on the page of the project always. The others are links.
+of them side by side. There it is one number with more than 100 runs. The others are links.
 A number with one value in each run is a point for each run, over the setting that changes if it is only one, not
 counting the seed. Everything else is a line, over the column `step` or `epoch` of its file if all runs have one that
 tells their rows apart, else over the rows. A table that a run printed is no line: several columns in the same rows, and none that counts steps,

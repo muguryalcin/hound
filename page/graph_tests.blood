@@ -35,7 +35,7 @@ test "a card says what is doubtful, and the line to what stands on it is red" {
     s.tell(.Owner, "e3", .Mark { sign: .Checked, on: core.Place.parse("e3.1"), text: "looked" })?
     let html = graph(s.p, look(), [])
     assert html.contains("<path class=\"fell\" id=\"e1-e2\"") && html.contains("<path id=\"e2-e3\"")
-    assert html.split("<del>&lt;i&gt;0.3</del>").len() == 3 && html.split("<em class=\"bad\">check again</em>").len() == 3 && html.split("<em>checked</em>").len() == 2
+    assert html.split("<del>&lt;i&gt;0.3</del>").len() == 3 && html.split("<em class=\"bad\">Check again, done, not checked</em>").len() == 3 && html.split("<em>Done, not checked</em>").len() == 2
     assert !html.contains("<b>title") && !html.contains("<i>0.3")
 }
 

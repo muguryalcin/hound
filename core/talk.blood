@@ -57,16 +57,19 @@ priv fn Project.is_told(p: Project, n: u64) -> bool {
     }
 }
 
-/// The comments on places and posts of a thread with their answers, and whether each is still open. One that nobody answered is.
-fn Project.comments(p: Project, id: Id) -> Vec<(Vec<u64>, bool)> {
-    let all: Vec<(Vec<u64>, bool)> = []
-    for chain in p.chains(id) {
-        let root = p.entry(chain[0]).what
-        if !(root is .Mark | .Note { on: .Some(_), .. }) { continue }
-        let over = root is .Mark { sign: .Checked | .Wrong | .Look, .. } || chain.any({ n => p.entry(n).what is .Answered { fixed: .Some(_), .. } | .Answered { yes: .Some(_), .. } })
-        all.push((chain.clone(), !over || p.standing(chain).0 != .Nobody))
-    }
-    all
+/// The questions of a thread and the comments on its places and posts, with their answers, and whom each waits for.
+fn Project.comments(p: Project, id: Id) -> Vec<(Vec<u64>, Turn)> { [(chain.clone(), p.waits_for(chain)) for chain in p.chains(id) if p.entry(chain[0]).what is .Mark | .Asks | .Note { on: .Some(_), .. }] }
+
+/// Whether a comment waits for the owner, or for an agent to repair it. That ends as soon as anybody but its writer has spoken after it, in
+/// whatever words. What somebody writes on their own work is no comment, unless they lead it.
+fn Project.waits_for(p: Project, chain: Vec<u64>) -> Turn {
+    let (root, last, turn) = (p.entry(chain[0]), p.entry(chain[chain.len() - 1]), p.standing(chain).0)
+    if turn == .Owner || last.by.is_owner() || root.what is .Asks { return turn }
+    let (at, writer) = (p.experiment_of(root.thread), root.by.chat())
+    if p.closes(last.n) || !root.by.is_owner() && (root.what is .Mark { sign: .Checked | .Wrong | .Look, .. } || p.has_worked(root.by, at, root.n) && p.role(root.by, at) != .Lead) { return .Nobody }
+    // Somebody else than the first one who answered, and who did no work there, speaks for the writer.
+    let first = chain.find({ n => !p.entry(n).by.is_owner() && p.entry(n).by.chat() != writer }) ?? last.n
+    if last.by.chat() == writer || last.by.chat() != p.entry(first).by.chat() && !p.has_worked(last.by, at) { .Agent } else { .Nobody }
 }
 
 /// A run belongs to its experiment, if it has one.

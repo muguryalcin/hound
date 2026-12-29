@@ -137,6 +137,8 @@ priv fn Search.look(s: Search, p: core.Project, name: str, top: str, own: str, a
     if failed > 0 { missed.push("read ${core.some(failed, "part")} of the texts") }
     let looked = "${core.some(runs.len() - silent, "run")} and what they printed, ${core.some(notes.len() - big, "text file")}, ${core.some(chats.len() - unread, "chat")}"
     let found = p.find(s.query(), texts.filter { t => t.counts.any { c => c > 0 } }, latest(steps), looked, missed)
+    let rows = p.stood(s.call(), [t.row.clone() for t in found.threads])
+    for i in 0..rows.len() { found.threads[i].row = rows[i].clone() }
     if ours.len() > 0 { found.left.push("${core.some(ours.len(), "command")} of hound in chats") }
     if s.chats && !s.outputs && chats.len() > unread { found.left.push("what the tools printed in chats: add --outputs") }
     if !s.chats { found.more_chats += found.chats.len(); found.chats = [] }

@@ -10,7 +10,7 @@ priv fn helper_day() -> Desk fails { Misfit } {
 
 test "a helper may check the work of its main agent, and its marks say whose helper it is" {
     let d = helper_day()?
-    assert d.packet([]).parts[0].starts_with("NOW: a check (done, nobody else has checked it)\ne1  ")
+    assert d.packet([]).parts[0].starts_with("NOW: a check (done, not checked)\ne1  ")
     d.reads()?
     assert d.mark("r1:1", "it says \"0.71\"", "mistake", "loss 0.71").contains("mistake on r1:1")
     d.chat = "c2"
@@ -117,7 +117,6 @@ test "a reading and a mark count once the log says who it was, and only if they 
         assert said == "this counts as a check once hound knows who read, if that chat opened all 2 parts and did no work on e1"
         assert d.project.stand(e1, d.call()).since == 0 && d.project.reader(e1, 0) is .None && !d.project.rows([e1.clone()])[0].doubt.is_empty()
         assert d.type("show e1").contains("claude c1 or a helper: no check yet, because hound doesn't know who it was")
-        assert !d.project.people(e1, d.now(), 0).any({ who => who.1.contains("checked") })
         for n in from..=d.project.entries.len() { d.typed(n, chat)? }
         assert (d.project.stand(e1, d.call()).since > 0) == counts && (d.project.reader(e1, 0) is .Some(_)) == counts
         // The mark has a rule of its own work, not of the parts.

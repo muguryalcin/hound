@@ -30,18 +30,20 @@ pub struct Shown {
 priv fn place(x: f64) -> str { let s = ""; std.text.push_f64_trimmed(mut s, x, 1); s }
 
 fn Html.plots(mut h: Html, p: core.Project, s: Shown) {
-    let rest = s.names.filter { name => !s.drawn.contains(name) }
-    if s.names.is_empty() || s.of == 1 && rest.is_empty() && !core.plot(s.all, s.names[0]).lines { return }
+    // Of one run all of them stand in a table, open on its own page.
+    let one = s.of == 1 && s.all.len() == 1
+    let rest = s.names.filter { name => one || !s.drawn.contains(name) }
+    if s.names.is_empty() { return }
     h.el("section", "", [("id", "plots")]) { h =>
         for i in 0..s.drawn.len() { h.plot(p, s, i) }
         if rest.is_empty() { return }
-        h.el("details", "", [("id", "plots-rest")]) { h =>
-            h.put("summary", "", core.some(rest.len(), "more number"))
+        h.el("details", "", if one && h.here == "${s.all[0].run}" { [("id", "plots-rest"), ("open", "")] } else { [("id", "plots-rest")] }) { h =>
+            h.put("summary", "", core.some(rest.len(), if one { "number" } else { "more number" }))
+            if one { return h.el("table", "", []) { h => for name in rest { if s.all[0].numbers.get_cloned(name) is .Some(n) { h.el("tr", "", []) { h => h.put("td", "m", name); h.put("td", "", n.text()) } } } } }
             for name in rest {
                 let to = "${s.at}plot="
                 std.url.encode_component(mut to, name)
                 h.link("m", name, to)
-                if s.all.len() == 1 && s.all[0].numbers.get_cloned(name) is .Some(n) { h.say(" ${n.text()}") }
                 h.say(" ")
             }
         }

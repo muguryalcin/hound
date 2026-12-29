@@ -18,16 +18,13 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     let (open, answered, asked, fixed) = (0u64, 0u64, 0u64, 0u64)
     let owners: Vec<str> = []
     for t in threads {
-        for (chain, is_open) in p.comments(t) {
+        for (chain, turn) in p.comments(t) {
             let by = p.entry(chain[0]).by
-            let waits = is_open && p.standing(chain).0 == .Owner
-            // What somebody writes on their own work is no comment for whoever repairs it.
-            let ours = is_open && !waits && (by.is_owner() || !p.has_worked(by, id, chain[0]))
-            if waits { owners.push("${p.name(chain[0])}") }
-            if ours { open += 1; asked = std.num.max(asked, chain[0]) }
-            for n in chain { if n > s.since && p.entry(n).by is .Agent && p.entry(n).what is .Answered { fixed: .Some(_), .. } | .Answered { yes: .Some(_), .. } { answered = std.num.max(answered, n) } }
+            if turn == .Owner { owners.push("${p.name(chain[0])}") }
+            if turn == .Agent { open += 1; asked = std.num.max(asked, chain[0]) }
+            for n in chain { if n > s.since && p.entry(n).by is .Agent && (p.closes(n) || turn == .Nobody && by is .Agent && p.entry(n).by.chat() != by.chat() && p.waits_for([chain[0]]) == .Agent) { answered = std.num.max(answered, n) } }
             for n in chain { if p.entry(n).what is .Answered { fixed: .Some(_), .. } { fixed = std.num.max(fixed, n) } }
-            s.comments.push((chain.clone(), ours))
+            s.comments.push((chain.clone(), turn == .Agent))
         }
     }
     s.comments.sort_by { a, b => std.Ord.cmp(a.0[0], b.0[0]) }
@@ -45,9 +42,9 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     } else {
         s.at = std.num.max(end, if open > 0 { asked } else { std.num.max(result, answered) })
         if open > 0 { s.step = .Repair; s.say = "${some(open, "comment")} to repair" }
-        else if answered > 0 { s.step = next; s.say = "repaired, not checked again" }
-        else if end == 0 { s.step = next; s.say = "done, nobody else has checked it" }
-        else if result > s.since { s.step = next; s.say = "done again, not checked since" }
+        else if answered > 0 { s.step = next; s.say = "repaired, not checked" }
+        else if end == 0 { s.step = next; s.say = "done, not checked" }
+        else if result > s.since { s.step = next; s.say = "done again, not checked" }
         else { s.step = .Over; s.say = "checked ${if times == 1 { "" } else if times == 2 { "twice, last " } else { "$times times, last " }}by ${p.who(p.entry(end).by, call.by)}${if owners.is_empty() { ", nothing open" } else { "" }}" }
         // Who only looks at a checked one begins no check.
         if s.step != .Over && readers.try_pop() is .Some(n) {
@@ -58,7 +55,7 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
             else { s.broke = n; s.say = "${if open > 0 { "${s.say}, " } else { "" }}the check by ${p.who(by, call.by)} broke off" }
         }
     }
-    if !owners.is_empty() { s.say.push(", ${either(owners)} ${if owners.len() == 1 { "waits" } else { "wait" }} for the owner") }
+    if !owners.is_empty() { s.say.push(", ${either(owners)} ${if owners.len() == 1 { "waits" } else { "wait" }} for ${if call.by == .Owner { "you" } else { "the owner" }}") }
     s
 }
 

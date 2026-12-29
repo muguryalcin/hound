@@ -30,6 +30,13 @@ priv fn places(g: Graph) -> Vec<str> { ["${l.id}:${std.text.join([" ${s.id} ${s.
 
 priv fn seated(p: Project) -> Vec<str> { places(p.graph(p.ties(), std.Set.new(), all_lanes(p))) }
 
+test "an experiment that was opened because of another one builds on it" {
+    let s = tale("project q1, q1 e1, q1 e2, q1 e3")?
+    s.tell("e2", .Own { text: "the critic of e1 found it, not e9 or r7" })?
+    s.tell("e3", .Decided { text: "as in e1" })?
+    assert seated(s.p) == ["q1: e1 0,0 e2 1,0 e3 0,1"]
+}
+
 /// A row of numbers that only looks random, so a failure comes again.
 @derive(Copy)
 priv struct Dice { at: u64 }
@@ -179,18 +186,4 @@ test "a result that names a run of another experiment builds on it" {
     s.tell("r1", .Mark { sign: .Wrong, on: Place.parse("r1"), text: "bad data" })?
     assert listed(s.p.grounds(Id.new(.Experiment, 2))) == "r1"
     assert s.p.passed_on().contains("e1-e2") && s.p.say_graph().contains("e2 (check again) on e1")
-}
-
-test "only a reading that began after the result has checked it" {
-    let s = tale("project q1, q1 e1")?
-    let reader: By = .Agent { chat: Id.new(.Chat, 1) }
-    s.tell("project", .Met { id: Id.new(.Chat, 1), program: "claude", session: "x", parent: .None }, .Hound)?
-    let read = What.Read { part: 1, of: 1 }
-    s.tell("e1", read.clone(), reader.clone())?
-    s.tell("e1", .Result { text: "leaks in 3", runs: [], file: .None })?
-    s.tell("e1", .ReadEnd, reader.clone())?
-    assert !s.p.is_checked(Id.new(.Experiment, 1))
-    s.tell("e1", read, reader.clone())?
-    s.tell("e1", .ReadEnd, reader.clone())?
-    assert s.p.is_checked(Id.new(.Experiment, 1))
 }

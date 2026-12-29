@@ -40,7 +40,10 @@ pub fn Project.ties(p: Project) -> Ties {
         t.lane.insert(id.clone(), p.path(id).find({ q => q.kind() == .Question }) ?? Id.project())
     }
     for id in all {
-        for ground in p.grounds(id) {
+        let grounds = p.grounds(id)
+        // "the critic of e24 found it" says it too, if that is why somebody opened it.
+        for n in p.posts(id) { if p.entry(n).what is .Own { text } { for w in words(text) { if Id.parse(w) is .Some(t) && t.kind() is .Experiment | .Run && p.has(t) { grounds.push(t) } } } }
+        for ground in grounds {
             let to = p.maker("$ground")
             if to == id || !t.on.contains(to) || (t.on.get_cloned(id) ?? []).contains(to) { continue }
             if p.thread(to).opened < p.thread(id).opened { t.on.push_entry(id.clone(), to) } else { late.push((id.clone(), to)) }
@@ -88,12 +91,6 @@ pub fn Project.passed_on(p: Project) -> std.Set<str> {
         if a != b && !old && doubts.contains("$b") { let _ = all.insert("$a-$b") }
     }
     all
-}
-
-/// Whether somebody else read the last result to the end, or marked it as checked, and no doubt is left.
-pub fn Project.is_checked(p: Project, id: Id) -> bool {
-    let .Some(result) = p.result(id) else { return false }
-    p.doubted(id).is_empty() && (p.reader(id, result) is .Some(_) || p.posts(id).any({ n => n > result && !p.is_no_check(n) && p.entry(n).what is .Mark { sign: .Checked, on, .. } && p.exact(on) == p.name(result) }))
 }
 
 /// The picture. Lanes in `early` come first, and after each those that hang together with it. `open` show cards, the others dots.

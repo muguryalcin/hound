@@ -10,8 +10,7 @@ priv const HANGS: str = "How it hangs together"
 pub fn graph(p: core.Project, look: Look, open: Vec<core.Id>, at: Option<Open> = .None) -> str {
     let (k, early): (Known, std.Set<core.Id>) = (Known.of(p), std.Set.new())
     for id in k.ties.on.keys() {
-        let say = state(p, look, k, id).0
-        if look.is_new(p, id) || !say.is_empty() && say != "new" || p.state(id) == .Open { let _ = early.insert(k.ties.question(id)) }
+        if look.is_new(p, id) || !state(p, look, k, id).1.is_empty() || p.state(id) == .Open { let _ = early.insert(k.ties.question(id)) }
     }
     for n in k.waiting { let _ = early.insert(p.entry(n).thread.clone()) }
     let shown = early.clone()
@@ -29,7 +28,7 @@ pub fn graph(p: core.Project, look: Look, open: Vec<core.Id>, at: Option<Open> =
             h.el("div", "", [("id", "canvas")]) { h =>
                 for lane in g.lanes { h.lane(p, look, k, lane, open, early.contains(lane.id), lanes, id) }
                 h.el("svg", "", [("id", "lines"), ("width", "${g.width}"), ("height", "${g.height}")]) { h =>
-                    for w in g.ways { let name = "${w.from}-${w.to}"; h.put("path", if red.contains(name) { "fell" } else { "" }, "", [("id", name), ("d", rounded(w.corners))]) }
+                    for w in g.ways { let name = "${w.from}-${w.to}"; h.put("path", if red.contains(name) { "fell" } else if k.ties.question(w.from) != k.ties.question(w.to) { "far" } else { "" }, "", [("id", name), ("d", rounded(w.corners))]) }
                     for lane in g.lanes {
                         if lane.folded { for s in lane.seats {
                             h.el("a", look_of(p, look, k, s.id), [("href", "${lanes}at=${s.id}")]) { h => h.put("title", "", "${s.id} ${core.short(p.title(s.id), 56)} ${plain_words(gist(p, s.id).0, 56)}"); h.put("circle", "", "", [("cx", "${s.x}"), ("cy", "${s.y}"), ("r", "5")]) }
@@ -76,15 +75,13 @@ priv fn Html.lane(mut h: Html, p: core.Project, look: Look, k: Known, lane: core
 
 priv fn Html.spot(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, to: str, on: bool) {
     let (result, idea, (answer, kinds), (say, colour)) = (p.result(id), p.state(id) == .Idea, gist(p, id), state(p, look, k, id))
-    if say == "" || say == "new" { say = if idea { "idea" } else if p.is_checked(id) { "checked" } else { "" }; colour = "" }
-    let by = p.entry(result ?? p.about(id) ?? p.thread(id).opened).by
     // Short tags: 500 cards make half of the page.
     h.el("a", std.text.trim("${look_of(p, look, k, id)}${if on { " on" } else { "" }}"), [("href", to.clone())]) { h =>
         h.put("span", "", core.short(p.title(id), 56))
         if !idea { h.put(if result is .None { "p" } else if k.doubts.contains("$id") { "del" } else { "b" }, "", plain_words(answer, 56)); h.kinds(kinds) }
         h.el("i", "", []) { h =>
-            h.say("$id ${std.text.join(p.known_as(by).split(" ").slice(0, if by.is_owner() { 1 } else { 2 }), " ")}")
-            if !say.is_empty() { h.put("em", colour, say) }
+            h.say("$id")
+            h.put("em", colour, if idea { "Idea" } else { say })
         }
     }
 }
@@ -147,10 +144,12 @@ body.thread:not(.full):has(#graph) { grid-template-columns: 236px minmax(0, 1fr)
 .lane > div > a > p { margin-top: 2px; color: var(--soft); }
 .lane i { position: absolute; left: 12px; right: 12px; bottom: 7px; display: flex; gap: 6px; font-size: 12px; color: var(--soft); white-space: nowrap; }
 .lane :is(i, em) { font-style: normal; }
-.lane em:first-of-type { margin-left: auto; }
+.lane em { overflow: hidden; text-overflow: ellipsis; }
 #lines { position: absolute; left: 0; top: 0; pointer-events: none; }
 #lines path { fill: none; stroke: var(--dot); stroke-width: 1.25; }
 #lines path.fell { stroke: var(--bad); stroke-width: 1.5; }
+#lines .far { opacity: .3; }
+#lines .near { opacity: 1; stroke-width: 1.75; }
 #lines a { pointer-events: all; }
 #lines text { font-size: 12px; fill: var(--soft); }
 #lines circle { fill: var(--dot); stroke: var(--paper); stroke-width: 2; }
@@ -158,7 +157,7 @@ body.thread:not(.full):has(#graph) { grid-template-columns: 236px minmax(0, 1fr)
 #lines .pale, .lane .pale { opacity: .22; }
 "##
 
-/// Pointing at an experiment pales everything that it doesn't hang together with.
+/// Pointing at an experiment pales everything that it doesn't hang together with. Lines between two rows are faint until then.
 pub const GRAPH_JS: str = r##"
 const point = e => {
   if (!$('#graph')) return
@@ -167,7 +166,7 @@ const point = e => {
   const reach = (from, to) => { const all = new Set([name]); for (const n of all) for (const w of ways) if (w[from] === n) all.add(w[to]); return all }
   const near = [reach(2, 1), reach(1, 2)], pale = (e, ...ends) => e.classList.toggle('pale', !!name && !near.some(set => ends.every(n => set.has(n))))
   for (const c of all('#canvas .lane > div > a, #lines a')) pale(c, its(c))
-  for (const [w, a, b] of ways) pale(w, a, b)
+  for (const [w, a, b] of ways) w.classList.toggle('near', !pale(w, a, b) && !!name)
 }
 for (const kind of ['mouseover', 'focusin']) document.addEventListener(kind, point)
 "##

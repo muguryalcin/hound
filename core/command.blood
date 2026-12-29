@@ -121,7 +121,7 @@ pub enum Command {
         /// An answer that the owner can click, two to four of them: --or "Yes, run it" --or "No, leave it"
         or: Vec<str>
     }
-    /// Answers a comment. Without --fixed or --no it stays open. Questions and proposals are for the owner
+    /// Answers a comment, and then it is no longer open. Questions and proposals are for the owner
     Answer {
         @cli.Command(positional: true)
         place: str

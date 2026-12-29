@@ -38,10 +38,10 @@ priv fn Html.step(mut h: Html, p: core.Project, look: Look, c: Saved, s: chat.St
     let (loud, time) = (s.kind is .Typed | .Said, if s.at is .Some(at) { look.said(at) } else { "" })
     let v = Voice { here: core.Id.project(), heard: [] }
     h.el("div", "${if loud { "msg" } else { "did" }}${if s.n == c.at { " at" } else { "" }}", [("id", "${s.n}")]) { h =>
-        if loud { h.face(p, if s.kind == .Typed { .Owner } else { by }) } else { h.open("i"); h.shut("i") }
+        if loud { h.face(p, if s.kind == .Typed { .Owner } else { by }, core.Id.project()) } else { h.open("i"); h.shut("i") }
         h.el("div", "", []) { h =>
             if loud {
-                h.el("div", "who", []) { h => h.name(p, if s.kind == .Typed { .Owner } else { by }); h.put("time", "", time, [("title", "${c.id}:${s.n}")]) }
+                h.el("div", "who", []) { h => h.name(p, if s.kind == .Typed { .Owner } else { by }, core.Id.project()); h.put("time", "", time, [("title", "${c.id}:${s.n}")]) }
                 let end = s.text.floor_char_boundary(std.num.min(LONG, s.text.len()))
                 h.wrote("", p, v, s.text[0..end].clone(), if s.kind == .Typed { .Owner } else { by })
                 if end < s.text.len() { h.link("u", "${s.text.len() - end} bytes more, all of it", "${c.id}?out=${s.n}") }

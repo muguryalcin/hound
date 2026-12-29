@@ -18,11 +18,11 @@ test "a long text begins with its first line, never with a heading, and what is 
     assert headline("It is 0.26.\n\nMore of it.") == ("It is 0.26.", "More of it.")
     assert headline("## Result\n\nThe leak drops.\n\nMore.") == ("The leak drops.", "More.") && headline("# Alone") == ("Alone", "")
     let long = "SGD vs. Adam makes no difference for the leak, ${std.text.repeat("and that holds for every layer, ", 6)}as far as we know."
-    assert headline(long).0.starts_with("SGD vs. Adam makes no difference") && headline(long).0.ends_with(" ...") && headline(long).1 == long
+    assert headline(long) == ("", long)
     assert headline("| a | b |\n|---|---|") == ("", "| a | b |\n|---|---|") && headline("") == ("", "")
 }
 
-test "a quote that nobody could check neither says yes for the owner nor calls a doubt fine" {
+test "a quote that nobody could check says no yes for the owner" {
     let p = told([], 1)?
     let e1 = Id.new(.Experiment, 1)
     for i in 1..=2 { p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: Id.project(), by: .Hound, what: .Met { id: Id.new(.Chat, i), program: "claude", session: "$i", parent: .None } })? }
@@ -30,7 +30,5 @@ test "a quote that nobody could check neither says yes for the owner nor calls a
         (By.Agent { chat: Id.new(.Chat, 1) }, What.Result { text: "it drops", runs: [], file: .None }), (.Agent { chat: Id.new(.Chat, 2) }, .Mark { sign: .Look, on: Place.parse("e1.1"), text: "one seed" })
         (.Quoted { chat: Id.new(.Chat, 1), said: "fine" }, .Answered { on: Place.parse("e1.2"), yes: .Some(false) }), (.Quoted { chat: Id.new(.Chat, 1), said: "yes" }, .Answered { on: Place.parse("e1.1"), yes: .Some(true) })
     ] { p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: e1.clone(), by: by.clone(), what: what.clone() })? }
-    assert p.doubted(e1).len() == 1 && p.rows([e1.clone()])[0].verdict is .None
-    p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: e1.clone(), by: .Owner, what: .Answered { on: Place.parse("e1.2"), yes: .Some(false) } })?
-    assert p.doubted(e1).is_empty()
+    assert p.rows([e1.clone()])[0].verdict is .None
 }

@@ -2,7 +2,7 @@
 namespace core
 
 @derive(Copy, Eq, Show)
-pub enum Weight { Said, Happened, Thread }
+pub enum Weight { Said, Happened, Thread, Repaired }
 
 /// One post. Several entries are one post with a list, or small things in one line. `id` is a thread inside this one.
 pub struct Post { pub n: u64, pub weight: Weight, pub id: Id, pub all: Vec<u64> }
@@ -11,12 +11,10 @@ pub struct Room {
     pub posts: Vec<Post>
     /// What answers a post or is about it, in the order of time.
     pub below: Map<u64, Vec<u64>>
-    /// Whose turn it is in each conversation, by its first entry.
-    pub turns: Map<u64, Turn>
 }
 
-/// What somebody writes within two minutes is one post.
-priv const AT_ONCE: i64 = 120_000
+/// What an agent writes within ten minutes is one post.
+priv const AT_ONCE: i64 = 600_000
 /// Who did nothing for so long isn't at work any more.
 const AN_HOUR: i64 = 3_600_000
 
@@ -24,26 +22,30 @@ const AN_HOUR: i64 = 3_600_000
 /// owner has seen already.
 pub fn Project.room(p: Project, id: Id, seen: u64 = 0) -> Room {
     let (about, last) = (p.about(id) ?? 0, p.result(id) ?? 0)
-    let (entries, room, home): (Vec<u64>, Room, Map<u64, u64>) = (p.posts(id), Room { posts: [], below: Map.new(), turns: Map.new() }, Map.new())
+    let (entries, room, home): (Vec<u64>, Room, Map<u64, u64>) = (p.posts(id), Room { posts: [], below: Map.new() }, Map.new())
     let runs = p.thread(id).inside.filter { t => t.kind() == .Run && !p.is_gone(p.thread(t).opened) }
     for r in runs { entries.append_move(p.posts(r).filter { n => p.is_talk(n) }) }
     // What a checker says about a run belongs to the experiment, and is as true here.
     if id.kind() == .Run { entries.append_move(p.posts(p.thread(id).parent).filter { n => p.is_talk(n) && p.entry(n).what.places().any({ on => on is .Line { run, .. } | .Whole { id: run } && run == id }) }) }
     if id.kind() != .Run { entries.append_move(p.messages_in(id)) }
     entries.sort()
-    for chain in p.talks(id) { room.turns.insert(chain[0], p.standing(chain).0) }
     let all: Vec<Post> = []
     for n in entries {
         let e = p.entry(n)
+        // Programs without an experiment are listed beside the room for everybody.
+        if id == Id.project() && e.what is .Started { continue }
         if e.what is .Opened { id: t, .. } {
             // Questions are rooms of their own.
             if t.kind() == .Experiment && p.state(t) != .Deleted && !p.is_hidden(t) { all.push(Post { n: p.result(t) ?? n, weight: .Thread, id: t.clone(), all: [n] }) }
             continue
         }
-        let to: Option<u64> = match e.what { .Note { on: .Some(on), .. } | .Answered { on, .. } | .Mark { on, .. } => p.post_at(on), _ => .None }
+        // A mark begins a conversation, also one on a post.
+        let to: Option<u64> = match e.what { .Note { on: .Some(on), .. } | .Answered { on, .. } => p.post_at(on), _ => .None }
         if to is .Some(m) && home.get_cloned(m) is .Some(root) {
             home.insert(n, root)
             room.below.push_entry(root, n)
+            // It stands below its comment, and what one agent repaired together is a post.
+            if p.closes(n) && p.is_remark(root) && e.by is .Agent && e.by.chat() != p.entry(root).by.chat() { all.push(Post { n, weight: .Repaired, id: id.clone(), all: [n] }) }
             continue
         }
         let weight = if n == last { Weight.Happened } else if n == about { continue } else { p.weight(n) ?? continue }
@@ -52,9 +54,15 @@ pub fn Project.room(p: Project, id: Id, seen: u64 = 0) -> Room {
     }
     all.sort_by { a, b => std.Ord.cmp(a.n, b.n) }
     for x in all {
-        // Small things in between don't take a list apart.
         let at = room.posts.len()
-        while at > 0 && x.weight == .Said && room.posts[at - 1].weight == .Happened { at -= 1 }
+        // The end of a check goes to its comments, whatever was answered meanwhile.
+        if x.weight == .Said && p.entry(x.n).what is .ReadEnd {
+            while at > 0 && !(p.is_remark(room.posts[at - 1].n) && p.is_same_reading(x.n, room.posts[at - 1].n) && p.entry(room.posts[at - 1].n).by == p.entry(x.n).by) { at -= 1 }
+            if at > 0 { room.posts[at - 1].all.push(x.n) } else { room.posts.push(x.clone()) }
+            continue
+        }
+        // Small things in between don't take a list apart, nor other small things the runs between two posts. The answer does.
+        while at > 0 && room.posts[at - 1].weight == .Happened && !room.posts[at - 1].all.contains(last) && (x.weight is .Said | .Repaired || p.is_start(x.n) != p.is_start(room.posts[at - 1].n)) { at -= 1 }
         if at > 0 && p.goes_with(room.posts[at - 1], x, last) && (room.posts[at - 1].n <= seen) == (x.n <= seen) { room.posts[at - 1].all.push(x.n) } else { room.posts.push(x.clone()) }
     }
     room
@@ -64,7 +72,10 @@ pub fn Project.room(p: Project, id: Id, seen: u64 = 0) -> Room {
 pub fn Project.words(p: Project, id: Id) -> Vec<u64> { p.posts(id).filter { n => !(p.entry(n).what is .Heard | .Typed | .Tagged | .Read) } }
 
 /// Whether somebody says something with it to others.
-priv fn Project.is_talk(p: Project, n: u64) -> bool { p.entry(n).what is .Note | .Mark | .Answered | .Asks && p.weight(n) == .Some(.Said) }
+priv fn Project.is_talk(p: Project, n: u64) -> bool { p.entry(n).what is .Note | .Mark | .Answered | .Asks && p.is_said(n) }
+
+/// Whether an entry is a text of somebody and not only something that happened.
+pub fn Project.is_said(p: Project, n: u64) -> bool { p.weight(n) == .Some(.Said) }
 
 /// None for what nobody has to read.
 priv fn Project.weight(p: Project, n: u64) -> Option<Weight> {
@@ -72,6 +83,7 @@ priv fn Project.weight(p: Project, n: u64) -> Option<Weight> {
         .Met | .Typed | .Heard | .Ended | .TakenBack | .Deleted | .Tagged | .Opened | .Linked { source: .Guessed, .. } => .None,
         .Started { id, .. } => if p.state(id) == .Deleted || p.is_hidden(id) { .None } else { .Some(.Happened) },
         .Read if p.is_step(n) => .None,
+        .ReadEnd if p.checked_since(n) is .Some(_) => .Some(.Said),
         // The page of the run shows its pictures.
         .File if p.is_kept(n) => .None,
         .Read | .ReadEnd | .File | .Linked | .Titled | .Moved | .Hidden | .View | .Check | .Judged => .Some(.Happened),
@@ -80,13 +92,17 @@ priv fn Project.weight(p: Project, n: u64) -> Option<Weight> {
     }
 }
 
-/// Whether two posts are one: small things of one author, their decisions, or their remarks.
+priv fn Project.is_start(p: Project, n: u64) -> bool { p.entry(n).what is .Started }
+
+/// Whether two posts are one: runs, whoever started them, and of one author small things, a check, repairs, or what an agent wrote at one time.
 priv fn Project.goes_with(p: Project, a: Post, b: Post, last: u64) -> bool {
     let (x, y) = (p.entry(a.all[a.all.len() - 1]), p.entry(b.n))
-    if a.weight != b.weight || a.weight == .Thread || x.by.chat() != y.by.chat() || x.by.is_owner() != y.by.is_owner() { return false }
+    if x.what is .Started && y.what is .Started { return true }
+    if a.weight != b.weight || a.weight == .Thread || x.by.chat() != y.by.chat() || x.by.is_owner() != y.by.is_owner() || x.by.is_unsure() != y.by.is_unsure() { return false }
     // What an answer stands on belongs to it, and nothing else does.
-    if a.weight == .Happened { return if a.all.contains(last) { y.what is .Linked } else { y.n != last || a.all.all({ n => p.entry(n).what is .Linked }) } }
-    y.at.ms - x.at.ms <= AT_ONCE && (x.what is .Decided && y.what is .Decided || x.what is .Understood && y.what is .Understood || p.is_remark(x.n) && p.is_remark(y.n))
+    if a.weight == .Repaired || p.is_remark(a.n) && p.is_remark(y.n) && p.is_same_reading(a.n, y.n) { return true }
+    if a.weight == .Happened { return !(x.what is .Started || y.what is .Started) && if a.all.contains(last) { y.what is .Linked } else { y.n != last || a.all.all({ n => p.entry(n).what is .Linked }) } }
+    y.at.ms - x.at.ms <= AT_ONCE && [x, y].all { e => e.by is .Agent && !p.is_remark(e.n) && e.what is .Own | .Understood | .Decided | .Note }
 }
 
 /// Whether an agent says something about a place: a line, a run or a post.
@@ -117,17 +133,18 @@ pub fn Project.verb(p: Project, n: u64) -> (str, bool) {
     match e.what {
         .Asked => ("asked", false), .Own => ("had an idea", false), .Understood => ("explains", false), .Decided => ("decided", false), .Result => ("answered", false), .Asks => ("asks you", false),
         .Mark { sign, .. } => match sign { .Mistake | .Wrong => ("found a mistake", true), .Decision => ("asks about a decision", false), .Request => ("misses something", false), .Look => ("doubts something", false), .Checked => (if p.is_no_check(n) { "looked at it" } else { "checked it" }, false) },
-        .Answered { fixed: .Some(by), .. } => ("says it is fixed in $by${if by is .Whole { id } && id.kind() == .Run && !p.fell(id).is_empty() { ", which ${p.fell(id)}" } else { "" }}", false),
-        .Answered { yes: .Some(false), .. } => ("disagrees", false),
-        .Answered { yes: .Some(true), .. } => ("agrees", false),
+        .Answered { fixed: .Some(by), .. } => ("repaired it in $by${if by is .Whole { id } && id.kind() == .Run && !p.fell(id).is_empty() { ", which ${p.fell(id)}" } else { "" }}", false),
+        .Answered { yes: .Some(false), .. } => (if e.by.is_owner() { "said no" } else { "disagrees" }, false),
+        .Answered { yes: .Some(true), .. } => (if e.by.is_owner() { "said yes" } else { "agrees" }, false),
         .Answered => ("answered", false),
         .Limit | .Rule | .Fence => ("${if e.by.is_owner() { "set" } else { "wants" }} a ${e.what.label()}", false),
-        .Note { on: .Some(_), .. } if !e.by.is_owner() => ("remarks", false),
+        .Note { on: .Some(_), .. } if !e.by.is_owner() => ("comments", false),
+        .ReadEnd => ("checked it${if p.posts(e.thread).any({ m => p.is_remark(m) && p.entry(m).by == e.by && p.is_same_reading(n, m) }) { "" } else { ", no comments" }}", false),
         _ => ("wrote", false),
     }
 }
 
-/// Small things in one line: "ran 5 programs, r214 failed".
+/// Small things in one line: "5 programs ran, r214 failed".
 pub fn Project.did(p: Project, post: Post) -> str {
     let (runs, bad, on, said): (u64, Vec<str>, Vec<str>, Vec<str>) = (0, [], [], [])
     let answer = post.all.any { n => p.entry(n).what is .Result }
@@ -145,13 +162,14 @@ pub fn Project.did(p: Project, post: Post) -> str {
             .Hidden => said.push("hid it"),
             .View { name } => said.push("shows the view $name"),
             .Check => said.push("asked for a fresh reader"),
-            .Read | .ReadEnd => said.push("read it: ${p.text(n).split(": ").get_cloned(1) ?? "all"}"),
+            .Read => said.push("began to read it"),
+            .ReadEnd => said.push("read it: ${p.text(n).split(": ").get_cloned(1) ?? "all"}"),
             .Judged => said.push("${p.text(n)}"),
             _ => said.push(p.text(n)),
         }
     }
-    if answer { said.insert(0, "wrote the answer above${if on.is_empty() { "" } else { ", from ${either(on, 4)}" }}") ?? () } else if !on.is_empty() { said.insert(0, "builds this on ${either(on, 4)}") ?? () }
-    if runs > 0 { said.insert(0, "ran ${some(runs, "program")}${if bad.is_empty() { "" } else { ", ${either(bad, 3)}" }}") ?? () }
+    if answer { said.insert(0, "wrote ${if post.id == Id.project() { "what the first page says" } else { "the answer above" }}${if on.is_empty() { "" } else { ", from ${either(on, 4)}" }}") ?? () } else if !on.is_empty() { said.insert(0, "builds this on ${either(on, 4)}") ?? () }
+    if runs > 0 { said.insert(0, "${some(runs, "program")} ran${if bad.is_empty() { "" } else { ", ${either(bad, 3)}" }}") ?? () }
     std.text.join(said, ", ")
 }
 
@@ -162,10 +180,32 @@ pub fn either(all: Vec<str>, most: u64 = 6) -> str {
     "${std.text.join(all.slice(0, shown), ", ")} and ${if all.len() > most { "${all.len() - most} more" } else { all[shown].clone() }}"
 }
 
-/// `Claude c5`, or `You`.
-pub fn Project.known_as(p: Project, by: By) -> str {
+/// `Claude c5`, `You`, or `Checker c5` in a thread where it only checks.
+pub fn Project.known_as(p: Project, by: By, id: Id = Id.project()) -> str {
+    let role = p.role(by, id)
+    if role != .Builder && by.chat() is .Some(chat) { return "$role $chat".replace("Role.", "") }
     let name = match by { .Owner | .Passed => "you", .Quoted { chat, .. } => p.who(.Agent { chat: chat.clone() }, .Hound), _ => p.who(by, .Hound) }
     "${name[0..1].upper()}${name[1..]}"
+}
+
+/// What an agent does in a thread. A builder has the name of its program.
+@derive(Copy, Eq, Show)
+pub enum Role { Lead, Builder, Checker, Repairer }
+
+/// Who opened a thread and left the work to others leads it. Who only read and commented checks it, and who began after
+/// the first comment, with a repair, repairs it. A run belongs to its experiment.
+pub fn Project.role(p: Project, by: By, at: Id) -> Role {
+    let id = p.experiment_of(at)
+    let .Some(me) = by.chat() else { return .Builder }
+    // Of "c1 or a helper" hound doesn't know which one it was.
+    if by.is_owner() || by.is_unsure() || !(id.kind() is .Question | .Experiment) { return .Builder }
+    let (work, opened) = (p.worked(id), p.thread(id).opened)
+    let first = p.posts(id).find({ n => p.entry(n).what is .Result }) ?? 0
+    if p.entry(opened).by.chat() == by.chat() && (if first > 0 && id.kind() == .Experiment && !p.entry(first).by.is_unsure() { p.entry(first).by.chat() != by.chat() } else { work.any({ w => w.1 != me }) }) { return .Lead }
+    let own = work.filter { w => w.1 == me }
+    if own.is_empty() { return if p.posts(id).any({ n => p.entry(n).by == by && p.entry(n).what is .Read | .ReadEnd | .Mark | .Note { on: .Some(_), .. } }) { .Checker } else { .Builder } }
+    let asked = p.chains(id).find({ c => p.entry(c[0]).what is .Mark | .Note { on: .Some(_), .. } && p.entry(c[0]).by.chat() != by.chat() }).map({ move c => c[0] }) ?? std.u64.MAX
+    if own.all({ w => w.0 > asked }) && own.any({ w => p.entry(w.0).what is .Answered }) { .Repairer } else { .Builder }
 }
 
 /// The chats that worked or spoke somewhere in a thread, the latest first. They see what is written there with their next command.
@@ -201,38 +241,35 @@ pub fn Project.at_work(p: Project, id: Id, now: Time) -> Vec<(By, Time)> {
     all
 }
 
-/// Who had what to do with an experiment, whoever answered first: a name and what they did.
-pub fn Project.people(p: Project, id: Id, now: Time, zone: i64) -> Vec<(str, str)> {
-    let (all, helped, busy, left): (Vec<(str, str)>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
-    let (result, workers) = (p.result(id) ?? 0, p.workers(id))
-    if result > 0 {
-        let runs = if p.entry(result).what is .Result { runs, .. } { runs.len() } else { 0 }
-        let on = if id.kind() == .Question { p.grounds(id) } else { [] }
-        all.push((p.known_as(p.entry(result).by), "answered, ${p.entry(result).at.said(now, zone)}${if runs > 0 { ", ${some(runs, "run")} behind it" } else if on.is_empty() { "" } else { ", from ${either(["$t" for t in on], 4)}" }}"))
-    }
-    let now_at_it = [by.chat() for (by, _) in p.at_work(id, now)]
-    for n in p.last_ones(id) {
-        let by = p.entry(n).by.clone()
-        let .Some(chat) = by.chat() else { continue }
-        if result > 0 && p.entry(result).by.chat() == .Some(chat.clone()) { continue }
-        if workers.contains(chat) { if result > 0 { helped.push(p.known_as(by)) } else if now_at_it.contains(by.chat()) { busy.push(p.known_as(by)) } else { left.push(p.known_as(by)) }; continue }
-        let ends = p.readings(id, by).filter { r => r.end > 0 && p.checked_since(r.end) is .Some(_) }
-        if ends.try_pop() is .Some(r) { all.push((p.known_as(by), "checked it ${p.entry(r.end).at.said(now, zone)}${if r.begun < result { ", before the last answer" } else { "" }}")); continue }
-        let marks = p.posts(id).count { n => p.entry(n).by.chat() == by.chat() && p.is_remark(n) }
-        if marks > 0 { all.push((p.known_as(by), "left ${some(marks, "remark")}")) }
-    }
-    if !left.is_empty() { all.insert(0, (either(left, 3), "worked on it")) ?? () }
-    if !busy.is_empty() { all.insert(0, (either(busy, 3), if busy.len() == 1 { "works on it" } else { "work on it" })) ?? () }
-    if !helped.is_empty() && id.kind() != .Question { all.push((either(helped, 2), "worked on it too")) }
-    all
+/// What became of a comment.
+pub fn Project.fate(p: Project, n: u64) -> str {
+    let chain = p.chain_of(n)
+    match p.waits_for(chain) { .Owner => return "waits for you", .Agent => return "open", _ => {} }
+    // Whoever wrote it can say afterwards that it is not done.
+    let writer = p.entry(chain[0]).by.chat()
+    let closing = chain.filter { n => p.closes(n) && !chain.any({ m => m > n && p.entry(m).by.chat() == writer }) }
+    let m = closing.try_pop() ?? return if chain.len() == 1 { "" } else { "answered" }
+    "${if p.entry(m).by.is_owner() { "you " } else { "" }}${p.verb(m).0.replace("repaired it", "repaired")}"
 }
 
-/// Whether the record says that a remark is done with: the owner closed it, or the run that is said to repair it ended well.
-pub fn Project.is_settled(p: Project, answers: Vec<u64>) -> bool {
-    let closing = answers.filter { n => p.entry(n).what is .Answered { fixed: .Some(_), .. } | .Answered { yes: .Some(_), .. } }
-    let n = closing.try_pop() ?? return false
-    if p.entry(n).what is .Answered { fixed: .Some(by), .. } { by is .Whole { id } && id.kind() == .Run && p.fell(id).is_empty() } else { p.entry(n).by.is_owner() }
+/// What a post of answers to comments did: "repaired 5 of 7, declined 2", and the runs that shall show it.
+pub fn Project.repaired(p: Project, room: Room, x: Post) -> (str, Vec<Id>) {
+    let (of, fixed, declined, runs, me): (u64, u64, u64, Vec<Id>, Option<Id>) = (0, 0, 0, [], p.entry(x.n).by.chat())
+    for post in room.posts { for root in post.all {
+        if post.weight != .Said || root > x.all[x.all.len() - 1] || !p.is_remark(root) || p.entry(root).by.chat() == me || p.entry(root).what is .Mark { sign: .Checked, .. } { continue }
+        let closed = (room.below.get_cloned(root) ?? []).filter { n => p.closes(n) }
+        if closed.any({ n => n < x.n }) { continue }
+        of += 1
+        let n = closed.find({ n => x.all.contains(n) }) ?? continue
+        if p.entry(n).what is .Answered { fixed: .Some(by), .. } { fixed += 1; if by is .Whole { id } && !runs.contains(id) { runs.push(id.clone()) } } else { declined += 1 }
+    } }
+    let said: Vec<str> = if fixed == 0 { [] } else if fixed == of { ["repaired ${if of == 1 { "it" } else if of == 2 { "both" } else { "all $of" }}"] } else { ["repaired $fixed of $of"] }
+    if declined > 0 { said.push(if declined == of { if of == 1 { "declined it" } else { "declined all $of" } } else { "declined $declined" }) }
+    (std.text.join(said, ", "), runs)
 }
+
+/// Whether an answer says that a comment is done with.
+fn Project.closes(p: Project, n: u64) -> bool { p.entry(n).what is .Answered { fixed: .Some(_), .. } | .Answered { yes: .Some(_), .. } }
 
 /// How a run ended, if not well: "failed with 3".
 priv fn Project.fell(p: Project, id: Id) -> str {
@@ -258,6 +295,32 @@ pub fn Project.since(p: Project, id: Id, seen: Map<Id, u64>) -> Vec<u64> {
 /// How much it changes for the owner.
 priv fn Project.says(p: Project, n: u64) -> u64 {
     match p.entry(n).what { .Mark { sign: .Wrong | .Mistake, .. } => 4, .Result => 3, .Asks => 2, .Answered | .Mark => 1, _ => 0 }
+}
+
+/// Where somebody is at work: the last entry there and what is going.
+pub struct Busy { pub at: Id, pub last: u64, pub going: Vec<Id> }
+
+const A_QUARTER: i64 = 900_000
+
+/// Threads in which something runs, or an agent did something in the last quarter of an hour and that has neither an answer
+/// nor the end of a check since. The latest comes first.
+pub fn Project.busy(p: Project, now: Time) -> Vec<Busy> {
+    let (all, over): (Vec<Busy>, Vec<Id>) = ([], [])
+    for r in p.list("runs") ?? [] {
+        let at = p.thread(r).parent.clone()
+        if all.find_index({ w => w.at == at }) is .Some(i) { all[i].going.push(r.clone()) } else { all.push(Busy { at, last: p.thread(r).opened, going: [r.clone()] }) }
+    }
+    for i in 1..=p.entries.len() {
+        let e = p.entry(p.entries.len() + 1 - i)
+        if now.ms - e.at.ms >= A_QUARTER { break }
+        if !(e.by is .Agent) || p.is_gone(e.n) || e.what is .Heard | .Linked | .Tagged | .Hidden | .TakenBack { continue }
+        let at = p.experiment_of(if e.what is .Opened { id, .. } { id } else { e.thread })
+        if e.what is .Result | .ReadEnd { over.push(at) } else if !(at.kind() is .Question | .Experiment) || p.is_hidden(at) || over.contains(at) { continue }
+        else if all.find_index({ w => w.at == at }) is .Some(i) { all[i].last = std.num.max(all[i].last, e.n) }
+        else { all.push(Busy { at, last: e.n, going: [] }) }
+    }
+    all.sort_by { a, b => std.Ord.cmp(b.last, a.last) }
+    all
 }
 
 /// The agents that did something last, those that run something first: who, the thread, the last entry and what is going.
@@ -304,4 +367,10 @@ fn sentence_end(text: str, least: u64) -> Option<u64> {
         if (b == '.' || b == '?' || b == '!') && (i + 1 == text.len() || text.byte(i + 1) == ' ' && !(i + 2 < text.len() && std.text.is_ascii_lower(text.byte(i + 2)))) { return .Some(i + 1) }
     }
     .None
+}
+
+/// The first sentences of a text, as many as make 100 characters.
+pub fn first_sentence(text: str) -> str {
+    let line = std.text.join(std.text.split_whitespace(text), " ")
+    short(if sentence_end(line, std.num.min(99, line.len())) is .Some(at) { line[0..at].clone() } else { line.clone() }, 400)
 }

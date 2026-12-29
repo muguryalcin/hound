@@ -479,7 +479,7 @@ kept=$(ls "$HOUND_HOME"/projects/wren/reads)
 is "and can't check it" "Pass this on to somebody else:" "$(helper w1 "read $walk")"
 is "and that line takes no parts from a helper" "[$kept]" "[$(ls "$HOUND_HOME"/projects/wren/reads)]"
 said=$(helper w2 "read $walk")
-is "a check" "NOW: a check (done, nobody else has checked it)" "$said"
+is "a check" "NOW: a check (done, not checked)" "$said"
 is "with the whole change" "     2|+two" "$said"
 is "without what is too long" "long.txt is too long to show: hound read long.txt@" "$said"
 for line in 1 2; do helper w2 "note share.txt:$line 'wrong $line' --on $walk"; done >"$box/out"
@@ -496,7 +496,7 @@ is "the builder knows the rest" "[]" "[$(helper w1 "read $walk" | grep 'THE CHAN
 printf 'one\n2\n' >share.txt; helper w3 "run $walk -- cat share.txt" >/dev/null
 again=$("$hound" show "$walk" --full | sed -n 's/^  \(r[0-9]*\) .*/\1/p' | tail -1)
 helper w3 "answer $first 'as meant' --no" >/dev/null; helper w3 "answer $second 'now 2' --fixed $again" >/dev/null
-is "who repaired can't check it" "NOW: repaired, not checked again" "$(helper w3 "read $walk")"
+is "who repaired can't check it" "NOW: repaired, not checked" "$(helper w3 "read $walk")"
 said=$(helper w4 "read $walk")
 is "a second check" "NOW: a second check, only of what changed since" "$said"
 is "with the answers" "fixed in $again: now 2" "$said"
@@ -573,6 +573,7 @@ is "a stranger" "hound open" "$(get "$page")"
 is "with the key" "the split" "$(get -L "$page?key=$key")"
 is "from now on without it" "the split" "$(get "${page}e1")"
 is "a run" "bird,1" "$(get "${page}r1")"
+is "without the last slash" "$page" "$(get -o /dev/null -w '%{redirect_url}' "${page%/}")"
 for _ in $(seq 50); do
     got=$(get "${page%birds/}wren/e1?seen=1")
     case $got in *'./test.sh passed in '*) break ;; esac

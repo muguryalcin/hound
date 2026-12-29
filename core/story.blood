@@ -17,30 +17,17 @@ pub fn Project.fallen(p: Project, doubts: Map<str, u64>) -> Vec<Fallen> {
     all
 }
 
-/// The marks that say something may be wrong with the last result, but for those that the owner found unimportant.
-pub fn Project.doubted(p: Project, id: Id) -> Vec<u64> {
-    let .Some(since) = p.result(id) else { return [] }
-    let posts = p.posts(id)
-    let fine = [on.clone() for n in posts if p.entry(n).by.is_owner() && p.entry(n).what is .Answered { on, yes: .Some(false), .. }]
-    posts.filter { n => n > since && p.entry(n).what is .Mark { sign: .Mistake | .Look, .. } && !fine.contains(p.name(n)) }
-}
-
-/// Why the answer of a thread may not hold: whether something fell, who says so, and the reason. Of a question also what is
-/// doubtful in the experiments behind its answer.
-pub fn Project.doubts_in(p: Project, id: Id, doubts: Map<str, u64>) -> Vec<(bool, str, str)> {
-    let all: Vec<(bool, str, str)> = []
-    for n in p.posts(id) { if p.entry(n).what is .Mark { sign: .Wrong, on, text } && on == (Place.Whole { id: id.clone() }) { all.push((true, "${p.known_as(p.entry(n).by)} found it wrong: ", text.clone())) } }
+/// Why the answer of a thread may not hold: who says so, and the reason. Of a question also what no longer holds or is to repair in the
+/// experiments behind its answer.
+pub fn Project.doubts_in(p: Project, id: Id, doubts: Map<str, u64>, call: Call) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    for n in p.posts(id) { if p.entry(n).what is .Mark { sign: .Wrong, on, text } && on == (Place.Whole { id: id.clone() }) { all.push(("${p.known_as(p.entry(n).by, p.entry(n).thread)} found it wrong: ", text.clone())) } }
     let fell = doubts.get_cloned("$id") ?? 0
-    if fell > 0 { all.push((true, "Has to be checked again. ", if p.text(fell).is_empty() { "Something it stands on was taken back" } else { short(p.text(fell), 200) })) }
-    let behind: Vec<Id> = [id.clone()]
-    if id.kind() == .Question && p.result(id) is .Some(_) { behind.append_move(p.grounds(id)) }
-    for t in behind {
-        if t != id && doubts.get_cloned("$t") is .Some(n) { if n != fell { all.push((true, "$t has to be checked again. ", short(p.text(n), 200))) }; continue }
-        let marks = p.doubted(t)
-        if marks.is_empty() { continue }
-        let who: Vec<str> = []
-        for n in marks { let name = p.known_as(p.entry(n).by); if !who.contains(name) { who.push(name) } }
-        all.push((false, "Not safe yet. ${either(who, 3)} doubt${if who.len() == 1 && who[0] != "You" { "s" } else { "" }} ${if t == id { "it" } else { "$t" }}: ", short(p.text(marks[0]), 200)))
+    if fell > 0 { all.push(("Has to be checked again. ", if p.text(fell).is_empty() { "Something it stands on was taken back" } else { short(p.text(fell), 200) })) }
+    if id.kind() != .Question || p.result(id) is .None { return all }
+    for t in p.grounds(id) {
+        if doubts.get_cloned("$t") is .Some(n) { if n != fell { all.push(("$t has to be checked again. ", short(p.text(n), 200))) } }
+        else if t.kind() == .Experiment { let s = p.stand(t, call); if s.step == .Repair { all.push(("$t: ", s.say)) } }
     }
     all
 }
@@ -73,7 +60,7 @@ pub fn Project.wants(p: Project, n: u64) -> u64 {
     others.try_pop() ?? n
 }
 
-/// What a text says first, and the rest. A heading only says what comes, and a long line goes on in the rest.
+/// What a text says first, and the rest. A heading only says what comes, and what begins with a long sentence is only a rest.
 pub fn headline(text: str) -> (str, str) {
     let all = text.trim().clone()
     while std.text.trim_matches(all.split(" ")[0], "#").is_empty() && (try all.find("\n")) is .Ok(end) { all = all[end..].trim().clone() }
@@ -84,8 +71,7 @@ pub fn headline(text: str) -> (str, str) {
     // One word like "Yes." is no answer yet, so a short sentence takes the next one along.
     let end_of: Option<u64> = if line.len() > 90 { sentence_end("$line ", 40) } else { .None }
     if end_of is .Some(at) && at < line.len() && at <= 240 { return (line[0..at].clone(), "${line[at..].trim()}${all[end..]}") }
-    let first = short(line, 240)
-    if first == line { (line, all[end..].trim().clone()) } else { (first, all) }
+    if short(line, 240) == line { (line, all[end..].trim().clone()) } else { ("", all) }
 }
 
 /// Whether one of these texts has just these words. A single word proves nothing.

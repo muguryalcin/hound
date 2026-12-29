@@ -50,11 +50,13 @@ textarea:focus, #find input:focus { outline: 2px solid var(--needline); outline-
 ::placeholder { color: var(--dot); opacity: 1; }
 output { flex-basis: 100%; color: var(--bad); white-space: pre-wrap; font-size: 13px; }
 
-/* A face: round for the owner, square for agents. */
+/* A face: round for the owner, square for agents, with a flag, a tick or a wrench if they only lead, check or repair. */
 .tile { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; font: 600 13px/1 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; background: color-mix(in srgb, var(--s) 16%, var(--paper)); color: color-mix(in srgb, var(--s) 55%, var(--ink)); }
-.tile.long { font-size: 11px; }
-.tile.tiny, .thread .room .msg .tile { width: 20px; height: 20px; border-radius: 6px; font-size: 10.5px; letter-spacing: -.03em; }
-.tile.tiny.long, .thread .room .msg .tile.long { font-size: 8px; }
+.tile.tiny, .thread .room .msg .tile { width: 20px; height: 20px; border-radius: 6px; font-size: 10.5px; }
+:is(.lead, .check, .repair)::before { content: ''; width: 52%; height: 52%; background: currentColor; }
+.lead::before { clip-path: polygon(10% 0, 24% 0, 24% 8%, 96% 8%, 74% 34%, 96% 60%, 24% 60%, 24% 100%, 10% 100%); }
+.check::before { clip-path: polygon(2% 54%, 15% 40%, 38% 63%, 85% 14%, 98% 28%, 38% 90%); }
+.repair::before { clip-path: polygon(38% 100%, 38% 50%, 18% 38%, 18% 10%, 36% 0, 36% 25%, 64% 25%, 64% 0, 82% 10%, 82% 38%, 62% 50%, 62% 100%); rotate: 45deg; }
 .tile.you, .thread .room .msg .tile.you { border-radius: 50%; background: var(--ink); color: var(--paper); }
 
 /* Left: where to go, and who is around. */
@@ -77,11 +79,14 @@ td.n, th.n { all: unset; display: table-cell; text-align: right; padding: 6px 0 
 /* A room and a thread: a head that stays, the talk, the field to write. */
 .room, .panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .panel { border-left: 1px solid var(--rule); }
-header { padding: 16px 28px 13px; border-bottom: 1px solid var(--rule); max-height: 55vh; overflow: auto; }
+header { display: flex; flex-direction: column; padding: 16px 28px 13px; border-bottom: 1px solid var(--rule); max-height: 55vh; overflow: auto; }
 .down header { padding-bottom: 10px; }
 :is(.down, .thread .room) header :is(.rest-of, .meta, .act) { display: none; }
-header .a { font-size: 17px; line-height: 1.42; font-weight: 600; margin-top: 5px; }
-header .meta { font-size: 13px; color: var(--soft); margin-top: 5px; }
+header .a, #says .a { font-size: 17px; line-height: 1.42; font-weight: 600; margin-top: 5px; }
+.stay { display: contents; }
+header > *, .stay > * { flex: none; width: 100%; }
+header :is(.stand, .meta, .bad, .act) { order: 1; }
+:is(.stand, header .meta) { font-size: 13px; color: var(--soft); margin-top: 5px; }
 :is(.meta, .place) b { color: var(--ink); font-weight: 500; }
 .a.none { color: var(--soft); font-weight: 400; }
 .a.off { text-decoration: line-through; text-decoration-color: var(--bad); color: var(--soft); }
@@ -97,7 +102,7 @@ header .meta { font-size: 13px; color: var(--soft); margin-top: 5px; }
 .fresh textarea { flex-basis: 150px; }
 .rest-of { margin-top: 4px; }
 .scroll { flex: 1; overflow: auto; padding: 16px 28px 26px; min-height: 0; overscroll-behavior: contain; scrollbar-gutter: stable; }
-:is(.room, .panel) > * > * { max-width: 720px; }
+:is(.room, .panel) > * > *, .stay > * { max-width: 720px; }
 .why { color: var(--soft); margin-bottom: 16px; }
 h1 + .why { margin-top: 5px; }
 .holds { color: var(--soft); font-size: 13px; margin-bottom: 16px; }
@@ -144,12 +149,13 @@ code.place { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .place { display: block; font: 12.5px/1.5 var(--mono); background: var(--fill); border-radius: 6px; padding: 4px 9px; margin: 4px 0; color: var(--soft); }
 /* An experiment in a room is one post, and a link. */
 .exp:hover { text-decoration: none; }
-.exp:hover .q { text-decoration: underline; text-decoration-color: var(--dot); text-underline-offset: 3px; }
-.exp .tag { display: none; }
+:is(.exp:hover .q, .mark > summary:hover .brief) { text-decoration: underline; text-decoration-color: var(--dot); text-underline-offset: 3px; }
+.exp .tag { font-size: 13px; margin-top: 3px; }
 .foot { display: flex; flex-wrap: wrap; gap: 2px 11px; align-items: center; font-size: 13px; color: var(--soft); margin-top: 5px; }
 .faces { display: inline-flex; gap: 3px; }
 /* A remark of a checker. */
-.mark { margin-top: 12px; padding-left: 13px; border-left: 2px solid var(--rule); }
+.mark { margin-top: 8px; padding-left: 13px; border-left: 2px solid var(--rule); }
+.mark[open] { padding-bottom: 6px; }
 .mark.open { border-color: var(--need); }
 .mark[open] .brief { display: none; }
 .found { border-left: 2px solid var(--bad); padding: 0 0 0 13px; margin-top: 22px; }
@@ -167,6 +173,8 @@ code.place { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dock .ask { max-height: 40vh; overflow: auto; }
 
 /* Right: what is new, and where things stand. */
+.work.work { grid-template-columns: 28px minmax(0, 1fr); gap: 0 13px; padding: 6px 0; }
+section > p.s:only-child { margin-top: 22px; }
 .news a, .work { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 9px; padding: 4px 0; font-size: 14px; line-height: 20px; color: var(--soft); }
 .news a:hover, .work:hover, .know:hover { text-decoration: none; }
 .news b, .work b, .know b { color: var(--ink); }
@@ -186,7 +194,7 @@ body:not(:has(.pick:checked)) #compare { display: none; }
 .thread .room header { padding: 16px 20px 12px; }
 .thread .room header :is(h1, .a) { font-size: 15px; line-height: 1.35; }
 .thread .room header .a { font-weight: 400; }
-.thread .room :is(.why, .holds, .dock, .act, .reply, .who time, .saw, .long, .more, .newest) { display: none; }
+.thread .room :is(.stand, .why, .holds, .dock, .act, .reply, .who time, .saw, .long, .more, .newest) { display: none; }
 .thread .room .scroll { padding: 10px 20px; }
 .thread .room :is(.msg, .did) { grid-template-columns: 20px minmax(0, 1fr); gap: 0 10px; padding-bottom: 14px; line-height: 20px; }
 .thread .room .msg { font-size: 14px; }
@@ -194,12 +202,12 @@ body:not(:has(.pick:checked)) #compare { display: none; }
 .thread .room .exp { display: block; margin: 0 -10px 2px; padding: 8px 10px; border-radius: 9px; }
 .thread .room .exp :is(.say, .who, .tile), .thread .room .exp > .tile { display: none; }
 .thread .room .exp .a { color: var(--soft); text-decoration: none; }
-.thread .room .exp .tag { display: block; font-size: 12px; line-height: 18px; }
+.thread .room .exp .tag { font-size: 12px; line-height: 18px; margin: 0; }
 .thread .room .line { padding: 8px 0; }
 .thread .room .exp.on { background: var(--fill); }
 .full .room { display: none; }
 .full .panel { border: 0; }
-.full .panel > * > * { margin-left: auto; margin-right: auto; }
+.full .panel > * > *, .full .stay > * { margin-left: auto; margin-right: auto; }
 
 /* What agents wrote, and the owner. */
 .prose > * + * { margin-top: .5em; }
@@ -218,8 +226,8 @@ tr:last-child td { border-bottom: 0; }
 .more { position: relative; font-size: 13px; line-height: 20px; color: var(--soft); }
 .one { position: relative; }
 :is(.who, .one, .did) > .more { position: absolute; right: -25px; top: 0; opacity: 0; }
-.meta .more { display: inline-block; vertical-align: top; }
-.meta .more div { right: auto; left: 0; }
+:is(.meta, .stand) .more { display: inline-block; vertical-align: top; }
+:is(.meta, .stand) .more div { right: auto; left: 0; }
 :is(.msg, .reply, .mark):hover > div > .who > .more, :is(.one, .did):hover > .more, .more:is([open], :focus-within) { opacity: 1; }
 .more summary { padding: 0 5px; border-radius: 5px; }
 .more summary:hover, .more :is(button, a):hover { background: var(--fill); text-decoration: none; }
@@ -231,8 +239,6 @@ header:has(.more[open]) { overflow: visible; }
 
 /* A run and a file. */
 ins { text-decoration: none; font-weight: 600; }
-.nums { display: flex; flex-wrap: wrap; gap: 14px 40px; }
-.nums b { display: block; font-size: 22px; line-height: 1.28; }
 ol.m { list-style: none; padding-left: 44px; font-size: 12.5px; line-height: 20px; color: var(--soft); }
 ol.m li { white-space: pre-wrap; padding-left: 6px; }
 ol.m .no { min-width: 38px; margin: 0 6px 0 -44px; }
@@ -304,8 +310,15 @@ g.c0:hover, g.c0:focus-within { --s: var(--ink); }
   .rail .qs { display: flex; }
   .rail a { white-space: nowrap; }
   .rail a > span:first-child:not(.tile) { display: block; max-width: 170px; text-overflow: ellipsis; }
-  header, .scroll, .dock { padding-left: 16px; padding-right: 16px; }
+  .scroll, .dock, .stay, header > :not(.stay) { padding-left: 16px; padding-right: 16px; }
   h1 { font-size: 20px; }
+  /* Only the title and where it stands stay. */
+  .room, .panel { display: block; overflow: auto; }
+  :is(.room, .panel) > .scroll { overflow: visible; }
+  header { display: contents; }
+  .bar { padding-top: 10px; }
+  .stay { display: block; position: sticky; z-index: 2; top: 0; padding-top: 8px; padding-bottom: 8px; background: var(--paper); border-bottom: 1px solid var(--rule); }
+  .dock { position: sticky; bottom: 0; background: var(--paper); }
   .who > .more { position: static; opacity: 1; }
   :is(.one, .did) > .more { right: -16px; opacity: 1; }
   main > .fold { padding: 9px 16px; }

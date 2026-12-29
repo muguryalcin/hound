@@ -88,30 +88,40 @@ priv fn Html.top(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id
             if !close.is_empty() { h.link("wide", if look.wide { "Beside its room" } else { "Full width" }, if look.wide { "$id" } else { "$id?wide" }); h.link("close", "Close", close) }
             h.more_of(p, id)
         }
-        h.put("h1", if id.kind() == .Run { "cmd" } else { "" }, if !whole { p.title(id) } else if p.listed_in(id, .Question).is_empty() { "All experiments" } else { "Outside of a question" })
+        // On a phone only these two stay above the talk.
+        h.el("div", "stay", []) { h =>
+            h.put("h1", if id.kind() == .Run { "cmd" } else { "" }, if !whole { p.title(id) } else if p.listed_in(id, .Question).is_empty() { "All experiments" } else { "Everybody" })
+            h.stands(p, look, k, id)
+        }
         if whole { return }
         if id.kind() == .Run { h.ended(p, look, k, id) } else {
             let (first, rest) = if p.result(id) is .Some(n) { core.headline(p.text(n)) } else { ("${p.unanswered(id)}.", "") }
             if !first.is_empty() { h.el("p", if p.result(id) is .None { "a none" } else if k.doubts.contains("$id") { "a off" } else { "a" }, []) { h => h.words(p, v, first.replace("**", "").replace("`", ""), true) } }
             if !rest.is_empty() && p.result(id) is .Some(n) { h.el("div", "rest-of", []) { h => h.long(p, look, v, rest, p.entry(n).by, "answer-$id", 300) } }
-            let people = p.people(id, look.now, look.zone)
             let tags = p.posts(id).filter { n => p.entry(n).what is .Tagged && !p.is_gone(n) }
-            if !people.is_empty() || !tags.is_empty() || p.row(id, k.doubts, k.waiting).verdict is .Some(_) {
+            if !tags.is_empty() || p.row(id, k.doubts, k.waiting).verdict is .Some(_) {
                 h.el("div", "meta", []) { h =>
-                    let few = std.num.min(3, people.len())
-                    for i in 0..few { h.say(if i > 0 { " · " } else { "" }); h.put("b", "", people[i].0); h.say(" ${people[i].1}"); if i == 0 && p.result(id) is .Some(n) { h.kept(p, n); h.more(p, n) } }
-                    if people.len() > few { h.say(" · ${people.len() - few} more") }
-                    for n in tags { h.say(" · #${p.text(n)} by ${p.who(p.entry(n).by, .Owner)}") }
+                    for n in tags { h.say("#${p.text(n)} by ${p.who(p.entry(n).by, .Owner)} ") }
                     h.undo(p, tags)
-                    if p.row(id, k.doubts, k.waiting).verdict is .Some(yes) { h.say(if yes { " · you said yes" } else { " · you said no" }) }
+                    if p.row(id, k.doubts, k.waiting).verdict is .Some(yes) { h.say(if yes { "You said yes" } else { "You said no" }) }
                 }
             }
         }
         for line in look.checks { if look.open == "$id" && p.result(id) is .Some(_) { h.el("p", "meta", []) { h => h.names(p, id, line) } } }
-        for (_, head, text) in p.doubts_in(id, k.doubts) { h.el("p", "s bad", []) { h => h.names(p, id, "$head$text") } }
+        for (head, text) in p.doubts_in(id, k.doubts, look.call()) { h.el("p", "s bad", []) { h => h.names(p, id, "$head$text") } }
         for (a, b) in p.disputes(id) { h.el("p", "meta", []) { h => h.names(p, id, "$a and $b disagree. "); h.link("u", "Side by side", "compare?of=$a,$b") } }
         h.verdict(p, k, id)
         if k.doubts.contains("$id") { h.el("div", "act", []) { h => h.button("", "Still right", ["mark", "$id", "still right", "--as", "checked"]) } }
+    }
+}
+
+/// Where an experiment stands, in the words that every command uses, and when the answer came.
+priv fn Html.stands(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
+    let ((say, colour), result) = (if id.kind() == .Experiment { state(p, look, k, id) } else { ("", "") }, p.result(id))
+    if say.is_empty() && result is .None || id.kind() == .Project { return }
+    h.el("div", "stand", []) { h =>
+        if !say.is_empty() { h.put("span", colour, say) }
+        if result is .Some(n) { h.say("${if say.is_empty() { "Answered" } else { " · answered" }} ${look.said(p.entry(n).at)}"); h.kept(p, n); h.more(p, n) }
     }
 }
 
@@ -167,8 +177,8 @@ priv fn Html.side(mut h: Html, p: core.Project, look: Look, k: Known, id: core.I
         for n in news.slice(0, std.num.min(if news.len() > 6 { 5 } else { 6 }, news.len())) {
             let (e, (verb, bad)) = (p.entry(n), p.verb(n))
             h.el("a", "", [("href", "${e.thread}#${p.name(n)}")]) { h =>
-                h.face(p, e.by, true)
-                h.el("span", "", []) { h => h.put("b", if bad { "bad" } else { "" }, "${p.known_as(e.by)} $verb"); let (text, kinds) = core.unpieced(if e.thread == id || e.what is .Mark { p.text(n) } else { p.title(e.thread) }); h.say(" ${core.short(core.headline(text).0, 90)}"); h.kinds(kinds) }
+                h.face(p, e.by, e.thread, true)
+                h.el("span", "", []) { h => h.put("b", if bad { "bad" } else { "" }, "${p.known_as(e.by, e.thread)} $verb"); let (text, kinds) = core.unpieced(if e.thread == id || e.what is .Mark { p.text(n) } else { p.title(e.thread) }); h.say(" ${core.short(first_words(text), 90)}"); h.kinds(kinds) }
             }
         }
         if news.len() > 6 { h.put("p", "s dim", "and ${news.len() - 5} more") }
@@ -195,7 +205,7 @@ priv fn Html.group(mut h: Html, p: core.Project, look: Look, k: Known, key: str,
     latest.reverse()
     h.el("div", "group", [("id", "group-$key")]) { h =>
         h.el("h6", "", []) { h => h.say(title); if key == "hidden" { h.dots("hidden", [("Delete all of them", ["delete", "hidden"])]) } }
-        let most = std.num.min(if look.most == std.u64.MAX { look.most } else { 20 }, latest.len())
+        let most = std.num.min(if look.most == std.u64.MAX { look.most } else if key == "alone" { 5 } else { 20 }, latest.len())
         for t in latest.slice(0, most) {
             h.el("div", "li", []) { h =>
                 h.link(if t.kind() == .Run { "m" } else { "" }, core.short(p.title(t), 120), "$t")

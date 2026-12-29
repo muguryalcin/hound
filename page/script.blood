@@ -3,7 +3,8 @@ namespace page
 /// The server writes every page in full. The script sends answers, and swaps what is different.
 pub const JS: str = r##"'use strict'
 const all = (q, at = document) => [...at.querySelectorAll(q)], $ = (q, at = document) => at.querySelector(q)
-const box = area => $(area + ' > .scroll'), url = () => location.pathname + location.search
+// On a phone all of it scrolls, elsewhere only the talk below the head.
+const box = area => $(area + ' > .scroll')?.computedStyleMap?.().get('overflow-y') == 'visible' ? $(area) : $(area + ' > .scroll'), url = () => location.pathname + location.search
 let shown = document.cloneNode(true) // the page as the server last wrote it
 let turn = new AbortController() // ends what still waits for the page before
 let sent = false, here = url()
@@ -50,6 +51,7 @@ const tall = at => {
   else if (up > 90 && head && at.scrollHeight - at.clientHeight > 90 + head.offsetHeight) area.classList.add('down')
 }
 document.addEventListener('scroll', e => e.target.matches?.('.room > .scroll, .panel > .scroll') && tall(e.target), true)
+const fresh = talk => { const line = $('.line', talk); return line ? line.offsetTop - talk.offsetTop - (talk.matches('.scroll') ? 12 : 110) : 0 }
 const places = () => ['#room', '#panel'].map(a => [a, $(a)?.dataset.at, box(a)?.scrollTop ?? 0])
 
 function swap(next, back, live) {
@@ -64,10 +66,10 @@ function swap(next, back, live) {
   if (held) put(held, live)
   else if (live && f?.id && !f.isConnected) document.getElementById(f.id)?.focus({ preventScroll: true })
   for (const [area, at] of places()) {
-    const talk = box(area), line = talk && $('.line', talk), old = was.find(w => w[0] === area && w[1] === at)
+    const talk = box(area), old = was.find(w => w[0] === area && w[1] === at)
     if (!at || !talk) continue
-    talk.scrollTop = old ? old[2] : back && tops[area + at] || (line ? line.offsetTop - talk.offsetTop - 12 : 0)
-    tall(talk)
+    talk.scrollTop = old ? old[2] : back && tops[area + at] || fresh(talk)
+    if (talk.matches('.scroll')) tall(talk)
   }
   if (!was[1][1] && $('#panel') || was[1][1] !== $('#panel')?.dataset.at) $('.room .on')?.scrollIntoView({ block: 'nearest' })
   for (const b of all('.pick')) b.checked = picked.includes(b.value)
@@ -178,7 +180,7 @@ document.addEventListener('keydown', e => {
   const input = e.target.closest('textarea, input')
   if (e.key === 'Escape') return input ? input.blur() : $('.close')?.click()
   if (!plain || input) return
-  const posts = all('.room .exp'), at = posts.indexOf(document.activeElement)
+  const posts = all('.room :is(.exp, .know)'), at = posts.indexOf(document.activeElement)
   if (e.key === 'j') posts[at + 1]?.focus()
   else if (e.key === 'k') posts[at - 1]?.focus()
   else if (e.key === '/') { e.preventDefault(); $('#find input').focus() }
@@ -192,7 +194,7 @@ const there = () => { // a link can lead into something that is folded
 }
 addEventListener('hashchange', there)
 addEventListener('popstate', () => url() !== here && go(location, true))
-for (const [area] of places()) { const talk = box(area), line = talk && $('.line', talk); if (line) talk.scrollTop = line.offsetTop - talk.offsetTop - 12 }
+for (const [area] of places()) { const talk = box(area); if (talk) talk.scrollTop = fresh(talk) }
 $('.room .on')?.scrollIntoView({ block: 'nearest' })
 fill()
 there()

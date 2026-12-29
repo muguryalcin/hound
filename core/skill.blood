@@ -2,7 +2,7 @@ namespace core
 
 /// What an agent reads that has never heard of hound. Every byte costs each of them, so it stays under 3 KB.
 pub const SKILL: str = """
-hound keeps what was asked, what ran and what came out. The owner reads that, not your chat, often weeks later. Write everything for somebody who knows nothing of it.
+hound keeps what was asked, what ran and what came out. The owner reads that, not your chat, often weeks later. Write for somebody who knows nothing of it.
 
 1. Look first: `hound`, then `hound show e48` for what is close. e48 is an experiment, r213 a run, q9 a question.
 
@@ -10,11 +10,11 @@ hound keeps what was asked, what ran and what came out. The owner reads that, no
    hound new "Does the leak stop without the side channel?" -w "what if we drop it" -u "The model may cheat through a small extra path, the side channel. So we train and test without it and measure what still leaks, in bits: 0 is nothing." -u "same split and seeds as e41"
    The title is a question that stands alone.
    -u  first two or three sentences: what we want to find out, why, what you do, what the numbers mean. Then a line each for what you change or keep.
-   -w  a few exact words of the owner's message. Was it your own idea? --own "why" instead.
+   -w  a few exact words of the owner's message. Your own idea? --own "why" instead.
    -d  what the owner left open, and what you chose.
    Another seed or a repair: a new run. Another question: a new experiment.
    Several for one question: hound new --question "Where does the leak come from?" -u "...", then --under q9.
-   To say title and first -u better later: hound note e48 --title "..." -u "..."
+   Better words: hound note e48 --title "..." -u "..."
 
 3. Put the name in front of every program, short tests too:
    hound run e48 -- python train.py --lr 3
@@ -24,9 +24,10 @@ hound keeps what was asked, what ran and what came out. The owner reads that, no
 
 4. Close it, also when it failed:
    hound done e48 "Mostly. It drops from 0.31 to 0.12 bits, 3 seeds. Not tested: large model" --runs r213,r214
-   First the answer to the title: how much, against what. Then what you didn't test.
+   First the answer: how much, against what. Then what you didn't test.
+   Leading others? Keep hound done project "where it stands, what is next" true. The owner sees it first.
 
-Show it where a picture says more, in a note or result. hound answers in words what it drew:
+Show it where a picture says more, in a note or result. hound says what it drew:
    hound note e48 - <<'END'
    ![What one sees](r213:loss.png)
    END
@@ -36,13 +37,13 @@ Show it where a picture says more, in a note or result. hound answers in words w
 Tell your helpers: "start every program with: hound run e48 --".
 
 YOUR TURN under an answer is a comment for you: hound answer e48.7 "split by bird now" --fixed r214, or why not: --no. NEWS comes from the owner or another agent. Read both first. A standing wish ("always use the new split") is never settled.
-Long work? `hound wait` in the background ends when the owner or a checker writes.
-"check again": something under a result turned out wrong. Run again what it touches, and write a new result.
-You found a mistake: hound wrong r213 "64 birds are in it twice"
+`hound wait` in the background ends when the owner or a checker writes.
+"check again": something under a result was wrong. Run again what it touches, then write a new result.
+A mistake: hound wrong r213 "64 birds are in it twice"
 
 Check or repair: tell a fresh agent "type hound read e48 and do what it says."
 A question to the owner: hound ask e48 "The new split lacks 2 of 28 concepts. Drop them? I would." --or "Drop" --or "Keep"
-To call one agent, name it with @: hound note e48 "@c7 take over the split"
+To call one agent: hound note e48 "@c7 take over the split"
 """
 
 pub fn skill(about: Option<str>) -> str { match about ?? "" { "rules" => rules_skill(), "views" => VIEWS, _ => SKILL } }

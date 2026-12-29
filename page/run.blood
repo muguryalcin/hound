@@ -34,14 +34,6 @@ fn Html.ended(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
 /// Its numbers, what it printed and its files.
 fn Html.ran(mut h: Html, p: core.Project, look: Look, id: core.Id, r: Ran, shown: Option<Shown>) {
     if shown is .Some(s) && !s.all.is_empty() && !s.names.is_empty() {
-        h.el("section", "", [("id", "numbers")]) { h =>
-            h.el("div", "nums", []) { h =>
-                for name in s.names.slice(0, std.num.min(3, s.names.len())) {
-                    let .Some(n) = s.all[0].numbers.get_cloned(name) else { continue }
-                    h.el("div", "", []) { h => h.put("b", "", n.ending()); h.put("span", "s dim", "$name${if n.count > 1 && !core.is_table(s.all, name) { ", from ${core.brief(n.first.value)}" } else { "" }}") }
-                }
-            }
-        }
         h.plots(p, s)
     }
     let pictures = p.pictures(id)

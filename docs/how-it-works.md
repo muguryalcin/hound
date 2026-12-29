@@ -26,7 +26,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | mark | an entry that points at a place: mistake, decision, request, look, checked, wrong |
 | turn | who has to say the next word in a conversation: the owner, an agent or nobody |
 | check | a reading that opened every part and was ended by a known chat that did no work there |
-| stands | where the work on an experiment is, as `core/stand.blood` works it out: nobody has worked on it, in work, done, being checked, comments to repair, repaired, checked. Every command says it in the same words |
+| stands | where the work on an experiment is, as `core/stand.blood` works it out: nobody has worked on it, in work, done, being checked, comments to repair, repaired, checked. Every command and the page say it in the same words |
 | result | what somebody says came out, with the runs it stands on: those that its text or `--runs` names, else all that ended well since the last result. An experiment can have several, the last one counts |
 | doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted. It ends when the owner or a known chat that did no work there says that it holds |
 | rule | one sentence of the owner about runs or answers, as a small Blood program in `.hound/rules` |
@@ -114,7 +114,8 @@ which experiment was last worked on in each copy.
   be wrong while the new one is fine.
 - **Whose turn.** A comment and what answers it are one conversation. A mistake or a request of a reader, and what the
   owner writes at a post, a run or a line, is for the agent that last worked there. A question and a decision are for the
-  owner. A note to a thread itself asks for nothing. `core/talk_tests.blood` has the exact rules.
+  owner. A note to a thread itself asks for nothing.
+  A comment of an agent is open until somebody else than its writer has spoken after it. Then a second check is due. What somebody says about their own work is no comment, but what the lead says is one. `core/talk_tests.blood` has the exact rules.
   - `@c7` in a note, a mark or an answer calls that chat, and nothing else does. It reaches only a chat that wrote an entry here before, by typing a command or starting a run. For any other name hound says so. In backticks or quotes it is an example. What somebody understood,
     decided or found out calls nobody. A call stays open until c7 answers there, or does anything in that experiment or its runs after it
     was shown the call, whatever others write meanwhile. Of two chats each has its own. A call by the owner takes the turn from the

@@ -220,7 +220,7 @@ test "the overview starts with news and leaves out nothing without counting it" 
 
         OPEN QUESTIONS
           q1   is it the side channel?, 1 of 5 experiments used
-            e1   without the side channel: Mostly                                     done, nobody else has checked it
+            e1   without the side channel: Mostly                                     done, not checked
 
         NOTES FOR THE WHOLE PROJECT
           always use the new split
@@ -335,9 +335,9 @@ test "a thread shows who said what, and what came out" {
     d.runs("e1", "r3", "python train.py --lr 9", 1)?
     let _ = d.type("done e1 'Mostly' --runs r1 -d 'left out r2'")
     assert d.type("show e1") == """
-        e1  without the side channel   done
+        e1  without the side channel
         under q1 is it the side channel?
-        now         done, nobody else has checked it
+        now         done, not checked
         result      Mostly   (you, 07:41)
         asked       what if we drop it, please   (owner in c1:12, 07:31)
         understood  $WHY   (you, 07:31)
