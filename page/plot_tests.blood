@@ -49,5 +49,5 @@ test "one number of one run is no plot, and runs side by side have a row each" {
     let html = drawing(one)?
     assert !html.contains("<svg") && !html.contains("figure")
     let table = compare(plain()?, look(), [id("e1"), id("r1")], Shown { at: "compare?of=e1,r1&", ..shown(3, wave(20)) })
-    assert table.contains("data-of=\"e1,r1\"") && table.contains("<td class=\"red\">failed with 1</td>") && table.split("<tr id=\"run-").len() == 4
+    assert table.contains("data-of=\"e1,r1\"") && table.contains("<td class=\"bad\">failed with 1</td>") && table.split("<tr id=\"run-").len() == 4
 }

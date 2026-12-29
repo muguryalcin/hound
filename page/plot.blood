@@ -9,7 +9,7 @@ priv const RIGHT_EDGE: f64 = 636.0
 priv const TOP_EDGE: f64 = 10.0
 priv const BOTTOM_EDGE: f64 = 198.0
 /// About how many points a plot may have. More of them are smaller than a pixel, and a page has to stay small.
-priv const POINTS: u64 = 12_000
+priv const POINTS: u64 = 2_000
 /// The style sheet has so many colours that everybody can tell apart. More experiments are grey.
 priv const COLOURS: u64 = 6
 /// With more runs a page has only one plot, and its lines go from pixel to pixel.
@@ -171,34 +171,45 @@ priv fn Drawing.about(d: Drawing, run: core.Sample) -> str {
 /// Several threads side by side: their curves in one plot, then a row for each run with the settings that differ.
 pub fn compare(p: core.Project, look: Look, ids: Vec<core.Id>, s: Shown) -> str {
     let names = core.listed(ids)
-    frame(p, look, Known.of(p), names, ids[0], "", names.replace(" ", "")) { h =>
-        h.el("section", "", [("id", "top")]) { h =>
-            h.put("h1", "", "Side by side")
-            h.el("ul", "beside", []) { h => for id in ids { h.el("li", "", []) { h => h.link(if id.kind() == .Run { "u m" } else { "u" }, core.short(p.title(id), 120), "$id"); h.id(id) } } }
-        }
-        h.plots(p, s)
-        let (settings, most) = (core.differing(s.all), std.num.min(look.most, s.all.len()))
-        let telling = s.names.filter { name => core.weight(name) > 0 }
-        let numbers = telling.slice(0, std.num.min(8, telling.len()))
-        h.el("section", "", [("id", "table")]) { h =>
-            h.put("p", "", "${core.count_runs(s.all, s.of)}. Only the settings that differ, and the last value of each number")
-            h.el("table", "", []) { h =>
-                h.el("tr", "", []) { h =>
-                    for head in ["run", "for", "ended"] { h.put("th", "", head) }
-                    for name in settings { h.put("th", "m", name) }
-                    for name in numbers { h.put("th", "m n", name) }
-                }
-                for r in s.all.slice(0, most) {
-                    h.el("tr", "", [("id", "run-${r.run}")]) { h =>
-                        h.el("td", "", []) { h => h.link("", "${r.run}", "${r.run}") }
-                        h.el("td", "", []) { h => h.link("", "${r.of}", "${r.of}") }
-                        h.put("td", if r.doubt.is_empty() { outcome(r.state).1 } else { "red" }, r.says())
-                        for name in settings { h.put("td", "m", if r.settings.contains(name) { r.setting(name) } else { "" }) }
-                        for name in numbers { h.put("td", "n", if r.numbers.get_cloned(name) is .Some(n) { n.ending() } else { "" }) }
-                    }
+    frame(p, look, Known.of(p), Frame { title: names.clone(), here: "compare", of: names.replace(" ", ""), side: false }, { h => h.el("div", "scroll", [("id", "room-talk")]) { h => h.sides(p, look, ids, s) } }, { _ => {} })
+}
+
+priv fn Html.sides(mut h: Html, p: core.Project, look: Look, ids: Vec<core.Id>, s: Shown) {
+    h.put("h1", "", "Side by side", [("id", "name")])
+    h.el("ul", "", [("id", "beside")]) { h => for id in ids { h.el("li", "", []) { h => h.link(if id.kind() == .Run { "u m" } else { "u" }, core.short(p.title(id), 120), "$id"); h.id(id) } } }
+    h.plots(p, s)
+    let (settings, most) = (core.differing(s.all), std.num.min(look.most, s.all.len()))
+    let telling = s.names.filter { name => core.weight(name) > 0 }
+    let numbers = telling.slice(0, std.num.min(8, telling.len()))
+    h.el("section", "", [("id", "table")]) { h =>
+        h.put("p", "", "${core.count_runs(s.all, s.of)}. Only the settings that differ, and the last value of each number")
+        h.el("table", "", []) { h =>
+            h.el("tr", "", []) { h =>
+                for head in ["run", "for", "ended"] { h.put("th", "", head) }
+                for name in settings { h.put("th", "m", name) }
+                for name in numbers { h.put("th", "m n", name) }
+            }
+            for r in s.all.slice(0, most) {
+                h.el("tr", "", [("id", "run-${r.run}")]) { h =>
+                    h.el("td", "", []) { h => h.link("", "${r.run}", "${r.run}") }
+                    h.el("td", "", []) { h => h.link("", "${r.of}", "${r.of}") }
+                    h.put("td", if r.doubt.is_empty() { outcome(r.state).1 } else { "bad" }, r.says())
+                    for name in settings { h.put("td", "m", if r.settings.contains(name) { r.setting(name) } else { "" }) }
+                    for name in numbers { h.put("td", "n", if r.numbers.get_cloned(name) is .Some(n) { n.ending() } else { "" }) }
                 }
             }
-            if s.all.len() > most { h.link("rest", "${s.all.len() - most} more", "${s.at}all") }
         }
+        if s.all.len() > most { h.link("rest", "${s.all.len() - most} more", "${s.at}all") }
     }
+}
+
+/// How the main number of a run went so far.
+fn Html.spark(mut h: Html, s: Shown) {
+    if s.drawn.is_empty() { return }
+    let traces = core.plot(s.all, s.drawn[0]).traces
+    if traces.is_empty() || traces[0].points.len() < 2 { return }
+    let points = core.thinned(traces[0].points, 2 * traces[0].points.len() / 60 + 1, { p => p.1 })
+    let (x, y) = (core.Axis.new([p.0 for p in points], std.f64.INFINITY, 0.0, 1.0, 239.0), core.Axis.new([p.1 for p in points], 1000.0, 0.04, 24.0, 2.0))
+    let path = std.text.join(["${place(x.at(a))} ${place(y.at(b))}" for (a, b) in points], " ")
+    h.el("svg", "spark", [("viewBox", "0 0 240 26"), ("role", "img"), ("aria-label", s.drawn[0].clone())]) { h => h.put("path", "", "", [("d", "M$path")]) }
 }

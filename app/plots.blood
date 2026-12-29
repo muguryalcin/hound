@@ -4,10 +4,11 @@ namespace app
 /// How often the numbers of a run that is going are read again for a page, in milliseconds.
 priv const AGAIN: i64 = 5_000
 
-/// The runs that a page shows. `of` is a thread, or several: `e2,e3,r9`. The page of the project shows none, unless
-/// the owner has put a view on it.
+/// The runs that a page shows. `of` is a thread, or several: `e2,e3,r9`. The page of the project shows what is going,
+/// or all of them if the owner has put a view on it.
 fn Loaded.drawn(p: Loaded, of: str) -> Vec<core.Id> {
-    p.project.inside([id.clone() for word in of.split(",") if core.Id.parse(word) is .Some(id) && (id != core.Id.project() || !p.project.views(id).is_empty())])
+    if of == "project" && p.project.views(core.Id.project()).is_empty() { return p.project.list("runs") ?? [] }
+    p.project.inside([id.clone() for word in of.split(",") if core.Id.parse(word) is .Some(id)])
 }
 
 /// These runs, at most as many as fit on a page, with their numbers. Remembers which have to be read.
@@ -27,14 +28,15 @@ fn Loaded.measured(mut p: Loaded, runs: Vec<core.Id>) -> Vec<core.Sample> needs 
 }
 
 /// What the plots of a page show. `at` is the address of the page, `want` a number that it asks for.
-fn Loaded.shown(mut p: Loaded, of: str, at: str, want: str) -> page.Shown needs { std.sys.Fs } {
-    let runs = if of == "project" { [] } else { p.drawn(of) }
-    let all = p.measured(runs)
+/// `most` runs are drawn. Of more the page only has the numbers of the newest, because each is a file to open.
+fn Loaded.shown(mut p: Loaded, runs: Vec<core.Id>, at: str, want: str, most: u64 = std.u64.MAX) -> page.Shown needs { std.sys.Fs } {
+    let all = p.measured(if runs.len() > most { runs.slice(runs.len() - most, runs.len()) } else { runs.clone() })
     let (names, drawn): (Vec<str>, Vec<str>) = (core.all_numbers(all), [])
+    if runs.len() > most { return page.Shown { all, of: runs.len(), names, drawn, at: at.clone() } }
     if names.contains(want) { drawn.push(want.clone()) }
     // Three hundred lines weigh as much as the rest of the page three times over.
-    let most = if all.len() > page.MANY { 1u64 } else { 2 }
-    for name in names { if drawn.len() < most && core.weight(name) > 0 && !core.is_table(all, name) && !drawn.contains(name) { drawn.push(name.clone()) } }
+    let plots = if all.len() > page.MANY { 1u64 } else { 2 }
+    for name in names { if drawn.len() < plots && core.weight(name) > 0 && !core.is_table(all, name) && !drawn.contains(name) { drawn.push(name.clone()) } }
     p.read_curves_of(mut all, drawn)
     page.Shown { all, of: runs.len(), names, drawn, at: at.clone() }
 }

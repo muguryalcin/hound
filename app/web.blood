@@ -96,9 +96,9 @@ priv fn Server.look(s: Server, name: str) -> page.Look needs { std.sys.Clock, st
     if name.is_empty() { tabs.sort_by { a, b => std.Ord.cmp((b.waiting > 0, ms(b.last)), (a.waiting > 0, ms(a.last))) } } else { tabs.sort_by { a, b => std.Ord.cmp(a.name, b.name) } }
     // Pictures of a page can only be compared if they are taken at the same time.
     let at = std.time.parse_rfc3339(std.sys.Env.var("HOUND_CLOCK") ?? "") ?? std.sys.Clock.wall()
-    let (seen, looked): (Map<core.Id, u64>, Option<core.Time>) = (Map.new(), .None)
-    if (try s.projects.get(name)) is .Ok(p) { seen = p.seen(); looked = p.last_look() }
-    page.Look { name: name.clone(), now: core.Time { ms: at.ns / 1_000_000 }, zone: (std.sys.Clock.zone_offset(at) ?? 0) / 60, seen, looked, projects: tabs }
+    let (seen, visits, looked): (Map<core.Id, u64>, Map<core.Id, core.Time>, Option<core.Time>) = (Map.new(), Map.new(), .None)
+    if (try s.projects.get(name)) is .Ok(p) { seen = p.seen(); visits = p.visits(); looked = p.last_look() }
+    page.Look { name: name.clone(), now: core.Time { ms: at.ns / 1_000_000 }, zone: (std.sys.Clock.zone_offset(at) ?? 0) / 60, seen, visits, looked, projects: tabs }
 }
 
 priv fn ms(at: Option<core.Time>) -> i64 { if at is .Some(t) { t.ms } else { 0 } }
@@ -106,17 +106,26 @@ priv fn ms(at: Option<core.Time>) -> i64 { if at is .Some(t) { t.ms } else { 0 }
 /// One address inside of a project.
 priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) -> http.Reply needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
     if has(a, "all") { look.most = std.u64.MAX }
-    // A page that swaps its parts looked just now itself.
-    let looked: Option<i64> = try std.num.parse_i64(a.word("looked"))
-    if looked is .Some(ms) { look.looked = if ms > 0 { .Some(core.Time { ms }) } else { .None } }
+    look.wide = has(a, "wide")
+    look.ask = a.word("ask")
+    look.to = a.word("to")
+    // A page that swaps its parts looked just now itself, so it says what was new when it was opened: `e48:120:1754000000000`.
+    for one in a.word("seen").split(" ") {
+        let parts = one.split(":")
+        if parts.len() != 3 { continue }
+        let (n, ms) = (std.num.parse_u64(parts[1]) ?? 0, std.num.parse_i64(parts[2]) ?? 0)
+        if parts[0] == "looked" { look.looked = if ms > 0 { .Some(core.Time { ms }) } else { .None } }
+        if core.Id.parse(parts[0]) is .Some(id) { look.seen.insert(id.clone(), n); if ms > 0 { look.visits.insert(id, core.Time { ms }) } else { let _ = look.visits.remove(id) } }
+    }
     if leaf.is_empty() {
         look.intro = p.introduction() ?? ""
         look.mark = p.mark("project")
-        return http.whole("text/html", page.now(p.project, look, p.framed(core.Id.project())))
+        return http.whole("text/html", page.now(p.project, look, p.framed(core.Id.project()), [p.shown([who.going[0].clone()], "", "") for who in p.project.agents(5) if !who.going.is_empty()]))
     }
     if leaf == "graph" {
         look.mark = p.mark("project")
-        return http.whole("text/html", page.graph(p.project, look, [id for name in a.word("open").split(",") if core.Id.parse(name) is .Some(id)]))
+        let at: Option<page.Open> = if core.Id.parse(a.word("at")) is .Some(id) && id.kind() != .Chat && p.project.has(id) { .Some(p.beside(id, mut look, a)) } else { .None }
+        return http.whole("text/html", page.graph(p.project, look, [id for name in a.word("open").split(",") if core.Id.parse(name) is .Some(id)], at))
     }
     if leaf == "find" {
         let words = a.word("q").trim().clone()
@@ -126,8 +135,11 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
     if leaf == "file" { return p.file(look, a)? }
     if leaf == "seen" && a.post {
         let word = a.query.split("=")
+        let n = std.num.parse_u64((word.get_cloned(1) ?? "").split(".")[0].split("&")[0]) ?? 0
+        if word[0] == "looked" { p.sees(core.Id.project(), 0, look.now); return http.said("200 OK", "") }
         let id = p.project.named(word[0])?
-        p.sees(id, std.num.parse_u64((word.get_cloned(1) ?? "").split(".")[0]) ?? 0, look.now)
+        p.sees(id, n, look.now)
+        if has(a, "all") { for t in p.project.within(id) { if id != core.Id.project() || p.project.room_of(t) == id { p.sees(t, n, look.now) } } }
         return http.said("200 OK", "")
     }
     let want = a.word("plot")
@@ -142,18 +154,27 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
         }
         let of = core.listed(ids).replace(" ", "")
         look.mark = p.mark(of)
-        return http.whole("text/html", page.compare(p.project, look, ids, p.shown(of, "compare?of=$of&", want)))
+        return http.whole("text/html", page.compare(p.project, look, ids, p.shown(p.drawn(of), "compare?of=$of&", want)))
     }
     let id = core.Id.parse(leaf) ?? core.Id.new(.Chat, 1)
     // There is no page for a chat yet.
     if id.kind() == .Chat || !p.project.has(id) { return nothing(a.path) }
     if has(a, "out") && id.kind() == .Run { return http.Reply { packed: .Some(pack.open("${p.run_dir(id)}/out")?), policy: http.THEIRS } }
-    // The page that swaps its parts still marks what was new when it was opened.
-    if !a.word("seen").is_empty() { look.seen.insert(id.clone(), std.num.parse_u64(a.word("seen")) ?? 0) }
-    if p.checked.get_cloned(id) is .Some(c) { look.checks = c.lines }
     look.mark = p.mark("$id")
-    let shown = p.shown(leaf, "$leaf?", want)
-    http.whole("text/html", page.thread(p.project, look, id, if id.kind() == .Run { .Some(p.ran(id, if core.Place.parse("$id:${a.word("line")}") is .Line { line, .. } { line } else { 0 })) } else { .None }, .Some(shown), p.framed(id), p.changed(id)))
+    let open = p.beside(id, mut look, a)
+    http.whole("text/html", page.thread(p.project, look, open))
+}
+
+/// What a page shows of a thread besides the record.
+priv fn Loaded.beside(mut p: Loaded, id: core.Id, mut look: page.Look, a: http.Ask) -> page.Open needs { Machine } {
+    if p.checked.get_cloned(id) is .Some(c) { look.checks = c.lines }
+    p.read_lines(id)
+    look.lines = p.lines.clone()
+    // A question shows its experiments, so only runs that are right in it.
+    let runs = if id.kind() is .Question | .Project { p.project.thread(id).inside.filter { r => r.kind() == .Run } } else { p.drawn("$id") }
+    let shown = p.shown(runs, "$id?", a.word("plot"), look.most)
+    let ran: Option<page.Ran> = if id.kind() == .Run { .Some(p.ran(id, if core.Place.parse("$id:${a.word("line")}") is .Line { line, .. } { line } else { 0 })) } else { .None }
+    page.Open { id: id.clone(), ran, shown: .Some(shown), views: p.framed(id), changed: p.changed(id) }
 }
 
 /// What the README of the project says first.

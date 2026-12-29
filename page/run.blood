@@ -1,4 +1,4 @@
-/// What the page of a run has besides its thread, and the page of a file.
+/// What the thread of a run has besides its talk, and the page of a file.
 namespace page
 
 /// What is known about a run besides the record.
@@ -18,43 +18,32 @@ pub struct Ran {
     pub line: u64 = 0
 }
 
-/// How a run ended, its numbers, what is different from the one before, what it printed and its files.
-fn Html.ran(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, r: Ran, shown: Option<Shown>, changed: Option<Changed>, talks: Vec<core.Talk>) {
-    let (start, opened) = (p.started(id), p.entry(p.thread(id).opened))
-    h.part("ended", { _ => {} }) { h =>
-        let ((end, colour), took) = (outcome(k.row(id).end.split(",")[0]), core.lasted(p.took(id, look.now)))
-        h.el("p", "by", []) { h =>
-            if p.state(id) == .Deleted { return h.say("deleted") }
-            if end == "running" { h.say("Running for $took") } else if end == "ok" { h.say("Went well in $took") } else { h.put("b", colour, capital(end)); h.say(" after $took") }
-            h.say(". Started by ${called(p, opened.by)}, ${look.said(opened.at)}, on ${start.host}${if start.dir.is_empty() && start.copy.is_empty() { "" } else { " in ${"${start.copy} ${start.dir}".trim()}" }}.")
-        }
-        if !start.because.is_empty() { h.put("p", "by", "Because: ${start.because}") }
-        for n in p.posts(id) { if p.entry(n).what is .Judged { .. } { h.put("p", "but red", p.text(n)) } }
-        h.doubts(p, k, id)
-    }
+/// How a run ended, in the head of its thread.
+fn Html.ended(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
+    if p.state(id) == .Deleted { return }
+    let (start, by) = (p.started(id), p.entry(p.thread(id).opened))
+    let ((end, colour), took) = (outcome(k.row(id).end.split(",")[0]), core.lasted(p.took(id, look.now)))
+    h.put("p", "a $colour", if end == "running" { "Running for $took" } else if end == "ok" { "Went well in $took" } else { "${end[0..1].upper()}${end[1..]} after $took" })
+    let dir = "${start.copy} ${start.dir}".trim().clone()
+    h.el("p", "meta", []) { h => h.put("b", "", p.known_as(by.by)); h.say(" started it, ${look.said(by.at)}, on ${start.host}${if dir.is_empty() { "" } else { " in $dir" }}${if start.because.is_empty() { "" } else { ". Because: ${start.because}" }}") }
+    for n in p.posts(id) { if p.entry(n).what is .Judged { .. } { h.put("p", "s bad", p.text(n)) } }
+}
+
+/// Its numbers, what it printed and its files.
+fn Html.ran(mut h: Html, p: core.Project, look: Look, id: core.Id, r: Ran, shown: Option<Shown>) {
     if shown is .Some(s) && !s.all.is_empty() && !s.names.is_empty() {
-        h.part("numbers", { _ => {} }) { h =>
-            h.put("h2", "s", "Its numbers")
+        h.el("section", "", [("id", "numbers")]) { h =>
             h.el("div", "nums", []) { h =>
                 for name in s.names.slice(0, std.num.min(3, s.names.len())) {
                     let .Some(n) = s.all[0].numbers.get_cloned(name) else { continue }
-                    h.el("div", "", []) { h =>
-                        h.put("b", "", n.ending())
-                        h.put("span", "q", "$name${if n.count > 1 && !core.is_table(s.all, name) { ", from ${core.brief(n.first.value)}" } else { "" }}")
-                    }
+                    h.el("div", "", []) { h => h.put("b", "", n.ending()); h.put("span", "s dim", "$name${if n.count > 1 && !core.is_table(s.all, name) { ", from ${core.brief(n.first.value)}" } else { "" }}") }
                 }
             }
         }
         h.plots(p, s)
     }
-    if changed is .Some(c) && !c.rows.is_empty() {
-        h.part("changed", { _ => {} }) { h =>
-            h.el("h2", "s", []) { h => h.say("Different from "); h.link("u", "${c.since}", "${c.since}"); h.say(", the one before it") }
-            h.differs(c)
-        }
-    }
-    h.part("printed", { h => h.talks(p, look, k, id, talks, "runs"); h.talks(p, look, k, id, talks, "result") }) { h =>
-        h.el("h2", "s", []) { h =>
+    h.el("section", "", [("id", "printed")]) { h =>
+        h.el("h2", "", []) { h =>
             h.say(r.head())
             if r.line > 0 { h.link("u", "the end", "$id"); h.say(" ") }
             if !r.printed.is_empty() { h.link("u", "all of it", "$id?out") }
@@ -67,19 +56,17 @@ fn Html.ran(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, r: 
     ]
     files = files.filter { f => !f.1.is_empty() }
     if files.is_empty() && r.partly.is_empty() { return }
-    h.part("files", { _ => {} }) { h =>
-        h.put("h2", "s", "Files")
-        h.el("dl", "how", []) { h =>
-            for (what, paths, link) in files {
-                h.put("dt", "", what)
-                h.el("dd", "", []) { h =>
-                    let most = std.num.min(look.most, paths.len())
-                    for i in 0..most { if i > 0 { h.say(", ") }; h.jump(link, paths[i]) }
-                    if paths.len() > most { h.say(" "); h.link("rest", "${paths.len() - most} more", "?all") }
-                }
+    h.el("section", "", [("id", "files")]) { h =>
+        h.put("h2", "", "Files")
+        for (what, paths, link) in files {
+            h.el("p", "s", []) { h =>
+                h.put("span", "dim", "$what ")
+                let most = std.num.min(look.most, paths.len())
+                for i in 0..most { if i > 0 { h.say(", ") }; h.jump(link, paths[i]) }
+                if paths.len() > most { h.say(" "); h.link("rest", "${paths.len() - most} more", "$id?all") }
             }
-            if !r.partly.is_empty() { h.put("dt", "", "Not seen"); h.put("dd", "", r.partly) }
         }
+        if !r.partly.is_empty() { h.put("p", "s dim", "Not seen: ${r.partly}") }
     }
 }
 
@@ -99,10 +86,10 @@ priv fn Html.numbered(mut h: Html, id: str, lines: Vec<str>, first: u64, line: u
 
 /// A text file of the project. `line` is marked, 0 marks none, and `when` says from when the content is.
 pub fn file(p: core.Project, look: Look, path: str, line: u64, text: str, when: str) -> str {
-    frame(p, look, Known.of(p), path, core.Id.project(), "", "file") { h =>
-        h.part("top", { _ => {} }) { h =>
+    frame(p, look, Known.of(p), Frame { title: path.clone(), here: "file", of: "file", side: false }, { h =>
+        h.el("div", "scroll", [("id", "room-talk")]) { h =>
             h.el("h1", "cmd", []) { h => h.say("$path "); h.put("span", "id", when) }
             h.numbered("text", text.lines(), 1, line)
         }
-    }
+    }, { _ => {} })
 }

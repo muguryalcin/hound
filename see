@@ -22,7 +22,7 @@ TABS = 2 # one takes a quarter longer, a third one saves only 0.2 s
 # The words, and all that the picture is made from.
 LOOK = """(async () => {
   const files = await Promise.all(['/page.css', '/page.js'].map(async f => (await fetch(f)).text())), page = document.documentElement
-  return { status: performance.getEntriesByType('navigation')[0].responseStatus, words: document.body.innerText, from: [page.outerHTML, ...files], tall: Math.min(page.scrollHeight, 8000) }
+  return { status: performance.getEntriesByType('navigation')[0].responseStatus, words: document.body.innerText, from: [page.outerHTML, ...files], tall: Math.min(Math.max(page.scrollHeight, ...[...document.querySelectorAll('.scroll')].map(s => s.scrollHeight - s.clientHeight + innerHeight)), 8000) }
 })()"""
 # Before and after side by side, from the first row that differs to the last one. Chrome can read its own pictures.
 JOIN = """(async (...both) => {
@@ -109,7 +109,10 @@ class Chrome:
             words = seen["words"] + "".join(f"\nerror in the script: {e.get('exception', {}).get('description', e['text'])}" for e in self.errors[tab])
             # A picture takes most of the time, and the same page, style and script give the same one.
             made = json.dumps([form, state.plant, seen["from"]])
-            if made not in self.known: self.known[made] = self.ask("Page.captureScreenshot", tab, captureBeyondViewport=True, optimizeForSpeed=True, clip={"x": 0, "y": 0, "width": width, "height": seen["tall"], "scale": 1})["data"]
+            if made not in self.known:
+                # What scrolls inside of a page shows in full only in a window as high as that.
+                if seen["tall"] > 800: self.ask("Emulation.setDeviceMetricsOverride", tab, width=width, height=seen["tall"], deviceScaleFactor=1, mobile=False)
+                self.known[made] = self.ask("Page.captureScreenshot", tab, captureBeyondViewport=True, optimizeForSpeed=True, clip={"x": 0, "y": 0, "width": width, "height": seen["tall"], "scale": 1})["data"]
             # Else the pages of before stay in memory until the end.
             self.ask("HeapProfiler.collectGarbage", tab)
             return words, base64.b64decode(self.known[made])

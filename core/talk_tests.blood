@@ -201,17 +201,6 @@ test "whoever closes an experiment hears what is open there" {
     assert said.starts_with("e1 done") && said.contains("\nopen        e1.6  mistake on r1:1") && !said.contains("YOUR TURN")
 }
 
-
-test "who somebody is depends on the experiment" {
-    let d = read_day()?
-    let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
-    let _ = d.type("new 'Does the colour matter?' -u why --own x")
-    let e = [Id.new(.Experiment, 1), Id.new(.Experiment, 2)]
-    let (c1, c2) = (By.Agent { chat: Id.new(.Chat, 1) }, By.Agent { chat: Id.new(.Chat, 2) })
-    assert d.project.role(e[0], .Owner) == "you" && d.project.role(e[0], c1) == "author" && d.project.role(e[0], c2) == "checker"
-    assert d.project.role(e[1], c1) == "claude from e1" && d.project.role(Id.new(.Run, 1), c1) == "author"
-}
-
 test "who is called by name hears it once, wherever they work, and it is their turn until they do something there" {
     let d = read_day()?
     let _ = d.type("new 'Does the colour matter?' -u why --own x")

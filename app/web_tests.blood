@@ -89,12 +89,15 @@ test "what the owner saw is kept, and an older page takes nothing back" {
         let a: Option<Caller> = .Some(Caller { program: "claude", session: "1" })
         let _ = s.ask("/h/mail", "/aa", a, ["new", "the split", "--own", "x", "-u", WHY])?
         let _ = s.ask("/h/mail", "/aa", a, ["note", "e1", "look here"])?
-        assert s.text("/aa/e1").contains("<article class=\"new\"")
         let all = lines("aa") - 1
+        let _ = s.visit(0, -1, typed("POST /aa/seen?e1=${all - 1}", []))
+        assert s.text("/aa/e1").contains("New since you were here")
         for n in ["$all", "2", "99"] { let _ = s.visit(0, -1, typed("POST /aa/seen?e1=$n", [])) }
         let p = Loaded.load("/h", "aa")?
         assert p.seen().get_cloned(core.Id.new(.Experiment, 1)) == .Some(all)
-        assert !s.text("/aa/e1").contains("<article class=\"new\"")
+        assert p.visits().contains(core.Id.new(.Experiment, 1)) && !s.text("/aa/e1").contains("New since you were here")
+        // An open page still marks what was new when it was opened.
+        assert s.text("/aa/e1?seen=e1%3A${all - 1}%3A0").contains("New since you were here")
     }
 }
 

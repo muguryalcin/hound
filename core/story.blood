@@ -1,39 +1,5 @@
-/// What a page tells about threads: how they build on each other, what no longer holds, and how a long text begins.
+/// What a page tells about threads: what no longer holds, and how a long text begins.
 namespace core
-
-/// One thread of a trail. It hangs on the one above it that it builds on, by a line that comes from the lane `from`.
-/// `through` are the lanes of others that only pass by, and `goes_on` says that something further down builds on it.
-@derive(Eq)
-pub struct Stop { pub id: Id, pub lane: u64, pub from: Option<u64>, pub through: Vec<u64>, pub goes_on: bool }
-
-/// These threads in the order they were opened. The last one that builds on another goes on in its lane, the others
-/// leave it to the right.
-pub fn Project.trail(p: Project, t: Ties, ids: Vec<Id>) -> Vec<Stop> {
-    let all = ids.clone()
-    all.sort_by { a, b => std.Ord.cmp(p.thread(a).opened, p.thread(b).opened) }
-    let (at, on, last): (Map<Id, u64>, Vec<Option<u64>>, Map<u64, u64>) = (Map.new(), [], Map.new())
-    for i in 0..all.len() {
-        let main = (t.on.get_cloned(all[i]) ?? []).find { g => at.contains(g) }
-        let closest: Option<u64> = if main is .Some(g) { at.get_cloned(g) } else { .None }
-        if closest is .Some(j) { last.insert(j, i) }
-        on.push(closest)
-        at.insert(all[i].clone(), i)
-    }
-    // Whose line is in each lane, or none.
-    let (lanes, stops): (Vec<Option<u64>>, Vec<Stop>) = ([], [])
-    for i in 0..all.len() {
-        let from: Option<u64> = if on[i] is .Some(j) { .Some(stops[j].lane) } else { .None }
-        let same = if on[i] is .Some(j) { last.get_cloned(j) == .Some(i) } else { false }
-        let lane = if same { from ?? 0 } else { lanes.find_index({ l => l is .None }) ?? lanes.len() }
-        if lane == lanes.len() { lanes.push(.None) }
-        lanes[lane] = .None
-        let through = [l for l in 0..lanes.len() if lanes[l] is .Some(_)]
-        let goes_on = last.contains(i)
-        if goes_on { lanes[lane] = .Some(i) }
-        stops.push(Stop { id: all[i].clone(), lane, from, through, goes_on })
-    }
-    stops
-}
 
 /// Threads that no longer hold because of one entry: `first` are those that it hits, and `on` stand on them.
 pub struct Fallen { pub why: u64, pub first: Vec<Id>, pub on: Vec<Id> }
@@ -59,25 +25,25 @@ pub fn Project.doubted(p: Project, id: Id) -> Vec<u64> {
     posts.filter { n => n > since && p.entry(n).what is .Mark { sign: .Mistake | .Look, .. } && !fine.contains(p.name(n)) }
 }
 
-/// Why the answer of a thread may not hold, and what is doubtful in a question: whether something fell, who says so, and the reason.
+/// Why the answer of a thread may not hold: whether something fell, who says so, and the reason. Of a question also what is
+/// doubtful in the experiments behind its answer.
 pub fn Project.doubts_in(p: Project, id: Id, doubts: Map<str, u64>) -> Vec<(bool, str, str)> {
     let all: Vec<(bool, str, str)> = []
-    for n in p.posts(id) { if p.entry(n).what is .Mark { sign: .Wrong, on, text } && on == (Place.Whole { id: id.clone() }) { all.push((true, "Wrong: ", text.clone())) } }
-    if doubts.get_cloned("$id") is .Some(n) { all.push((true, "Check again: ", if p.text(n).is_empty() { "something it stands on was taken back" } else { short(p.text(n), 200) })) }
-    let (marks, who): (Vec<u64>, Vec<str>) = (p.doubted(id), [])
-    for n in marks { let name = p.whom(id, p.entry(n).by); if !who.contains(name) { who.push(name) } }
-    if !marks.is_empty() { all.push((false, "Doubted by ${std.text.join(who, " and ")}. ", short(p.text(marks[0]), 200))) }
-    if id.kind() != .Question { return all }
-    let tried = p.listed_in(id, .Experiment)
-    let again = tried.count { t => doubts.contains("$t") }
-    let doubted = tried.count { t => !doubts.contains("$t") && !p.doubted(t).is_empty() }
-    if again > 0 { all.push((true, "", "$again of its ${some(tried.len(), "experiment")} ${if again == 1 { "has" } else { "have" }} to be checked again.")) }
-    if doubted > 0 { all.push((false, "", "$doubted of its ${some(tried.len(), "experiment")} ${if doubted == 1 { "is" } else { "are" }} doubted.")) }
+    for n in p.posts(id) { if p.entry(n).what is .Mark { sign: .Wrong, on, text } && on == (Place.Whole { id: id.clone() }) { all.push((true, "${p.known_as(p.entry(n).by)} found it wrong: ", text.clone())) } }
+    let fell = doubts.get_cloned("$id") ?? 0
+    if fell > 0 { all.push((true, "Has to be checked again. ", if p.text(fell).is_empty() { "Something it stands on was taken back" } else { short(p.text(fell), 200) })) }
+    let behind: Vec<Id> = [id.clone()]
+    if id.kind() == .Question && p.result(id) is .Some(_) { behind.append_move(p.grounds(id)) }
+    for t in behind {
+        if t != id && doubts.get_cloned("$t") is .Some(n) { if n != fell { all.push((true, "$t has to be checked again. ", short(p.text(n), 200))) }; continue }
+        let marks = p.doubted(t)
+        if marks.is_empty() { continue }
+        let who: Vec<str> = []
+        for n in marks { let name = p.known_as(p.entry(n).by); if !who.contains(name) { who.push(name) } }
+        all.push((false, "Not safe yet. ${either(who, 3)} doubt${if who.len() == 1 && who[0] != "You" { "s" } else { "" }} ${if t == id { "it" } else { "$t" }}: ", short(p.text(marks[0]), 200)))
+    }
     all
 }
-
-/// `the checker`, for the middle of a sentence.
-pub fn Project.whom(p: Project, id: Id, by: By) -> str { let role = p.role(id, by); if role is "checker" | "author" { "the $role" } else { role } }
 
 /// What of one kind is in a thread and in the lists.
 pub fn Project.listed_in(p: Project, id: Id, kind: Kind) -> Vec<Id> { p.within(id).filter { t => t.kind() == kind && p.state(t) != .Deleted && !p.is_hidden(t) } }
@@ -86,22 +52,19 @@ pub fn Project.listed_in(p: Project, id: Id, kind: Kind) -> Vec<Id> { p.within(i
 pub fn Project.unanswered(p: Project, id: Id) -> str {
     let runs = p.within(id).filter { t => t.kind() == .Run && p.state(t) != .Deleted }
     let going = runs.count { r => p.state(r) == .Running }
+    if id.kind() == .Question {
+        let tried = p.listed_in(id, .Experiment).filter { t => p.state(t) != .Idea }
+        let have = tried.count { t => p.result(t) is .Some(_) }
+        if have > 0 { return "No answer yet, $have of ${some(tried.len(), "experiment")} ${if have == 1 { "has" } else { "have" }} one" }
+    }
     if going > 0 { return "${some(going, "run")} going${if runs.len() > going { ", ${runs.len() - going} done" } else { "" }}" }
     if id.kind() == .Question { return if p.listed_in(id, .Experiment).any({ t => p.state(t) != .Idea }) { "No answer yet" } else { "Nobody has tried it yet" } }
     if p.state(id) == .Idea { return "An idea, nobody tried it yet" }
     if runs.is_empty() { "No answer yet" } else { "No answer yet, ${some(runs.len(), "run")} done" }
 }
 
-/// What a thread builds on, what goes on from it, and who else names it. An experiment says it for its runs.
-pub fn Project.around(p: Project, id: Id) -> Vec<(str, Vec<Id>)> {
-    let on = [t.id.clone() for t in p.threads if p.state(t.id) != .Deleted && p.grounds(t.id).contains(id)]
-    let named: Vec<Id> = []
-    for e in p.entries {
-        if e.thread == id || p.is_gone(e.n) || e.what is .Linked || on.contains(e.thread) || named.contains(e.thread) || e.thread == Id.project() { continue }
-        if p.text(e.n).contains("$id") && names(p.text(e.n)).contains(id) { named.push(e.thread.clone()) }
-    }
-    [(label.clone(), ids.filter { t => t.kind() != .Run || !ids.contains(p.thread(t).parent) }) for (label, ids) in [("Builds on", p.grounds(id)), ("Goes on in", on), ("Named in", named)] if !ids.is_empty()]
-}
+/// The experiments and questions that build on this one.
+pub fn Project.goes_on(p: Project, id: Id) -> Vec<Id> { [t.id.clone() for t in p.threads if t.id.kind() is .Question | .Experiment && p.state(t.id) != .Deleted && p.grounds(t.id).contains(id)] }
 
 /// The post that wants something of the owner: what waits, or what was said last to their own comment.
 pub fn Project.wants(p: Project, n: u64) -> u64 {
@@ -118,7 +81,10 @@ pub fn headline(text: str) -> (str, str) {
     let line = std.text.trim_matches(all[0..end].clone(), "# ").clone()
     // A table or a list says nothing without its other lines.
     if ["|", "- ", "* ", "```", "1. ", ">"].any({ sign => line.starts_with(sign) }) { return ("", all) }
-    let first = short(line, 160)
+    // One word like "Yes." is no answer yet, so a short sentence takes the next one along.
+    let end_of: Option<u64> = if line.len() > 90 { sentence_end("$line ", 40) } else { .None }
+    if end_of is .Some(at) && at < line.len() && at <= 240 { return (line[0..at].clone(), "${line[at..].trim()}${all[end..]}") }
+    let first = short(line, 240)
     if first == line { (line, all[end..].trim().clone()) } else { (first, all) }
 }
 

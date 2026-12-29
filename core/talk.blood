@@ -44,23 +44,11 @@ pub fn Project.talks(p: Project, id: Id) -> Vec<Talk> {
     all
 }
 
-/// Who somebody is in an experiment: "you", "author", "checker", or "claude from e46".
-pub fn Project.role(p: Project, id: Id, by: By) -> str {
-    if by.is_owner() { return "you" }
-    let .Some(chat) = by.chat() else { return "hound" }
-    let here = p.experiment_of(id)
-    if p.workers(here).contains(chat) { return "author" }
-    if p.posts(here).any({ n => p.entry(n).by.chat() == .Some(chat.clone()) && p.entry(n).what is .Read | .Mark }) { return "checker" }
-    let (name, last) = (p.who(.Agent { chat: chat.clone() }, .Hound), Id.project())
-    for e in p.entries { if e.by.chat() == .Some(chat.clone()) && e.thread.kind() == .Experiment && !(e.what is .Read | .ReadEnd | .Mark | .Note | .Answered | .Heard) { last = e.thread.clone() } }
-    if last == Id.project() { name } else { "${name.split(" ")[0]} from $last" }
-}
-
 /// A run belongs to its experiment, if it has one.
 priv fn Project.experiment_of(p: Project, id: Id) -> Id { if id.kind() == .Run && p.thread(id).parent != Id.project() { p.thread(id).parent.clone() } else { id.clone() } }
 
 /// The conversations that began in this thread: a comment and everything that answers it.
-priv fn Project.chains(p: Project, id: Id) -> Vec<Vec<u64>> {
+fn Project.chains(p: Project, id: Id) -> Vec<Vec<u64>> {
     let (all, home): (Vec<Vec<u64>>, Map<u64, u64>) = ([], Map.new())
     for n in p.posts(id) {
         let e = p.entry(n)
@@ -360,12 +348,13 @@ fn Project.note_seen(mut p: Project, call: Call, say: str) {
 pub fn Project.check(p: Project, id: Id) -> Option<u64> {
     let asked = p.posts(id).filter { n => p.entry(n).what is .Check }
     let last = asked.try_pop() ?? return .None
-    if p.was_read(id, last) { .None } else { .Some(last) }
+    if p.reader(id, last) is .Some(_) { .None } else { .Some(last) }
 }
 
-/// Whether somebody else began to read it after an entry, and ended.
-fn Project.was_read(p: Project, id: Id, after: u64) -> bool {
-    p.posts(id).any { n => n > after && p.entry(n).what is .ReadEnd && !p.has_worked(p.entry(n).by, id) && p.readings(id, p.entry(n).by).any({ r => r.end == n && r.first > after }) }
+/// Who else began to read it after an entry, and ended last.
+pub fn Project.reader(p: Project, id: Id, after: u64) -> Option<By> {
+    let ends = p.posts(id).filter { n => n > after && p.entry(n).what is .ReadEnd && !p.has_worked(p.entry(n).by, id) && p.readings(id, p.entry(n).by).any({ r => r.end == n && r.first > after }) }
+    ends.try_pop().map { move n => p.entry(n).by.clone() }
 }
 
 /// Whether a reading ended that somebody had asked for.

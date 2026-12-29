@@ -143,7 +143,7 @@ pub fn Project.who(p: Project, by: By, asks: By) -> str {
 }
 
 /// Whose helper somebody is, so that nobody takes them for a stranger.
-fn Project.kin(p: Project, by: By, id: Id) -> str {
+pub fn Project.kin(p: Project, by: By, id: Id) -> str {
     let .Some(chat) = by.chat() else { return "" }
     let (above, here) = (p.starters(chat), p.workers(id))
     if above.is_empty() { return "" }

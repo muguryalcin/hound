@@ -107,7 +107,7 @@ priv fn Loaded.changed_later(p: Loaded, id: core.Id) -> Vec<core.Change> needs {
 }
 
 /// What a run printed.
-priv fn Loaded.printed(p: Loaded, run: core.Id) -> Option<str> needs { std.sys.Fs } {
+fn Loaded.printed(p: Loaded, run: core.Id) -> Option<str> needs { std.sys.Fs } {
     let (f, bytes) = (pack.open("${p.run_dir(run)}/out") ?? return .None, std.bytes.Bytes.new())
     if f.lengths.len() > MOST_OUTPUT || (try f.read(0, MOST_OUTPUT, mut bytes)).is_err() { return .None }
     .Some(bytes.into_str_lossy())

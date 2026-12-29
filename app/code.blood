@@ -159,6 +159,21 @@ pub fn Code.have(c: Code, prints: Vec<str>) -> Vec<str> needs { std.sys.Process 
     lines.filter { l => !l.is_empty() && !l.ends_with(" missing") }
 }
 
+/// The texts of kept files by their prints, without those that are gone. One git for all of them.
+pub fn Code.contents(c: Code, prints: Vec<str>) -> Map<str, str> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    let (all, out, at): (Map<str, str>, Vec<u8>, u64) = (Map.new(), c.git(c.dir, ["cat-file", "--batch"], c.ours(c.dir, ""), "${std.text.join(prints, "\n")}\n")?, 0)
+    // PRINT blob LENGTH, the text and an empty line, or PRINT missing
+    while std.bytes.find_byte_opt(out[at..], '\n') is .Some(end) {
+        let head = std.text.from_utf8_lossy(out[at..at + end]).split(" ")
+        at += end + 1
+        if head.len() < 3 { continue }
+        let next = std.num.min(at + (std.num.parse_u64(head[2]) ?? 0), out.len())
+        all.insert(head[0].clone(), std.text.from_utf8_lossy(out[at..next]))
+        at = std.num.min(next + 1, out.len())
+    }
+    all
+}
+
 /// The name of the content that a file has now. Empty if there is none.
 pub fn Code.now(c: Code, path: str) -> str needs { std.sys.Process } {
     (c.text(c.dir, ["hash-object", "--no-filters", "--", path.clone()], c.ours(c.dir, ""), "") ?? "").trim()

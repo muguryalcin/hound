@@ -5,8 +5,9 @@ namespace page
 /// The title of the page.
 priv const HANGS: str = "How it hangs together"
 
-/// `open` are the lanes that somebody opened by hand. Those in which something is new or going on are open anyway.
-pub fn graph(p: core.Project, look: Look, open: Vec<core.Id>) -> str {
+/// `open` are the lanes that somebody opened by hand. Those in which something is new or going on are open anyway. `at` is the
+/// thread that stands beside the graph.
+pub fn graph(p: core.Project, look: Look, open: Vec<core.Id>, at: Option<Open> = .None) -> str {
     let (k, cards, early): (Known, Map<core.Id, Card>, std.Set<core.Id>) = (Known.of(p), Map.new(), std.Set.new())
     for id in k.ties.on.keys() {
         let c = Card.of(p, look, k, id)
@@ -17,25 +18,29 @@ pub fn graph(p: core.Project, look: Look, open: Vec<core.Id>) -> str {
     let shown = early.clone()
     for q in open { let _ = shown.insert(q.clone()) }
     let (g, red) = (p.graph(k.ties, early, shown), p.passed_on())
-    frame(p, look, k, HANGS, core.Id.project(), "", "project") { h =>
+    let lanes = if open.is_empty() { "graph?" } else { "graph?open=${core.listed(open).replace(" ", "")}&" }
+    let id: Option<core.Id> = if at is .Some(o) { .Some(o.id.clone()) } else { .None }
+    let here = Look { open: if id is .Some(t) { "$t" } else { "" }, ..look.clone() }
+    let f = Frame { title: HANGS, here: "graph", open: id.clone(), of: "project", read: here.open.clone(), side: false, held: if id is .Some(t) { [t.clone()] } else { [] } }
+    frame(p, here, k, f, { h => h.el("div", "scroll", [("id", "room-talk")]) { h =>
         h.el("section", "", [("id", "graph")]) { h =>
             h.put("h1", "", HANGS, [("id", "graph-title")])
-            if cards.is_empty() { return h.put("p", "lead q", "No experiments yet.", [("id", "legend")]) }
-            h.el("p", "", [("id", "legend")]) { h => for (class, what) in [("fresh", "new to you"), ("bad", "stands on a mistake"), ("idea", "only an idea"), ("way", "the right one builds on the left one")] { h.put("i", class, ""); h.put("span", "", what) } }
+            if cards.is_empty() { return h.put("p", "why", "No experiments yet.", [("id", "legend")]) }
+            h.el("p", "", [("id", "legend")]) { h => for (class, what) in [("fresh", "new to you"), ("fell", "stands on a mistake"), ("idea", "only an idea"), ("way", "the right one builds on the left one")] { h.put("i", class, ""); h.put("span", "", what) } }
             h.el("div", "", [("id", "canvas")]) { h =>
-                for lane in g.lanes { h.lane(p, k, lane, cards, open, early.contains(lane.id)) }
+                for lane in g.lanes { h.lane(p, k, lane, cards, open, early.contains(lane.id), lanes, id) }
                 h.el("svg", "", [("id", "lines"), ("width", "${g.width}"), ("height", "${g.height}")]) { h =>
-                    for w in g.ways { let name = "${w.from}-${w.to}"; h.put("path", if red.contains(name) { "bad" } else { "" }, "", [("id", name), ("d", rounded(w.corners))]) }
+                    for w in g.ways { let name = "${w.from}-${w.to}"; h.put("path", if red.contains(name) { "fell" } else { "" }, "", [("id", name), ("d", rounded(w.corners))]) }
                     for lane in g.lanes {
                         if lane.folded { for s in lane.seats { if cards.get_view(s.id) is .Some(c) {
-                            h.el("a", c.class, [("href", "${s.id}")]) { h => h.put("title", "", "${s.id} ${c.title} ${c.answer}"); h.put("circle", "", "", [("cx", "${s.x}"), ("cy", "${s.y}"), ("r", "5")]) }
+                            h.el("a", c.class, [("href", "${lanes}at=${s.id}")]) { h => h.put("title", "", "${s.id} ${c.title} ${c.answer}"); h.put("circle", "", "", [("cx", "${s.x}"), ("cy", "${s.y}"), ("r", "5")]) }
                         } } }
                         if lane.more > 0 { h.put("text", "", "and ${lane.more} more", [("x", "209"), ("y", "${lane.top + 60}")]) }
                     }
                 }
             }
         }
-    }
+    } }) { h => if at is .Some(o) { h.thread(p, here, k, o, lanes[0..lanes.len() - 1].clone(), 30_000) } }
 }
 
 /// What a card says.
@@ -43,9 +48,8 @@ priv struct Card { title: str, answer: str, who: str, words: Vec<(str, str)>, an
 
 priv fn Card.of(p: core.Project, look: Look, k: Known, id: core.Id) -> Card {
     let (words, wrong, idea): (Vec<(str, str)>, bool, bool) = ([], k.doubts.contains("$id"), p.state(id) == .Idea)
-    if !p.doubted(id).is_empty() { words.push(("disputed", "red")) }
     let (say, colour) = state(p, look, k, id)
-    if !["", "new", "idea"].any({ word => word == say }) { words.push((say, colour)) }
+    if say != "" && say != "new" { words.push((say, colour)) }
     let (needs, fresh) = (!words.is_empty(), look.is_new(p, id))
     if words.is_empty() && (idea || p.is_checked(id)) { words.push((if idea { "idea" } else { "checked" }, "")) }
     let result = p.result(id)
@@ -53,22 +57,22 @@ priv fn Card.of(p: core.Project, look: Look, k: Known, id: core.Id) -> Card {
     let answer = if result is .Some(n) { let (first, rest) = core.headline(p.text(n)); if first.is_empty() { rest } else { first } } else { p.unanswered(id) }
     Card {
         title: core.short(p.title(id), 56), answer: plain_words(answer, 56), words, answered: result is .Some(_), wrong, idea, needs, fresh
-        class: std.text.join([name.clone() for (name, is) in [("fresh", fresh), ("bad", wrong), ("idea", idea)] if is], " ")
-        who: if by.is_owner() { "You" } else { capital(p.who(hand(by), .Hound)) }
+        class: std.text.join([name.clone() for (name, is) in [("fresh", fresh), ("fell", wrong), ("idea", idea)] if is], " ")
+        who: std.text.join(p.known_as(hand(by)).split(" ").slice(0, if by.is_owner() { 1 } else { 2 }), " ")
     }
 }
 
 priv fn plain_words(text: str, most: u64) -> str { core.short(text.replace("**", "").replace("`", ""), most) }
 
-priv fn Html.lane(mut h: Html, p: core.Project, k: Known, lane: core.Lane, cards: Map<core.Id, Card>, open: Vec<core.Id>, early: bool) {
+priv fn Html.lane(mut h: Html, p: core.Project, k: Known, lane: core.Lane, cards: Map<core.Id, Card>, open: Vec<core.Id>, early: bool, lanes: str, beside: Option<core.Id>) {
     let id = lane.id
     let whole = id == core.Id.project()
     let title = if whole { "Without a question" } else { p.title(id) }
     let others = core.listed(open.filter { q => q != id }).replace(" ", "")
     h.el("div", if lane.folded { "lane folded" } else { "lane" }, [("id", "lane-$id")]) { h =>
-        h.el("header", "", []) { h =>
+        h.el("hgroup", "", []) { h =>
             // A click anywhere in a folded lane opens it. The dots lie above that.
-            h.link("", title, if lane.folded { "graph?open=${if others.is_empty() { "" } else { "$others," }}$id#lane-$id" } else if whole { "project#loose" } else { "$id" })
+            h.link("", title, if lane.folded { "graph?open=${if others.is_empty() { "" } else { "$others," }}$id#lane-$id" } else if whole { "project" } else { "$id" })
             if !whole { h.put(if k.doubts.contains("$id") { "del" } else { "p" }, "", if p.result(id) is .Some(n) { plain_words(core.headline(p.text(n)).0, 130) } else { p.unanswered(id) }) }
             if !lane.folded && !early { h.link("u", "Fold", "graph${if others.is_empty() { "" } else { "?open=$others" }}") }
         }
@@ -79,15 +83,15 @@ priv fn Html.lane(mut h: Html, p: core.Project, k: Known, lane: core.Lane, cards
             while at.0 < s.row { h.shut("div"); h.open("div"); at = (at.0 + 1, 0) }
             while at.1 < s.col { h.open("hr"); at.1 += 1 } // An empty place, as short as it can be written.
             at.1 += 1
-            if cards.get_view(s.id) is .Some(c) { h.card(s.id, c) }
+            if cards.get_view(s.id) is .Some(c) { h.spot(s.id, c, "${lanes}at=${s.id}", beside is .Some(it) && it == s.id) }
         }
         h.shut("div")
     }
 }
 
-priv fn Html.card(mut h: Html, id: core.Id, c: Card) {
+priv fn Html.spot(mut h: Html, id: core.Id, c: Card, to: str, on: bool) {
     // Short tags: 500 cards make half of the page.
-    h.el("a", c.class, [("href", "$id")]) { h =>
+    h.el("a", if on { std.text.trim("${c.class} on") } else { c.class.clone() }, [("href", to.clone())]) { h =>
         h.put("span", "", c.title)
         if !c.idea { h.put(if !c.answered { "p" } else if c.wrong { "del" } else { "b" }, "", c.answer) }
         h.el("i", "", []) { h => h.say("$id ${c.who}"); for (say, colour) in c.words { h.put("em", colour, say) } }
@@ -115,54 +119,39 @@ priv fn step(a: (u64, u64), b: (u64, u64)) -> (i64, i64, i64) {
     (long, x / long, y / long)
 }
 
-/// What the head of an experiment names under a label: the first three, and how many more there are. The first of all is the one it hangs on in the graph.
-fn Known.named(k: Known, id: core.Id, label: str) -> (Vec<core.Id>, u64) {
-    let all = match label { "Builds on" => k.ties.on.get_cloned(id), "Goes on in" => k.ties.next.get_cloned(id), _ => Option<Vec<core.Id>>.None }
-    let ids = all ?? []
-    let most = std.num.min(3, ids.len())
-    (ids.slice(0, most), ids.len() - most)
-}
-
-fn Html.hangs(mut h: Html, p: core.Project, k: Known, id: core.Id) {
-    if !k.ties.next.contains(id) && k.named(id, "Builds on").0.is_empty() { return }
-    h.el("p", "by", []) { h =>
-        for label in ["Builds on", "Goes on in"] {
-            let (ids, more) = k.named(id, label)
-            for i in 0..ids.len() { h.say(if i == 0 { "$label " } else if i + 1 == ids.len() && more == 0 { " and " } else { ", " }); h.link("", p.title(ids[i]), "${ids[i]}"); h.id(ids[i]) }
-            if !ids.is_empty() { h.say(if more > 0 { " and $more more. " } else { ". " }) }
-        }
-        h.link("", "See it in the graph", "graph?open=${k.ties.question(id)}")
-    }
-}
-
 pub const GRAPH_CSS: str = r##"
 /* The graph. Its sizes are those of core/graph.blood. */
-body:has(#graph) { max-width: none; }
-#main > #graph { max-width: none; overflow-x: auto; }
+body.thread:not(.full):has(#graph) { grid-template-columns: 236px minmax(0, 1fr) minmax(0, 560px); }
+#room-talk > #graph { max-width: none; }
+.thread .room .scroll:has(#graph) { padding: 16px 28px 26px; }
+.lane a:hover { text-decoration: none; }
+#canvas .on { background: var(--fill); }
+@media (max-width: 1240px) { body.thread:not(.full):has(#graph) { grid-template-columns: minmax(0, 1fr) 480px; } }
+@media (max-width: 900px) { body.thread:not(.full):has(#graph) { grid-template-columns: minmax(0, 1fr); } }
 #legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; margin: 10px 0 22px; color: var(--soft); }
 #legend i { width: 15px; height: 11px; border: 1px solid var(--dot); border-radius: 3px; }
 #legend span { margin-right: 14px; }
 #legend .way { width: 22px; height: 0; border-width: 1px 0 0; }
 #canvas { position: relative; width: max-content; min-width: 100%; }
-#canvas .bad, #legend .bad { border-color: var(--bad); }
+#canvas .fell, #legend .fell { border-color: var(--bad); }
 #canvas .idea, #legend .idea { border-style: dashed; border-color: var(--dot); }
 #canvas .fresh, #legend .fresh { box-shadow: inset 3px 0 0 var(--need); }
 .lane { position: relative; min-height: 138px; padding: 16px 0 0 206px; box-shadow: inset 0 1px var(--rule); }
 .lane.folded { height: 72px; min-height: 0; }
-.lane header { position: absolute; left: 0; top: 14px; width: 184px; line-height: 18px; }
-.lane header > :is(a, p, del), .lane > div > a > :is(span, b, del, p) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.lane:not(.folded) header > * { -webkit-line-clamp: 3; }
-.lane header > a:first-child { font-weight: 600; }
-.lane header > :is(p, del, .u) { font-size: 12.5px; line-height: 17px; color: var(--soft); margin-top: 2px; }
-.folded header > a:first-child { -webkit-line-clamp: 1; }
-.folded header { position: static; margin: -2px 0 0 -206px; }
-.folded header > a::after { content: ''; position: absolute; inset: 0; }
-.folded:hover header > a { text-decoration: underline; text-underline-offset: 3px; }
+.lane hgroup { position: absolute; left: 0; top: 14px; width: 184px; line-height: 18px; }
+.lane hgroup > :is(a, p, del), .lane > div > a > :is(span, b, del, p) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.lane:not(.folded) hgroup > * { -webkit-line-clamp: 3; }
+.lane hgroup > a:first-child { font-weight: 600; }
+.lane hgroup > :is(p, del, .u) { font-size: 12.5px; line-height: 17px; color: var(--soft); margin-top: 2px; }
+.folded hgroup > a:first-child { -webkit-line-clamp: 1; }
+.folded hgroup { position: static; margin: -2px 0 0 -206px; }
+.folded hgroup > a::after { content: ''; position: absolute; inset: 0; }
+.folded:hover hgroup > a { text-decoration: underline; text-underline-offset: 3px; }
 .lane > div { display: flex; gap: 34px; height: 108px; margin-bottom: 14px; }
 .lane > div > * { flex: none; width: 192px; }
 .lane > div > hr { visibility: hidden; }
 .lane > div > a { position: relative; border: 1px solid var(--rule); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; line-height: 17px; background: var(--paper); }
-.lane > div > a > span { color: var(--mid); }
+.lane > div > a > span { color: var(--soft); }
 .lane > div > a > :is(b, del) { margin-top: 2px; font-weight: 600; }
 .lane > div > a > p { margin-top: 2px; color: var(--soft); }
 .lane i { position: absolute; left: 12px; right: 12px; bottom: 7px; display: flex; gap: 6px; font-size: 12px; color: var(--soft); white-space: nowrap; }
@@ -170,7 +159,7 @@ body:has(#graph) { max-width: none; }
 .lane em:first-of-type { margin-left: auto; }
 #lines { position: absolute; left: 0; top: 0; pointer-events: none; }
 #lines path { fill: none; stroke: var(--dot); stroke-width: 1.25; }
-#lines path.bad { stroke: var(--bad); stroke-width: 1.5; }
+#lines path.fell { stroke: var(--bad); stroke-width: 1.5; }
 #lines a { pointer-events: all; }
 #lines text { font-size: 12px; fill: var(--soft); }
 #lines circle { fill: var(--dot); stroke: var(--paper); stroke-width: 2; }
@@ -181,11 +170,13 @@ body:has(#graph) { max-width: none; }
 /// Pointing at an experiment pales everything that it doesn't hang together with.
 pub const GRAPH_JS: str = r##"
 const point = e => {
-  const ways = all('#lines path').map(w => [w, ...w.id.split('-')]), name = e.target.closest?.('#canvas .lane > div > a, #lines a')?.getAttribute('href')
+  if (!$('#graph')) return
+  const its = a => a?.getAttribute('href').split('at=')[1]
+  const ways = all('#lines path').map(w => [w, ...w.id.split('-')]), name = its(e.target.closest?.('#canvas .lane > div > a, #lines a'))
   const reach = (from, to) => { const all = new Set([name]); for (const n of all) for (const w of ways) if (w[from] === n) all.add(w[to]); return all }
   const near = [reach(2, 1), reach(1, 2)], pale = (e, ...ends) => e.classList.toggle('pale', !!name && !near.some(set => ends.every(n => set.has(n))))
-  for (const c of all('#canvas .lane > div > a, #lines a')) pale(c, c.getAttribute('href'))
+  for (const c of all('#canvas .lane > div > a, #lines a')) pale(c, its(c))
   for (const [w, a, b] of ways) pale(w, a, b)
 }
-if ($('#graph')) for (const kind of ['mouseover', 'focusin']) document.addEventListener(kind, point)
+for (const kind of ['mouseover', 'focusin']) document.addEventListener(kind, point)
 "##

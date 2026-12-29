@@ -26,6 +26,8 @@ pub struct Loaded {
     pub changes: Map<str, (Vec<core.Change>, u64)> = Map.new()
     /// What the page says about the checks of an experiment.
     pub checked: Map<core.Id, Checked> = Map.new()
+    /// What stood in the lines that somebody points at, by their places. Empty if nobody knows.
+    pub lines: Map<str, str> = Map.new()
     /// Where the last lines of an output begin: the byte and the line.
     pub counted: Map<core.Id, (u64, core.Spot)> = Map.new()
     /// Runs whose numbers a page wanted to show and that nobody has read yet.
@@ -128,11 +130,20 @@ pub fn Loaded.seen(l: Loaded) -> Map<core.Id, u64> {
     seen
 }
 
+/// When they were there last.
+pub fn Loaded.visits(l: Loaded) -> Map<core.Id, core.Time> {
+    let visits: Map<core.Id, core.Time> = Map.new()
+    for t in l.project.threads { if l.heard.get_cloned("${t.id} at") is .Some(ms) { visits.insert(t.id.clone(), core.Time { ms: ms.to_i64() }) } }
+    visits
+}
+
 /// A page that is older than another one takes nothing back. A page that stays open looks again and again, and a minute
-/// is exact enough.
+/// is exact enough. `n` is 0 for a page that shows no thread in full.
 pub fn Loaded.sees(mut l: Loaded, id: core.Id, n: u64, at: core.Time) needs { std.sys.Fs } {
     if n > l.project.entries.len() { return }
-    if at.ms.to_u64() > (l.heard.get_cloned("looked") ?? 0) + 60_000 { l.hear("looked", at.ms.to_u64()) }
+    for key in ["looked", "$id at"] {
+        if (n > 0 || key == "looked") && at.ms.to_u64() > (l.heard.get_cloned(key) ?? 0) + 60_000 { l.hear(key.clone(), at.ms.to_u64()) }
+    }
     if n > (l.heard.get_cloned("$id") ?? 0) { l.hear("$id", n) }
 }
 

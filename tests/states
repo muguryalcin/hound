@@ -3,19 +3,27 @@
 
 # Pages
 all-projects | concepts | / | concepts
-empty | empty | /empty/ | 0 experiments
+empty | empty | /empty/ | Nothing here yet
 one | concepts:9 | /concepts/ | 0.84 | New answers
-waits | concepts | /concepts/ | 2 things need you | Check again
-waits-phone | concepts | /concepts/ 390 | 2 things need you
-waits-dark | concepts | /concepts/ dark | 2 things need you
-question | concepts | /concepts/q9 | is it the side channel?
-done | concepts | /concepts/e48 | nobody keeps it | loss over epoch
-done-phone | concepts | /concepts/e48 390 | nobody keeps it | loss over epoch
+waits | concepts | /concepts/ | Needs you | found a mistake
+waits-phone | concepts | /concepts/ 390 | Needs you
+waits-dark | concepts | /concepts/ dark | Needs you
+question | concepts | /concepts/q9 | is it the side channel? | Where the experiments stand
+question-narrow | concepts | /concepts/q9 1100 | is it the side channel?
+project-room | concepts | /concepts/project | Outside of a question
+done | concepts | /concepts/e48 | nobody keeps it | r214 failed with 1
+done-dark | concepts | /concepts/e48 dark | nobody keeps it
+done-wide | concepts | /concepts/e48?wide | Beside its room
+new | concepts | /concepts/e48?seen=e48:150:1766455200000 | New since you were here
+asks | concepts | /concepts/e49 | asks you
+done-phone | concepts | /concepts/e48 390 | nobody keeps it | r214 failed with 1
 going | concepts | /concepts/r294 | epoch 12 | loss over epoch
 compare | concepts | /concepts/compare?of=e41&of=e48 | loss over epoch
 graph | concepts | /concepts/graph?open=q11 1800 | disputed | check again | Fold
-long | long | /long/e1 | nowhere
-long-phone | long | /long/ 390 | needs you
+graph-thread | concepts | /concepts/graph?at=e48 1800 | nobody keeps it | Outside of a question | Newest
+graph-dark | concepts | /concepts/graph 1800 dark | disputed
+long | long | /long/e1 | asks you
+long-phone | long | /long/ 390 | Needs you
 
 # Commands
 overview | concepts | hound | OPEN QUESTIONS
@@ -24,7 +32,6 @@ show | concepts | hound show e48 | under q9
 show-long | long | hound show e1 | nowhere
 show-run | concepts | hound show r214 | failed with 1
 show-lists | concepts | hound show runs && hound show waiting && hound show ideas | r294
-graph-dark | concepts | /concepts/graph 1800 dark | disputed
 show-graph | concepts | hound show graph | q9
 show-json | concepts | hound show e48 --json | "e48"
 find | concepts | hound find leak | e48

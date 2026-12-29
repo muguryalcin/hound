@@ -7,17 +7,6 @@ priv fn told(links: Vec<(str, str)>, count: u64) -> Project fails { Misfit } {
     p
 }
 
-priv fn laid(p: Project) -> Vec<str> {
-    ["${s.id} ${s.lane}${if s.from is .Some(l) { " from $l" } else { "" }}${if s.through.is_empty() { "" } else { " past ${std.text.join(["$l" for l in s.through], ",")}" }}${if s.goes_on { " on" } else { "" }}" for s in p.trail(p.ties(), p.list("experiments") ?? [])]
-}
-
-test "a trail goes on in its lane, and what branches off leaves it to the right" {
-    assert laid(told([("e2", "e1"), ("e3", "e2")], 3)?) == ["e1 0 on", "e2 0 from 0 on", "e3 0 from 0"]
-    assert laid(told([("e2", "e1"), ("e4", "e1")], 4)?) == ["e1 0 on", "e2 1 from 0 past 0", "e3 1 past 0", "e4 0 from 0"]
-    assert laid(told([("e3", "e1"), ("e4", "e2")], 4)?) == ["e1 0 on", "e2 1 past 0 on", "e3 0 from 0 past 1", "e4 1 from 1"]
-    assert laid(told([], 2)?) == ["e1 0", "e2 0"]
-}
-
 test "what falls first is told apart from what stands on it" {
     let p = told([("e2", "e1"), ("e3", "e2")], 4)?
     p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: Id.new(.Experiment, 1), by: .Owner, what: .Result { text: "no", runs: [], file: .None } })?
