@@ -3,7 +3,7 @@
 hound keeps track of experiments for one person and their coding agents: what was asked, what the
 agent understood and decided, what ran, what came out, and what was said. The base never changes:
 **it knows and keeps track of everything by itself, and people and agents can ask it.** Everything
-else is an extra.
+else is extra.
 
 `docs/` is the contract. Read the sections about what you change: `grep -n "^#" docs/*.md`.
 
@@ -23,14 +23,15 @@ It is Blood. Load the skill `blood` first, then `blood guide TOPIC` and
 ## How a change gets in
 
 1. One task, one branch, one checkout: `cd "$(ovnfs new ~/Development/hound --name hound-NAME --rev origin/dev)"`,
-   then `git switch -c NAME`. First see the open pull requests, `gh pr list --json number,title,files`.
-   If one changes the same file, tell the orchestrator.
-2. Test what the change promises, by function or command. Try `./prove FILE`.
-3. `./check` passes. `./see` shows what it changes.
-4. Push the branch and open a pull request to `dev`. `.github/pull_request_template.md` says how
+   then `git switch -c NAME`.
+2. Your experiment is the task: `hound read e26`. Start at the places it names, look up the rest when
+   needed. What you decide goes there: `hound note e26 -d "..."`.
+3. Test what the change promises, by function or command. Try `./prove FILE`.
+4. `./check` passes. `./see` shows what it changes.
+5. Push the branch and open a pull request to `dev`. `.github/pull_request_template.md` says how
    title and text look, also of commits.
-5. A fresh agent reviews it. Fix every point or say why not.
-6. The orchestrator squash-merges it and removes the checkout.
+6. Fresh agents check it, repair it and check the repair, each with `hound read e26`.
+7. The orchestrator merges it and removes the checkout.
 
 Nobody pushes to `dev` or `main`, or force-pushes. `main` is what the owner accepted.
 
@@ -40,27 +41,25 @@ Nobody pushes to `dev` or `main`, or force-pushes. `main` is what the owner acce
   Two ways to do the same thing are a bug. A cleanup that adds lines is no cleanup.
 - **Wrong states can't be written down.** Fix the type before you add a check.
 - **Texts from outside are checked once,** where they come in, and refused there.
-- **Say what was seen, never more.** "Changed while r1 was going", not "r1 wrote it". What couldn't be
-  seen is said too.
+- **Say what was seen, never more.** "Changed while r1 was going", not "r1 wrote it". "Not known" is better
+  than a wrong name, a false alarm or a false yes.
 - **Nothing holds up or ends the server.** Programs and people write any bytes. Read in parts what can be
   big. What takes long runs beside its loop.
 - **An error says what to type next.**
 - **Comments say why,** never what.
-- **Tests don't wait.** No sleeps and no real clock: pass the time in, or wait for the event. A fix
-  brings a test that failed before it.
+- **Tests never pass by luck.** No sleeps, no real clock or file times, no race: wait for the event.
+  A fix brings a test that failed before it.
+- **The owner, an agent, its helper or one without a known name** can type a command. Test what differs.
 - **No new dependency** without its reason in the pull request.
 - **Every number in a text was measured,** or the text says that it wasn't.
 - **Text for people and agents:** short plain English sentences, the important thing first, words from
-  the list in `docs/how-it-works.md`, no long dashes, no praise, no filler.
+  the list in `docs/how-it-works.md`, no long dashes, no praise or filler.
 
-## Reviewing
+## Checking
 
-Read the task first, then the change, then run it. In this order: does it do what was asked,
-can it lose or invent data, what happens when it fails halfway, can it be smaller, is it tested through
-its promise. Say what you ran. Report at most seven points, the worst first, each with a place and
-a failing example. "Nothing found" is a good answer. Taste is not a finding.
-
-If the third round still finds the same kind of problem, stop patching: make it simpler.
+In this order: does it do what was asked, can it lose or invent data, what happens when it fails
+halfway, can it be smaller, is it tested through its promise. A comment needs a failing example.
+Taste is not a finding. The same kind of problem in a third round: stop patching, make it simpler.
 
 ## This Mac belongs to somebody
 
@@ -73,8 +72,8 @@ If the third round still finds the same kind of problem, stop patching: make it 
 ## Changing these rules
 
 A mistake that happened twice becomes a type, else a line in `check`, else a test, only then a line
-here. Delete the line here once something checks it. Plans and task lists stay out of the repository: the
-pull request says why, `docs/` says what is true now.
+here. Delete the line once something checks it. Plans stay out of the repository: the pull request
+says why, `docs/` what is true now.
 
 <!-- hound -->
 Record every experiment with hound: `hound new` starts it, `hound run e48 -- COMMAND` runs each program, `hound done` ends it.
