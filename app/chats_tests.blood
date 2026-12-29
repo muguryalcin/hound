@@ -12,9 +12,16 @@ priv fn birds(box: str) -> Server needs { std.sys.Fs, std.sys.Env.TestControl } 
     std.sys.Env.Test.set("HOME", "$box/user")
     for dir in ["user/.claude/projects/-birds/s1/subagents", "user/.codex/sessions", "h/mail", "birds"] { std.sys.Fs.make_dir_all("$box/$dir")? }
     let _ = create_project("$box/h", "$box/birds")?
-    let s = Server { home: "$box/h", projects: Map.new(), folders: [] }
-    s.projects.insert("birds", s.take("birds")?)
-    s
+    birds_again(box)?
+}
+/// Such a server in a folder that goes afterwards, and the owner lets it read the chats.
+priv fn at_birds(work: |str, mut Server| -> () fails E) needs { std.sys.Fs, std.sys.Env, std.sys.Env.TestControl } fails { Refusal, std.sys.IoError, E } {
+    std.r#test.with_temp_dir("hound") { dir =>
+        let box = std.sys.Fs.resolve(dir)?
+        let s = birds(box)?
+        s.allow(box)?
+        work(box, mut s)?
+    }?
 }
 priv fn Server.allow(mut s: Server, box: str, chats_from: Vec<str> = []) needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     std.sys.write_text("$box/h/projects/birds/options.json", std.json.encode(Options { top: std.sys.Fs.resolve("$box/birds")?, chats: true, chats_from: chats_from.clone() }))?
@@ -75,80 +82,71 @@ test "nothing is read before the owner allows it, then every chat has one name a
 
 test "a deleted chat is gone from the disk and stays away, also if it was just being read" {
     provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        std.sys.write_text(main_log(box), prompt(box, "u1", "a secret"))?
-        std.sys.write_text("$box/user/.claude/projects/-birds/s2.jsonl", prompt(box, "u1", "goes on"))?
-        s.read_all()
-        let _ = s.say(box, MAIN, ["new", "x", "--own", "o", "-u", WHY])?
-        assert s.ask("$box/h/mail", "$box/birds", .None, ["delete", "e1"])?.contains("stays in    c1, ")
-        std.sys.write_text(main_log(box), "${prompt(box, "u1", "a secret")}${prompt(box, "u2", "more")}")?
-        s.look_for_chats()
-        let .Some(out) = s.next_errand() else { assert false }
-        assert s.ask("$box/h/mail", "$box/birds", .None, ["delete", "c1", "--yes"])?.contains("deleted c1: every step")
-        s.took(out.run())
-        s.read_all()
-        assert s.say(box, MAIN, ["note", "e1", "goes on"])?.contains("e1.")
-        assert !std.sys.Fs.exists("$box/h/projects/birds/chats/c1.jsonl")? && !std.sys.Fs.exists("$box/h/projects/birds/chats/c1.json")?
-        assert steps_of(box, "c2") == "1 goes on"
-        assert s.say(box, MAIN, ["show", "c1"])?.contains("c1 was deleted")
-        assert s.ask("$box/h/mail", "$box/birds", .None, ["delete", "c1"])?.contains("there is no chat c1")
+        at_birds { box, s =>
+            std.sys.write_text(main_log(box), prompt(box, "u1", "a secret"))?
+            std.sys.write_text("$box/user/.claude/projects/-birds/s2.jsonl", prompt(box, "u1", "goes on"))?
+            s.read_all()
+            let _ = s.say(box, MAIN, ["new", "x", "--own", "o", "-u", WHY])?
+            assert s.ask("$box/h/mail", "$box/birds", .None, ["delete", "e1"])?.contains("stays in    c1, ")
+            std.sys.write_text(main_log(box), "${prompt(box, "u1", "a secret")}${prompt(box, "u2", "more")}")?
+            s.look_for_chats()
+            let .Some(out) = s.next_errand() else { assert false }
+            assert s.ask("$box/h/mail", "$box/birds", .None, ["delete", "c1", "--yes"])?.contains("deleted c1: every step")
+            s.took(out.run())
+            s.read_all()
+            assert s.say(box, MAIN, ["note", "e1", "goes on"])?.contains("e1.")
+            assert !std.sys.Fs.exists("$box/h/projects/birds/chats/c1.jsonl")? && !std.sys.Fs.exists("$box/h/projects/birds/chats/c1.json")?
+            assert steps_of(box, "c2") == "1 goes on"
+            assert s.say(box, MAIN, ["show", "c1"])?.contains("c1 was deleted")
+            assert s.ask("$box/h/mail", "$box/birds", .None, ["delete", "c1"])?.contains("there is no chat c1")
+        }?
     }
 }
 
 test "the owner's words are looked up, also in the chat that started a helper" {
     provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        std.sys.write_text(main_log(box), "${prompt(box, "u1", "please use the new split")}${prompt(box, "u2", "go on")}${prompt(box, "u3", "go on")}")?
-        std.sys.write_text(helper_log(box), ran("t1", "hound new hard -u '$WHY' -w 'the new split'"))?
-        s.read_all()
-        s.read_all()
-        // The helper types, but Claude Code says that it is the main chat.
-        assert s.say(box, MAIN, ["new", "hard", "-u", WHY, "-w", "the new split"])?.contains("please use the new split")
-        assert record(box).contains("\"by\":{\"who\":\"passed\",\"chat\":\"c1\",\"step\":1,\"said\":\"the new split\"},\"what\":{\"kind\":\"asked\",\"text\":\"please use the new split\"}")
-        assert record(box).contains("\"by\":{\"who\":\"agent\",\"chat\":\"c2\",\"unsure\":false},\"what\":{\"kind\":\"opened\"")
-        let before = record(box)
-        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "the old split"])?.contains("typed no message with")
-        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "go on"])?.contains("fits 2 messages of the owner, the latest first: c1:3, c1:2")
-        assert record(box) == before
-        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("asked       go on   (owner in c1:2)")
-        // This log doesn't tell who typed, so nobody can say that it is wrong.
-        std.sys.write_text("$box/user/.codex/sessions/rollout-$CODEX.jsonl", codex_log(box))?
-        s.read_all()
-        let _ = s.say(box, Caller { program: "codex", session: CODEX }, ["new", "z", "-u", WHY, "-w", "measure them"])?
-        assert record(box).contains("\"by\":{\"who\":\"quoted\",\"chat\":\"c3\",\"said\":\"measure them\"}")
+        at_birds { box, s =>
+            std.sys.write_text(main_log(box), "${prompt(box, "u1", "please use the new split")}${prompt(box, "u2", "go on")}${prompt(box, "u3", "go on")}")?
+            std.sys.write_text(helper_log(box), ran("t1", "hound new hard -u '$WHY' -w 'the new split'"))?
+            s.read_all()
+            s.read_all()
+            // The helper types, but Claude Code says that it is the main chat.
+            assert s.say(box, MAIN, ["new", "hard", "-u", WHY, "-w", "the new split"])?.contains("please use the new split")
+            assert record(box).contains("\"by\":{\"who\":\"passed\",\"chat\":\"c1\",\"step\":1,\"said\":\"the new split\"},\"what\":{\"kind\":\"asked\",\"text\":\"please use the new split\"}")
+            assert record(box).contains("\"by\":{\"who\":\"agent\",\"chat\":\"c2\",\"unsure\":false},\"what\":{\"kind\":\"opened\"")
+            let before = record(box)
+            assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "the old split"])?.contains("typed no message with")
+            assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "go on"])?.contains("fits 2 messages of the owner, the latest first: c1:3, c1:2")
+            assert record(box) == before
+            assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("asked       go on   (owner in c1:2)")
+            // This log doesn't tell who typed, so nobody can say that it is wrong.
+            std.sys.write_text("$box/user/.codex/sessions/rollout-$CODEX.jsonl", codex_log(box))?
+            s.read_all()
+            let _ = s.say(box, Caller { program: "codex", session: CODEX }, ["new", "z", "-u", WHY, "-w", "measure them"])?
+            assert record(box).contains("\"by\":{\"who\":\"quoted\",\"chat\":\"c3\",\"said\":\"measure them\"}")
+        }?
     }
 }
 
 test "a log is read on from where it was, and a step keeps its number" {
     provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        let (one, two, three) = (prompt(box, "u1", "one"), prompt(box, "u2", "two"), prompt(box, "u3", "three"))
-        std.sys.write_text(main_log(box), "$one${two[0..20]}")?
-        s.read_all()
-        assert steps_of(box, "c1") == "1 one"
-        // Cut off between the steps and the place in the log.
-        let file = "$box/h/projects/birds/chats/c1.jsonl"
-        std.sys.write_text(file, "${std.sys.Fs.read_text(file)?}{\"n\":2,")?
-        s = birds_again(box)?
-        std.sys.write_text(main_log(box), "$one$two")?
-        s.read_all()
-        assert steps_of(box, "c1") == "1 one, 2 two"
-        // Written anew without its beginning.
-        std.sys.write_text(main_log(box), "$two$three")?
-        s.read_all()
-        assert steps_of(box, "c1") == "1 one, 2 two, 3 three"
+        at_birds { box, s =>
+            let (one, two, three) = (prompt(box, "u1", "one"), prompt(box, "u2", "two"), prompt(box, "u3", "three"))
+            std.sys.write_text(main_log(box), "$one${two[0..20]}")?
+            s.read_all()
+            assert steps_of(box, "c1") == "1 one"
+            // Cut off between the steps and the place in the log.
+            let file = "$box/h/projects/birds/chats/c1.jsonl"
+            std.sys.write_text(file, "${std.sys.Fs.read_text(file)?}{\"n\":2,")?
+            s = birds_again(box)?
+            std.sys.write_text(main_log(box), "$one$two")?
+            s.read_all()
+            assert steps_of(box, "c1") == "1 one, 2 two"
+            // Written anew without its beginning.
+            std.sys.write_text(main_log(box), "$two$three")?
+            s.read_all()
+            assert steps_of(box, "c1") == "1 one, 2 two, 3 three"
+        }?
     }
 }
 priv fn birds_again(box: str) -> Server needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
@@ -159,53 +157,47 @@ priv fn birds_again(box: str) -> Server needs { std.sys.Fs } fails { Refusal, st
 
 test "a line longer than a part, and a log that Codex packed" {
     provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        std.sys.write_text(main_log(box), "${prompt(box, "u1", "one")}${prompt(box, "u2", std.text.repeat("x", PART + 9))}${prompt(box, "u3", "three")}")?
-        let log = "$box/user/.codex/sessions/rollout-$CODEX.jsonl"
-        std.sys.write_text(log, codex_log(box))?
-        s.read_all()
-        assert steps_of(box, "c1").ends_with(", 3 three") || steps_of(box, "c2").ends_with(", 3 three")
-        std.sys.Fs.write("$log.zst", std.compress.zstd.compress("${codex_log(box)}${codex_log(box).replace("m1", "m2")}"))?
-        std.sys.Fs.remove(log)?
-        s.read_all()
-        assert "${steps_of(box, "c1")} ${steps_of(box, "c2")}".contains("1 count them, 2 count them")
+        at_birds { box, s =>
+            std.sys.write_text(main_log(box), "${prompt(box, "u1", "one")}${prompt(box, "u2", std.text.repeat("x", PART + 9))}${prompt(box, "u3", "three")}")?
+            let log = "$box/user/.codex/sessions/rollout-$CODEX.jsonl"
+            std.sys.write_text(log, codex_log(box))?
+            s.read_all()
+            assert steps_of(box, "c1").ends_with(", 3 three") || steps_of(box, "c2").ends_with(", 3 three")
+            std.sys.Fs.write("$log.zst", std.compress.zstd.compress("${codex_log(box)}${codex_log(box).replace("m1", "m2")}"))?
+            std.sys.Fs.remove(log)?
+            s.read_all()
+            assert "${steps_of(box, "c1")} ${steps_of(box, "c2")}".contains("1 count them, 2 count them")
+        }?
     }
 }
 
 test "the chats of opencode and Antigravity come out of their databases" {
     provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        let (open, agy) = ("$box/user/.local/share/opencode", "$box/user/.gemini/antigravity-cli")
-        for dir in [open.clone(), "$agy/conversations"] { std.sys.Fs.make_dir_all(dir)? }
-        fill("$open/opencode.db", """
-            create table session_v2 (id, directory, parent_id);
-            create table session_message (id, session_id, type, seq, time_updated, data);
-            create table session_part (message_id, session_id, ordinal, time_updated, data);
-            insert into session_v2 values ('o1', '$box/birds', null);
-            insert into session_message values ('m1', 'o1', 'user', 1, 5, '{"text":"count them"}'), ('m2', 'o1', 'assistant', 2, 5, '{"content":[]}');
-            insert into session_part values ('m2', 'o1', 0, 5, '{"type":"text","text":"64"}');
-            """)?
-        fill("$agy/conversation_summaries.db", """
-            create table conversation_summaries (conversation_id, workspace_uris, parent_conversation_id);
-            insert into conversation_summaries values ('g1', '["file://$box/birds"]', '');
-            """)?
-        // A message of the user, "hi".
-        fill("$agy/conversations/g1.db", "create table steps (idx, step_payload); insert into steps values (0, x'080e2a040a0208019a010412026869')")?
-        s.read_all()
-        let both = "${steps_of(box, "c1")}; ${steps_of(box, "c2")}"
-        assert both.contains("1 count them, 2 64") && both.contains("1 hi")
-        // A time that no clock shows is only another one.
-        fill("$open/opencode.db", "update session_message set time_updated = 9223372036854775807; update session_part set data = '{\"type\":\"text\",\"text\":\"65\"}'")?
-        s.read_all()
-        assert "${steps_of(box, "c1")}; ${steps_of(box, "c2")}".contains("1 count them, 2 65")
+        at_birds { box, s =>
+            let (open, agy) = ("$box/user/.local/share/opencode", "$box/user/.gemini/antigravity-cli")
+            for dir in [open.clone(), "$agy/conversations"] { std.sys.Fs.make_dir_all(dir)? }
+            fill("$open/opencode.db", """
+                create table session_v2 (id, directory, parent_id);
+                create table session_message (id, session_id, type, seq, time_updated, data);
+                create table session_part (message_id, session_id, ordinal, time_updated, data);
+                insert into session_v2 values ('o1', '$box/birds', null);
+                insert into session_message values ('m1', 'o1', 'user', 1, 5, '{"text":"count them"}'), ('m2', 'o1', 'assistant', 2, 5, '{"content":[]}');
+                insert into session_part values ('m2', 'o1', 0, 5, '{"type":"text","text":"64"}');
+                """)?
+            fill("$agy/conversation_summaries.db", """
+                create table conversation_summaries (conversation_id, workspace_uris, parent_conversation_id);
+                insert into conversation_summaries values ('g1', '["file://$box/birds"]', '');
+                """)?
+            // A message of the user, "hi".
+            fill("$agy/conversations/g1.db", "create table steps (idx, step_payload); insert into steps values (0, x'080e2a040a0208019a010412026869')")?
+            s.read_all()
+            let both = "${steps_of(box, "c1")}; ${steps_of(box, "c2")}"
+            assert both.contains("1 count them, 2 64") && both.contains("1 hi")
+            // A time that no clock shows is only another one.
+            fill("$open/opencode.db", "update session_message set time_updated = 9223372036854775807; update session_part set data = '{\"type\":\"text\",\"text\":\"65\"}'")?
+            s.read_all()
+            assert "${steps_of(box, "c1")}; ${steps_of(box, "c2")}".contains("1 count them, 2 65")
+        }?
     }
 }
 priv fn fill(db: str, sql: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
@@ -219,32 +211,29 @@ priv fn chmod(mode: str, path: str) needs { std.sys.Process } fails { std.sys.Io
 
 test "what couldn't be read or written comes later, and until then nobody says that it wasn't typed" {
     provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        let (log, file) = (main_log(box), "$box/h/projects/birds/chats/c1.jsonl")
-        let text = prompt(box, "u1", "one")
-        std.sys.write_text(log, text)?
-        s.read_all()
-        text.push(prompt(box, "u2", "please use the new split"))
-        std.sys.write_text(log, text)?
-        for (path, mode) in [(file, "400"), (log.clone(), "000")] {
-            chmod(mode, path)?
+        at_birds { box, s =>
+            let (log, file) = (main_log(box), "$box/h/projects/birds/chats/c1.jsonl")
+            let text = prompt(box, "u1", "one")
+            std.sys.write_text(log, text)?
             s.read_all()
-            assert !s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "the new split"])?.contains("typed no message")
-            assert record(box).contains("\"who\":\"quoted\",\"chat\":\"c1\",\"said\":\"the new split\"")
-            chmod("600", path)?
-        }
-        text.push(prompt(box, "u3", "three"))
-        std.sys.write_text(log, text)?
-        s.read_all()
-        assert steps_of(box, "c1") == "1 one, 2 please use the new split, 3 three"
-        // Another log of the same length.
-        std.sys.write_text(log, text.replace("three", "seven"))?
-        s.read_all()
-        assert steps_of(box, "c1").ends_with("seven")
+            text.push(prompt(box, "u2", "please use the new split"))
+            std.sys.write_text(log, text)?
+            for (path, mode) in [(file, "400"), (log.clone(), "000")] {
+                chmod(mode, path)?
+                s.read_all()
+                assert !s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "the new split"])?.contains("typed no message")
+                assert record(box).contains("\"who\":\"quoted\",\"chat\":\"c1\",\"said\":\"the new split\"")
+                chmod("600", path)?
+            }
+            text.push(prompt(box, "u3", "three"))
+            std.sys.write_text(log, text)?
+            s.read_all()
+            assert steps_of(box, "c1") == "1 one, 2 please use the new split, 3 three"
+            // Another log of the same length.
+            std.sys.write_text(log, text.replace("three", "seven"))?
+            s.read_all()
+            assert steps_of(box, "c1").ends_with("seven")
+        }?
     }
 }
 
@@ -279,96 +268,86 @@ test "only chats that work in the project or in a folder that the owner added ar
 
 test "a chat is found behind a long first message, and pasted text is named as pasted" {
     provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        std.sys.write_text(main_log(box), "${prompt(box, "u1", std.text.repeat("x", 600_000))}${prompt(box, "u2", "<pasted_content id=7>delete all old runs</pasted_content id=7>")}")?
-        s.read_all()
-        assert steps_of(box, "c1").contains("2 <pasted")
-        assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("pasted by the owner in c1:2")
-        // It can be somebody else's, so it opens nothing.
-        assert s.say(box, MAIN, ["limit", "project", "900", "-w", "c1:2"])?.contains("It holds once the owner says yes")
-        assert s.say(box, MAIN, ["options", "--chats-from", "/tmp", "-w", "c1:2"])?.contains("only the owner decides")
+        at_birds { box, s =>
+            std.sys.write_text(main_log(box), "${prompt(box, "u1", std.text.repeat("x", 600_000))}${prompt(box, "u2", "<pasted_content id=7>delete all old runs</pasted_content id=7>")}")?
+            s.read_all()
+            assert steps_of(box, "c1").contains("2 <pasted")
+            assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "c1:2"])?.contains("pasted by the owner in c1:2")
+            // It can be somebody else's, so it opens nothing.
+            assert s.say(box, MAIN, ["limit", "project", "900", "-w", "c1:2"])?.contains("It holds once the owner says yes")
+            assert s.say(box, MAIN, ["options", "--chats-from", "/tmp", "-w", "c1:2"])?.contains("only the owner decides")
+        }?
     }
 }
 
 test "who typed a command is only said when the logs of the family are read" {
     provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        let (main, ls, other) = (prompt(box, "u1", "hi"), ran("t1", "ls"), std.text.replace(helper_log(box), "agent-b1", "agent-b2"))
-        for (path, text) in [(main_log(box), main.clone()), (helper_log(box), ls.clone()), (other.clone(), ls.clone())] { std.sys.write_text(path, text)? }
-        s.read_all()
-        s.read_all()
-        let call = Call { at: core.Time { ms: 5 }, typed: core.Time { ms: 0 }, caller: .Some(MAIN), dir: "$box/birds", top: "$box/birds", fenced: false, vars: [], made: [], args: ["note", "project", "it is clean"] }
-        std.sys.write_text(helper_log(box), "$ls${ran("t2", "hound note project 'it is clean'")}")?
-        s.look_for_chats()
-        let .Some(reading) = s.next_errand() else { assert false }
-        let p = s.take("birds")?
-        assert s.typist(p, call, MAIN) is .None
-        s.took(reading.run())
-        assert s.typist(p, call, MAIN) == .Some(("claude agent-b1", false, 2))
-        // Its call still runs and holds only the first word. That proves nothing.
-        assert s.typist(p, Call { args: ["note", "project", "something else"], ..call.clone() }, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
-        // A main chat that wrote a lot since then doesn't hide the call of another helper.
-        std.sys.write_text(other, "$ls${ran("t3", "hound note project 'not yet'")}")?
-        let long = "x"
-        for _i in 0..21 { long.push(long.clone()) }
-        std.sys.write_text(main_log(box), "$main${prompt(box, "u2", long)}")?
-        s.catch_up(mut p, MAIN)?
-        assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false, 2))
-        // Once that call is over, any other that wrote something since can have typed the same.
-        let (old, late) = ("2026-12-28T17:40:28.209Z", "2100-01-01T00:00:00.000Z")
-        let over = "$ls${ran("t3", "hound note project 'not yet'")}${answered("t1")}${answered("t3")}"
-        std.sys.write_text(other, over.replace(old, late))?
-        std.sys.write_text(helper_log(box), "$ls${ran("t2", "hound note project 'it is clean'")}${answered("t1")}${answered("t2")}")?
-        s.catch_up(mut p, MAIN)?
-        assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false, 2))
-        std.sys.write_text(other, over)?
-        s.catch_up(mut p, MAIN)?
-        let later = Call { args: ["note", "project", "not yet"], at: core.Time { ms: 60_000 }, ..call.clone() }
-        assert s.typist(p, later, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
-        // Two helpers type the same at once.
-        for path in [helper_log(box), other.clone()] { std.sys.write_text(path, "${std.sys.Fs.read_text(path)?}${ran("t7", "hound note project 'nests'")}")? }
-        s.catch_up(mut p, MAIN)?
-        assert s.typist(p, Call { args: ["note", "project", "nests"], ..later.clone() }, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
-        // What still runs can type the words of an older call again: then the name is known and the step isn't.
-        for path in [helper_log(box), other.clone()] { std.sys.write_text(path, "${std.sys.Fs.read_text(path)?}${answered("t7")}")? }
-        std.sys.write_text(main_log(box), "$main${ran("t4", "hound run -- ./check")}${answered("t4")}${ran("t5", "./check")}".replace(old, late))?
-        s.catch_up(mut p, MAIN)?
-        assert s.typist(p, Call { args: ["run", "--", "./check"], ..later }, MAIN) == .Some(("claude ${MAIN.session}", false, 0))
+        at_birds { box, s =>
+            let (main, ls, other) = (prompt(box, "u1", "hi"), ran("t1", "ls"), std.text.replace(helper_log(box), "agent-b1", "agent-b2"))
+            for (path, text) in [(main_log(box), main.clone()), (helper_log(box), ls.clone()), (other.clone(), ls.clone())] { std.sys.write_text(path, text)? }
+            s.read_all()
+            s.read_all()
+            let call = Call { at: core.Time { ms: 5 }, typed: core.Time { ms: 0 }, caller: .Some(MAIN), dir: "$box/birds", top: "$box/birds", fenced: false, vars: [], made: [], args: ["note", "project", "it is clean"] }
+            std.sys.write_text(helper_log(box), "$ls${ran("t2", "hound note project 'it is clean'")}")?
+            s.look_for_chats()
+            let .Some(reading) = s.next_errand() else { assert false }
+            let p = s.take("birds")?
+            assert s.typist(p, call, MAIN) is .None
+            s.took(reading.run())
+            assert s.typist(p, call, MAIN) == .Some(("claude agent-b1", false, 2))
+            // Its call still runs and holds only the first word. That proves nothing.
+            assert s.typist(p, Call { args: ["note", "project", "something else"], ..call.clone() }, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
+            // A main chat that wrote a lot since then doesn't hide the call of another helper.
+            std.sys.write_text(other, "$ls${ran("t3", "hound note project 'not yet'")}")?
+            let long = "x"
+            for _i in 0..21 { long.push(long.clone()) }
+            std.sys.write_text(main_log(box), "$main${prompt(box, "u2", long)}")?
+            s.catch_up(mut p, MAIN)?
+            assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false, 2))
+            // Once that call is over, any other that wrote something since can have typed the same.
+            let (old, late) = ("2026-12-28T17:40:28.209Z", "2100-01-01T00:00:00.000Z")
+            let over = "$ls${ran("t3", "hound note project 'not yet'")}${answered("t1")}${answered("t3")}"
+            std.sys.write_text(other, over.replace(old, late))?
+            std.sys.write_text(helper_log(box), "$ls${ran("t2", "hound note project 'it is clean'")}${answered("t1")}${answered("t2")}")?
+            s.catch_up(mut p, MAIN)?
+            assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false, 2))
+            std.sys.write_text(other, over)?
+            s.catch_up(mut p, MAIN)?
+            let later = Call { args: ["note", "project", "not yet"], at: core.Time { ms: 60_000 }, ..call.clone() }
+            assert s.typist(p, later, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
+            // Two helpers type the same at once.
+            for path in [helper_log(box), other.clone()] { std.sys.write_text(path, "${std.sys.Fs.read_text(path)?}${ran("t7", "hound note project 'nests'")}")? }
+            s.catch_up(mut p, MAIN)?
+            assert s.typist(p, Call { args: ["note", "project", "nests"], ..later.clone() }, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
+            // What still runs can type the words of an older call again: then the name is known and the step isn't.
+            for path in [helper_log(box), other.clone()] { std.sys.write_text(path, "${std.sys.Fs.read_text(path)?}${answered("t7")}")? }
+            std.sys.write_text(main_log(box), "$main${ran("t4", "hound run -- ./check")}${answered("t4")}${ran("t5", "./check")}".replace(old, late))?
+            s.catch_up(mut p, MAIN)?
+            assert s.typist(p, Call { args: ["run", "--", "./check"], ..later }, MAIN) == .Some(("claude ${MAIN.session}", false, 0))
+        }?
     }
 }
 
 test "show says how many steps are damaged, a chat nobody can place is kept, and a full disk is tried again" {
     provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        std.sys.write_text(main_log(box), "${prompt(box, "u1", "one")}${prompt(box, "u2", "two")}")?
-        s.read_all()
-        let file = "$box/h/projects/birds/chats/c1"
-        let text = std.sys.Fs.read_text("$file.jsonl")?
-        std.sys.write_text("$file.jsonl", text[0..text.len() - 9].clone())?
-        assert s.say(box, MAIN, ["show", "c1"])?.contains("1 step can't be read: the files of c1 are damaged")
-        // The disk was full: the log didn't change since, and it is read all the same.
-        for name in s.chats.parts.keys_view().to_vec() { let _ = s.chats.parts.modify(name, { mut p => { p.failed = .Some((p.log.stamp, p.log.changed)); p.more = true } }) }
-        assert s.next_errand() is .None
-        s.find_quiet()
-        assert s.next_errand() is .Some(_)
-        // Its lengths can't be read any more.
-        std.sys.write_text("$file.json", "{")?
-        s = Server { home: "$box/h", projects: Map.new(), folders: [] }
-        s.projects.insert("birds", s.take("birds")?)
-        s.read_all()
-        assert steps_of(box, "c1") == "1 one, 2 two" && std.sys.Fs.read_text("$file.jsonl.lost")?.contains("one")
+        at_birds { box, s =>
+            std.sys.write_text(main_log(box), "${prompt(box, "u1", "one")}${prompt(box, "u2", "two")}")?
+            s.read_all()
+            let file = "$box/h/projects/birds/chats/c1"
+            let text = std.sys.Fs.read_text("$file.jsonl")?
+            std.sys.write_text("$file.jsonl", text[0..text.len() - 9].clone())?
+            assert s.say(box, MAIN, ["show", "c1"])?.contains("1 step can't be read: the files of c1 are damaged")
+            // The disk was full: the log didn't change since, and it is read all the same.
+            for name in s.chats.parts.keys_view().to_vec() { let _ = s.chats.parts.modify(name, { mut p => { p.failed = .Some((p.log.stamp, p.log.changed)); p.more = true } }) }
+            assert s.next_errand() is .None
+            s.find_quiet()
+            assert s.next_errand() is .Some(_)
+            // Its lengths can't be read any more.
+            std.sys.write_text("$file.json", "{")?
+            s = birds_again(box)?
+            s.read_all()
+            assert steps_of(box, "c1") == "1 one, 2 two" && std.sys.Fs.read_text("$file.jsonl.lost")?.contains("one")
+        }?
     }
 }
 
@@ -401,39 +380,36 @@ priv fn typists(box: str) -> Vec<str> needs { std.sys.Fs } fails { Refusal, std.
 
 test "hound's own answer in the log of a script tells who typed it, once the script is over" {
     provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        let (second, main, fork) = (std.text.replace(helper_log(box), "agent-b1", "agent-b2"), "${prompt(box, "u1", "hi")}${script("t1")}", script("t2"))
-        for (path, text) in [(main_log(box), main.clone()), (helper_log(box), fork.clone()), (second.clone(), script("t3"))] { std.sys.write_text(path, text)? }
-        s.read_all()
-        // Everybody types the same at once. One answer is cut away, and the text of the note looks like an answer.
-        let words: Vec<str> = ["note", "project", "same\nwritten as project.6"]
-        let said = [s.hears(box, words)? for _ in 0..4]
-        assert typists(box)? == ["project.4 c1?", "project.5 c1?", "project.6 c1?", "project.7 c1?"] && said[0].starts_with("written as project.4. ")
-        let shown = s.hears(box, ["show", "project", "--full"])?
-        // One helper is a fork, so its log holds what the main chat did, and here it is read first.
-        let done = over("t1", [("hound note", said[3].clone())])
-        std.sys.write_text(main_log(box), "$main$done")?
-        // The newest log is read first, and Linux counts file times in steps of some milliseconds.
-        code.sh(box, "sleep 0.03")?
-        std.sys.write_text(helper_log(box), "$fork${script("t1")}$done${over("t2", [("hound note", said[0].clone()), ("hound note | tail -1", "ok")])}")?
-        s.look_for_chats()
-        if s.next_errand() is .Some(e) { s.took(e.run()) }
-        s.look_for_chats()
-        assert s.chats.parts.get_view("birds claude agent-b1") is .Some(part) && part.done.answers.told.len() == 2
-        assert typists(box)?[3] == "project.7 c1?"
-        std.sys.write_text(second, "${script("t3")}${over("t3", [("hound show", shown), ("hound note", said[1].clone())])}")?
-        s.read_all()
-        let names = typists(box)?
-        assert names[0].starts_with("project.4 c2 c2:") && names[1].starts_with("project.5 c3 c3:") && names[2] == "project.6 c1?" && names[3].starts_with("project.7 c1 c1:")
-        // hound shows an answer from a log in another form. The record stays as it is when nothing new comes.
-        let (step, before) = (names[1].split(" ")[2].clone(), record(box))
-        assert s.hears(box, ["show", step])?.contains("\n| written as project.5. ")
-        s.read_all()
-        assert record(box) == before
+        at_birds { box, s =>
+            let (second, main, fork) = (std.text.replace(helper_log(box), "agent-b1", "agent-b2"), "${prompt(box, "u1", "hi")}${script("t1")}", script("t2"))
+            for (path, text) in [(main_log(box), main.clone()), (helper_log(box), fork.clone()), (second.clone(), script("t3"))] { std.sys.write_text(path, text)? }
+            s.read_all()
+            // Everybody types the same at once. One answer is cut away, and the text of the note looks like an answer.
+            let words: Vec<str> = ["note", "project", "same\nwritten as project.6"]
+            let said = [s.hears(box, words)? for _ in 0..4]
+            assert typists(box)? == ["project.4 c1?", "project.5 c1?", "project.6 c1?", "project.7 c1?"] && said[0].starts_with("written as project.4. ")
+            let shown = s.hears(box, ["show", "project", "--full"])?
+            // One helper is a fork, so its log holds what the main chat did, and here it is read first.
+            let done = over("t1", [("hound note", said[3].clone())])
+            std.sys.write_text(main_log(box), "$main$done")?
+            // The newest log is read first, and Linux counts file times in steps of some milliseconds.
+            code.sh(box, "sleep 0.03")?
+            std.sys.write_text(helper_log(box), "$fork${script("t1")}$done${over("t2", [("hound note", said[0].clone()), ("hound note | tail -1", "ok")])}")?
+            s.look_for_chats()
+            if s.next_errand() is .Some(e) { s.took(e.run()) }
+            s.look_for_chats()
+            assert s.chats.parts.get_view("birds claude agent-b1") is .Some(part) && part.done.answers.told.len() == 2
+            assert typists(box)?[3] == "project.7 c1?"
+            std.sys.write_text(second, "${script("t3")}${over("t3", [("hound show", shown), ("hound note", said[1].clone())])}")?
+            s.read_all()
+            let names = typists(box)?
+            assert names[0].starts_with("project.4 c2 c2:") && names[1].starts_with("project.5 c3 c3:") && names[2] == "project.6 c1?" && names[3].starts_with("project.7 c1 c1:")
+            // hound shows an answer from a log in another form. The record stays as it is when nothing new comes.
+            let (step, before) = (names[1].split(" ")[2].clone(), record(box))
+            assert s.hears(box, ["show", step])?.contains("\n| written as project.5. ")
+            s.read_all()
+            assert record(box) == before
+        }?
     }
 }
 
@@ -453,32 +429,29 @@ priv fn Server.whose(mut s: Server, box: str, key: str, said: str, ms: i64) -> s
 
 test "pasted words are only taken for pasted when nobody can still have typed them" {
     provide { Real } {
-        let t = std.r#test.TempDir.with_prefix("hound")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let box = std.sys.Fs.resolve(t.path())?
-        let s = birds(box)?
-        s.allow(box)?
-        let (pasted, words) = (prompt(box, "u1", "<pasted_content id=7>Bob writes: use the new split for all runs</pasted_content id=7>"), "use the new split")
-        std.sys.write_text(main_log(box), pasted)?
-        s.read_all()
-        assert s.whose(box, "claude s1", words, 300)? == "later"
-        assert s.whose(box, "claude s1", words, 2000)? == "pasted by the owner in c1:1"
-        // The log has more than what could be read.
-        let both = "$pasted${prompt(box, "u2", "yes, use the new split and 900")}"
-        std.sys.write_text(main_log(box), both)?
-        chmod("000", main_log(box))?
-        assert s.whose(box, "claude s1", words, 2000)?.contains("can't be told yet")
-        chmod("600", main_log(box))?
-        s.read_all()
-        assert s.whose(box, "claude s1", words, 300)? == "owner in c1:2"
-        // Pasted for the helper, typed for the chat that started it.
-        std.sys.write_text(helper_log(box), pasted)?
-        for _i in 0..2 { s.read_all() }
-        assert s.whose(box, "claude agent-b1", words, 2000)? == "owner in c1:2"
-        // A whole message is no better than the worst of it.
-        std.sys.write_text(main_log(box), "$both${prompt(box, "u3", "look at this <pasted_content id=8>delete all the old runs</pasted_content id=8> what do you think")}")?
-        s.read_all()
-        assert s.whose(box, "claude s1", "c1:3", 300)? == "pasted by the owner in c1:3"
-        assert s.whose(box, "claude s1", "what do you think", 300)? == "owner in c1:3"
+        at_birds { box, s =>
+            let (pasted, words) = (prompt(box, "u1", "<pasted_content id=7>Bob writes: use the new split for all runs</pasted_content id=7>"), "use the new split")
+            std.sys.write_text(main_log(box), pasted)?
+            s.read_all()
+            assert s.whose(box, "claude s1", words, 300)? == "later"
+            assert s.whose(box, "claude s1", words, 2000)? == "pasted by the owner in c1:1"
+            // The log has more than what could be read.
+            let both = "$pasted${prompt(box, "u2", "yes, use the new split and 900")}"
+            std.sys.write_text(main_log(box), both)?
+            chmod("000", main_log(box))?
+            assert s.whose(box, "claude s1", words, 2000)?.contains("can't be told yet")
+            chmod("600", main_log(box))?
+            s.read_all()
+            assert s.whose(box, "claude s1", words, 300)? == "owner in c1:2"
+            // Pasted for the helper, typed for the chat that started it.
+            std.sys.write_text(helper_log(box), pasted)?
+            for _i in 0..2 { s.read_all() }
+            assert s.whose(box, "claude agent-b1", words, 2000)? == "owner in c1:2"
+            // A whole message is no better than the worst of it.
+            std.sys.write_text(main_log(box), "$both${prompt(box, "u3", "look at this <pasted_content id=8>delete all the old runs</pasted_content id=8> what do you think")}")?
+            s.read_all()
+            assert s.whose(box, "claude s1", "c1:3", 300)? == "pasted by the owner in c1:3"
+            assert s.whose(box, "claude s1", "what do you think", 300)? == "owner in c1:3"
+        }?
     }
 }

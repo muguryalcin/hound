@@ -3,6 +3,7 @@ import fcntl, json, os, pty, resource, select, shutil, signal, struct, subproces
 from concurrent.futures import ThreadPoolExecutor
 
 HOLD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "hold_try")
+SWEEP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sweep")
 PIPE = subprocess.PIPE
 
 
@@ -65,7 +66,7 @@ class Screen:
 class Hold(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="hound-hold-")
-        self.addCleanup(shutil.rmtree, self.home, True)
+        self.addCleanup(subprocess.run, [SWEEP, self.home])
         # A holder that stays after its program is a bug of its own.
         self.addCleanup(until, lambda: not subprocess.run(["pgrep", "-f", f"hold {self.home}"], stdout=PIPE).stdout)
         self.count = 0
@@ -142,7 +143,7 @@ class Hold(unittest.TestCase):
     def test_child_that_prints_after_its_parent(self):
         for run in (lambda c: subprocess.run(c, stdout=PIPE).stdout, lambda c: Screen(c).end()[1]):
             go = f"{self.home}/go{self.count}"
-            out = run(self.held("sh", "-c", f"(while [ ! -e {go} ]; do sleep 0.02; done; echo late) & echo now"))
+            out = run(self.held("sh", "-c", f"(while [ -e {self.home} ] && [ ! -e {go} ]; do sleep 0.02; done; echo late) & echo now"))
             self.assertEqual(out.strip(), b"now")
             open(go, "w").close()
             until(lambda: b"late" in read(self.dir + "/out"))
@@ -303,5 +304,14 @@ class Hold(unittest.TestCase):
         p.stdout.close()
 
 
+def alone(name):
+    r = subprocess.run([sys.executable, "-I", __file__, "Hold." + name], stderr=PIPE, text=True)
+    return r.returncode and print(r.stderr) is None
+
+
 if __name__ == "__main__":
-    unittest.main()
+    # An exit in a test still cleans up after it, a KeyboardInterrupt doesn't.
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(1))
+    if len(sys.argv) > 1: unittest.main()
+    # Most of the time they wait, so each goes in a process of its own beside the others.
+    with ThreadPoolExecutor(8) as pool: sys.exit(any(list(pool.map(alone, unittest.defaultTestLoader.getTestCaseNames(Hold)))))

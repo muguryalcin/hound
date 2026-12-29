@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Starts the real program with a home of its own and goes the whole way: command, mail, server, record.
 cd "$(dirname "$0")/.." || exit 2
 export PATH="$HOME/.blood/bin:$PATH"
@@ -6,21 +6,29 @@ mkdir -p build && blood build app.main -o build/hound && blood build app.hold_tr
 hound=$PWD/build/hound
 # Enough for somebody who knows nothing of it. Less than that is refused.
 why="We want to know whether it works, so we try it once and look at what hound says."
-beside=$(mktemp) && { python3 -I tests/away.py >"$beside" 2>&1 & away=$!; }
-python3 -I tests/hold.py && python3 -I tests/pack.py 15 && python3 -I tests/see.py || exit 1
+# Before the others: ./see builds the program again, and a server ends when its program is a new one.
+python3 -I tests/see.py || exit 1
 # Each look also checks the words that a state has to show. Pages need a Chrome, commands don't.
 for state in show one; do
   out=$(./see $state 2>&1) || case $out in *"needs Google Chrome"*) echo "$out" ;; *) printf 'FAIL ./see %s\n%s\n' $state "$out"; exit 1 ;; esac
 done
 # Not in our tmp/: a checkout can be a network disk, and the owner's home is none.
-box=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/hound-test.XXXXXX")" && pwd -P) || exit 2
+box=$(mktemp -d "${TMPDIR:-/tmp}/hound-test.XXXXXX") && box=$(cd "$box" && pwd -P) || exit 2
+tests=$PWD/tests all=
+# along NAME COMMAND: a part that goes beside the others. It is a group of its own (-m), so all of it can be ended.
+along() { name=$1; shift; set -m; "$@" >"$box/$name.said" 2>&1 </dev/null & set +m; all="$all $name:$!"; }
+trap '{ cd /; kill $churn; for one in $all; do kill -9 -- "-${one#*:}"; done; "$tests/sweep" "$box"; } 2>/dev/null' EXIT
+trap 'exit 130' INT TERM HUP
+trap : PIPE # who reads this can be gone first, and then bash would end before it tidied up
+TMPDIR=$box along away python3 -I tests/away.py
+TMPDIR=$box along hold python3 -I tests/hold.py
+TMPDIR=$box along pack python3 -I tests/pack.py 15
 # The logs of agents and the keys that a run can find are ours too.
 export HOUND_HOME="$box/home" HOME="$box/user"
 
 record=$HOUND_HOME/projects/birds/record.jsonl
 server() { lsof -t "${1:-$HOUND_HOME}/server.lock" 2>/dev/null; }
 end_server() { for pid in $(server "$1"); do kill -9 "$pid"; while kill -0 "$pid" 2>/dev/null; do sleep 0.01; done; done; }
-trap 'end_server; end_server "$box/stuck"; kill $churn 2>/dev/null; rm -rf "${box:?}"' EXIT
 
 # A sandbox like that of an agent, which writes only in one folder, and what the system says to whom a fence stops.
 if [ "$(uname)" = Darwin ]; then
@@ -34,21 +42,26 @@ sandbox() { sh "$box/sandbox" "$@"; }
 failed=0
 # is NAME WANTED FOUND: FOUND has to contain WANTED
 is() { case $3 in *"$2"*) ;; *) failed=1; printf 'FAIL %s\n  wanted: %s\n  found:  %s\n' "$1" "$2" "$3" ;; esac; }
+# soon COMMAND: waits until it says yes, ten seconds at most.
+soon() { tries=0; until "$@" || [ $tries -gt 500 ]; do sleep 0.02; tries=$((tries + 1)); done; }
+gone() { ! kill -0 "$1" 2>/dev/null; }
 notes() { grep -c '"kind":"note"' "$record"; }
 count() { echo "[$(server | wc -l | tr -d ' ')]"; }
 # owner_says THREAD WHAT: an entry of the owner, as a click would make it. First the server writes what ended meanwhile.
 owner_says() { "$hound" >/dev/null 2>&1; printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"%s","by":{"who":"owner"},"what":%s}\n' "$(wc -l <"$record" | tr -d ' ')" "$1" "$2" >>"$record"; }
 
-mkdir -p "$HOUND_HOME/projects/birds" "$box/birds/.hound" "$box/birds/src" "$box/new/.hound" "$box/copy/.hound" "$HOME/.ssh"
+# project HOME NAME CHATS: a project that is on in this home.
+project() {
+    mkdir -p "$1/projects/$2" "$box/$2/.hound" "$box/$2/src"
+    echo "{\"name\":\"$2\"}" >"$box/$2/.hound/project.json"
+    printf '{"top":"%s","chats":%s}' "$box/$2" "$3" >"$1/projects/$2/options.json"
+    echo '{"format":2}' >"$1/projects/$2/record.jsonl"
+}
+project "$HOUND_HOME" birds false
+mkdir -p "$box/new/.hound" "$box/copy/.hound" "$HOME/.ssh" "$HOME/.codex/sessions"
 echo made-up >"$HOME/.ssh/key"
-echo '{"name":"birds"}' | tee "$box/birds/.hound/project.json" >"$box/copy/.hound/project.json"
+cp "$box/birds/.hound/project.json" "$box/copy/.hound/"
 echo '{"name":"new"}' >"$box/new/.hound/project.json"
-printf '{"top":"%s","chats":false}' "$box/birds" >"$HOUND_HOME/projects/birds/options.json"
-echo '{"format":2}' >"$record"
-mkdir -p "$HOUND_HOME/projects/chatty" "$box/chatty/.hound" "$HOME/.codex/sessions"
-echo '{"name":"chatty"}' >"$box/chatty/.hound/project.json"
-printf '{"top":"%s","chats":true}' "$box/chatty" >"$HOUND_HOME/projects/chatty/options.json"
-echo '{"format":2}' >"$HOUND_HOME/projects/chatty/record.jsonl"
 cd "$box/birds/src" || exit 2
 # Copies are made with git here, so that no test leaves something in the ovnfs of this Mac.
 mkdir "$box/bin" && printf '#!/bin/sh\nexit 1\n' >"$box/bin/ovnfs" && chmod +x "$box/bin/ovnfs"
@@ -83,63 +96,122 @@ echo 'int system(const char *); int main(int c, char **v) { return system(v[1]) 
 CODEX_SESSION_ID=b2 "$box/codex" "'$hound' tag project hi" >/dev/null
 is "agent" '"program":"codex","session":"b2"' "$(grep '"met"' "$record")"
 
-# The owner's words come out of the log of the chat, also if they get there a moment after the command.
-session=01a00000-0000-0000-0000-000000000001
-log=$HOME/.codex/sessions/rollout-$session.jsonl
-echo '{"type":"session_meta","payload":{"id":"'$session'","cwd":"'"$box/chatty"'","originator":"codex-tui"}}' >"$log"
-(cd "$box/chatty" && CODEX_THREAD_ID=$session "$box/codex" "'$hound' new split -u '$why' -w 'the new split'") >"$box/words" & asks=$!
-sleep 0.3
-echo '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"m1","content":[{"type":"text","text":"Please use the new split"}]}}}' >>"$log"
-wait $asks
-is "the owner's words" 'asked       Please use the new split   (owner in c1:1)' "$(cat "$box/words")"
-is "a step of a chat" "c1:1 typed, owner
+# Two parts with a home and a server of their own.
+chats() {
+    export HOUND_HOME=$box/home-chats
+    record=$HOUND_HOME/projects/chatty/record.jsonl
+    project "$HOUND_HOME" chatty true
+    # The owner's words come out of the log of the chat, also if they get there a moment after the command.
+    session=01a00000-0000-0000-0000-000000000001
+    log=$HOME/.codex/sessions/rollout-$session.jsonl
+    echo '{"type":"session_meta","payload":{"id":"'$session'","cwd":"'"$box/chatty"'","originator":"codex-tui"}}' >"$log"
+    (cd "$box/chatty" && CODEX_THREAD_ID=$session "$box/codex" "'$hound' new split -u '$why' -w 'the new split'") >"$box/words" & asks=$!
+    sleep 0.3
+    echo '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"m1","content":[{"type":"text","text":"Please use the new split"}]}}}' >>"$log"
+    wait $asks
+    is "the owner's words" 'asked       Please use the new split   (owner in c1:1)' "$(cat "$box/words")"
+    is "a step of a chat" "c1:1 typed, owner
 Please use the new split" "$(cd "$box/chatty" && "$hound" show c1:1)"
 
-# What an agent writes down leads to its step, the step to it, and a line of a file to who wrote it.
-codex_ran() { printf '{"type":"response_item","payload":{"type":"function_call","call_id":"%s","name":"exec_command","arguments":"{\\"cmd\\":\\"%s\\"}"}}\n' "$1" "$2" >>"$log"; }
-echo "rate = 3" >"$box/chatty/a.py"
-codex_ran k1 "echo 'rate = 3' >a.py"
-codex_ran k2 "hound note project 'it is three'"
-(cd "$box/chatty" && CODEX_THREAD_ID=$session "$box/codex" "'$hound' note project 'it is three'") >/dev/null
-is "an entry names its step" '"from":"c1:3"' "$(tail -1 "$HOUND_HOME/projects/chatty/record.jsonl")"
-is "a step names its entries" "it is three" "$(cd "$box/chatty" && "$hound" show c1:3 | grep '^wrote')"
-is "who wrote a line" "perhaps in  c1:2" "$(cd "$box/chatty" && "$hound" why a.py:1)"
-is "and what the owner had said" '"Please use the new split"' "$(cd "$box/chatty" && "$hound" why a.py:1)"
+    # What an agent writes down leads to its step, the step to it, and a line of a file to who wrote it.
+    codex_ran() { printf '{"type":"response_item","payload":{"type":"function_call","call_id":"%s","name":"exec_command","arguments":"{\\"cmd\\":\\"%s\\"}"}}\n' "$1" "$2" >>"$log"; }
+    echo "rate = 3" >"$box/chatty/a.py"
+    codex_ran k1 "echo 'rate = 3' >a.py"
+    codex_ran k2 "hound note project 'it is three'"
+    (cd "$box/chatty" && CODEX_THREAD_ID=$session "$box/codex" "'$hound' note project 'it is three'") >/dev/null
+    is "an entry names its step" '"from":"c1:3"' "$(tail -1 "$record")"
+    is "a step names its entries" "it is three" "$(cd "$box/chatty" && "$hound" show c1:3 | grep '^wrote')"
+    is "who wrote a line" "perhaps in  c1:2" "$(cd "$box/chatty" && "$hound" why a.py:1)"
+    is "and what the owner had said" '"Please use the new split"' "$(cd "$box/chatty" && "$hound" why a.py:1)"
 
-# Claude Code logs what a script typed only once the script is over. hound's own answer in there tells who it was.
-claude=$HOME/.claude/projects/chatty now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
-mkdir -p "$claude/s9/subagents" && cp "$box/codex" "$box/claude"
-call() { printf '{"type":"assistant","timestamp":"%s","cwd":"%s","message":{"content":[{"type":"tool_use","id":"%s","name":"%s","input":{"command":"%s"}}]}}\n' "$now" "$box/chatty" "$1" "$2" "$3"; }
-call t1 REPL "await work()" >"$claude/s9.jsonl"
-call t2 REPL "await work()" >"$claude/s9/subagents/agent-b1.jsonl"
-written() { tries=0; until grep "$1" "$HOUND_HOME/projects/chatty/record.jsonl" || [ $tries -gt 100 ]; do sleep 0.1; tries=$((tries + 1)); done; }
-helper=$(written '"session":"agent-b1"' | sed -n 's/.*"id":"\(c[0-9]*\)".*/\1/p')
-scripted() { said=$(cd "$box/chatty" && CLAUDE_CODE_SESSION_ID=s9 "$box/claude" "$1" 2>&1); }
-# The script of this helper is over, so its log has what hound said.
-logged() { { call "repl_$2" Bash hound; printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"repl_%s","content":%s}]}}\n' "$2" "$(echo "$said" | python3 -I -c 'import json, sys; print(json.dumps(sys.stdin.read()))')"; } >>"$claude/s9/subagents/agent-$1.jsonl"; }
-scripted "'$hound' note project 'from a script'"
-is "nobody knows yet who typed it" '"unsure":true' "$(grep 'from a script' "$HOUND_HOME/projects/chatty/record.jsonl")"
-logged b1 1
-is "the helper did" "\"chat\":\"$helper\"" "$(written '"kind":"typed"')"
+    # Claude Code logs what a script typed only once the script is over. hound's own answer in there tells who it was.
+    claude=$HOME/.claude/projects/chatty now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+    mkdir -p "$claude/s9/subagents" && cp "$box/codex" "$box/claude"
+    call() { printf '{"type":"assistant","timestamp":"%s","cwd":"%s","message":{"content":[{"type":"tool_use","id":"%s","name":"%s","input":{"command":"%s"}}]}}\n' "$now" "$box/chatty" "$1" "$2" "$3"; }
+    call t1 REPL "await work()" >"$claude/s9.jsonl"
+    call t2 REPL "await work()" >"$claude/s9/subagents/agent-b1.jsonl"
+    written() { soon grep -q "$1" "$record"; grep "$1" "$record"; }
+    helper=$(written '"session":"agent-b1"' | sed -n 's/.*"id":"\(c[0-9]*\)".*/\1/p')
+    scripted() { said=$(cd "$box/chatty" && CLAUDE_CODE_SESSION_ID=s9 "$box/claude" "$1" 2>&1); }
+    # The script of this helper is over, so its log has what hound said.
+    logged() { { call "repl_$2" Bash hound; printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"repl_%s","content":%s}]}}\n' "$2" "$(echo "$said" | python3 -I -c 'import json, sys; print(json.dumps(sys.stdin.read()))')"; } >>"$claude/s9/subagents/agent-$1.jsonl"; }
+    scripted "'$hound' note project 'from a script'"
+    is "nobody knows yet who typed it" '"unsure":true' "$(grep 'from a script' "$record")"
+    logged b1 1
+    is "the helper did" "\"chat\":\"$helper\"" "$(written '"kind":"typed"')"
 
-# One helper works, another one checks that, and then the first reads its own work. Nothing counts before the logs say who it was.
-call t3 REPL "await work()" >"$claude/s9/subagents/agent-b2.jsonl"
-reader=$(written '"session":"agent-b2"' | sed -n 's/.*"id":"\(c[0-9]*\)".*/\1/p')
-scripted "'$hound' new 'do birds sing' --own 'to hear it' -u '$why'; '$hound' done e2 'They do'"
-logged b1 2
-written "\"kind\":\"typed\".*\"step\":3" >/dev/null
-scripted "'$hound' read e2; '$hound' mark e2 'I heard them' --as checked; '$hound' read e2 --end"
-is "a reader without a name may check" "Your check counts once hound knows who you are" "$said"
-is "and is told what counts" "if that chat opened the only part and did no work on e2" "$said"
-sings() { (cd "$box/chatty" && "$hound" show e2 --full); }
-is "no check yet" "or a helper: no check yet" "$(sings)"
-logged b2 3
-tries=0; until sings | grep -q "claude $reader, a helper of c[0-9]*: " || [ $tries -gt 100 ]; do sleep 0.1; tries=$((tries + 1)); done
-is "the log makes it a check" "claude $reader, a helper of" "$(sings)"
-scripted "'$hound' read e2; '$hound' read e2 --end"
-logged b1 4
-tries=0; until sings | grep -q "because $helper works here" || [ $tries -gt 100 ]; do sleep 0.1; tries=$((tries + 1)); done
-is "nobody checks the own work" "claude $helper, a helper of" "$(sings | grep 'no check, because')"
+    # One helper works, another one checks that, and then the first reads its own work. Nothing counts before the logs say who it was.
+    call t3 REPL "await work()" >"$claude/s9/subagents/agent-b2.jsonl"
+    reader=$(written '"session":"agent-b2"' | sed -n 's/.*"id":"\(c[0-9]*\)".*/\1/p')
+    scripted "'$hound' new 'do birds sing' --own 'to hear it' -u '$why'; '$hound' done e2 'They do'"
+    logged b1 2
+    written "\"kind\":\"typed\".*\"step\":3" >/dev/null
+    scripted "'$hound' read e2; '$hound' mark e2 'I heard them' --as checked; '$hound' read e2 --end"
+    is "a reader without a name may check" "Your check counts once hound knows who you are" "$said"
+    is "and is told what counts" "if that chat opened the only part and did no work on e2" "$said"
+    says() { sings | grep -q "$1"; }
+    sings() { (cd "$box/chatty" && "$hound" show e2 --full); }
+    is "no check yet" "or a helper: no check yet" "$(sings)"
+    logged b2 3
+    soon says "claude $reader, a helper of c[0-9]*: "
+    is "the log makes it a check" "claude $reader, a helper of" "$(sings)"
+    scripted "'$hound' read e2; '$hound' read e2 --end"
+    logged b1 4
+    soon says "because $helper works here"
+    is "nobody checks the own work" "claude $helper, a helper of" "$(sings | grep 'no check, because')"
+    return $failed
+}
+rules() {
+    export HOUND_HOME=$box/home-rules
+    record=$HOUND_HOME/projects/crows/record.jsonl
+    project "$HOUND_HOME" crows false
+    cd "$box/crows/src" || return 2
+    echo "bird,1" >split.csv
+    "$hound" new "some runs" --own "to see it" -u "$why" >/dev/null
+    for seed in "--seed 1" "--seed 2" ""; do "$hound" run e1 -- true $seed 2>/dev/null; done
+    # A rule of the owner is tried on all runs, waits for a yes, and then holds runs back.
+    rule() { mkdir -p "$box/crows/.hound/rules"; printf 'namespace rules\npub fn rule(r: hound.Run) -> hound.Verdict { %s }\n' "$2" >"$box/crows/.hound/rules/$1.blood"; }
+    # hound writes down first that the run before is over. Else both lines get the same number.
+    agrees() { owner_says "${1%.*}" "{\"kind\":\"answered\",\"on\":\"$1\",\"yes\":true}"; }
+    CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new rules --own 'to see them' -u '$why'" >"$box/rules.out"
+    ruled=$(sed -n 's/ opened.*//p' "$box/rules.out")
+    rule seeds 'if r.settings.contains("seed") { .Fine } else { .Broken("no seed") }'
+    CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule project seeds --stop" >"$box/rules.out" 2>&1
+    is "a rule is tried on all runs" "seeds for project: fine 2, broken " "$(cat "$box/rules.out")"
+    is "a rule has to say what it does" "say what it does when it is broken: --tell" "$("$hound" rule project seeds 2>&1)"
+    is "until the owner agrees it holds nobody back" "started for $ruled" "$("$hound" run "$ruled" -- true 2>&1)"
+    agrees "$(sed -nE 's/.*hound answer (.*) yes/\1/p' "$box/rules.out")"
+    is "then it does" "not started: seeds: no seed. Only the owner" "$("$hound" run "$ruled" -- true 2>&1)"
+    rm "$HOUND_HOME"/rules/*-*
+    is "a program that is gone is made before the run" "not started: seeds: no seed" "$("$hound" run "$ruled" -- true 2>&1)"
+    rule reads 'let .Some(end) = r.end else { return .CantTell("not over") }; let .Some(read) = end.read else { return .CantTell("no list of files") }; if read.contains("src/split.csv") { .Broken("it read the split") } else { .Fine }'
+    is "a rule that stops can't ask about the end" 'it has no `end`' "$("$hound" rule project reads --stop 2>&1)"
+    CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule project reads --tell" >"$box/rules.out" 2>&1
+    agrees "$(sed -nE 's/.*hound answer (.*) yes/\1/p' "$box/rules.out")"
+    "$hound" run "$ruled" -- sh -c 'cat split.csv' --seed 1 >/dev/null 2>"$box/rules.err"
+    "$hound" wait "$(sed -n 's/ started for.*//p' "$box/rules.err")" >"$box/rules.out"
+    is "and at the end it knows the files" "broken rule reads: it read the split" "$(cat "$box/rules.out")"
+    is "the experiment says so too" "breaks reads" "$("$hound" show "$ruled" --full)"
+    strict=$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new strict --own 'to see them' -u '$why'" | sed -n 's/ opened.*//p')
+    rule never '.Broken("nothing runs here")'
+    agrees "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule $strict never --stop" | sed -nE 's/.*hound answer (.*) yes/\1/p')"
+    is "a move is no way around a rule" "not moved: r" "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' move $(sed -n 's/ started for.*//p' "$box/rules.err") $strict" 2>&1)"
+    rule seeds '.Fine'
+    is "a changed file changes nothing before a new yes" "not started: seeds" "$("$hound" run "$ruled" -- true 2>&1)"
+
+    rule five 'if a.text.contains("seven birds") { return .Fine }; let good = [r.id.clone() for r in a.runs if r.code == .Some(0)]; if good.len() < 5 { .Broken("${good.len()} of 5 runs") } else { .Fine }'
+    sed -i.old 's/r: hound.Run/a: hound.Answer/' "$box/crows/.hound/rules/five.blood"
+    agrees "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule $strict five --ask" | tee "$box/rules.out" | sed -nE 's/.*hound answer (.*) yes/\1/p')"
+    is "a rule about answers is tried on them" "five for $strict: " "$(cat "$box/rules.out")"
+    is "it holds an answer back" "not done: five: 0 of 5 runs" "$("$hound" done "$strict" "It works" 2>&1)"
+    is "and nothing was written" "[]" "[$("$hound" show "$strict" | grep 'It works')]"
+    printf '# The answer\n\nIt works.\n\nAlso for seven birds.\n' >"$box/crows/.hound/files/$strict/answer.md"
+    is "a rule reads the whole file" "$strict done" "$("$hound" done "$strict" --file "$box/crows/.hound/files/$strict/answer.md" 2>&1)"
+    is "until there is a reason" "rule        five: 0 of 5 runs" "$("$hound" done "$strict" "It works" --because "no more birds" 2>&1)"
+    return $failed
+}
+along chats chats
+along rules rules
 
 # An answer can come later, and a command that was killed while it waited does no harm.
 question=$("$hound" ask project "which split?" | sed -nE 's/^asked as (project\.[0-9]+).*/\1/p')
@@ -194,8 +266,8 @@ is "a call by name" "@$called please take over the split" "$(reader "tag e1 spli
 # A run goes on without a server, and the next one writes down how it ended.
 "$hound" run e1 --bg -- sh -c 'sleep 0.5; echo x >late.txt' 2>/dev/null
 end_server
-sleep 0.7
-is "ended without a server" "ok, 0.5s" "$("$hound" show r6)"
+soon [ -e "$HOUND_HOME/projects/birds/runs/r6/end.json" ]
+is "ended without a server" "ok, 0." "$("$hound" show r6)"
 is "and its files are known" '"new":[{"path":"src/late.txt"' "$(cat "$HOUND_HOME/projects/birds/runs/r6/files.json")"
 
 # Data that git ignores counts too when hound says that a run is the same again.
@@ -247,6 +319,7 @@ is "with both runs" "  changed       r11 " "$("$hound" show in.txt | grep -B9 r1
 # r16 reads what r15 left, r17 what somebody typed. A file grows too big for the saved code before r18.
 "$hound" run -- sh -c 'echo lr=1 >params.txt' 2>/dev/null
 "$hound" run e1 -- cat params.txt >/dev/null 2>&1
+"$hound" wait r16 >/dev/null # else the next line can come before hound looked at what r16 read
 echo lr=2 >params.txt
 echo later >notes.md
 yes | head -c 800000 >grow.txt
@@ -320,15 +393,15 @@ is "a run in it" "\"copy\":\"$PWD\"" "$(grep '"started"' "$HOUND_HOME/projects/o
 is "and its commit" "\"commit\":\"$(git rev-parse HEAD)\"" "$(grep '"started"' "$HOUND_HOME/projects/owls/record.jsonl")"
 is "the runs of a commit" "1 run at commit $(git rev-parse --short=7 HEAD)" "$("$hound" show "$(git rev-parse --short=7 HEAD)")"
 echo '*.ckpt' >>"$box/owls/.git/info/exclude"
-gone() { "$hound" copy e1 --remove 2>&1; }
+removed() { "$hound" copy e1 --remove 2>&1; }
 mkdir -p .hound/files/e1; echo plan >.hound/files/e1/plan.md
-is "nothing is lost with it" ".hound/files/e1/plan.md in $PWD isn't committed" "$(gone)"
+is "nothing is lost with it" ".hound/files/e1/plan.md in $PWD isn't committed" "$(removed)"
 rm .hound/files/e1/plan.md; echo 1 >model.ckpt
-is "nor what git ignores" "model.ckpt in $PWD" "$(gone)"
+is "nor what git ignores" "model.ckpt in $PWD" "$(removed)"
 rm model.ckpt; git init -q lib
-is "nor a repository inside" "lib/ in $PWD" "$(gone)"
+is "nor a repository inside" "lib/ in $PWD" "$(removed)"
 rm -rf lib; git checkout -q --detach; echo new >new.txt; as add new.txt && as commit -qm three
-is "nor a commit without a branch" "no branch holds" "$(gone)"
+is "nor a commit without a branch" "no branch holds" "$(removed)"
 git checkout -q -B hound-e1
 "$hound" run e1 --bg -- sleep 60 2>/dev/null
 is "nor under a run" "r2 is still running" "$("$hound" copy e1 --remove 2>&1)"
@@ -345,11 +418,11 @@ mkdir -p "$box/mono/crow" && cd "$box/mono/crow" || exit 2
 cd "$("$hound" copy e1 2>/dev/null)" || exit 2
 is "a copy of a folder" "hound-e1/crow]" "[$PWD]"
 "$hound" run e1 --bg -- sleep 60 2>/dev/null
-is "is kept under a run" "r1 is still running" "$(gone)"
+is "is kept under a run" "r1 is still running" "$(removed)"
 "$hound" stop r1 >/dev/null
-echo 1 >b; is "and for its files" "crow/b in" "$(gone)"
+echo 1 >b; is "and for its files" "crow/b in" "$(removed)"
 rm b; cd "$box/mono/crow" || exit 2
-is "and goes" "is gone" "$(gone)"
+is "and goes" "is gone" "$(removed)"
 cd "$box/fish/src" || exit 2
 # Only the owner types `hound off`, and this test can be run by an agent.
 sed -i.old 's/"off":false/"off":true/' "$HOUND_HOME/projects/fish/options.json"
@@ -417,8 +490,8 @@ Go on with $walk: type" "$(helper w5 "wait $walk")"
 said=$(helper w3 "read $walk")
 is "a repair" "NOW: a repair (2 comments to repair)" "$said"
 is "with every comment" "| wrong 2" "$said"
-all=$(echo "$said" | sed -n 's/.*All: \(git diff .*\)/\1/p')
-is "the command for the whole change runs" "[0]" "[$(sh -c "${all:-false}" >/dev/null 2>&1; echo $?)]"
+command=$(echo "$said" | sed -n 's/.*All: \(git diff .*\)/\1/p')
+is "the command for the whole change runs" "[0]" "[$(sh -c "${command:-false}" >/dev/null 2>&1; echo $?)]"
 is "the builder knows the rest" "[]" "[$(helper w1 "read $walk" | grep 'THE CHANGE')]"
 printf 'one\n2\n' >share.txt; helper w3 "run $walk -- cat share.txt" >/dev/null
 again=$("$hound" show "$walk" --full | sed -n 's/^  \(r[0-9]*\) .*/\1/p' | tail -1)
@@ -470,7 +543,7 @@ fresh siskin; git init -q sub; echo good >sub/c; as -C sub add c; as -C sub comm
 is "a repository inside" "passed in r1, but hound didn't see all of it: sub/ is a repository of its own" "$(line)"
 fresh dunnock; echo good >"$box/far.txt"; ln -s "$box/far.txt" far.txt; passed e1
 is "a link that leads out" "passed in r1, but hound didn't see all of it: 1 links in" "$(line)"
-fresh whinchat; { echo '#!/bin/sh'; sed -n '/^recorded()/,/^fi/p' "${hound%/build/hound}/check" | sed 's|\./check|./test.sh|g; s|"$out"|/dev/null|g; s|rm -f /dev/null||'; } >test.sh
+fresh whinchat; { echo '#!/bin/sh'; sed -n '/^recorded()/,/^fi/p' "${hound%/build/hound}/check" | sed 's|\./check|./test.sh|g'; } >test.sh
 PATH="$(dirname "$hound"):$PATH" "$hound" run e1 -- sh -c ./test.sh >/dev/null 2>&1
 is "a check inside another run" "exactly this code, r2" "$("$hound")"
 PATH="$(dirname "$hound"):$PATH" "$hound" run e1 -- ./test.sh >/dev/null 2>&1
@@ -561,7 +634,8 @@ is "on less of the disk" "[yes]" "[$([ ! -e "$long/out" ] && [ "$(du -k "$long/o
 is "a line of it" "loss 0.1" "$("$hound" show "${long##*/}:99999")"
 is "all of it" "[100000]" "[$("$hound" show "${long##*/}" --full | grep -c '^loss 0.1$')]"
 is "how much hound keeps" "on the disk " "$("$hound" show project)"
-get "${page}changes?since=$(($(wc -l <"$record") - 1))&of=" >"$box/changes" & changes=$!
+since=$(($(wc -l <"$record") - 1)) # not in the line below: that goes beside the note and could count it already
+get "${page}changes?since=$since&of=" >"$box/changes" & changes=$!
 "$hound" note project "news" >/dev/null
 wait $changes
 is "a page hears the news" "[$(($(wc -l <"$record") - 1))]" "[$(cat "$box/changes")]"
@@ -650,8 +724,8 @@ pids=
 for i in 1 2 3 4 5 6 7 8; do "$hound" note project "start $i" >/dev/null & pids="$pids $!"; done
 wait $pids
 is "eight at once" "[$((before + 8))]" "[$(notes)]"
-tries=0
-while [ "$(count)" != "[1]" ] && [ $tries -lt 100 ]; do sleep 0.02; tries=$((tries + 1)); done
+one_left() { [ "$(count)" = "[1]" ]; }
+soon one_left
 is "leave one server" "[1]" "$(count)"
 
 # Mail that comes and goes while a server starts doesn't stop it.
@@ -666,8 +740,7 @@ int main(void) {
 }' | cc -x c - -o "$box/churn"
 for i in $(seq 0 89); do : >"$HOUND_HOME/mail/$i.reply"; done
 (cd "$HOUND_HOME/mail" && exec "$box/churn") & churn=$!
-tries=0
-while [ ! -e "$HOUND_HOME/mail/90.reply" ] && [ $tries -lt 500 ]; do sleep 0.01; tries=$((tries + 1)); done
+soon [ -e "$HOUND_HOME/mail/90.reply" ]
 is "start in a busy folder" "project." "$("$hound" note project busy 2>&1)"
 is "it was busy" "[yes]" "[$(kill $churn && echo yes)]"
 wait $churn 2>/dev/null
@@ -692,8 +765,7 @@ is "reported once" "[]" "[$("$hound" show project 2>&1 >/dev/null)]"
 before=$(notes)
 planted=$box/birds/.hound/mail/1-1.json
 printf '{"args":["note","project","planted"],"dir":"%s","caller":null}' "$box/birds" >"$planted"
-tries=0
-while [ -e "$planted" ] && [ $tries -lt 100 ]; do sleep 0.02; tries=$((tries + 1)); done
+soon [ ! -e "$planted" ]
 "$hound" note project after >/dev/null
 is "planted request" "[$((before + 1))]" "[$(notes)]"
 
@@ -702,8 +774,7 @@ end_server
 cp "$hound" "$box/ours" && "$box/ours" show project >/dev/null
 old=$(server)
 cp "$hound" "$box/ours.next" && mv "$box/ours.next" "$box/ours"
-tries=0
-while [ "$(server)" = "$old" ] && [ $tries -lt 100 ]; do sleep 0.02; tries=$((tries + 1)); done
+soon gone "$old"
 is "after an update" "project." "$("$box/ours" note project "from the new one")"
 is "its server is a new one" "[new]" "[$([ "$(server)" = "$old" ] || echo new)]"
 
@@ -845,12 +916,12 @@ mv "$site/torch-2.9.dist-info" "$site/torch-2.10.dist-info"
 is "another version of a package" "torch 2.9 -> 2.10" "$("$hound" run "$twins" -- "$box/env/bin/python" -c 'print("loss 1")' 2>&1)"
 
 # A picture stays as its run made it, and what is none isn't kept.
-"$hound" run -- sh -c 'printf "\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\010\002\000\000\000" >a.png; echo text >b.png' >/dev/null 2>&1
+printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\010\002\000\000\000' >"$box/one.png"
+"$hound" run -- sh -c 'cp "$1" a.png; echo text >b.png' - "$box/one.png" >/dev/null 2>&1
 "$hound" show project >/dev/null
 kept=$(sed -nE 's/.*"kind":"file".*"path":"src\/([ab].png)","print":"([0-9a-f]*)".*/\1 \2/p' "$record")
 echo later >a.png
-is "a picture of a run is kept" "[a.png $(printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\010\002\000\000\000' | git hash-object --stdin)]" "[$kept]"
-printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\010\002\000\000\000' >"$box/one.png"
+is "a picture of a run is kept" "[a.png $(git hash-object "$box/one.png")]" "[$kept]"
 # Of many the newest are kept, and one that is no picture counts as tried, or 500 of them would hold up the next command.
 "$hound" run -- sh -c 'for n in 1 2 3 4 5 6 7 8; do cp "$1" "m$n.png"; touch -t "20260101000$n" "m$n.png"; done; echo text >m9.png' - "$box/one.png" >/dev/null 2>&1
 "$hound" show project >/dev/null
@@ -862,58 +933,16 @@ bare=$(sed -n 's/ started for.*//p' "$box/err")
 rm -r "$HOUND_HOME/projects/birds/runs/${bare:?}"
 is "a run whose folder is gone" "the numbers of $bare, its folder is gone" "$("$hound" show "$bare" 2>&1)"
 
-# A rule of the owner is tried on all runs, waits for a yes, and then holds runs back.
-rule() { mkdir -p "$box/birds/.hound/rules"; printf 'namespace rules\npub fn rule(r: hound.Run) -> hound.Verdict { %s }\n' "$2" >"$box/birds/.hound/rules/$1.blood"; }
-# hound writes down first that the run before is over. Else both lines get the same number.
-agrees() { owner_says "${1%.*}" "{\"kind\":\"answered\",\"on\":\"$1\",\"yes\":true}"; }
-CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new rules --own 'to see them' -u '$why'" >"$box/out"
-ruled=$(sed -n 's/ opened.*//p' "$box/out")
-rule seeds 'if r.settings.contains("seed") { .Fine } else { .Broken("no seed") }'
-CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule project seeds --stop" >"$box/out" 2>&1
-is "a rule is tried on all runs" "seeds for project: fine 2, broken " "$(cat "$box/out")"
-is "a rule has to say what it does" "say what it does when it is broken: --tell" "$("$hound" rule project seeds 2>&1)"
-is "until the owner agrees it holds nobody back" "started for $ruled" "$("$hound" run "$ruled" -- true 2>&1)"
-agrees "$(sed -nE 's/.*hound answer (.*) yes/\1/p' "$box/out")"
-is "then it does" "not started: seeds: no seed. Only the owner" "$("$hound" run "$ruled" -- true 2>&1)"
-rm "$HOUND_HOME"/rules/*-*
-is "a program that is gone is made before the run" "not started: seeds: no seed" "$("$hound" run "$ruled" -- true 2>&1)"
-rule reads 'let .Some(end) = r.end else { return .CantTell("not over") }; let .Some(read) = end.read else { return .CantTell("no list of files") }; if read.contains("src/split.csv") { .Broken("it read the split") } else { .Fine }'
-is "a rule that stops can't ask about the end" 'it has no `end`' "$("$hound" rule project reads --stop 2>&1)"
-CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule project reads --tell" >"$box/out" 2>&1
-agrees "$(sed -nE 's/.*hound answer (.*) yes/\1/p' "$box/out")"
-"$hound" run "$ruled" -- sh -c 'cat split.csv' --seed 1 >/dev/null 2>"$box/err"
-"$hound" wait "$(sed -n 's/ started for.*//p' "$box/err")" >"$box/out"
-is "and at the end it knows the files" "broken rule reads: it read the split" "$(cat "$box/out")"
-is "the experiment says so too" "breaks reads" "$("$hound" show "$ruled" --full)"
-strict=$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new strict --own 'to see them' -u '$why'" | sed -n 's/ opened.*//p')
-rule never '.Broken("nothing runs here")'
-agrees "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule $strict never --stop" | sed -nE 's/.*hound answer (.*) yes/\1/p')"
-is "a move is no way around a rule" "not moved: r" "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' move $(sed -n 's/ started for.*//p' "$box/err") $strict" 2>&1)"
-rule seeds '.Fine'
-is "a changed file changes nothing before a new yes" "not started: seeds" "$("$hound" run "$ruled" -- true 2>&1)"
-
-rule five 'if a.text.contains("seven birds") { return .Fine }; let good = [r.id.clone() for r in a.runs if r.code == .Some(0)]; if good.len() < 5 { .Broken("${good.len()} of 5 runs") } else { .Fine }'
-sed -i.old 's/r: hound.Run/a: hound.Answer/' "$box/birds/.hound/rules/five.blood"
-agrees "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' rule $strict five --ask" | tee "$box/out" | sed -nE 's/.*hound answer (.*) yes/\1/p')"
-is "a rule about answers is tried on them" "five for $strict: " "$(cat "$box/out")"
-is "it holds an answer back" "not done: five: 0 of 5 runs" "$("$hound" done "$strict" "It works" 2>&1)"
-is "and nothing was written" "[]" "[$("$hound" show "$strict" | grep 'It works')]"
-printf '# The answer\n\nIt works.\n\nAlso for seven birds.\n' >"$box/birds/.hound/files/$strict/answer.md"
-is "a rule reads the whole file" "$strict done" "$("$hound" done "$strict" --file "$box/birds/.hound/files/$strict/answer.md" 2>&1)"
-is "until there is a reason" "rule        five: 0 of 5 runs" "$("$hound" done "$strict" "It works" --because "no more birds" 2>&1)"
-
 # Without its folder a server ends by itself.
 "$hound" show project >/dev/null
 pid=$(server)
 mv "$HOUND_HOME" "$box/gone"
-tries=0
-while kill -0 "$pid" 2>/dev/null && [ $tries -lt 100 ]; do sleep 0.02; tries=$((tries + 1)); done
-is "a server without a folder ends" "[gone]" "[$(kill -0 "$pid" 2>/dev/null || echo gone)]"
+soon gone "$pid"
+is "a server without a folder ends" "[gone]" "[$(gone "$pid" && echo gone)]"
 
-wait $away || { failed=1; printf 'FAIL tests/away.py\n%s\n' "$(cat "$beside")"; }
-rm -f "$beside"
-tries=0
-while kill -0 $stuck 2>/dev/null && [ $tries -lt 80 ]; do sleep 0.1; tries=$((tries + 1)); done
+soon gone $stuck
 is "a server that is stuck" "nothing was recorded" "$(cat "$box/stuck.err")"
 is "and its mail" "[]" "[$(ls "$box/stuck/mail" | grep json)]"
+for one in $all; do wait "${one#*:}" || { failed=1; printf 'FAIL %s\n%s\n' "${one%%:*}" "$(cat "$box/${one%%:*}.said")"; }; done
+all=
 exit $failed

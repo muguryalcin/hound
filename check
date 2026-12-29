@@ -1,16 +1,13 @@
-#!/bin/sh
+#!/bin/bash
 # Everything that has to hold before a change gets in. GitHub runs the same file.
 #   ./check          all of it
 #   ./check --fast   without the tests that start the whole program
 cd "$(dirname "$0")" || exit 2
 export PATH="$HOME/.blood/bin:$PATH" BLOOD_JOBS="${BLOOD_JOBS:-4}"
-out=$(mktemp) || exit 2
-trap 'rm -f "$out"' EXIT
 failed=0
 # hound writes down whether this passed, if it is on here and may write. HOUND_RUN says what it holds: "r31 ./check".
 recorded() { case "${HOUND_RUN#* } " in "./check ") return 0 ;; esac; return 1; }
-if ! recorded && [ -w "${HOUND_HOME:-$HOME/.hound}/mail" ] && hound options >"$out" 2>&1; then
-    rm -f "$out"
+if ! recorded && [ -w "${HOUND_HOME:-$HOME/.hound}/mail" ] && hound options >/dev/null 2>&1; then
     # An older hound doesn't say it.
     HOUND_RUN="r0 ./check" exec hound run -- ./check "$@"
 fi
@@ -19,12 +16,11 @@ step() {
     name=$1
     shift
     start=$(date +%s)
-    if "$@" >"$out" 2>&1; then
+    if said=$("$@" 2>&1); then
         printf 'ok    %-7s %ss\n' "$name" $(($(date +%s) - start))
     else
-        failed=1
-        printf 'FAIL  %s\n' "$name"
-        head -c 8000 "$out"
+        printf 'FAIL  %s\n%.8000s\n' "$name" "$said"
+        return 1
     fi
 }
 
@@ -47,12 +43,18 @@ rules() {
 
 # Shell functions can't go through ./slot, so the whole check takes one place.
 if [ -z "${HOUND_IN_SLOT:-}" ]; then exec ./slot ./check "$@"; fi
-step types blood check
-[ $failed -eq 0 ] || exit 1 # the rest would only repeat it
-step lint lint
-step tests blood test
-step build sh -c 'mkdir -p build && blood build app.main -o build/hound'
-step words words
-step rules rules
-if [ "${1:-}" != --fast ] && [ -x tests/run ]; then step whole tests/run; fi
+step types blood check || exit 1 # the rest would only repeat it
+# Both mostly wait, so they go beside the others. Each is a group of its own (-m), so all of it can be ended.
+along() { set -m; step "$@" </dev/null & set +m; all="$all $!"; }
+trap 'for one in $all; do kill -- "-$one" 2>/dev/null; while kill -0 -- "-$one" 2>/dev/null; do sleep 0.05; done; done' EXIT
+trap 'exit 130' INT TERM HUP
+# Not beside the build: on GitHub that takes all cores, and a test that compiles a rule ran out of its 30 s.
+step build sh -c 'mkdir -p build && blood build app.main -o build/hound' || exit 1
+along tests blood test
+if [ "${1:-}" != --fast ] && [ -x tests/run ]; then along whole tests/run; fi
+step lint lint || failed=1
+step words words || failed=1
+step rules rules || failed=1
+for one in $all; do wait "$one" || failed=1; done
+all=
 exit $failed
