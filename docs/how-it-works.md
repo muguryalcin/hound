@@ -58,6 +58,7 @@ the program and says that nothing was recorded.
     record.jsonl               the record, one entry per line
     seen.json                  what the owner and each chat have heard of, what the owner saw of each thread,
                                and when they last looked at the page
+    same.json                  how many rows two files have in common, each pair once
     code.git                   the exact code of every run and every kept file, stored once each. Beside it, in index-*, how the
                                files of a folder looked last. These may be lost
     runs/r213/                 out (packed: out.zst, out.json), out.idx, end.json, files.json, numbers.json, points.json, fence, and in, a
@@ -290,7 +291,23 @@ are left out: "by 0.15", "± 0.01", "2.3x". The mean of the last values of runs 
 only, such as the seed, is fine too if the text has a word of their name. If one is nowhere, a line says so,
 with what the runs reached. Then it asks about runs that failed and experiments that the chat looked
 at, if nobody mentioned them. That a number is the result of another experiment is only said if it has three digits or more. A short number can match by chance, so this proves nothing. It never refuses a
-result, and waits 20 seconds at most.
+result, and waits 20 seconds at most. A result that comes right after another one, with no new run, stands on the same runs.
+
+**What looks better than it is.** Each is one line, stops nothing, and is only said if hound saw it. In doubt it says nothing.
+
+- `same rows`: "64 of 200 rows of data/test.csv also stand in data/train.csv". A run read both files, and their names differ only in a word
+  such as train and test, val or holdout. It counts in .csv, .tsv and .jsonl up to 64 MB beside the loop, for 20 pairs of a run at most. Files with a word
+  such as class, label, user, item, vocab, log, metric or result in their path are lists and logs, so they are left out. A first line that both have is a head, and rows
+  that the training file has several times can be labels, so neither counts. The first run that read a pair gets a post, `hound done` and `hound show` say it for every
+  run, until somebody answers that post, or writes in the run or its experiment that the overlap is meant ("overlap", "on purpose", "same rows").
+  It misses compressed files, and rows that are quoted in one file only or have another index in front. Rows under 20 bytes don't count, because
+  a few small numbers are often the same by chance.
+- `seeds`: "r5 is the best of 5 seeds: acc 0.906 to 0.917, middle 0.911". The result gives a number of one run, and others of its
+  experiment differ from it in nothing but a setting called seed or random_state. If the result stands on all of them, only the highest or lowest gets the line, because
+  the middle can be a mean. It is silent if the text speaks of seeds or of the best of several, if it gives the others too, if the code changed in between, or with
+  more than 40 such runs. "Best" is only said of numbers where hound knows which way is good, else "highest" or "lowest". hound doesn't see it if data that git ignores changed between the seeds.
+
+`hound new --under q5` shows the titles of what is in the question already, eight at most, the closest words first.
 
 ## A check
 

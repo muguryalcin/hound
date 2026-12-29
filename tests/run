@@ -257,6 +257,18 @@ is "what a later run changed" "since then  src/conf.yaml:1 lr 1 -> 2   (read whi
 is "as the run itself left it" "nothing that r6 read has changed" "$("$hound" show r6)"
 echo "lr: 4" >conf.yaml
 is "and changed after it" "src/conf.yaml has another time, and hound kept no content of it" "$("$hound" show r6)"
+# What makes a result look better than it is: the same rows twice, one of three seeds.
+(echo id,what; seq -f "%g,a bird with a number" 9) >train.csv; (echo id,what; seq -f "%g,a bird with a number" 8 12) >test.csv
+"$hound" new "is it too good" --own "to see it" -u "$why" >"$box/out"
+good=$(sed -n 's/ opened.*//p' "$box/out")
+echo 'cat train.csv test.csv >/dev/null; for i in 1 2 3 4 5; do echo "epoch $i loss 0.$((90 - 11 * i - $2))"; done' >fit.sh
+for seed in 1 3 2; do "$hound" run "$good" -- sh fit.sh --seed $seed >/dev/null 2>"$box/err"; done
+out=$("$hound" done "$good" "a loss of 0.33" --runs "$(sed -n 's/ started for.*//p' "$box/err")")
+is "the same rows" "same rows   2 of 5 rows of src/test.csv also stand in src/train.csv" "$out"
+is "one of several seeds" "is one of 3 seeds: loss 0.32 to 0.34, middle 0.33" "$out"
+out=$("$hound" done "$good" "The overlap is on purpose")
+is "corrected, on the same run" "runs        $(sed -n 's/ started for.*//p' "$box/err")" "$out"
+is "and who knows of the rows isn't told again" "[]" "[$(echo "$out" | grep 'same rows')]"
 is "all projects, the last one first" "fish " "$(cd "$box" && "$hound" 2>&1 | head -1)"
 # A branch without project.json, and a git worktree, are the same project.
 mkdir "$box/owls" && cd "$box/owls" || exit 2

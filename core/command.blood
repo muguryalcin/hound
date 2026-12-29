@@ -471,7 +471,7 @@ pub fn Project.with_news(mut p: Project, call: Call, c: Command, move say: str) 
     if p.began() > p.entries.len() { let _ = p.write(call, .Hound, Id.project(), .Heard { of: .Whole { id: Id.project() } }) ?? 0 }
     // What stands in the answer already isn't said twice.
     let turns = p.turns(call.by).filter { n => !say.contains("${p.name(n)}  ") }
-    let news = p.news(call).filter { one => !say.contains("${p.name(one.0)}  ") && !say.contains(" on ${p.name(one.0)}: ") && !turns.contains(p.chain_of(one.0)[0]) }
+    let news = p.news(call).filter { one => !say.contains("${p.name(one.0)}  ") && !say.contains(" on ${p.name(one.0)}: ") && !turns.contains(p.chain_of(one.0)[0]) && (p.entry(one.0).by != .Hound || !say.contains(p.text(one.0))) }
     // Who is called hears it now, however much else is new.
     let calls = if call.by.chat() is .Some(me) { news.filter { one => p.called(one.0).contains(me) } } else { [] }
     news.retain { one => !calls.any({ c => c.0 == one.0 }) }

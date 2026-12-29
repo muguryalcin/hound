@@ -357,14 +357,19 @@ pub fn Numbers.say(n: Numbers, run: Id, full: bool, mut out: Lines) {
     if !n.missed.is_empty() { out.add("not read", if full { std.text.join(n.missed, "; ") } else { some_files(n.missed) }) }
 }
 
-/// The numbers with the same name in two runs. Of a file with another name in every run only the last part counts.
+/// The number with the same name in another run. Of a file with another name in every run only the last part counts.
+fn like(all: Vec<Series>, s: Series) -> Option<Series> {
+    let same = all.filter { x => x.name == s.name && (std.path.file_name(x.file) ?? "") == (std.path.file_name(s.file) ?? "") }
+    if same.find({ x => x.file == s.file }) is .Some(x) { .Some(x) } else { same.get_cloned(0) }
+}
+
+/// The numbers with the same name in two runs.
 pub fn compare(a: Numbers, b: Numbers, mut out: Lines) {
     let (was, rows, same): (Vec<Series>, Vec<str>, u64) = (a.ranked(), [], 0)
     for s in b.ranked() {
-        let like = was.filter { x => x.name == s.name && (std.path.file_name(x.file) ?? "") == (std.path.file_name(s.file) ?? "") }
-        if like.is_empty() || weight(s.name) == 0 { continue }
-        let old = like.find({ x => x.file == s.file }) ?? like[0].clone()
-        let (before, after) = (if old.lost is .Some(_) { "NaN" } else { brief(old.last.value) }, if s.lost is .Some(_) { "NaN" } else { brief(s.last.value) })
+        if weight(s.name) == 0 { continue }
+        let old = like(was, s) ?? { continue }
+        let (before, after) = (old.ending(), s.ending())
         if before == after { same += 1 } else { rows.push("${s.name} $before -> $after") }
     }
     let most = std.num.min(8, rows.len())

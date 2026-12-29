@@ -1,0 +1,134 @@
+/// Ways in which a result looks better than it is, without anybody noticing: the same rows in training and test, the best
+/// of several seeds. A false alarm is worse than a missed case, so in doubt nothing is said.
+namespace core
+
+priv const TRAIN: [str; 3] = ["train", "training", "fit"]
+priv const TEST: [str; 7] = ["test", "val", "valid", "validation", "dev", "eval", "holdout"]
+/// Lists and logs can be the same for both, and rightly so.
+priv const LISTS: [str; 16] = ["class", "classes", "label", "labels", "user", "users", "item", "items", "vocab", "vocabulary", "log", "logs", "metric", "metrics", "result", "results"]
+
+/// A path with a star for each word of a split, and whether that was training: `data/*.csv`.
+priv fn starred(path: str) -> (str, Vec<bool>) {
+    let (small, plain, splits, from): (str, str, Vec<bool>, u64) = (path.lower(), "", [], 0)
+    for i in 0..=small.len() {
+        if i < small.len() && (std.text.is_ascii_alpha(small.byte(i)) || small.byte(i) >= 0x80) { continue }
+        let word = small[from..i]
+        let is_train = TRAIN.any { w => w == word }
+        if is_train || TEST.any({ w => w == word }) { splits.push(is_train); plain.push("*") } else { plain.push(word) }
+        if i < small.len() { plain.push(small[i..i + 1]) }
+        from = i + 1
+    }
+    (plain, splits)
+}
+
+/// The files with rows for training and those for a test that are named alike, as places in the list.
+pub fn splits(files: Vec<str>) -> Vec<(u64, u64)> {
+    let (alike, found): (Map<str, Vec<(u64, Vec<bool>)>>, Vec<(u64, u64)>) = (Map.new(), [])
+    for i in 0..files.len() {
+        // Data outside of the project often lies in /Users or /home/user.
+        let (parts, home) = (files[i].split("/"), if files[i].starts_with("/") { 3u64 } else { 0u64 })
+        if ![".csv", ".tsv", ".jsonl"].any({ end => files[i].lower().ends_with(end) }) || is_by_hand(files[i]) || [k for k in home..parts.len()].any({ k => words(parts[k]).any({ w => LISTS.any({ l => l == w }) }) }) { continue }
+        let (plain, words) = starred(files[i])
+        if !words.is_empty() { alike.push_entry(plain, (i, words)) }
+    }
+    for group in alike.values_view() {
+        for (a, x) in group { for (b, y) in group { if x != y && [k for k in 0..x.len()].all({ k => x[k] || !y[k] }) { found.push((a, b)) } } }
+    }
+    found
+}
+
+/// Whether somebody answered a remark about the rows of two files, or wrote where it stands that they overlap.
+pub fn Project.is_meant(p: Project, line: str) -> bool {
+    for r in p.runs() {
+        let said = p.posts(r).find { n => p.entry(n).by == .Hound && p.entry(n).what is .Note && p.text(n).contains(line) }
+        let .Some(remark) = said else { continue }
+        let near = p.posts(r)
+        near.append_move(p.posts(p.thread(r).parent))
+        for n in near {
+            if p.entry(n).by == .Hound || n < p.thread(r).opened { continue }
+            let said = p.text(n).lower()
+            if p.entry(n).what.places().any({ on => p.post_at(on) == .Some(remark) }) || ["overlap", "on purpose", "same rows", "shared rows"].any({ word => said.contains(word) }) { return true }
+        }
+    }
+    false
+}
+
+/// `--seed`, `training.seed`, `random_state`
+priv fn is_seed(name: str) -> bool {
+    let all = words(name)
+    all.len() > 0 && all[all.len() - 1] == "seed" || all.len() > 1 && all[all.len() - 2] == "random" && all[all.len() - 1] == "state"
+}
+
+pub fn Sample.seed(s: Sample) -> Option<str> {
+    for (name, value) in s.settings.entries() { if is_seed(name) { return .Some(value.clone()) } }
+    .None
+}
+
+/// Whether two runs can differ in the seed only. To be sure somebody has to compare their files, and that takes longer.
+pub fn Sample.may_be_reseeded(a: Sample, b: Sample) -> bool {
+    a.of == b.of && a.of.kind() == .Experiment && a.is_sound() && b.is_sound() && a.state == "ok" && b.state == "ok"
+        && a.seed() is .Some(x) && b.seed() is .Some(y) && x != y
+        && settings(a.settings, b.settings).all({ s => s.1 == s.2 || is_seed(s.0) || !is_number(s.1) && !is_number(s.2) })
+}
+
+/// Whether nothing but the seed is different. A folder that a run only writes into doesn't count.
+pub fn Project.is_reseeded(p: Project, run: Id, since: Id, e: Edits) -> bool {
+    e.files.is_empty() && e.merged == 0 && p.told(p.thread(run).parent, run, since, e).all({ row => is_seed(row.0) })
+}
+
+/// The last values, the lowest first. None if one has none, or if there is nothing to compare.
+priv fn last_values(all: Vec<Series>) -> Option<Vec<f64>> {
+    if all.len() < 2 || all.any({ s => s.count == 0 || s.lost is .Some(_) }) { return .None }
+    let values = [s.last.value for s in all]
+    values.sort()
+    .Some(values)
+}
+
+priv fn middle(sorted: Vec<f64>) -> f64 { (sorted[(sorted.len() - 1) / 2] + sorted[sorted.len() / 2]) / 2.0 }
+
+priv const FALLS: [str; 9] = ["loss", "err", "mse", "rmse", "mae", "nll", "kl", "ppl", "perplexity"]
+priv const RISES: [str; 13] = ["acc", "auc", "auroc", "f1", "score", "bleu", "rouge", "reward", "precision", "recall", "iou", "dice", "win"]
+
+/// Whether a text says itself that a number is from one of so many tries.
+priv fn knows_tries(text: str, tries: u64) -> bool {
+    let all = [w.trim_matches(",.;:()").clone() for w in text.lower().replace("-", " ").replace("\n", " ").split(" ")]
+    [i for i in 0..all.len()].any({ i => all[i].contains("seed") || i > 0 && all[i] == "of" && ["best", "highest", "lowest"].any({ w => w == all[i - 1] })
+        || i > 0 && all[i - 1] == "of" && (all[i] == "$tries" || ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"].any({ w => w == all[i] })) })
+}
+
+/// What to say if a result gives the number of one run that has others with another seed. If it stands on several of
+/// them, only one may have this number, and it has to be the highest or lowest.
+pub fn one_seed(runs: Vec<Id>, all: Vec<(Id, Numbers)>, wanted: Vec<Wanted>, text: str) -> Option<str> {
+    if knows_tries(text, all.len()) || runs.any({ r => !all.any({ x => x.0 == r }) }) { return .None }
+    if runs.len() > 1 && words(text).any({ w => ["best", "highest", "lowest", "max", "maximum", "min", "minimum", "peak", "up"].any({ x => x == w }) }) { return .None }
+    let ranked = [x.1.ranked() for x in all]
+    for s in ranked[0] {
+        let series = [x for r in ranked if like(r, s) is .Some(x)]
+        let .Some(x) = last_values(series) else { continue }
+        let (low, mid, high) = (x[0], middle(x), x[x.len() - 1])
+        if weight(s.name) == 0 || x.len() < all.len() || low == high { continue }
+        let mine = [i for i in 0..all.len() if runs.contains(all[i].0) && wanted.any({ w => w.fits(series[i].last.value) })]
+        if mine.len() != 1 { continue }
+        let (run, own) = (all[mine[0]].0.clone(), series[mine[0]].last.value)
+        if runs.len() > 1 && own != low && own != high { continue }
+        // Who gives another value of them too has said it, and what is rounded away is no difference.
+        if wanted.any({ w => w.fits(low) && w.fits(high) || !w.fits(own) && [low, mid, high].any({ v => w.fits(v) }) }) { return .None }
+        let (name, is_low, is_high) = (words(s.name), own == low, own == high)
+        let place = if is_low && has(name, FALLS) || is_high && has(name, RISES) { "the best" } else if is_high { "the highest" } else if is_low { "the lowest" } else { "one" }
+        return .Some("$run is $place of ${x.len()} seeds: ${s.name} ${brief(low)} to ${brief(high)}, middle ${brief(mid)}")
+    }
+    .None
+}
+
+/// The titles of what is in the same question already, but for what it builds on, because that is said anyway. Whoever reads them sees an earlier try that no search for words finds.
+fn Project.say_beside(p: Project, id: Id, mut out: Lines) {
+    let q = p.thread(id).parent
+    if q.kind() != .Question || id.kind() != .Experiment { return }
+    let others = p.listed_in(q, .Experiment).filter { t => t != id && !p.grounds(id).contains(t) }
+    others.reverse()
+    let all = [h.id.clone() for h in rank(p.cards().filter { c => others.contains(c.id) }, Query.new(p.title(id), []))]
+    for t in others { if !all.contains(t) { all.push(t.clone()) } }
+    let most = std.num.min(8, all.len())
+    for i in 0..most { out.add(if i == 0 { "also in $q" } else { "" }, "${wide("${all[i]}", 5)}${short(p.title(all[i]), 160)}") }
+    if all.len() > most { out.add("", "${all.len() - most} more: hound show $q") }
+}

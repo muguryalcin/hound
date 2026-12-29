@@ -17,6 +17,8 @@ pub enum Errand {
     Try { key: str, trial: Trial, name: str, code: Option<code.Code> }
     /// Asks the rules about a run that is over.
     End { name: str, run: core.Id, at: core.Time, held: Vec<(u64, Trial)>, case: core.Case, rulings: Vec<core.Ruling> }
+    /// Counts the rows of a test that also stand in the training data.
+    Same { name: str, left: Left, pairs: Vec<Twice> }
     Found { key: str, said: std.Result<str, Refusal> }
     /// Compares the code of a folder with that of runs.
     Compare { key: str, compare: Compare }
@@ -45,6 +47,7 @@ fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Clock, std.s
         }
         .Look { key, look, .. } => { let hits = look.run(); .Look { key, look, hits } }
         .End { name, run, at, held, case, .. } => { let rulings = ask_rules(held, [run.clone()], [case.clone()]); .End { name, run, at, held, case, rulings } }
+        .Same { name, left, pairs } => { for x in mut pairs { x.count(left) }; .Same { name, left, pairs } }
         done => done
     }
 }

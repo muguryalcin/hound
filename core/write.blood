@@ -70,6 +70,7 @@ pub fn Project.open(mut p: Project, call: Call, c: New) -> str fails { Refusal }
     p.say_title(id, mut out)
     for w in call.words { out.add("asked", "\"${short(w.text, 200)}\"") }
     p.say_grounds(id, 0, mut out)
+    p.say_beside(id, mut out)
     p.say_holding(call, id, mut out)
     if !later {
         out.add("files", "${call.home}.hound/files/$id/")

@@ -72,7 +72,7 @@ priv fn Look.search(e: Look) -> Hits needs { std.sys.Fs, std.os.Libc } {
 }
 
 /// Reads a file that is still as the run left it. Else it says why not, and what it took doesn't count.
-priv fn Left.lines(l: Left, f: files.Stamp, mut missed: Vec<str>, take: |[u8]| -> bool) -> bool needs { std.sys.Fs, std.os.Libc } {
+fn Left.lines(l: Left, f: files.Stamp, mut missed: Vec<str>, take: |[u8]| -> bool) -> bool needs { std.sys.Fs, std.os.Libc } {
     let why = if f.size > BIG { "it has more than 2 GB" } else {
         let whole = try { let file = pack.plain(std.path.join(l.top, f.path))?; file.lines<std.sys.IoError>(0, LINE, take)? } catch { std.sys.IoError { kind, .. } => { missed.push("${f.path}, ${kind.message()}"); return false } }
         // Looked at afterwards, so that a change in the middle counts too.
@@ -88,7 +88,7 @@ priv fn Left.printed(l: Left, take: |[u8]| -> bool) -> bool needs { std.sys.Fs }
 }
 
 /// What a run left so far, or in the end.
-priv fn Server.left(s: Server, p: Loaded, run: core.Id) -> Left needs { Machine } {
+fn Server.left(s: Server, p: Loaded, run: core.Id) -> Left needs { Machine } {
     let (dir, start) = (p.run_dir(run), p.project.started(run))
     let going: Option<files.Before> = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { .Some(s.running[i].clone()) } else { .None }
     Left { run: run.clone(), top: if start.copy.is_empty() { p.options.top.clone() } else { start.copy }, over: p.project.state(run) != .Running, files: if going is .None { p.did(run).made() } else { [] }, going, dir }
@@ -153,6 +153,17 @@ fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, 
     }
     if p.project.step(id, runs) is .Some((old, new)) {
         for (name, change, _) in p.project.told(id, new, old, p.edits(new, old, call.top) ?? core.Edits {}) { core.seek("$name $change", c.wanted, mut c.found) }
+    }
+    let rows: Vec<str> = []
+    for run in runs {
+        // What takes too long is told with the next result.
+        let said = s.same_rows(p, run) ?? { if call.at.ms - call.typed.ms < 4 * READING { return .None }; continue }
+        for line in said { if !rows.contains(line) { rows.push(line.clone()) } }
+    }
+    if !rows.is_empty() { c.slips.push(("same rows", core.either(rows, 3))) }
+    if !runs.is_empty() && !c.wanted.is_empty() {
+        let seeds = s.seeds(mut p, call, runs[0], p.project.inside([p.project.thread(runs[0]).parent.clone()]))?
+        if core.one_seed(runs, seeds, c.wanted, text) is .Some(line) { c.slips.push(("seeds", line)) }
     }
     .Some(c)
 }

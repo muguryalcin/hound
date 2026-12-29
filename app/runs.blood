@@ -215,6 +215,7 @@ fn Server.book(mut s: Server, mut p: Loaded) needs { Machine } fails { Refusal, 
         if !job.trouble.is_empty() { p.tell(end.at, .Hound, run.clone(), .Note { text: job.trouble, on: .None }) catch { core.Misfit { why } => fail Refusal { why } } }
         s.ask_at_end(mut p, run, end.at)
         s.read_numbers(p, run)
+        let _ = s.same_rows(p, run)
     }
 }
 

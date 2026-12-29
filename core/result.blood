@@ -183,6 +183,8 @@ pub struct Checked {
     pub missed: Vec<str> = []
     /// What the chat looked at, and before which entry.
     pub looked: Vec<(Id, u64)> = []
+    /// What makes it look better than it is, each with the word in front.
+    pub slips: Vec<(str, str)> = []
 }
 
 /// The run that shows what an experiment changed, and the last one of the same program in what it builds on.
@@ -202,6 +204,7 @@ pub fn Project.say_checked(p: Project, call: Call, result: u64, c: Checked, mut 
     let .Result { runs, .. } = p.entry(result).what else { return }
     let id = p.entry(result).thread
     p.say_missing(id, runs, c, mut out)
+    for (label, text) in c.slips { out.add(label, text) }
     let bad = p.untold(result)
     if !bad.is_empty() { out.add("no word on", "${few(["$r" for r in bad])}, which didn't end well. Does that change the result? hound note $id -d \"...\"") }
     let looked = p.unlinked(call, id, c.looked)

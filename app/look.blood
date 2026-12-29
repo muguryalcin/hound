@@ -59,6 +59,8 @@ priv fn Loaded.show_run(mut p: Loaded, call: Call, by: core.Call, run: core.Id, 
     }
     p.say_later(run, mut out)?
     numbers.say(run, full, mut out)
+    // The first run that read them has a post about it.
+    for line in p.same_rows(run).0 { if !out.text.contains(line) { out.add("same rows", line) } }
     let did = p.did(run)
     let seen = [("read", paths(did.read)), ("read late", did.late.clone()), ("changed", paths(did.wrote)), ("new", paths(did.new)), ("deleted", did.gone.clone())]
     if seen.any({ s => !s.1.is_empty() }) { out.add("files", "what happened to them while it was going, whoever did it") }

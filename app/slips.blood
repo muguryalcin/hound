@@ -1,0 +1,106 @@
+/// Gets the core what it needs to see a slip: rows of files that runs read, and runs that differ in their seed only.
+namespace app
+
+/// How big a file may be to be compared row by row, and how many pairs of a run are.
+priv const ROWS_IN: u64 = 64_000_000
+priv const PAIRS: u64 = 20
+/// Shorter rows are often the same by chance, such as a few small numbers.
+priv const SHORT: u64 = 20
+/// To compare the code of more runs would hold up the loop.
+priv const SEEDS: u64 = 40
+
+/// How many rows of a test also stand in the training data, as a run read both.
+pub struct Twice { train: files.Stamp, held: files.Stamp, same: u64 = 0, rows: u64 = 0 }
+
+priv fn Twice.key(x: Twice) -> str { "${x.train.key()} ${x.held.key()}" }
+fn Twice.text(x: Twice) -> str { "${x.same} of ${core.some(x.rows, "row")} of ${x.held.path} also stand${if x.same == 1 { "s" } else { "" }} in ${x.train.path}" }
+
+/// A line that the training data has several times says nothing: it can be a label.
+fn Twice.count(mut x: Twice, l: Left) needs { std.sys.Fs, std.os.Libc } {
+    let (often, missed, same, rows, line): (Map<u64, bool>, Vec<str>, u64, u64, u64) = (Map.new(), [], 0, 0, 0)
+    // The head of a table, and in any file what both begin with.
+    let (is_table, head): (bool, u64) = (!x.train.path.lower().ends_with(".jsonl"), 0)
+    let known = l.lines(x.train, mut missed, { text =>
+        line += 1
+        let row = std.bytes.trim_ascii(text)
+        let key = std.hash.wyhash(row, 0)
+        if line == 1 { head = key }
+        if (line > 1 || !is_table) && row.len() >= SHORT { often.insert(key, often.contains(key)) }
+        true
+    })
+    line = 0
+    let whole = known && l.lines(x.held, mut missed, { text =>
+        line += 1
+        let row = std.bytes.trim_ascii(text)
+        let key = std.hash.wyhash(row, 0)
+        if !row.is_empty() && (line > 1 || !is_table && key != head) { rows += 1; if row.len() >= SHORT && often.lookup(key) == .Some(false) { same += 1 } }
+        true
+    })
+    if whole { x.same = same; x.rows = rows }
+}
+
+/// What is known about the rows that this run read twice, and the pairs of files that nobody has counted yet.
+fn Loaded.same_rows(p: Loaded, run: core.Id) -> (Vec<str>, Vec<Twice>) needs { std.sys.Fs } {
+    let read = p.did(run).read.filter { f => f.size <= ROWS_IN }
+    let pairs = [Twice { train: read[a].clone(), held: read[b].clone() } for (a, b) in core.splits(paths(read))]
+    pairs.truncate(std.num.min(PAIRS, pairs.len()))
+    if pairs.is_empty() { return ([], []) }
+    let known: Map<str, Vec<u64>> = read_json("${p.dir}/same.json") ?? Map.new()
+    let (said, open): (Vec<str>, Vec<Twice>) = ([], [])
+    for x in pairs { if known.get_view(x.key()) is .Some(n) { let line = Twice { same: n[0], rows: n[1], ..x.clone() }.text(); if n[0] > 0 && !p.project.is_meant(line) { said.push(line) } } else { open.push(x.clone()) } }
+    (said, open)
+}
+
+/// The same, and has the others counted beside the loop. None: ask again then.
+fn Server.same_rows(mut s: Server, p: Loaded, run: core.Id) -> Option<Vec<str>> needs { Machine } {
+    let ((said, open), key) = (p.same_rows(run), "same ${p.run_dir(run)}")
+    if open.is_empty() { return .Some(said) }
+    if !s.found.contains(key) {
+        s.found.insert(key, .None)
+        s.errands.push(.Same { name: p.name.clone(), left: s.left(p, run), pairs: open })
+    }
+    .None
+}
+
+/// Keeps what was counted. The first run that read such a pair says so, and with that the chat that started it hears it.
+fn Server.same_said(mut s: Server, name: str, run: core.Id, pairs: Vec<Twice>) needs { Machine } fails { Refusal, core.Misfit, std.sys.IoError } {
+    let _ = s.found.remove("same ${s.home}/projects/$name/runs/$run")
+    let p = s.take(name)?
+    let (file, new): (str, Vec<str>) = ("${p.dir}/same.json", [])
+    let known: Map<str, Vec<u64>> = read_json(file) ?? Map.new()
+    for x in pairs {
+        if x.same > 0 && !known.contains(x.key()) && !p.project.is_meant(x.text()) { new.push(x.text()) }
+        known.insert(x.key(), [x.same, x.rows])
+    }
+    std.sys.Fs.write_atomic(file, std.json.encode(known))?
+    if !new.is_empty() && p.project.has(run) && p.project.state(run) != .Deleted {
+        p.tell(core.Time { ms: now() }, .Hound, run.clone(), .Note { text: std.text.join(new, ", "), on: .None })?
+        p.flush()?
+    }
+    s.projects.insert(name.clone(), p)
+}
+
+/// A run and those of the others that differ from it in nothing but the seed, one for each seed.
+priv fn Loaded.reseeded(mut p: Loaded, first: core.Sample, others: Vec<core.Sample>) -> Vec<core.Id> needs { Machine } {
+    let all: Vec<core.Sample> = [first.clone()]
+    let near = others.filter { x => first.may_be_reseeded(x) }
+    // Of some of them only it would be wrong to say which is the best.
+    if near.len() > SEEDS { return [first.run.clone()] }
+    for x in near {
+        if all.any({ a => a.seed() == x.seed() }) { continue }
+        p.open_code() ?? ()
+        p.know_writers()
+        let e = p.edits(x.run, first.run, "") ?? { continue }
+        if p.project.is_reseeded(x.run, first.run, e) { all.push(x.clone()) }
+    }
+    [a.run.clone() for a in all]
+}
+
+/// The numbers of a run and of those among the others that only have another seed. None: ask again when they are read.
+fn Server.seeds(mut s: Server, mut p: Loaded, call: Call, run: core.Id, among: Vec<core.Id>) -> Option<Vec<(core.Id, core.Numbers)>> needs { Machine } {
+    let all = p.project.samples(among)
+    let first = p.project.samples([run.clone()])[0].clone()
+    let numbers: Vec<(core.Id, core.Numbers)> = []
+    for r in p.reseeded(first, all) { numbers.push((r.clone(), s.numbers(p, call, r)?)) }
+    .Some(numbers)
+}

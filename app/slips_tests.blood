@@ -1,0 +1,31 @@
+namespace app
+
+const LABEL: str = "a rather long name of a class"
+
+/// Writes both files and says what they have in common.
+priv fn both(top: str, end: str, train: str, held: str) -> str needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let stamps: Vec<files.Stamp> = []
+    for (name, text) in [("train.$end", train.clone()), ("test.$end", held.clone())] {
+        std.sys.write_text("$top/$name", text)?
+        stamps.push((files.stamp_of(top, name) ?? files.Stamp { path: name.clone(), size: 0, changed: 0 }).clone())
+    }
+    let x = Twice { train: stamps[0].clone(), held: stamps[1].clone() }
+    x.count(Left { run: core.Id.new(.Run, 1), dir: "", top: top.clone(), over: true, files: [] })
+    x.text()
+}
+
+test "rows of a test that stand in the training data are counted, and labels are not" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("hound-slips")?
+        defer t.close()?
+        let (train, held) = ("id,what is on the picture,size", "id,what is on the picture,size")
+        for i in 0..800 { train.push("\n$i,a bird with a number,${i * 7}") }
+        for i in 736..936 { held.push("\r\n$i,a bird with a number,${i * 7}") }
+        assert both(t.path(), "csv", train, held)? == "64 of 200 rows of test.csv also stand in train.csv"
+        assert both(t.path(), "jsonl", "x\n$LABEL\n$LABEL\nshort", "$LABEL\nshort")?.starts_with("0 of 2 rows")
+        assert both(t.path(), "csv", "$LABEL\nx", "$LABEL\ny")?.starts_with("0 of 1 row ")
+        assert both(t.path(), "jsonl", "x\n$LABEL", "y\n$LABEL")? == "1 of 2 rows of test.jsonl also stands in train.jsonl"
+        // What both begin with is a head, whatever the file is.
+        assert both(t.path(), "jsonl", "$LABEL\nx", "$LABEL\ny")?.starts_with("0 of 1 row ")
+    }
+}

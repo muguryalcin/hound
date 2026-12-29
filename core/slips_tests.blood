@@ -1,0 +1,73 @@
+namespace core
+
+priv fn paired(files: Vec<str>) -> str { std.text.join(["${files[a]} ${files[b]}" for (a, b) in splits(files)], ", ") }
+
+test "files of one split are named alike but for its word" {
+    assert paired(["data/test.csv", "data/train.csv", "data/train_b.csv", "other/test.csv"]) == "data/train.csv data/test.csv"
+    assert paired(["d/Training/a.jsonl", "d/val/a.jsonl", "d/val/b.jsonl"]) == "d/Training/a.jsonl d/val/a.jsonl"
+    assert paired(["x_fit.tsv", "x_dev.tsv", "x_holdout.tsv"]) == "x_fit.tsv x_dev.tsv, x_fit.tsv x_holdout.tsv"
+    assert paired(["/Users/user/d/train.csv", "/Users/user/d/test.csv"]) == "/Users/user/d/train.csv /Users/user/d/test.csv"
+    assert paired(["train/train.csv", "test/test.csv"]) == "train/train.csv test/test.csv"
+    for name in ["classes", "labels", "users", "items", "vocab"] { assert paired(["train_$name.csv", "test_$name.csv"]) == "" }
+    for folder in ["logs", "metrics", "results"] { assert paired(["$folder/train.csv", "$folder/val.csv"]) == "" }
+    // Two tests, settings, text, packages, pictures and longer words.
+    assert paired(["val.csv", "test.csv", "train_config.jsonl", "test_config.jsonl", "train.txt", "test.txt", "requirements/train.txt", "requirements/test.txt", "train.png", "test.png", "trainer.csv", "tester.csv", "eğtrain.csv", "eğtest.csv"]) == ""
+}
+
+/// What hound says to a result that stands on these runs. The others have another seed only.
+priv fn one(name: str, ends: Vec<f64>, text: str, runs: Vec<u64> = [1]) -> str {
+    let all = [(Id.new(.Run, i + 1), Numbers { series: [Series { file: "", name: name.clone(), count: 1, last: Point { at: 1, value: ends[i] } }] }) for i in 0..ends.len()]
+    one_seed([Id.new(.Run, n) for n in runs], all, wanted(text), text) ?? ""
+}
+
+const ACC: [f64; 5] = [0.917, 0.906, 0.911, 0.909, 0.913]
+
+test "one of several seeds is named with what the others reached" {
+    let acc = ACC.to_vec()
+    let says = "r1 is the best of 5 seeds: acc 0.906 to 0.917, middle 0.911"
+    assert one("acc", acc, "It reaches 0.917") == says && one("acc", acc, "It reaches acc 0.917", [1, 2, 3, 4, 5]) == says
+    assert one("loss", acc, "It reaches 0.917") == "r1 is the highest of 5 seeds: loss 0.906 to 0.917, middle 0.911"
+    assert one("acc", [0.911, 0.906, 0.917], "an acc of 0.911") == "r1 is one of 3 seeds: acc 0.906 to 0.917, middle 0.911"
+    // No number of the runs is in it, it is rounded away, or all are the same.
+    for text in ["it works", "about 0.9"] { assert one("acc", acc, text) == "" }
+    assert one("acc", [0.5, 0.5], "0.50") == "" && one("acc", [0.917], "0.917") == ""
+}
+
+test "who says that it is the best of several isn't told so" {
+    for text in ["r5 is the best of five seeds, acc 0.917", "Highest of all seeds: acc 0.917", "acc 0.917 with seed 4, the luckiest one", "acc 0.917, mean over seeds 0.9112", "The best of our tries: 0.917", "One of five gives 0.917", "0.917 in one of 5 runs", "best-of-5: 0.917", "0.917, the others from 0.906", "0.911 in the middle, r5 has 0.917"] { assert one("acc", ACC.to_vec(), text) == "" }
+    // On all runs the middle can be a mean. A run outside of the group makes it no choice among seeds.
+    for text in ["acc 0.911", "acc 0.917 at best", "acc up to 0.917"] { assert one("acc", ACC.to_vec(), text, [1, 2, 3, 4, 5]) == "" }
+    assert one("acc", ACC.to_vec(), "acc 0.917", [1, 9]) == ""
+}
+
+test "runs are a group only if nothing but the seed differs" {
+    let d = day()?
+    for (run, command) in [("r3", "train.py --lr 1 --seed 1 --out a"), ("r4", "train.py --lr 1 --seed 2 --out b"), ("r5", "train.py --lr 3 --seed 3 --out c"), ("r6", "train.py --lr 1 --out d"), ("r7", "train.py --lr 1 --seed 1 --out e")] { d.runs("e1", run, command, 0)? }
+    d.runs("e1", "r8", "train.py --lr 1 --seed 4 --out f", 1)?
+    let all = d.project.samples([Id.new(.Run, n) for n in 3..9])
+    assert [all[0].may_be_reseeded(x) for x in all] == [false, true, false, false, false, false]
+    let left = Edits { left: ["a/m.json", "b/m.json"] }
+    assert d.project.is_reseeded(Id.new(.Run, 4), Id.new(.Run, 3), left) && !d.project.is_reseeded(Id.new(.Run, 4), Id.new(.Run, 3), Edits {})
+    assert !d.project.is_reseeded(Id.new(.Run, 4), Id.new(.Run, 3), Edits { files: [Change { path: "train.py", how: .Edited, added: 1, removed: 0 }], left: left.left.clone() })
+    assert ["--seed", "training.seed", "random_state", "--random-state", "SEED"].all({ x => is_seed(x) }) && !["--seeds", "--seed-file", "state", "lr"].any({ x => is_seed(x) })
+}
+
+test "a remark about the same rows is over once somebody answered it or wrote that it is meant" {
+    let line = "64 of 200 rows of test.csv also stand in train.csv"
+    for (i, said) in [(0u64, "note r1.3 'the same birds a year later'"), (1, "done e1 'The overlap is on purpose'"), (2, "note r1 'It has the same rows, we know'"), (3, "note e1 'it works'")] {
+        let d = day()?
+        let n = d.project.entries.len() + 1
+        d.project.add(Entry { n, at: d.now(), thread: Id.new(.Run, 1), by: .Hound, what: .Note { text: "$line, 1 of 9 rows of b also stands in a", on: .None } })?
+        assert !d.project.is_meant(line)
+        let answer = d.type(said.replace("r1.3", "${d.project.name(n)}"))
+        assert !answer.starts_with("NO") && d.project.is_meant(line) == (i < 3) && !d.project.is_meant("65 of 200 rows of test.csv also stand in train.csv")
+    }
+}
+
+test "a new experiment shows the titles that are in its question, the closest first" {
+    let d = day()?
+    for i in 2..11 { let _ = d.type("new 'is number $i a good size' --under q1 -u why -w x") }
+    let said = d.type("new 'does the side channel need sizes' --under q1 -u why -w x")
+    assert said.contains("also in q1  e1   without the side channel\n") && said.contains("\n            2 more: hound show q1\n") && said.split("is number").len() == 8
+    assert !d.type("new 'does the side channel need sizes' -u why -w x").contains("also in")
+}

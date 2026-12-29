@@ -119,6 +119,13 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
                         }
                         s.try_again(mut waiting)
                     }
+                    .Same { name, left, pairs } => {
+                        s.same_said(name, left.run, pairs) catch {
+                            Refusal { why } | core.Misfit { why, .. } => std.sys.Stdio.eprintln(why)
+                            std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
+                        }
+                        s.try_again(mut waiting)
+                    }
                     // A command may wait for what was read.
                     e => { s.took(move e); s.try_again(mut waiting) }
                 },
