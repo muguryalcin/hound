@@ -148,6 +148,8 @@ fn Server.numbers(mut s: Server, p: Loaded, call: Call, run: core.Id) -> Option<
     let since = p.project.over(run) ?? call.typed
     let known: Option<core.Numbers> = try read_json<core.Numbers>("${p.run_dir(run)}/numbers.json")
     if known is .Some(n) { if n.at.ms >= since.ms { return .Some(p.sort_out(run, n)) } }
+    // Nobody could keep what is read there, and it would be read again and again.
+    if !(std.sys.Fs.exists(p.run_dir(run)) ?? true) { return .Some(core.Numbers { missed: ["the numbers of $run, its folder is gone"] }) }
     s.read_numbers(p, run)
     if call.at.ms - std.num.max(since.ms, call.typed.ms) < READING { .None } else { .Some(core.Numbers { missed: ["the numbers of $run yet, that takes longer. Ask again"] }) }
 }

@@ -218,7 +218,6 @@ priv fn Project.due(p: Project, chain: Vec<u64>, began: u64) -> (Turn, Option<Id
     if p.on_idea(root.n) is .Some(_) || p.is_proposal(root.n) && p.entry(last).what is .Answered { yes: .Some(_), .. } { return (.Nobody, .None) }
     if root.what is .Asks { return (if last > root.n { .Nobody } else { .Owner }, .None) }
     let decides = owners || root.what is .Mark { sign: .Decision, .. }
-    if (owners || !decides) && chain[chain.len() - 1] < began && p.is_past(last, began) { return (.Nobody, .None) }
     let turn: Turn = match root.what {
         .Mark { sign, .. } => if sign == .Checked || sign == .Wrong || sign == .Look && !owners { .Nobody } else if decides && !owners { .Owner } else { .Agent },
         // To the thread itself people write what holds there. That asks for nothing.
@@ -226,6 +225,8 @@ priv fn Project.due(p: Project, chain: Vec<u64>, began: u64) -> (Turn, Option<Id
         .Answered { yes, .. } if owners && yes != .Some(true) => .Agent,
         _ => .Nobody,
     }
+    // Most posts ask nobody anything. Only for the others hound looks through everything that came later.
+    if (turn != .Nobody || !answers.is_empty()) && (owners || !decides) && chain[chain.len() - 1] < began && p.is_past(last, began) { return (.Nobody, .None) }
     // Who has to answer, whether it was repaired, whether the owner has closed it, and how often both sides spoke since the owner did.
     let (to, fixed, closed, asked, others): (Option<Id>, bool, bool, u64, u64) = (.None, false, false, 0, 0)
     for n in answers {

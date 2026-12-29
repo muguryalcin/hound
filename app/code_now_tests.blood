@@ -1,9 +1,9 @@
 namespace app.code
 
-priv fn now(c: Code, top: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { GitError, std.sys.IoError } { c.save_beside(top)?.tree }
+priv fn now(c: Code, top: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { GitError, std.sys.IoError } { c.save_beside(top)?.tree }
 
 test "a folder is known by its times until something in it changes that git would see" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let t = std.r#test.TempDir.with_prefix("hound now")?
         defer std.r#test.TempDir.close_quiet(move t)
         let top = "${t.path()}/top"

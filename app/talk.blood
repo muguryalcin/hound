@@ -7,14 +7,16 @@ priv const LONGEST: u64 = 4_194_304
 
 /// What became of the lines that these comments point at: the place, and ` (now line 44)` or nothing.
 fn Loaded.moved(mut p: Loaded, top: str, comments: Vec<u64>) -> Vec<(str, str)> needs { Machine } {
-    let all: Vec<(str, str)> = []
+    let (all, texts): (Vec<(str, str)>, Map<str, Option<str>>) = ([], Map.new())
     for n in comments {
         for on in p.project.entry(n).what.places() {
             let .File { path, line, print } = on else { continue }
             if print.is_empty() || all.len() == MOST_FILES { continue }
             p.open_code() ?? ()
             let size = if (try std.sys.Fs.stat("$top/$path")) is .Ok(s) { s.len } else { all.push(("$on", " (not in this folder)")); continue }
-            let old: Option<str> = if size > LONGEST { .None } else { p.content(print) }
+            // Many comments can be about one file.
+            if size <= LONGEST && !texts.contains(print) { texts.insert(print.clone(), p.content(print)) }
+            let old: Option<str> = if size > LONGEST { .None } else { texts.get_cloned(print) ?? .None }
             let now = if old is .None { "" } else { std.text.from_utf8_lossy(std.sys.Fs.read("$top/$path") ?? []) }
             all.push(("$on", if old is .Some(was) { core.line_now(was, now, line) } else { " (not compared with now)" }))
         }

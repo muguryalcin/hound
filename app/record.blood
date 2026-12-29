@@ -122,7 +122,8 @@ priv fn Loaded.hear(mut l: Loaded, move who: str, all: u64) needs { std.sys.Fs }
     if l.heard.get_cloned(who) == .Some(all) { return }
     l.heard.insert(who, all)
     // If this is lost, nobody hears again what they missed. It stays in the record.
-    std.sys.write_text("${l.dir}/seen.json", std.json.encode(l.heard)) ?? ()
+    // So nobody waits until the disk has it, as with `write_text`: that takes 10 ms on a Mac.
+    std.sys.Fs.write_atomic("${l.dir}/seen.json", std.json.encode(l.heard)) ?? ()
 }
 
 /// What the owner has seen of each thread on the page. It stands next to the chats, under the name of the thread.

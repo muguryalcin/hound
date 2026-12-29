@@ -13,7 +13,7 @@ priv struct Mark { path: str, size: u64 = 0, changed: i64 = 0, inode: u64 = 0 }
 priv struct Notes { saved: Saved, marks: Vec<Mark> }
 
 /// Only one at a time for a project, and beside the loop.
-pub fn Code.save_beside(c: Code, top: str) -> Saved needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { GitError, std.sys.IoError } {
+pub fn Code.save_beside(c: Code, top: str) -> Saved needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { GitError, std.sys.IoError } {
     let git = Code { beside: "-beside", ..c.clone() }
     let file = "${git.index(top)}-now"
     let known: Option<Notes> = try { std.json.decode_bytes<Notes>(std.sys.Fs.read(file)?)? }

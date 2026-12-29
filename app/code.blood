@@ -42,11 +42,11 @@ pub fn Code.open(dir: str) -> Code needs { std.sys.Env, std.sys.Fs, std.sys.Proc
 }
 
 /// `more` are files that git ignores and that belong to it anyway: their names, and where they are.
-pub fn Code.save(c: Code, top: str, more: Vec<(str, str)> = []) -> Saved needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
-    let found = Found { files: Set.new(), large: Set.new(), big: [] }
-    c.find(top, "", mut found)?
+pub fn Code.save(c: Code, top: str, more: Vec<(str, str)> = []) -> Saved needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { GitError, std.sys.IoError } {
     let index = c.index(top)
-    let gone = [f.path.clone() for f in c.stored(top, index)? if !found.files.contains(f.path)]
+    // Two that only read, at the same time.
+    let (found, stored) = all { c.found(top)?, c.stored(top, index)? }
+    let gone = [f.path.clone() for f in stored if !found.files.contains(f.path)]
     if !gone.is_empty() { c.update(top, index, "--force-remove", gone)? }
     c.update(top, index, "--add", found.files.items())?
     if !found.large.is_empty() {
@@ -71,6 +71,12 @@ pub fn Code.without(c: Code, tree: str, files: Vec<str>) -> str needs { std.sys.
 }
 
 priv struct Found { files: Set<str>, large: Set<str>, big: Vec<core.Kept> }
+
+priv fn Code.found(c: Code, top: str) -> Found needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
+    let found = Found { files: Set.new(), large: Set.new(), big: [] }
+    c.find(top, "", mut found)?
+    found
+}
 
 /// Asks the owner's git, because only that knows everything they ignore. `under` is empty or a submodule.
 priv fn Code.find(c: Code, top: str, under: str, mut found: Found) needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
@@ -188,6 +194,8 @@ pub fn Code.now(c: Code, path: str) -> str needs { std.sys.Process } {
 }
 /// The contents of these files in a saved state. Those that aren't in it are left out.
 pub fn Code.prints(c: Code, tree: str, paths: Vec<str>) -> Vec<core.Kept> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    // Without a name git would list everything.
+    if paths.is_empty() { return [] }
     let args: Vec<str> = ["ls-tree", "-z", tree.clone(), "--"]
     args.append_cloned(paths)
     prints_in(c.text(c.dir, args, c.ours(c.dir, ""), "")?)
@@ -212,21 +220,20 @@ pub fn Code.merged(c: Code, top: str, old: str, now: core.Start, files: Vec<str>
     let (new, tree) = (now.commit.clone(), now.code.clone())
     if files.is_empty() || old.is_empty() || new.is_empty() || old == new { return [] }
     let found: Option<Vec<str>> = try {
-        let main = c.main_branch(top)
-        let (was, is) = (c.theirs(top, ["merge-base", old.clone(), main.clone()])?.trim().clone(), c.theirs(top, ["merge-base", new.clone(), main])?.trim().clone())
-        if was == is { return [] }
+        let main = "refs/remotes/origin/HEAD"
+        // For A...B git says A, B and then ^ with each commit where they parted. The first one counts.
+        let said = (c.theirs(top, ["rev-parse", "$old...$main", "$new...$main"]) ?? { main = c.main_branch(top); c.theirs(top, ["rev-parse", "$old...$main", "$new...$main"])? }).lines()
+        let parted = [said[i][1..].clone() for i in 1..said.len() if said[i].starts_with("^") && !said[i - 1].starts_with("^")]
+        if parted.len() != 2 || parted[0] == parted[1] { return [] }
+        // What came into the main branch in between: ":MODES PRINTS HOW", PATH.
+        let args: Vec<str> = ["--literal-pathspecs", "diff-tree", "-r", "-z", "--no-renames", "--relative", parted[0].clone(), parted[1].clone(), "--"]
+        args.append_cloned(files.slice(0, std.num.min(files.len(), 1_000)))
+        let (rows, came): (Vec<str>, Map<str, str>) = (c.theirs(top, args)?.split("\0"), Map.new())
+        for i in 0..rows.len() / 2 { came.insert(rows[2 * i + 1].clone(), if rows[2 * i].ends_with("D") { "" } else { rows[2 * i].split(" ")[3].clone() }) }
+        if came.is_empty() { return [] }
         let own = c.theirs(top, ["-c", "core.quotePath=false", "log", "--first-parent", "--no-merges", "--no-renames", "--relative", "--format=", "--name-only", "$old..$new"])?.lines()
-        let some = files.slice(0, std.num.min(files.len(), 1_000))
-        let sides: Vec<Vec<core.Kept>> = [c.prints(tree, some)?]
-        for base in [is, was] {
-            let args: Vec<str> = ["ls-tree", "-z", base.clone(), "--"]
-            args.append_cloned(some)
-            sides.push(prints_in(c.theirs(top, args)?))
-        }
-        some.filter { path =>
-            let prints = [side.find({ k => k.path == path }).map({ move k => k.print.clone() }) for side in sides]
-            !own.contains(path) && prints[0] == prints[1] && prints[1] != prints[2]
-        }
+        let ours = c.prints(tree, came.keys_view().to_vec())?
+        files.filter { path => !own.contains(path) && came.get_cloned(path) is .Some(print) && print == (if ours.find({ k => k.path == path }) is .Some(k) { k.print.clone() } else { "" }) }
     }
     found ?? []
 }

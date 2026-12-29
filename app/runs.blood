@@ -26,7 +26,13 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     }
     try {
         p.open_code()?
-        if p.code is .Some(c) { saved = c.save(call.top, p.scripts(start, call.top))?; commit = c.commit(call.top) }
+        // Each looks only at the owner's files, so they do it at the same time.
+        if p.code is .Some(c) {
+            let files = p.scripts(start, call.top)
+            let (now, at) = all { c.save(call.top, files)?, c.commit(call.top) }
+            saved = now
+            commit = at
+        }
     } catch {
         code.GitError { text } => { trouble = text }
         std.sys.IoError { path, kind } => { trouble = io_text(path, kind) }

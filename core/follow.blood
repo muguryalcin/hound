@@ -11,7 +11,7 @@ pub fn Project.holding(p: Project, id: Id) -> Vec<u64> {
     for around in p.path(id) {
         let posts: Vec<(u64, u64)> = []
         for n in p.posts(around) {
-            if p.entry(n).what is .View { .. } { posts.push((n, n)) } else if p.agreed(n) is .Some(since) { posts.push((since, n)) }
+            if p.entry(n).what is .View { .. } { posts.push((n, n)) } else if p.entry(n).what is .Limit | .Rule | .Fence | .Note { on: .None, .. } && p.agreed(n) is .Some(since) { posts.push((since, n)) }
         }
         posts.sort_by { a, b => std.Ord.cmp(b.0, a.0) }
         for (_, n) in posts {

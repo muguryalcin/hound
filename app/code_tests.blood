@@ -35,7 +35,7 @@ priv fn said(x: core.Change) -> str {
 }
 
 test "save takes the files as they are and leaves the owner's git alone" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "git init -q .; echo '*.log' > .gitignore; echo secret > .git/info/exclude; echo one > a; echo x > kept.log; git add -f .; git commit -qm 1
                 echo two > a; git add a; echo three > a; echo new > b; echo x > out.log; echo x > secret
@@ -51,7 +51,7 @@ test "save takes the files as they are and leaves the owner's git alone" {
 }
 
 test "save follows files that go, change their kind or become ignored" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "git init -q .; mkdir dir data; echo 1 > dir/x; echo 1 > plain; echo 1 > gone; echo 1 > data/x; echo 1 > later; git add dir plain gone data")?
             assert names(d, d.c.save(d.top)?.tree)? == "data/x dir/x gone later plain"
@@ -62,7 +62,7 @@ test "save follows files that go, change their kind or become ignored" {
 }
 
 test "large untracked files are named, and stored once git knows them" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "git init -q .; head -c 1048577 /dev/zero > big; head -c 1048576 /dev/zero > fits; echo 1 > a; git init -q clone; echo 1 > clone/x")?
             let first = d.c.save(d.top)?
@@ -77,7 +77,7 @@ test "large untracked files are named, and stored once git knows them" {
 }
 
 test "a kept file of any size can be read by its print" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "head -c 3000000 /dev/urandom > big")?
             let kept = d.c.keep("${d.top}/big")?
@@ -87,7 +87,7 @@ test "a kept file of any size can be read by its print" {
 }
 
 test "odd names, links, submodules and attributes come back byte for byte" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "mkdir ../lib; cd ../lib; git init -q .; echo 1 > code; git add .; git commit -qm 1; cd ../top; git init -q .
                 git -c protocol.file.allow=always submodule --quiet add ../lib sub; echo 2 > sub/code; echo 3 > sub/new
@@ -105,12 +105,12 @@ line'; ln -s nowhere dangling; ln -s ../lib folder; echo 1 > run.sh; chmod +x ru
     }
 }
 
-priv fn failure(d: Desk, top: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+priv fn failure(d: Desk, top: str) -> str needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
     try { "saved ${d.c.save(top)?.tree}" } catch { GitError { text } => text, std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path } }
 }
 
 test "what the owner's git ignores is never saved, whatever state it is in" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             // Each script leaves an ignored .env in the folder "x" and says what may be saved, or how the save fails.
             let cases = [
@@ -140,7 +140,7 @@ test "what the owner's git ignores is never saved, whatever state it is in" {
 }
 
 test "a folder that can't be read is an error with its name" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "git init -q .; mkdir d; echo 1 > d/x; chmod 000 d")?
             let said = failure(d, d.top)?
@@ -151,7 +151,7 @@ test "a folder that can't be read is an error with its name" {
 }
 
 test "a tracked folder that became an ignored link is gone" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "git init -q .; mkdir -p data/in; echo 1 > data/in/x; git add .; mv data ../moved; ln -s ../moved data; echo data > .gitignore")?
             assert names(d, d.c.save(d.top)?.tree)? == ".gitignore"
@@ -160,7 +160,7 @@ test "a tracked folder that became an ignored link is gone" {
 }
 
 test "a restore that was stopped can be done again" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "echo 1 > a")?
             let tree = d.c.save(d.top)?.tree
@@ -174,7 +174,7 @@ test "a restore that was stopped can be done again" {
 }
 
 test "a folder without git works" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "echo 1 > a; echo skip > .gitignore; echo 1 > skip")?
             assert names(d, d.c.save(d.top)?.tree)? == ".gitignore a"
@@ -183,7 +183,7 @@ test "a folder without git works" {
 }
 
 test "a git worktree has its own state, and a lock of a killed git is no problem" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "git init -q .; echo 1 > a; git add .; git commit -qm 1; git worktree add -q ../copy; echo 2 > ../copy/a")?
             let here = d.c.save(d.top)?.tree
@@ -196,7 +196,7 @@ test "a git worktree has its own state, and a lock of a killed git is no problem
 }
 
 test "changes and patch say what is different" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "printf 'a\nbatch = 64\nc\n' > 'träin.py'; echo 1 > gone; printf '1\n2\n3\n' > moved; echo 1 > :x; printf '\\0' > bin; echo 1 > link")?
             let old = d.c.save(d.top)?.tree
@@ -219,7 +219,7 @@ test "changes and patch say what is different" {
 }
 
 test "a line is shown when one value in it is new" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             let cases = [
                 ("    batch: int = 64  # x", "    batch: int = 32  # x", "batch 64 -> 32"),
@@ -246,7 +246,7 @@ test "a line is shown when one value in it is new" {
 }
 
 test "settings are compared name by name, and anything else is only counted" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             let cases = [
                 ("lr: 0.1|k: 3|old: 1", "lr: 0.1|k: 4", "k 3 -> 4, old 1 -> nothing"),
@@ -275,7 +275,7 @@ test "settings are compared name by name, and anything else is only counted" {
 }
 
 test "an error is what git said" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             let text = try { d.c.read("0000000000000000000000000000000000000000", "a")?; "" } catch { GitError { text } => text, e => fail e }
             assert text.starts_with("git: fatal: ")
@@ -284,7 +284,7 @@ test "an error is what git said" {
 }
 
 test "forgetting takes out what only a deleted run needs, also when it was packed, and packing takes nothing" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "git init -q .; echo 1 > a; echo SECRET > b")?
             let old = d.c.save(d.top)?.tree
@@ -312,7 +312,7 @@ test "forgetting takes out what only a deleted run needs, also when it was packe
 }
 
 test "a run knows its commit and whether something wasn't committed" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             assert d.c.commit(d.top) == ("", false)
             sh(d.top, "git init -q .; echo 1 > a; git add a")?
@@ -328,7 +328,7 @@ test "a run knows its commit and whether something wasn't committed" {
 priv fn at(commit: str, code: str) -> core.Start { core.Start { command: [], host: "", code: code.clone(), commit: commit.clone() } }
 
 test "what a merge brought is told apart from own changes, and a branch says what it has" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "git init -q -b main .; echo 1 > a; echo 1 > b; echo 1 > c; git add .; git commit -qm 1; git switch -qc mine; echo 2 > c; git commit -qam 'change c'")?
             let (old, was) = (sh(d.top, "git rev-parse HEAD")?.trim().clone(), d.c.save(d.top)?.tree)
@@ -336,6 +336,12 @@ test "what a merge brought is told apart from own changes, and a branch says wha
             let (new, is) = (sh(d.top, "git rev-parse HEAD")?.trim().clone(), d.c.save(d.top)?.tree)
             let changed = [x.path.clone() for x in d.c.changes(was, is)?]
             assert changed == ["a", "b"] && d.c.merged(d.top, old, at(new, is), changed) == ["a"]
+            // A file that the main branch took out was brought by the merge too.
+            sh(d.top, "git checkout -q b; git switch -q main; git rm -q b; git commit -qm 3; git switch -q mine; git merge -q --no-edit main")?
+            let (last, end) = (sh(d.top, "git rev-parse HEAD")?.trim().clone(), d.c.save(d.top)?.tree)
+            assert d.c.merged(d.top, old, at(last, end), changed) == ["a", "b"] && d.c.merged(d.top, old, at("HEAD", end), changed) == ["a", "b"]
+            assert d.c.prints(end, [])?.is_empty()
+            sh(d.top, "git reset -q --hard $new; echo 3 > b")?
             assert d.c.merged(d.top, old, at(old, is), changed).is_empty() && d.c.merged(d.top, "gone", at(new, is), changed).is_empty()
             sh(d.top, "echo new > fresh")?
             let (text, files) = d.c.branch(d.top)
@@ -351,7 +357,7 @@ test "what a merge brought is told apart from own changes, and a branch says wha
 }
 
 test "own commits are never what a merge brought" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             // On the main branch itself, with no merge anywhere.
             sh(d.top, "git init -q -b main .; echo 1 > test; echo 1 > a; echo 1 > c; git add .; git commit -qm 1")?
@@ -368,7 +374,7 @@ test "own commits are never what a merge brought" {
 }
 
 test "scripts that git ignores belong to the saved code of their run" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
             sh(d.top, "git init -q .; echo files > .gitignore; echo 1 > a; mkdir files; echo one > files/x.py")?
             let tree = d.c.save(d.top, [("files/x.py", "${d.top}/files/x.py")])?.tree

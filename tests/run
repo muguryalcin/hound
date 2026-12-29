@@ -821,6 +821,12 @@ printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\010\
 "$hound" show project >/dev/null
 is "of many pictures the newest" "m8 m7 m6 m5 m4 " "$(sed -nE 's/.*"kind":"file".*"path":"src\/(m[0-9]).png".*/\1/p' "$record" | tr '\n' ' ')"
 
+"$hound" run -- true 2>"$box/err"
+bare=$(sed -n 's/ started for.*//p' "$box/err")
+"$hound" wait "$bare" >/dev/null
+rm -r "$HOUND_HOME/projects/birds/runs/${bare:?}"
+is "a run whose folder is gone" "the numbers of $bare, its folder is gone" "$("$hound" show "$bare" 2>&1)"
+
 # A rule of the owner is tried on all runs, waits for a yes, and then holds runs back.
 rule() { mkdir -p "$box/birds/.hound/rules"; printf 'namespace rules\npub fn rule(r: hound.Run) -> hound.Verdict { %s }\n' "$2" >"$box/birds/.hound/rules/$1.blood"; }
 # hound writes down first that the run before is over. Else both lines get the same number.

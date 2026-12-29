@@ -5,7 +5,7 @@ namespace app
 pub struct Compare { git: code.Code, dir: str, top: str, copy: str, commit: str, data: Vec<str>, checks: Vec<(str, Vec<core.Tried>)> }
 
 /// A line for each check.
-pub fn Compare.run(e: Compare) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { code.GitError, std.sys.IoError } {
+pub fn Compare.run(e: Compare) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.os.Libc } fails { code.GitError, std.sys.IoError } {
     // A delete waits for this too: it takes out code that we may just count on.
     let lock = std.sys.Fs.lock_path("${e.dir}/compare")?
     defer std.sys.Fs.Lock.release(move lock)
@@ -17,18 +17,19 @@ pub fn Compare.run(e: Compare) -> str needs { std.sys.Fs, std.sys.Process, std.s
     }
     let lines: Vec<str> = []
     for (check, all) in e.checks {
-        let runs = core.relevant(all, now.tree)
-        for t in mut runs {
-            if t.code.is_empty() { continue }
+        // Each run asks git several things, so all of them do it at the same time.
+        let runs = std.tasks.par_map_dynamic(core.relevant(all, now.tree), 1, { was =>
+            let t = was.clone()
+            if t.code.is_empty() { return t }
             let did: Option<files.Files> = try { read_json<files.Files>("${e.dir}/runs/${t.run}/files.json")? }
             let here = e.commit.is_empty() && t.copy == e.copy
             t.drift = try { drift(e.git, did, e.git.changes(t.code, now.tree, false)?, t.end, e.top, here, now, e.data) } catch { code.GitError { .. } | std.sys.IoError { .. } => { t.code = ""; core.Drift {} } }
             t.drift.packages = ["${l.name} ${l.before} -> ${l.after}" for l in core.other_packages(packages_of(e.dir, t.run), look_again(around_of(e.dir, t.run)).1)]
             let tests = [c.path.clone() for c in t.drift.files.clone() if t.passed && core.is_test(check, c.path)]
-            if tests.is_empty() { continue }
-            let head = if e.commit.is_empty() { e.git.commit(e.top).0 } else { e.commit.clone() }
+            let head = if e.commit.is_empty() { "HEAD" } else { e.commit.clone() }
             t.drift.merged = e.git.merged(e.top, t.commit, core.Start { command: [], host: "", code: now.tree.clone(), commit: head }, tests)
-        }
+            t
+        })
         lines.push(core.say_check(check, runs, if e.commit.is_empty() { "" } else { " on exactly this code" }))
     }
     std.text.join(lines, "\n")
