@@ -675,7 +675,7 @@ done
 is "the check under an answer" './test.sh passed in <a' "$got"
 printf '# birds\n\n[![ci](a.svg)](b)\n\nWhich bird sings at night?\n' >"$box/birds/README.md"
 is "what the project is about" 'Which bird sings at night?</p>' "$(get "${page}project")"
-is "a search on the page" "another split" "$(get "${page}find?q=another")"
+is "a search on the page" "<mark>another</mark> split" "$(get "${page}find?q=another")"
 is "a line that no run has" "has not printed a line 99" "$(get "${page}r1?line=99")"
 is "a number that no line has" "bird,1" "$(get "${page}r1?line=18446744073709551615")"
 is "a file as a run found it" "made" "$(get "${page}file?of=r2&at=src%2Fmade.txt")"

@@ -58,6 +58,11 @@ goes on with other commands meanwhile. A message that started several experiment
 Chats are counted until `--chats`, which shows the best place in each of ten at most. What tools printed in them is only searched with `--outputs`, and the answer says so. Of other projects only the record is counted until `--all`. The chat that asks
 is left out, and in chats every command of hound with its answer.
 
+**A word is found by its beginning,** without `-s`, `-es`, `-ed` or `-ing` if enough of it stays, and by seven letters at most: `searching`
+finds "search", and `visu` finds "visual". One that stands there exactly as typed counts more, and words close together in one post
+count more than words far apart. Names, settings, numbers and words of one or two letters are only found whole. Whoever types nothing but the name of something, such as `r435` or
+`e23.4`, gets it on top, and on the page is taken there.
+
 ## A reading
 
 hound starts no agents. One line is enough for whoever goes on, always the same, because what the author says about the work would

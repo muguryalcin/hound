@@ -472,11 +472,16 @@ test "an idea of an agent stands on top as its own, and only there" {
     assert html.contains("Its own idea:") && html.split("it may miss birds at night").len() == 2
 }
 
+test "a power in a text is no sign for bold" {
+    let html = prose(plain()?, "With 2**16 tokens and batch 2**8 it is **better**, `2**8` and 3*4*5")
+    assert html.contains("With 2**16 tokens and batch 2**8 it is <strong>better</strong>, <code>2**8</code> and 3*4*5")
+}
+
 test "a search says where it found something only if the words aren't in sight" {
     let s = Story.new()?
     s.open("project", "e1", "without the leak")?
     s.open("project", "e2", "another split")?
     s.tell(agent(), "e2", .Understood { text: "stop when the leak is gone" })?
     let html = found(s.p, look(), "leak", s.p.find(core.Query.new("leak", []), [], [], "", []))
-    assert html.contains("Found in 2 threads.") && html.contains("stop when the leak is gone") && html.split("without the leak").len() == 2
+    assert html.contains("Found in 2 threads.") && html.contains("stop when the <mark>leak</mark> is gone") && html.contains("href=\"e2#e2.1\"") && html.split("without the <mark>leak</mark>").len() == 2
 }

@@ -54,7 +54,7 @@ priv fn Html.wrong(mut h: Html, p: core.Project, look: Look, k: Known) {
     let most = std.num.min(if look.most == std.u64.MAX { all.len() } else { 3 }, all.len())
     h.el("section", "", [("id", "wrong")]) { h =>
         h.el("div", "sec", []) { h => h.put("h2", "", "Don't build on these yet"); h.put("span", "", "${all.len()}") }
-        for (t, n) in all.slice(0, most) { h.row(p, look, k, t, "To repair: ${core.first_sentence(p.text(n)).replace("**", "").replace("`", "")}", "wrong") }
+        for (t, n) in all.slice(0, most) { h.row(p, look, k, t, "To repair: ${core.unmarked(core.first_sentence(p.text(n)))}", "wrong") }
         if all.len() > most { h.link("rest", "${all.len() - most} more", "./?all") }
     }
 }
@@ -182,7 +182,7 @@ priv fn how_many(look: Look, f: core.Found) -> str {
 
 /// What the record has about some words: threads first, then single posts and runs.
 pub fn found(p: core.Project, look: Look, words: str, f: core.Found) -> str {
-    let k = Known.of(p, look)
+    let (k, q) = (Known.of(p, look), core.Query.new(words, []))
     frame(p, look, k, Frame { title: words.clone(), here: "find", way: [("Find", "")] }, { h =>
         h.el("div", "col", [("id", "found")]) { h =>
             h.put("h1", "", words)
@@ -190,9 +190,11 @@ pub fn found(p: core.Project, look: Look, words: str, f: core.Found) -> str {
             h.el("section", "", [("id", "threads")]) { h =>
                 for t in f.threads {
                     // Where it was found, if the words aren't in sight. "e44.1 understood: " says nothing to the owner.
-                    let (shown, line) = ("${p.title(t.row.id)} ${gist(p, t.row.id).0}".lower(), t.line.split(": "))
-                    let why = if !t.without.is_empty() { "Without ${core.either(t.without)}" } else if std.text.split_whitespace(words.lower()).all({ w => shown.contains(w) }) { "" } else { std.text.join(line.slice(1, line.len()), ": ") }
-                    h.row(p, look, k, t.row.id, why)
+                    let (seen, line) = (core.scan("${p.title(t.row.id)} ${gist(p, t.row.id).0}", q), t.line.split(": "))
+                    let hidden = ![w for w in 0..q.asked if !seen.any({ m => m.word == w }) && !t.without.contains(q.list[w])].is_empty()
+                    // The line shows which words are there, and the click leads to its post.
+                    let (why, to) = if hidden { (std.text.join(line.slice(1, line.len()), ": "), address(core.Place.parse(line[0].split(" ")[0])) ?? "") } else { (if t.without.is_empty() { "" } else { "Without ${core.either(t.without)}" }, "") }
+                    h.row(p, look, k, t.row.id, why, "at", to, q)
                 }
             }
             if f.texts.is_empty() { return }
@@ -202,7 +204,7 @@ pub fn found(p: core.Project, look: Look, words: str, f: core.Found) -> str {
                     let run: Option<core.Id> = match t.place { .Whole { id } | .Line { run: id, .. } if id.kind() == .Run && p.has(id) => .Some(id.clone()), _ => .None }
                     h.el("a", "row", [("href", address(t.place) ?? "./"), ("title", "${t.place}")]) { h =>
                         if run is .Some(r) { h.sign(trust(p, look, k, r)) } else { h.icon("talk") }
-                        h.put("div", if run is .Some(_) { "s m" } else { "s" }, core.short(t.line, 200))
+                        h.el("div", if run is .Some(_) { "s m" } else { "s" }, []) { h => h.marked(core.short(t.line, 200), q) }
                         h.put("div", "when", look.said(t.at))
                     }
                 }

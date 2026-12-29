@@ -67,6 +67,18 @@ test "a click is a command of the owner, and a refused one says why" {
     }
 }
 
+test "whoever types only a name into Find is taken there" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        assert s.click_on(["new", "the split"]).status == "200 OK" && s.click_on(["note", "e1", "a smew"]).status == "200 OK"
+        for (typed, to) in [("e1", "e1"), ("E1.1", "e1#e1.1")] {
+            let .Some(r) = s.get("/aa/find?q=$typed") else { assert false }
+            assert r.status == "303 See Other" && r.also == [("Location", to.clone())]
+        }
+        for words in ["e9", "project", "smew"] { assert s.text("/aa/find?q=$words").contains("id=\"found\"") }
+    }
+}
+
 test "the first click on delete tells what goes, and only the second one does it" {
     provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?

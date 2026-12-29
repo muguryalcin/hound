@@ -241,17 +241,24 @@ priv fn asked(p: core.Project, look: Look, k: Known, id: core.Id) -> (str, str) 
 }
 
 /// A thread in a list, all of it one link: how sure it is, the question, what came out, and when somebody last worked there. `why` says
-/// more, such as where a search found it. If a page can have it in two lists, each has a `key` of its own.
-fn Html.row(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, why: str = "", key: str = "at") {
-    h.el("a", "row", [("id", "$key-$id"), ("href", "${h.at}$id"), ("title", "$id")]) { h =>
+/// more, such as where a search for `q` found it, and `to` leads there. If a page can have it in two lists, each has a `key` of its own.
+fn Html.row(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, why: str = "", key: str = "at", to: str = "", q: core.Query = core.Query.new("", [])) {
+    h.el("a", "row", [("id", "$key-$id"), ("href", "${h.at}${if to.is_empty() { "$id" } else { to }}"), ("title", "$id")]) { h =>
         h.sign(trust(p, look, k, id))
         h.el("div", "", []) { h =>
-            h.put("div", if id.kind() == .Run { "q m" } else { "q" }, core.short(p.title(id), 200))
+            h.el("div", if id.kind() == .Run { "q m" } else { "q" }, []) { h => h.marked(core.short(p.title(id), 200), q) }
             if id.kind() != .Run && p.state(id) != .Idea { h.answer(p, k, Voice.of(p, id), id) }
-            if !why.is_empty() { h.put("div", "s dim", why) }
+            if !why.is_empty() { h.el("div", "s dim", []) { h => if to.is_empty() { h.say(why) } else { h.marked(why, q) } } }
         }
         h.put("div", "when", look.said(p.entry(k.last.get_cloned(id) ?? p.thread(id).opened).at), [("title", "the last work there")])
     }
+}
+
+/// A text with the words of a search marked in it.
+fn Html.marked(mut h: Html, text: str, q: core.Query) {
+    let from: u64 = 0
+    for m in core.scan(text, q) { if m.at >= from { h.say(text[from..m.at]); h.put("mark", "", text[m.at..m.to]); from = m.to } }
+    h.say(text[from..])
 }
 
 /// What came out, struck through if it no longer holds, without links.

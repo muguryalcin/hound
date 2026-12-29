@@ -82,7 +82,7 @@ fn Html.words(mut h: Html, p: core.Project, v: Voice, text: str, links: bool) {
 
 /// One line for a list, without links: the title above it is one.
 fn Html.line(mut h: Html, p: core.Project, v: Voice, text: str) {
-    h.words(p, v, core.short(text.replace("**", "").replace("`", "").trim_bytes { b => b == '#' || b == ' ' }, 240), false)
+    h.words(p, v, core.short(core.unmarked(text).trim_bytes { b => b == '#' || b == ' ' }, 240), false)
 }
 
 fn Html.wrote(mut h: Html, class: str, p: core.Project, v: Voice, text: str, by: core.By) { h.el("div", if class.is_empty() { "prose" } else { "prose $class" }, []) { h => h.prose(p, v, text, by) } }
@@ -174,7 +174,7 @@ priv fn Html.inline(mut h: Html, tag: str, class: str, p: core.Project, v: Voice
     let said = ""
     let linked = false
     h.open(tag, class)
-    inlines.parse(std.bytes.of_str(text)) { e =>
+    inlines.parse(std.bytes.of_str(core.as_markdown(text))) { e =>
         if e is .Text { text: raw } | .Html { text: raw } { said.push(utf8(raw)) } else {
             h.words(p, v, std.mem.take(mut said), !linked)
             match e {

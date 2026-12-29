@@ -37,11 +37,21 @@ pub struct Found {
     pub counts: Vec<WordCount>
     pub looked: str
     pub missed: Vec<str>
+    /// If the question is nothing but a name: its row, and what to type.
+    @std.Json(omit_empty) pub named: str = ""
 }
 
 priv fn tally(found: [Match], query: Query) -> Vec<u64> {
     let counts = Vec.filled<u64>(query.list.len(), 0)
     for m in found { counts[m.word] += 1 }
+    counts
+}
+
+/// Each word however it goes on, then those of three letters exactly as they were typed: many others begin like them, and "lab" can be
+/// rare where "label" isn't.
+priv fn tally_both(found: [Match], query: Query) -> Vec<u64> {
+    let counts = tally(found, query)
+    counts.append_move(tally([m for m in found if m.exact && query.list[m.word].len() == 3], query))
     counts
 }
 
@@ -57,6 +67,9 @@ priv fn Project.copied(p: Project) -> Map<str, Vec<u64>> {
 /// What people and agents wrote about the work. Of a question or an experiment it is on the card.
 priv fn is_told(what: What) -> bool { what is .Tagged | .Asked | .Unfound | .Own | .Understood | .Decided | .Result | .Mark | .Answered }
 
+/// A word that stands there exactly as it was typed counts more than one that only begins so.
+priv fn Match.worth(m: Match) -> f64 { if m.exact { 1.25 } else { 1.0 } }
+
 /// The best stretch of a line: what its words weigh, where the line begins, and the stretch.
 priv fn passage(text: str, found: [Match], weights: [f64]) -> (f64, u64, str) {
     let best: (f64, u64, u64) = (0.0, 0, 0)
@@ -64,17 +77,23 @@ priv fn passage(text: str, found: [Match], weights: [f64]) -> (f64, u64, str) {
         let end = std.bytes.find_byte(text, found[i].at, std.num.min(found[i].at + 60, text.len()), '\n')
         let (score, j) = (0.0f64, i)
         while j < found.len() && found[j].at < end {
-            if !(found[i..j].any { m => m.word == found[j].word }) { score += weights[found[j].word] }
+            if !(found[i..j].any { m => m.word == found[j].word }) { score += weights[found[j].word] * found[j].worth() }
             j += 1
         }
-        if score > best.0 { best = (score, found[i].at, found[j - 1].at) }
+        if score > best.0 { best = (score, found[i].at, std.num.min(found[j - 1].to, found[j - 1].at + 60)) }
     }
     let start = if std.bytes.rfind_byte(text[0..best.1], '\n') is .Some(n) { n + 1 } else { 0 }
-    let from = std.num.max(start, best.1 - std.num.min(best.1, (90 - (best.2 - best.1)) / 2))
+    let from = std.num.max(start, best.1 - std.num.min(best.1, (90 - std.num.min(90, best.2 - best.1)) / 2))
     if from > start { from = std.num.min(best.1, std.bytes.find_byte(text, from, best.1, ' ') + 1) }
-    let to = std.bytes.find_byte(text, from, std.num.min(from + 90, text.len()), '\n')
-    let line = uncolored(text[from..text.floor_char_boundary(to)]).into_str_lossy().trim()
-    (best.0, start, if from > start { "... $line" } else { line })
+    // It ends behind a word too, unless that word is a very long one.
+    let to = text.floor_char_boundary(std.bytes.find_byte(text, best.2, std.num.max(best.2, std.num.min(from + 90, text.len())), '\n'))
+    let more = to < text.len() && text.byte(to) != '\n'
+    if more && text.byte(to) != ' ' {
+        let least = text.floor_char_boundary(std.num.max(best.2, to - std.num.min(to, 30)))
+        if std.bytes.rfind_byte(text[least..to], ' ') is .Some(n) { to = least + n }
+    }
+    let line = uncolored(text[from..to]).into_str_lossy().trim()
+    (best.0, start, "${if from > start { "... " } else { "" }}$line${if more { " ..." } else { "" }}")
 }
 
 /// Reads one long text: a command, what a run printed, a note, a step of a chat.
@@ -143,6 +162,11 @@ pub fn Project.lines(p: Project, query: Query) -> Vec<LongText> {
     found
 }
 
+/// A text in one line, without the lines that only draw a table and the signs for bold and code.
+priv fn on_one_line(text: str) -> str {
+    unmarked(std.text.join([l.trim().clone() for l in text.lines() if !std.text.trim_matches(l, "|-: \t").is_empty()], " "))
+}
+
 /// One card for each question and experiment that isn't hidden.
 pub fn Project.cards(p: Project) -> Vec<Card> {
     let (cards, copied): (Vec<Card>, Map<str, Vec<u64>>) = ([], p.copied())
@@ -153,7 +177,7 @@ pub fn Project.cards(p: Project) -> Vec<Card> {
             if !is_told(p.entry(n).what) { continue }
             // Of a copied message only the words that were quoted here.
             let quoted = if p.entry(n).what is .Asked && p.entry(n).by.message() is .Some((chat, step, said)) && copied.contains("$chat:$step") { said } else { "" }
-            let line = (if quoted.is_empty() { p.text(n) } else { quoted }).replace("\n", " ")
+            let line = on_one_line(if quoted.is_empty() { p.text(n) } else { quoted })
             card.text.push("$line\n")
             card.posts.push(n)
             if card.head.is_empty() || p.entry(n).what is .Result { card.head = line }
@@ -163,35 +187,39 @@ pub fn Project.cards(p: Project) -> Vec<Card> {
     cards
 }
 
-/// The cards that hold any of the words, the best first (BM25). The title and what came out count three times.
+/// The cards that hold any of the words, the best first (BM25). The title and what came out count three times,
+/// and words that stand close together count once more.
 pub fn rank(cards: [Card], query: Query) -> Vec<Hit> {
     let n = cards.len().to_f64()
     let tops = ["${c.title}\n${c.head[0..c.head.floor_char_boundary(220)]}" for c in cards]
-    let top = [tally(scan(t, query), query) for t in tops]
+    let heads = [scan(t, query) for t in tops]
+    let top = [tally_both(m, query) for m in heads]
     let matches = [scan(c.text, query) for c in cards]
-    let text = [tally(m, query) for m in matches]
+    let text = [tally_both(m, query) for m in matches]
     let (top_size, text_size): (f64, f64) = (1.0, 1.0)
     for i in 0..cards.len() {
         top_size += tops[i].len().to_f64() / n
         text_size += cards[i].text.len().to_f64() / n
     }
     let weights: Vec<f64> = []
-    for w in 0..query.list.len() {
+    for w in 0..2 * query.list.len() {
         let with = [i for i in 0..cards.len() if top[i][w] + text[i][w] > 0].len().to_f64()
         weights.push(std.f64.ln(1.0 + (n - with + 0.5) / (with + 0.5)))
     }
     let hits: Vec<Hit> = []
     for i in 0..cards.len() {
         let hit = Hit { id: cards[i].id.clone(), score: 0.0, post: .None, line: "", lacks: [] }
-        for w in 0..query.list.len() {
+        for w in 0..weights.len() {
             let often = 3.0 * top[i][w].to_f64() / (0.5 + 0.5 * tops[i].len().to_f64() / top_size)
                 + text[i][w].to_f64() / (0.5 + 0.5 * cards[i].text.len().to_f64() / text_size)
-            if often == 0.0 { hit.lacks.push(w) }
+            if often == 0.0 && w < query.list.len() { hit.lacks.push(w) }
             hit.score += weights[w] * often * 2.2 / (often + 1.2)
         }
         if hit.lacks.len() == query.list.len() { continue }
+        hit.score += passage(tops[i], heads[i], weights).0
         if !matches[i].is_empty() {
-            let (_, start, line) = passage(cards[i].text, matches[i], weights)
+            let (score, start, line) = passage(cards[i].text, matches[i], weights)
+            hit.score += score
             hit.post = .Some(cards[i].posts[std.text.count(cards[i].text[0..start], "\n")])
             hit.line = line
         }
@@ -244,11 +272,28 @@ pub fn Project.find(p: Project, query: Query, texts: Vec<LongText>, chats: Vec<L
     }
 }
 
+/// What a question names, if it is nothing but the name of something that is there. "project" is a word too.
+pub fn Project.meant(p: Project, question: str) -> Option<Place> {
+    let place = Place.parse(question.trim().lower())
+    if place is .File || place == (Place.Whole { id: Id.project() }) || !p.there(place) { .None } else { .Some(place) }
+}
+
+/// The row of that, and what to type.
+pub fn Project.introduce(p: Project, place: Place, call: Call) -> str {
+    let row = match place {
+        .Whole { id } | .Post { id, .. } | .Line { run: id, .. } if id.kind() != .Chat => p.stood(call, p.rows([id.clone()]))[0].text(),
+        _ => "$place",
+    }
+    "  $row\n       hound show $place"
+}
+
 pub fn Found.show(f: Found, call: Call) -> str {
     if f.counts.is_empty() { return "These words are in every text. Say what you look for with names, settings or error texts" }
     let lines: Vec<str> = []
-    if f.fits == 0 { lines.push("No thread holds half of these words. That doesn't mean that nobody tried it: hound show experiments") }
-    if f.fits == 0 && !f.threads.is_empty() { lines.push("The closest:") }
+    if !f.named.is_empty() { lines.push(f.named.clone()) }
+    let nothing = f.named.is_empty() && f.fits == 0
+    if nothing { lines.push("No thread holds half of these words. That doesn't mean that nobody tried it: hound show experiments") }
+    if nothing && !f.threads.is_empty() { lines.push("The closest:") }
     for t in f.threads {
         lines.push("  ${t.row.text()}")
         if !t.line.is_empty() { lines.push("       ${t.line}") }
@@ -262,7 +307,7 @@ pub fn Found.show(f: Found, call: Call) -> str {
     for t in f.chats { lines.push("  ${wide("${t.place}", 10)}${t.line}   (${t.at.said(call.now, call.zone)})") }
     if f.more_chats > 0 { lines.push(if f.chats.is_empty() { "${some(f.more_chats, "chat")} with these words: add --chats" } else { "  ${some(f.more_chats, "more chat")}" }) }
     for c in f.counts {
-        if f.fits == 0 || c.threads + c.texts == 0 { lines.push("${c.word}: in ${some(c.threads, "thread")} and ${some(c.texts, "long text")}") }
+        if nothing || f.named.is_empty() && c.threads + c.texts == 0 { lines.push("${c.word}: in ${some(c.threads, "thread")} and ${some(c.texts, "long text")}") }
     }
     lines.push("looked at ${f.looked}")
     if !f.left.is_empty() { lines.push("left out ${std.text.join(f.left, "; ")}") }

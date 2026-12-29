@@ -35,5 +35,5 @@ test "a quote that nobody could check says no yes for the owner" {
 
 test "what nobody tested is told apart from what came out" {
     assert untested("It drops.\n\nNot tested: a phone.") == ("It drops.", "Not tested: a phone.") && untested("It drops. **Not tested:** a phone.") == ("It drops.", "**Not tested:** a phone.")
-    for whole in ["It drops.", "Not tested: a phone.\n\nIt drops.", "- It drops\n- Not tested: a phone"] { assert untested(whole) == (whole.clone(), "") }
+    for whole in ["It drops.", "It **drops**", "Not tested: a phone.\n\nIt drops.", "- It drops\n- Not tested: a phone"] { assert untested(whole) == (whole.clone(), "") }
 }

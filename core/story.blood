@@ -73,11 +73,11 @@ pub fn headline(text: str) -> (str, str) {
 
 /// A text without what it says at its very end about what nobody tried, and that: "Not tested: a phone."
 pub fn untested(text: str) -> (str, str) {
-    let at = std.text.rfind(text, "Not tested") ?? text.len()
+    let .Ok(at) = (try std.text.rfind(text, "Not tested")) else { return (text.clone(), "") }
     let cut = if text[0..at].ends_with("**") { at - 2 } else { at }
     let before = text[0..cut].trim_end().clone()
     // As a point of a list it stays there.
-    if cut == text.len() || text[at..].contains("\n\n") || before == "-" || before.ends_with("\n-") { return (text.clone(), "") }
+    if text[at..].contains("\n\n") || before == "-" || before.ends_with("\n-") { return (text.clone(), "") }
     (before, text[cut..].clone())
 }
 

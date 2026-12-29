@@ -140,7 +140,7 @@ fn Html.remark(mut h: Html, p: core.Project, look: Look, id: core.Id, n: u64, ke
     if look.to == "${p.name(n)}" { with.push(("aria-current", "true")) }
     h.el("a", "mark", with) { h =>
         h.sign((sign.clone(), if fate.is_empty() { "a comment" } else { fate.clone() }))
-        h.el("span", "", []) { h => h.say(core.first_sentence(text).replace("**", "").replace("`", "")); h.kinds(kinds) }
+        h.el("span", "", []) { h => h.say(core.unmarked(core.first_sentence(text))); h.kinds(kinds) }
         h.put("span", "id", std.path.file_name(on.split("@")[0]) ?? on)
     }
 }

@@ -1,5 +1,5 @@
-/// Finding words in a text, the way the owner and agents write them: with or without Turkish letters, long
-/// words by their beginning, names and numbers as a whole.
+/// Finding words in a text, the way the owner and agents write them: with or without Turkish letters, words by
+/// their beginning, names and numbers as a whole.
 namespace core
 
 /// What somebody looks for: the words of their question, then the technical words that the agent adds.
@@ -12,11 +12,11 @@ pub struct Query {
     priv first: [bool; 256]
 }
 
-/// One spelling of a word. An open one may go on: of a long word the first seven letters are enough.
+/// One spelling of a word. An open one is only the beginning of it.
 priv struct Needle { text: str, word: u64, open: bool, number: bool }
 
 @derive(Copy, Eq)
-pub struct Match { pub at: u64, pub word: u64 }
+pub struct Match { pub at: u64, pub to: u64, pub word: u64, pub exact: bool }
 
 /// Words that say nothing about what is looked for, the Turkish ones without their dots.
 priv const STOP: str = " about all already an and any are as at be been before but by can could da de did didn do does doesn don each ever every for from had has have he her his how if in into is it its maybe me my no not of on one or our out over per she should so than that the their them then there they this to tried try two under up us was we were what when where which who why will with would you your bir bu icin ile mi mu nasil ne neden ve "
@@ -55,9 +55,22 @@ priv fn Query.take(mut w: Query, raw: str) {
     }
 }
 
+/// What a word has to begin with: the typed one without its ending, and seven letters of it at most.
+priv fn beginning(word: str) -> str {
+    let n = word.len()
+    for (end, stays) in [("ies", 4u64), ("ing", 4), ("ed", 4), ("es", 4), ("s", 3)] {
+        if !word.ends_with(end) || word.ends_with("ss") || n < end.len() + stays { continue }
+        n -= end.len()
+        // "running" has the last letter of "run" twice.
+        if end.len() > 1 && word.byte(n - 1) == word.byte(n - 2) && word.byte(n - 1) is 'b' | 'd' | 'g' | 'm' | 'n' | 'p' | 'r' | 't' { n -= 1 }
+        break
+    }
+    word[0..word.floor_char_boundary(std.num.min(n, 7))].clone()
+}
+
 priv fn Query.add(mut w: Query, text: str) {
-    let open = plain(text) && text.len() >= 7
-    let all: Vec<str> = [if open { text[0..text.floor_char_boundary(7)].clone() } else { text.clone() }]
+    let open = plain(text) && text.len() >= 3
+    let all: Vec<str> = [if open { beginning(text) } else { text.clone() }]
     let value = if is_digit(text, 0) { std.num.parse_f64(text) ?? -1.0 } else { -1.0 }
     if value > 0.000000001 && value < 1000000000000000.0 {
         // 3e-4 is also 0.0003 and 3e-04, as programs print it.
@@ -99,7 +112,7 @@ priv fn begins(want: u8, b: u8) -> bool {
 }
 
 /// Whether a letter or a digit is here. Outside of ASCII quotes, dashes and emoji are neither.
-priv fn is_letter(t: [u8], at: u64) -> bool {
+fn is_letter(t: [u8], at: u64) -> bool {
     if at >= t.len() || t[at] < 0x80 { return at < t.len() && std.text.is_ascii_alnum(t[at]) }
     let i = at
     while i > 0 && t[i] >= 0x80 && t[i] < 0xc0 { i -= 1 }
@@ -113,18 +126,19 @@ priv fn plain(text: str) -> bool { std.text.find_byte_from(text, 0, { b => b < 0
 
 priv fn same(want: u8, b: u8) -> bool { b == want || (want == '-' || want == '_') && (b == '-' || b == '_' || b == ' ') }
 
-/// Whether this stands here as a whole: 0.26 isn't in 0.265, and 4 is neither in 0.4 nor in 3e-4.
-priv fn Needle.stands(x: Needle, t: [u8], at: u64) -> bool {
-    if x.number && at > 1 && t[at - 1] == '.' && is_digit(t, at - 2) { return false }
-    if x.number && at > 2 && t[at - 1] == '-' && t[at - 2] | 32 == 'e' && is_digit(t, at - 3) { return false }
+/// Where this ends if it stands here as a whole: 0.26 isn't in 0.265, and 4 is neither in 0.4 nor in 3e-4.
+priv fn Needle.stands(x: Needle, t: [u8], at: u64) -> Option<u64> {
+    if x.number && at > 1 && t[at - 1] == '.' && is_digit(t, at - 2) { return .None }
+    if x.number && at > 2 && t[at - 1] == '-' && t[at - 2] | 32 == 'e' && is_digit(t, at - 3) { return .None }
     let i = at
     for k in 0..x.text.len() {
-        if i >= t.len() { return false }
+        if i >= t.len() { return .None }
         let (b, n) = fold(t, i)
-        if !same(x.text.byte(k), b) { return false }
+        if !same(x.text.byte(k), b) { return .None }
         i += n
     }
-    x.open || !is_letter(t, i) && !(x.number && i < t.len() && t[i] == '.' && is_digit(t, i + 1))
+    if x.open { while is_letter(t, i) { i += 1 } } else if is_letter(t, i) || x.number && i < t.len() && t[i] == '.' && is_digit(t, i + 1) { return .None }
+    .Some(i)
 }
 
 /// Whether a code of a terminal ends right before this, a colour or "clear the line". Its last letter is none.
@@ -141,7 +155,72 @@ pub fn scan(t: [u8], query: Query) -> Vec<Match> {
     let found: Vec<Match> = []
     for at in 0..t.len() {
         if !query.first[t[at].to_u64()] || at > 0 && is_letter(t, at - 1) && !after_code(t, at) { continue }
-        for x in query.needles { if x.stands(t, at) { found.push(Match { at, word: x.word }) } }
+        for x in query.needles { if x.stands(t, at) is .Some(to) { found.push(Match { at, to, word: x.word, exact: !x.open || (Needle { text: query.list[x.word].clone(), open: false, ..x.clone() }).stands(t, at) is .Some(_) }) } }
     }
     found
+}
+
+/// Something in a text that looks like Markdown, and whether it is a sign. What isn't has to be shown as it was typed.
+@derive(Copy)
+priv struct Markup { at: u64, to: u64, is_sign: bool }
+
+/// Agents write Markdown and formulas in one line, so a star is only a sign if it has a partner, and never between two digits or two
+/// slashes: 2**16 and runs/**/log.csv. A `_` belongs to a name such as __init__.py, and a `~` means about. Code and addresses stay as they are.
+priv fn signs(text: str) -> Vec<Markup> {
+    let (all, open, at): (Vec<Markup>, Vec<u64>, u64) = ([], [], 0)
+    while at < text.len() {
+        let (b, to) = (text.byte(at), at + 1)
+        if b == '`' || b == '*' || b == '_' || b == '~' { while to < text.len() && text.byte(to) == b { to += 1 } }
+        let (n, before, after) = (to - at, at > 0 && is_letter(text, at - 1), is_letter(text, to))
+        match b {
+            '`' => if (try text.find_from(text[at..to], to)) is .Ok(end) {
+                all.push(Markup { at, to, is_sign: true })
+                all.push(Markup { at: end, to: end + n, is_sign: true })
+                to = end + n
+            }
+            ':' if text[to..].starts_with("//") => {
+                while to < text.len() && text.byte(to) > ' ' { to += 1 }
+                while text.byte(to - 1) == '*' { to -= 1 }
+            }
+            // Whoever typed \* meant a star.
+            '\\' if to < text.len() && (text.byte(to) == '*' || text.byte(to) == '_' || text.byte(to) == '~' || text.byte(to) == '`') => { all.push(Markup { at, to, is_sign: true }); to += 1 }
+            '*' => {
+                let (last, next) = (if at > 0 { text.byte(at - 1) } else { ' ' }, if to < text.len() { text.byte(to) } else { ' ' })
+                let mate: Option<u64> = .None
+                if last > ' ' && (before || !after) && !(last == '/' && next == '/') && !(is_digit(text, at - 1) && is_digit(text, to)) { for i in 0..open.len() { if all[open[i]].to - all[open[i]].at == n { mate = .Some(i) } } }
+                if mate is .Some(i) { all[open[i]].is_sign = true; open.truncate(i) }
+                else if !before && next > ' ' && next != '/' { open.push(all.len()) }
+                all.push(Markup { at, to, is_sign: mate.is_some() })
+            }
+            '_' if !(before && after) => all.push(Markup { at, to, is_sign: false }),
+            '~' if n != 2 || before && after => all.push(Markup { at, to, is_sign: false }),
+            _ => {}
+        }
+        at = to
+    }
+    all
+}
+
+/// What somebody typed, with a `\` before everything that only looks like a sign.
+pub fn as_markdown(text: str) -> str {
+    let (out, from) = ("", 0u64)
+    for s in signs(text) {
+        if s.is_sign { continue }
+        out.push("${text[from..s.at]}${"\\${text[s.at..s.at + 1]}".repeat(s.to - s.at)}")
+        from = s.to
+    }
+    out.push(text[from..])
+    out
+}
+
+/// A text without the signs for bold, slanted and code.
+pub fn unmarked(text: str) -> str {
+    let (out, from) = ("", 0u64)
+    for s in signs(text) {
+        if !s.is_sign { continue }
+        out.push(text[from..s.at])
+        from = s.to
+    }
+    out.push(text[from..])
+    out
 }

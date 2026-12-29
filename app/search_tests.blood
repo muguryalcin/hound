@@ -80,6 +80,15 @@ test "what tools printed in chats is only searched when somebody asks, packed or
     }
 }
 
+test "the name of something that is there stands on top with what to type" {
+    provide { Quiet, hold.Sys } {
+        project()?
+        assert finds("r1", false, false, true)?.starts_with("  r1   python owls.py")
+        assert finds("r1", false, false, true)?.contains("\n       hound show r1\n") && finds("c2", false, false, true)?.starts_with("  c2\n       hound show c2\n")
+        assert !finds("r9", false, false, true)?.contains("hound show r9")
+    }
+}
+
 test "notes of the project are found with their line, and other projects only outside a sandbox" {
     provide { Quiet, hold.Sys } {
         project()?

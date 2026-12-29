@@ -128,6 +128,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
     }
     if leaf == "find" {
         let words = a.word("q").trim().clone()
+        if p.project.meant(words) is .Some(place) { return http.Reply { also: [("Location", page.address(place) ?? "./")], ..http.said("303 See Other", "") } }
         let query = core.Query.new(words, [])
         return http.whole("text/html", page.found(p.project, look, words, p.project.find(query, p.project.lines(query), [], "", [])))
     }
