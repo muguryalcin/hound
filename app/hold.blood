@@ -363,6 +363,8 @@ pub fn begin(dir: str, agent: i32, command: [str]) -> Option<i32> needs { Machin
     let ready: [u8; 1] = [0]
     if left < 0 || std.sys.read_raw(bell, mut ready)? == 0 {
         std.sys.close_raw(bell)
+        // Some disks keep pipes that nobody can open. That looks like one that a sandbox closes, as if there were a holder.
+        let _ = std.sys.Fs.remove("$dir/in") ?? ()
         return .None
     }
     .Some(bell)

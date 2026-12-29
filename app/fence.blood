@@ -88,7 +88,7 @@ fn begin_for(dir: str, call: Call, command: Vec<str>) needs { hold.Machine } fai
     std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$dir/start.json"), .CreateNew, 0o600)?)?
     std.sys.write_text("$dir/start.json", std.json.encode(seat))?
     let bell = hold.begin(dir, 0, in_fence(dir, seat.vars, command)?) catch { std.os.Errno { .. } => .None, e => fail e }
-    if bell is .Some(b) { std.sys.close_raw(b) } else { std.sys.write_text("$dir/end.json", std.json.encode(hold.End {}))? }
+    if bell is .Some(b) { std.sys.close_raw(b) } else { std.sys.write_text("$dir/end.json", std.json.encode(hold.End { at: call.at }))? }
 }
 
 /// Why a run in a fence failed, if what it printed last tells.

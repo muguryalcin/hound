@@ -252,6 +252,8 @@ class Hold(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout), (3, b"out\n"))
         self.assertIn(b"err\n", r.stderr)
         self.assertIn(b"without being recorded", r.stderr)
+        # Nobody may take the program for held: some disks keep a pipe that nobody can open.
+        self.assertFalse(os.path.exists(self.dir + "/in"))
         r = subprocess.run([HOLD, "run", self.home + "/no-folder", "--", "echo", "hi"], stdout=PIPE, stderr=PIPE)
         self.assertEqual((r.returncode, r.stdout), (0, b"hi\n"))
 
