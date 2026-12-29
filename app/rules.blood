@@ -91,6 +91,8 @@ fn Trial.make(t: Trial) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Proces
         fail Refusal { why: "the rule doesn't compile. hound skill rules says what it can use$end.\n${said[0..said.floor_char_boundary(std.num.min(said.len(), 1500))]}" }
     }
     std.sys.write_text("${t.home}/rules/${print_of(t.source)}.blood", t.source)?
+    // A Mac looks at a new program before its first start, which takes a third of a second or more. The rule isn't slow because of that.
+    let _ = verdicts("$work/program", [""], 10_000_000_000)
     std.sys.Fs.rename("$work/program", program)?
     program
 }

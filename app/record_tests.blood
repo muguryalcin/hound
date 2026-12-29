@@ -23,12 +23,25 @@ test "a torn last line is cut off and reported" {
     }
 }
 
+test "a whole last line without its line break stays and gets one" {
+    provide { std.sys.MemFs } {
+        for text in ["$FORMAT_LINE$MET", FORMAT_LINE] {
+            let (all, bare) = ("${text.lines().len() - 1} ", text[0..text.len() - 1].clone())
+            assert loaded(bare)? == all
+            assert on_disk() == text
+            std.sys.write_text("/h/projects/birds/record.jsonl", bare)?
+            assert "${(read_project("/h", "birds")?).entries.len()} " == all
+        }
+    }
+}
+
 test "what can't be understood stays as it is" {
     provide { std.sys.MemFs } {
         for c in [
             ("{\"format\":3}\n{\"new\":1}\n{\"to", "newer hound"),
             ("$FORMAT_LINE$MET{\"n\":2}\n$MET", "line 3: it can't be read"),
             ("$FORMAT_LINE$MET$MET", "line 3: expected entry 2"),
+            ("$FORMAT_LINE$MET{\"n\":2}", "line 3: it can't be read"),
             ("{\"format\":1}\n$MET", "line 1: this is no record"),
             ("", "line 1: this is no record"),
             ("$MET", "line 1: this is no record"),

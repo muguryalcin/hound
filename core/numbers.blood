@@ -318,14 +318,27 @@ fn Series.is_shared(s: Series) -> bool { s.among.len() > 1 }
 /// ` (r7 or r8)` if nobody can tell who wrote it.
 pub fn Series.whose(s: Series) -> str { if s.is_shared() { " (${either_of(s.among)})" } else { "" } }
 
-/// The most telling first, and before all what is surely its own. What a run writes it often prints too, or once more as the
-/// end of a curve, and once is enough.
-fn Numbers.ranked(n: Numbers) -> Vec<Series> {
-    let all = n.series.filter { s => !n.series.any({ x =>
-        x.name == s.name && (if x.is_shared() != s.is_shared() { s.is_shared() } else { !x.file.is_empty() && (s.file.is_empty() || x.count > s.count && brief(x.last.value) == brief(s.last.value)) })
-    }) }
-    all.sort_by { a, b => std.Ord.cmp((a.is_shared(), weight(b.name)), (b.is_shared(), weight(a.name))) }
-    all
+/// The most telling first, and before all what is surely its own, without what is there twice.
+fn Numbers.ranked(n: Numbers) -> Vec<Series> { shown([n.clone()])[0].clone() }
+
+/// The same for runs that are compared. What one of them shows, the others show too, also if there it is the same twice.
+fn shown(all: Vec<Numbers>) -> Vec<Vec<Series>> {
+    let kept: std.Set<(str, str)> = std.Set.new()
+    for n in all { for s in n.series { if !n.has_twice(s) { let _ = kept.insert(s.key()) } } }
+    let lists = [n.series.filter { s => kept.contains(s.key()) } for n in all]
+    for list in mut lists { list.sort_by { a, b => std.Ord.cmp((a.is_shared(), weight(b.name)), (b.is_shared(), weight(a.name))) } }
+    lists
+}
+
+/// What a run writes it often prints too, perhaps rounded, or once more as the end of a curve, and once is enough.
+priv fn Numbers.has_twice(n: Numbers, s: Series) -> bool {
+    n.series.any { x => x.name == s.name && (if x.is_shared() != s.is_shared() { s.is_shared() } else { !x.file.is_empty() && (s.file.is_empty() || x.count > s.count) && x.ends_like(s) }) }
+}
+
+/// Whether both end with the same number. A printed one can be rounded, or in percent.
+priv fn Series.ends_like(s: Series, short: Series) -> bool {
+    let (a, b) = (s.last.value, short.last.value)
+    s.lost.is_some() == short.lost.is_some() && (brief(a) == brief(b) || short.file.is_empty() && a * b > 0.0 && wanted(brief(b)).any({ w => w.fits(a) }))
 }
 
 /// Four digits are enough to tell two numbers apart.
@@ -366,23 +379,120 @@ pub fn Numbers.say(n: Numbers, run: Id, full: bool, mut out: Lines) {
     if !n.missed.is_empty() { out.add("not read", if full { std.text.join(n.missed, "; ") } else { either(n.missed, 1) }) }
 }
 
-/// The number with the same name in another run. Of a file with another name in every run only the last part counts.
-fn like(all: Vec<Series>, s: Series) -> Option<Series> {
-    let same = all.filter { x => x.name == s.name && (std.path.file_name(x.file) ?? "") == (std.path.file_name(s.file) ?? "") }
-    if same.find({ x => x.file == s.file }) is .Some(x) { .Some(x) } else { same.get_cloned(0) }
+/// What makes it the same number in two runs. Of a file with another path in every run only the last part counts, without the time in it.
+priv fn Series.key(s: Series) -> (str, str) { (s.name.clone(), timeless(std.path.file_name(s.file) ?? "")) }
+
+/// How a time looks in a path. Each letter is two digits: C the century, y any two, M a month, D a day, h an hour, s a minute or a second, U the first of the seconds since 1970. A - is any sign.
+priv const TIMES: [str; 10] = ["Cy-M-D-h-s-s", "Cy-M-D-hss", "CyMD-hss", "CyMDhss", "Cy-M-D-h-s", "Cy-M-D-hs", "CyMD-hs", "Cy-M-D", "CyMD", "Uyyyy"]
+
+/// Where the time ends that begins at this place of a path, or the place itself if none does.
+priv fn time_end(path: str, from: u64) -> u64 {
+    if from > 0 && has_digit(path, from - 1) { return from }
+    for shape in TIMES {
+        let (at, fits) = (from, true)
+        for i in 0..shape.len() {
+            let c = shape.byte(i)
+            if c == '-' { fits = at < path.len() && path.byte(at) is '-' | '_' | ':' | '.' | '/' | 'T' | ' '; at += 1; if fits { continue }; break }
+            let (low, high): (u8, u8) = match c { 'C' => (20, 20), 'M' => (1, 12), 'D' => (1, 31), 'h' => (0, 23), 's' => (0, 59), 'U' => (16, 19), _ => (0, 99) }
+            fits = has_digit(path, at) && has_digit(path, at + 1)
+            if fits { let n = (path.byte(at) - '0') * 10 + path.byte(at + 1) - '0'; fits = n >= low && n <= high }
+            at += 2
+            if !fits { break }
+        }
+        if fits && !has_digit(path, at) { return at }
+    }
+    from
+}
+
+priv fn has_digit(s: str, at: u64) -> bool { at < s.len() && std.text.is_ascii_digit(s.byte(at)) }
+
+/// A path without the times in it. Every run writes new ones, so they don't say which files belong together.
+fn timeless(path: str) -> str {
+    let (kept, i) = (std.bytes.Bytes.new(), 0u64)
+    while i < path.len() {
+        let end = time_end(path, i)
+        if end > i { i = end } else { kept.push_byte(path.byte(i)); i += 1 }
+    }
+    kept.to_str() ?? path.clone()
+}
+
+/// Whether this place is in the middle of a word. Numbers with a sign between them are one word, such as 0.01, 1e-3 or 14-05-01.
+priv fn is_in_word(s: str, at: u64) -> bool {
+    at > 0 && at < s.len() && [at - 1, at].all({ i =>
+        std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) >= 128 || i > 0 && s.byte(i) is '-' | '_' | ':' | '.' && has_digit(s, i + 1) && (has_digit(s, i - 1) || i > 1 && s.byte(i - 1) == 'e' && has_digit(s, i - 2))
+    })
+}
+
+/// How many bytes two paths share at the front and at the back. A word counts as a whole: seed-1 is no more like seed-10 than like seed-2.
+priv fn in_common(a: str, b: str) -> (u64, u64) {
+    let (short, front, back) = (std.num.min(a.len(), b.len()), 0u64, 0u64)
+    while front < short && a.byte(front) == b.byte(front) { front += 1 }
+    while back < short && a.byte(a.len() - 1 - back) == b.byte(b.len() - 1 - back) { back += 1 }
+    while is_in_word(a, front) || is_in_word(b, front) { front -= 1 }
+    while is_in_word(a, a.len() - back) || is_in_word(b, b.len() - back) { back -= 1 }
+    (front, back)
+}
+
+/// A number of a run and the path of its file without times. `from` and `to` are where the part begins and ends that tells this file from its neighbours.
+/// Those are the other files of the run with a number of this name whose names are the same without digits, such as epoch3.json and epoch7.json.
+struct Origin { key: (str, str), file: str, path: str, kind: Vec<u8>, from: u64 = 0, to: u64 = 0, is_only: bool = true }
+
+fn origins(all: Vec<Series>) -> Vec<Origin> {
+    let found = [Origin { key: s.key(), file: s.file.clone(), path: timeless(s.file), kind: [b for b in std.bytes.of_str(s.key().1) if !std.text.is_ascii_digit(b)] } for s in all]
+    for i in 0..found.len() {
+        let me = found[i].clone()
+        let (front, back) = (me.path.len(), me.path.len())
+        for x in found {
+            if x.key.0 != me.key.0 || x.kind != me.kind || x.file == me.file || x.file.is_empty() { continue }
+            let (f, b) = in_common(x.path, me.path)
+            front = std.num.min(front, f)
+            back = std.num.min(back, b)
+            me.is_only = false
+        }
+        me.from = std.num.min(front, me.path.len() - back)
+        me.to = std.num.max(front, me.path.len() - back)
+        found[i] = me
+    }
+    found
+}
+
+/// Whether what tells this file from the others of its run is in what it shares with a file of another run, and more beside it.
+priv fn Origin.is_in(p: Origin, front: u64, back: u64) -> bool { p.is_only || p.to < front || p.from > p.path.len() - back }
+
+/// Which numbers of two runs are the same one, as their places in both lists. A run can write several files with one name into folders of its own.
+/// Then two of them belong together only if all that tells them from their neighbours is the same, such as the seed. Otherwise nobody can say it.
+fn matched(old: Vec<Series>, new: Vec<Series>) -> Vec<(u64, u64)> {
+    let (a, b, found) = (origins(old), origins(new), Vec.new<(u64, u64)>())
+    for i in 0..a.len() { for j in 0..b.len() {
+        if a[i].key != b[j].key { continue }
+        let (front, back) = in_common(a[i].path, b[j].path)
+        if a[i].file == b[j].file || a[i].is_in(front, back) && b[j].is_in(front, back) { found.push((i, j)) }
+    } }
+    found.filter { p => a[p.0].file == b[p.1].file || !found.any({ q => q != p && (q.0 == p.0 || q.1 == p.1) }) }
+}
+
+/// What differs in the paths of two files that are compared, times apart, such as " (adam -> sgd)". Nobody can say for sure that those belong together.
+priv fn differs(old: str, new: str) -> str {
+    let (a, b) = (timeless(old), timeless(new))
+    if a == b { return "" }
+    let (front, back) = in_common(a, b)
+    let end = std.num.min(back, std.num.min(a.len(), b.len()) - front)
+    if std.num.min(a.len(), b.len()) == front + end { " ($a -> $b)" } else { " (${a[front..a.len() - end]} -> ${b[front..b.len() - end]})" }
 }
 
 /// The numbers with the same name in two runs.
 pub fn compare(a: Numbers, b: Numbers, mut out: Lines) {
-    let (was, rows, same): (Vec<Series>, Vec<str>, u64) = (a.ranked(), [], 0)
-    for s in b.ranked() {
-        if weight(s.name) == 0 { continue }
-        let old = like(was, s) ?? { continue }
-        let (before, after) = (old.ending(), s.ending())
-        if before == after { same += 1 } else { rows.push("${s.name} $before -> $after") }
+    let both = [list.filter { s => weight(s.name) > 0 } for list in shown([a.clone(), b.clone()])]
+    let (rows, same): (Vec<str>, u64) = ([], 0)
+    for (i, j) in matched(both[0], both[1]) {
+        let (before, after) = (both[0][i].ending(), both[1][j].ending())
+        if before == after { same += 1 } else { rows.push("${both[1][j].name} $before -> $after${differs(both[0][i].file, both[1][j].file)}") }
     }
-    if !rows.is_empty() { out.add("numbers", "${either(rows, 8)}${if rows.len() > 8 { " differ" } else { "" }}${if same > 0 { ", $same the same" } else { "" }}") }
-    else { out.add("numbers", if same > 0 { "${some(same, "number")} with the same name, all the same" } else { "none with the same name" }) }
+    // Each number is either compared or counted here, so none is left out without a word.
+    let alone = both[0].len() + both[1].len() - 2 * (same + rows.len())
+    let more = if alone > 0 { ", $alone without a match" } else { "" }
+    if !rows.is_empty() { out.add("numbers", "${either(rows, 8)}${if rows.len() > 8 { " differ" } else { "" }}${if same > 0 { ", $same the same" } else { "" }}$more") }
+    else { out.add("numbers", "${if same > 0 { "${some(same, "number")} with the same name, all the same" } else { "none to compare" }}$more") }
     let missed = a.missed.clone()
     missed.append_cloned(b.missed)
     if !missed.is_empty() { out.add("not read", either(missed, 1)) }

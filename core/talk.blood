@@ -292,13 +292,22 @@ fn Project.next_step(p: Project, n: u64) -> str {
     if turn == .Agent && !to.is_empty() && !to.any({ c => !p.is_handed(n, c) }) { "   waits for ${listed(to)}" } else if turn == .Agent { "   hound answer ${p.name(n)} \"...\" --fixed RUN, or why not: --no" } else if turn == .Owner { "   waits for the owner" } else { "" }
 }
 
-/// Whether somebody may answer here. Only the owner and whom they call answer questions and proposals, and only the owner says yes or no.
+/// Under what waits for the owner: how to answer the first of it.
+fn Project.how_to_answer(p: Project, call: Call) -> str {
+    let n = p.waiting().get_cloned(0) ?? return ""
+    if call.by != .Owner { return "" }
+    let answer = if p.is_proposal(n) { "yes" } else if p.choices(n).is_empty() { "\"...\"" } else { "1" }
+    "\nto answer: hound answer ${p.name(n)} $answer, or click: hound open. A choice by its number, a proposal with yes or no"
+}
+
+/// Whether somebody may answer here. Nobody answers what is gone. Only the owner and whom they call answer questions and proposals, and only the owner says yes or no.
 fn Project.check_answer(p: Project, by: By, on: Place, answer: str, fixes: bool) fails { Refusal } {
+    if p.post_at(on) is .Some(n) && p.is_gone(n) { fail no("$on was ${if p.is_deleted(n) { "deleted" } else { "taken back" }}, so an answer to it changes nothing. What waits for one: hound show waiting") }
     let chat = if by.is_owner() { return } else { by.chat() ?? return }
     if !p.there(on) { fail no("there is no $on here") }
     let chain: Vec<u64> = if p.post_at(on) is .Some(n) { p.chain_of(n) } else { [] }
     if by is .Agent && (chain.is_empty() || !(p.entry(chain[0]).what is .Note | .Mark | .Answered) && p.is_handed(chain[0], chat) || is_verdict(p.chosen(on, answer))) {
-        fail no("only the owner answers this, or says just yes or no. Pass their words on: hound answer $on $answer -w \"a few words of their message\". To comment: hound note $on \"...\"")
+        fail no("only the owner answers this, or says just yes or no. Pass their words on: hound answer $on ${in_quotes(answer)} -w \"a few words of their message\". To comment: hound note $on \"...\"")
     }
     if answer.trim().is_empty() { fail no("say it in a sentence: hound answer $on \"...\"") }
     if fixes || chain.is_empty() || p.standing(chain).1.contains(chat) { return }

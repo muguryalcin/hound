@@ -84,7 +84,7 @@ pub fn Search.run(s: Search) -> str needs { std.sys.Fs, std.tasks.Tasks, hold.Sy
 fn read_project(home: str, name: str) -> core.Project needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     let file = "$home/projects/$name/record.jsonl"
     let bytes = std.sys.Fs.read(file)?
-    read_record(file, bytes[0..if std.bytes.rfind_byte(bytes, '\n') is .Some(at) { at + 1 } else { 0 }])?
+    read_record(file, bytes[0..whole(bytes)])?
 }
 
 /// `top` is where it was asked, maybe a copy, and `own` the project's own folder.

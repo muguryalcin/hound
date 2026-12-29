@@ -100,9 +100,11 @@ priv fn knows_tries(text: str, tries: u64) -> bool {
 pub fn one_seed(runs: Vec<Id>, all: Vec<(Id, Numbers)>, wanted: Vec<Wanted>, text: str) -> Option<str> {
     if knows_tries(text, all.len()) || runs.any({ r => !all.any({ x => x.0 == r }) }) { return .None }
     if runs.len() > 1 && has(words(text), ["best", "highest", "lowest", "largest", "smallest", "greatest", "most", "least", "max", "min", "peak", "top", "up", "no", "never", "above", "below", "exceed"]) { return .None }
-    let ranked = [x.1.ranked() for x in all]
-    for s in ranked[0] {
-        let series = [x for r in ranked if like(r, s) is .Some(x)]
+    let ranked = shown([x.1.clone() for x in all])
+    let same = [matched(ranked[0], r) for r in ranked]
+    for n in 0..ranked[0].len() {
+        let s = ranked[0][n]
+        let series = [ranked[i][at.1].clone() for i in 0..ranked.len() if same[i].find({ p => p.0 == n }) is .Some(at)]
         let .Some(x) = last_values(series) else { continue }
         let (low, mid, high) = (x[0], middle(x), x[x.len() - 1])
         if weight(s.name) == 0 || x.len() < all.len() || low == high { continue }

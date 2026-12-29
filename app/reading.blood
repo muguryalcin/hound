@@ -13,7 +13,8 @@ priv const EMPTY: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, end: bool, checks: Vec<str>) -> str needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
     p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
-    if core.Place.parse(name) is .File { print, .. } && !print.is_empty() {
+    let print = if core.Place.in_run(name) is .Some((.File { path, .. }, run)) { p.found_by(call, path, p.a_run("$run")?)?.1 } else if core.Place.parse(name) is .File { print, .. } { print.clone() } else { "" }
+    if !print.is_empty() {
         return core.Packet.from_lines(core.printed_lines(p.content(print) ?? fail Refusal { why: "hound didn't keep $name" })).page(name, part)?
     }
     let id = p.project.named(name)?

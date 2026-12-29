@@ -147,8 +147,9 @@ pub fn Checked.seek(mut c: Checked, all: Vec<Numbers>, given: Vec<Map<str, str>>
     let (said, index, best): (Vec<str>, Map<str, u64>, u64) = (words(text), Map.new(), 0)
     // Each end with its run, and which one of that name it is there: a run can write several files.
     let (names, ends): (Vec<str>, Vec<Vec<(u64, u64, f64)>>) = ([], [])
-    for run in 0..all.len() {
-        for s in all[run].ranked() {
+    let lists = shown(all)
+    for run in 0..lists.len() {
+        for s in lists[run] {
             if s.count == 0 { continue }
             for x in [s.first.value, s.last.value, s.low, s.high] {
                 for i in 0..c.wanted.len() { if c.wanted[i].fits(x) { c.found[i] = true } }
@@ -230,7 +231,12 @@ priv fn Project.say_missing(p: Project, id: Id, runs: Vec<Id>, c: Checked, mut o
     for on in others {
         let before = found.clone()
         p.seek([on.clone()], c.wanted, mut found)
-        for i in 0..found.len() { if found[i] && !before[i] && std.bytes.of_str(c.wanted[i].text).count({ b => std.text.is_ascii_digit(b) }) > 2 { said.push("${c.wanted[i].text} is the result of $on") } }
+        for i in 0..found.len() {
+            if !found[i] || before[i] { continue }
+            // A short one can be there by chance.
+            found[i] = std.bytes.of_str(c.wanted[i].text).count({ b => std.text.is_ascii_digit(b) }) > 2
+            if found[i] { said.push("${c.wanted[i].text} is the result of $on") }
+        }
     }
     let nowhere = [c.wanted[i].text.clone() for i in 0..found.len() if !found[i]]
     if !nowhere.is_empty() {

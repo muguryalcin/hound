@@ -418,6 +418,9 @@ pub fn Command.looks(c: Command) -> Vec<str> {
     match c { .Show { name, .. } => [name.clone()], .Diff { a, b, .. } => [a.clone(), b.clone()], _ => [] }
 }
 
+/// Whether `-` stands for a text from the input.
+pub fn Command.takes_text(c: Command) -> bool { c is .New | .Note | .Done | .Ask | .Answer | .Wrong }
+
 /// The thread that a folder is about, if somebody types this there.
 pub fn Command.works_on(c: Command) -> str {
     match c { .Note { place, with, .. } if !with.understood.is_empty() || !with.decided.is_empty() => place.clone(), .Done { name, .. } => name.clone(), .Run { words, .. } if !words.is_empty() && !words[0].after_double_dash => words[0].path.display_safe(), _ => "" }

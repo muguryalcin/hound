@@ -148,7 +148,7 @@ pub fn picture(path: str, bytes: [u8]) -> str fails { Refusal } {
     "${bytes.len() / 1000 + 1} KB. hound can't see what is on it"
 }
 
-priv fn runs_in_words(ids: Vec<Id>) -> str { if ids.len() > 4 { "${ids.len()} runs, ${ids[0]} to ${ids[ids.len() - 1]}" } else { listed(ids) } }
+fn runs_in_words(ids: Vec<Id>) -> str { if ids.len() > 4 { "${ids.len()} runs, ${ids[0]} to ${ids[ids.len() - 1]}" } else { listed(ids) } }
 
 /// Under a piece: which runs it is from and when, and what hound saw of them since. Never that it is the newest.
 pub fn Project.origin(p: Project, all: Vec<Id>, now: Time, zone: i64) -> str {

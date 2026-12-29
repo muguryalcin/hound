@@ -25,7 +25,8 @@ the run goes on. `hound wait e48` ends when it is the agent's turn there, when a
 When the caller is killed, the holder waits three seconds. If the agent is still there, it meant the program,
 and the program is stopped. If the agent is gone too, the program goes on. Ctrl-C always goes to the program.
 
-On a disk that is full at the start, the program runs without being recorded, and the command says so. If the
+On a disk that is full at the start, the program runs without being recorded, and the command says so. Only where a fence, a
+used-up limit or a rule with `--ask` or `--stop` of the owner holds, nothing starts, because hound can't keep it then. If the
 disk fills up later, the program goes on, what can't be written is lost, and `end.json` counts it as `missing`.
 
 Known limits:
@@ -163,7 +164,7 @@ are left out: "by 0.15", "± 0.01", "2.3x". The mean of the last values of runs 
 only, such as the seed, is fine too if the text has a word of their name. A number out of a file that can be of a run
 which the result doesn't name isn't enough, and hound says whose it can be, also if the name of the file speaks for another run. If one is nowhere, a line says so,
 with what the runs reached. Then it asks about runs that failed and experiments that the chat looked
-at, if nobody mentioned them. That a number is the result of another experiment is only said if it has three digits or more. A short number can match by chance, so this proves nothing. A number right behind a word such as
+at, if nobody mentioned them. That a number is the result of another experiment is only said if it has three digits or more. A short number can match by chance, so it is said to be nowhere in the runs. A number right behind a word such as
 "chapter" or "version" on the same line, or "(4.7)" alone in brackets, isn't looked for. This check never refuses a result, and waits 20 seconds at most. A result that names no run, with none that ended well since the last one, stands on the same runs as that. The answer to a question never does.
 
 **What looks better than it is.** Each is one line, stops nothing, and is only said if hound saw it. In doubt it says nothing.

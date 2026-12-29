@@ -405,6 +405,8 @@ test "the page leaves the same runs unused as the command, and counts the same l
     s.runs("e1", "r3", 0)?
     s.result("e1", "second", ["r3"])?
     assert thread(s.p, look(), Open { id: id("e1") }).split("not used").len() == 2
+    s.tell(.Owner, "r3", .Mark { sign: .Wrong, on: core.Place.parse("r3"), text: "the rate was wrong" })?
+    assert thread(s.p, look(), Open { id: id("e1") }).contains(">Marked wrong, ok<")
     s.runs("project", "r4", 0)?
     s.runs("project", "r5", 0)?
     s.tell(agent(), "r5", .Hidden { why: "only a try" })?

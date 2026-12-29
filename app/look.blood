@@ -114,7 +114,8 @@ priv fn Loaded.say_later(mut p: Loaded, id: core.Id, mut out: core.Lines) needs 
     let top = if start.copy.is_empty() { p.options.top.clone() } else { start.copy.clone() }
     if did.read.is_empty() || start.code.is_empty() || !std.sys.Fs.exists(top)? { return }
     let left: Map<str, files.Stamp> = Map.new()
-    for f in did.made() { left.insert(f.path.clone(), f.clone()) }
+    // What people write themselves was perhaps edited while it ran, so it is compared with what the run found.
+    for f in did.made() { if !core.is_by_hand(f.path) || did.new.contains(f) { left.insert(f.path.clone(), f.clone()) } }
     let touched = [f.path.clone() for f in did.read if files.stamp_of(top, f.path) != .Some(left.get_cloned(f.path) ?? f.clone())]
     let rows: Vec<str> = []
     p.open_code()?
@@ -231,11 +232,18 @@ priv fn excerpt(name: str, bytes: [u8], line: u64, full: bool, whole: str) -> st
 priv fn Loaded.show_old(mut p: Loaded, call: Call, typed: str, line: u64, run: core.Id, full: bool) -> str
     needs { Machine } fails { Refusal, code.GitError, std.sys.IoError } {
     p.open_code()?
+    let (path, print) = p.found_by(call, typed, run)?
+    let .Some(c) = p.code else { fail Refusal { why: "there is no saved code" } }
+    "$path as $run found it${excerpt(path, c.read(print, "", MOST + 1)?, line, full, c.whole(print))?}"
+}
+
+/// A file as a run found it: its path and its print.
+fn Loaded.found_by(p: Loaded, call: Call, typed: str, run: core.Id) -> (str, str) needs { Machine } fails { Refusal } {
     for path in call.paths(typed) {
         let print = p.print(run, path)
         if print.is_empty() { continue }
         if p.did(run).big.any({ k => k.path == path }) { fail Refusal { why: "$path was too big to be kept. Only the name of its content is known: $print" } }
-        if p.code is .Some(c) { return "$path as $run found it${excerpt(path, c.read(print, "", MOST + 1)?, line, full, c.whole(print))?}" }
+        return (path.clone(), print)
     }
     fail Refusal { why: "hound kept no file $typed for $run. It wasn't there when the run started, git ignores it, or it is a folder" }
 }
@@ -353,8 +361,11 @@ priv fn Loaded.apart(mut p: Loaded, a: core.Id, b: core.Id) -> core.Apart needs 
     f.outputs.append_move(f.big.filter { path => made.contains(path) && !others.contains(path) })
     f.changes.retain { x => !f.outputs.contains(x.path) }
     f.big.retain { path => !f.outputs.contains(path) }
-    for (run, did) in [(a.clone(), was.partly), (b.clone(), is.partly)] { 
-        if !did.is_empty() { f.blind.push("$run: $did") }
+    for run in [a.clone(), b.clone()] {
+        let did = p.did(run)
+        if !did.partly.is_empty() { f.blind.push("$run: ${did.partly}") }
+        let edited = [x.path.clone() for x in did.wrote if core.is_by_hand(x.path) && (!did.partly.is_empty() || did.read.any({ r => r.path == x.path }))]
+        if !edited.is_empty() { f.blind.push("$run: ${core.either(edited)} changed while it ran, so it can have read either state") }
         if p.project.state(run) == .Running { f.blind.push("$run: it is still going, so what it reads and changes isn't known yet") }
     }
     f

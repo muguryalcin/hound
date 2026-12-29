@@ -13,7 +13,7 @@ priv const LINES: u64 = 200
 fn Server.posted(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> Option<(core.Command, str)> needs { Machine } fails { Refusal, core.Refusal } {
     let (args, drew) = (call.args.clone(), "")
     // A list begins with a dash too, and after a new line it is no option.
-    if c is .Note | .Done { for i in 0..args.len() { if args[i] == "-" { args[i] = "\n${call.text}" } } }
+    if c.takes_text() { for i in 0..args.len() { if args[i] == "-" { args[i] = "\n${call.text}" } } }
     if call.caller is .Some(_) && !(c is .Run | .Find) {
         for i in 0..args.len() {
             if core.pieces(args[i], true).get_cloned(0) is .Some(x) { fail Refusal { why: "${x.line()} stands in a heading or a table, and the page can't show it there. Put it into a paragraph" } }

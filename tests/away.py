@@ -201,7 +201,8 @@ def troubles():
         cut()
         until("the second checkout", (far / "checkout2").exists)
         (far / "hold1").unlink()
-        until("the job ends", lambda: read(folder("r3") / "end"))
+        if not until("the job ends", lambda: read(folder("r3") / "end")): # it happened once, and nobody knows why
+            for f in folder("r3").glob("*"): print(f"  {f.name}: {f.read_bytes()[-400:]}" if f.is_file() else f"  {f.name}/")
         (far / "hold2").unlink()
         has("a file from before the second checkout", "r3/late.csv", text(hound("wait", "r3")) + text(hound("show", "r3")))
 
@@ -268,12 +269,18 @@ def troubles():
         (far / "more").touch()
         until("r12 ends and r13 has printed", lambda: read(folder("r12") / "end") and (far / "full").exists())
         (far / "breaks").write_text("100000")
-        with concurrent.futures.ThreadPoolExecutor() as both: ended, stopped = both.map(lambda run: text(hound("stop", run)), ("r12", "r13"))
+        with concurrent.futures.ThreadPoolExecutor() as both:
+            stops = both.map(lambda run: text(hound("stop", run)), ("r12", "r13"))
+            # The rest comes only after the stop got through. From then on there is no line at all.
+            until("both stops get through", lambda: all((runs / run / "out").stat().st_size > 100 for run in ("r12", "r13")))
+            (far / "off").write_text("")
+            ended, stopped = stops
         has("its own end", "r12 had ended with 3 already", ended)
         has("it is stopped there", "r13 is stopped", stopped)
         for run, end in ("r12", "failed with 3, "), ("r13", "stopped, "):
             has(f"the end of {run}", end, shown := text(hound("show", run)))
             has(f"{run} doesn't go on there", "nothing", "said" if "couldn't be reached" in shown else "nothing")
+            has(f"{run} has only what it printed", "nothing", "more" if b"hound: " in (runs / run / "out").read_bytes() else "nothing")
 
 if __name__ == "__main__":
     tries("--slurm" in sys.argv, 20)

@@ -305,12 +305,12 @@ fn how_to_mark(id: Id, path: str = "") -> str {
     """
 
     HOW TO MARK
-    Mark what changes what the owner concludes or does next, the worst first, five at most. First what goes wrong and for whom, then how to see it, then the smallest fix. 35 words are enough, 60 on a line of code. None is fine. First open what was cut.
+    Mark what changes what the owner concludes or does next, worst first, five at most. What goes wrong and for whom, how to see it, smallest fix. Under 35 words, 60 on code. None is fine. First open what was cut.
     $mark --on $id --as mistake
-    mistake: two places disagree
+    mistake: two places disagree. While open, the answer looks wrong
     decision: a choice the owner may not share
     request: not what was asked, quote that too
-    look: anything else, once
+    look: what can wait, once, or only in your answer
     Then: hound read $id --end
     """.trim_end()
 }

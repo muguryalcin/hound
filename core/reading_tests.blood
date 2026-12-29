@@ -250,3 +250,8 @@ test "a run without an experiment can be marked, and a run given with --on means
     assert d.project.note(Call { held, ..d.call() }, "r3:1", "says \"loose out\"", .None, .Some("mistake"), .None, NOTHING)?.starts_with("r3.")
     assert "${d.project.marked_thread("train.py", .Some("r1"))?}" == "e1"
 }
+
+test "a reader is told what an open mistake does and where the rest goes" {
+    let say = how_to_mark(Id.new(.Experiment, 1))
+    assert say.contains("While open, the answer looks wrong") && say.contains("look: what can wait, once, or only in your answer")
+}

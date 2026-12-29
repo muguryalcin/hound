@@ -80,7 +80,7 @@ concepts/.hound/               in the project
 ```
 
 The record is written by one process, one line at a time, and flushed before the answer goes out.
-A torn last line is cut off at the start and reported. Nothing in it changes later, except that the owner
+A torn last line is cut off at the start and reported. A whole one that only lacks its line break gets one. Nothing in it changes later, except that the owner
 can delete: the entries keep their places, names and links, and lose their texts. The first line is
 `{"format":2}`, since chats and outputs are packed. hound leaves a record with any other number alone and says so.
 

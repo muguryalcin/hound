@@ -12,12 +12,16 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 #ifdef __APPLE__
+#define FILE_CLOCK CLOCK_REALTIME
 #include <libproc.h>
 #include <sys/resource.h>
 #include <util.h>
 #else
+// It ticks only every few milliseconds.
+#define FILE_CLOCK CLOCK_REALTIME_COARSE
 #include <pty.h>
 #endif
 
@@ -188,6 +192,17 @@ int hold_ended(int pid) {
         return -1;
     }
     return WIFSIGNALED(status) ? 256 + WTERMSIG(status) : WEXITSTATUS(status);
+}
+
+// Waits until a new file gets a later millisecond than now, or what somebody makes next could look like ours. Not for
+// long, because somebody can set the clock back.
+void hold_past_now(void) {
+    struct timespec now, file, nap = {.tv_nsec = 200000};
+    clock_gettime(CLOCK_REALTIME, &now);
+    for (int i = 0; i < 100; i++, nanosleep(&nap, NULL)) {
+        clock_gettime(FILE_CLOCK, &file);
+        if (file.tv_sec * 1000LL + file.tv_nsec / 1000000 > now.tv_sec * 1000LL + now.tv_nsec / 1000000) return;
+    }
 }
 
 // Whether we are the last one on our terminal. On macOS its end of file can stay away.

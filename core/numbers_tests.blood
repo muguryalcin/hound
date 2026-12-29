@@ -75,7 +75,116 @@ test "two runs are compared by the names of their numbers" {
     let (a, b) = (read("r1/log.csv", "epoch,loss,acc,f1\n3,0.41,0.8,0.5"), read("r2/log.csv", "epoch,loss,acc,auc\n9,0.26,0.8,0.5"))
     let out = Lines.new("")
     compare(a, b, mut out)
-    assert out.text == "\nnumbers     loss 0.41 -> 0.26, 1 the same"
+    assert out.text == "\nnumbers     loss 0.41 -> 0.26 (r1 -> r2), 1 the same, 2 without a match"
+}
+
+/// A run that printed one acc and wrote another one into a file.
+fn printed_beside(printed: str, wrote: str) -> Numbers {
+    let n = read("best.json", "{\"acc\": $wrote}")
+    n.series.append_move(read("", "acc $printed").series.clone())
+    n
+}
+
+test "a printed number is left out only if the file with this name has the same one" {
+    for same in ["0.7123", "0.71234", "0.712", "0.71", "71.23"] { assert printed_beside(same, "0.71234").ranked().len() == 1 }
+    for other in ["0.95", "0.713", "-0.7123", "nan", "1"] { assert printed_beside(other, "0.71234").ranked().len() == 2 }
+    // What one of two runs shows, both do.
+    for (was, is) in [("0.71", "0.95"), ("0.95", "0.71"), ("0.7", "0.95")] {
+        let out = Lines.new("")
+        compare(printed_beside(was, "0.71"), printed_beside(is, "0.71"), mut out)
+        assert out.text == "\nnumbers     acc $was -> $is, 1 the same"
+    }
+}
+
+/// A run with a curve and its best value, in a folder of its own.
+fn in_folder(n: u64, best: str) -> Numbers {
+    let all = read("out/$n/curve.csv", "step,acc\n1,0.5\n2,0.71")
+    all.series.append_move(read("out/$n/best.json", "{\"acc\": $best}").series.clone())
+    all
+}
+
+test "a number that changed shows also if every run has a folder of its own" {
+    for (was, is) in [("0.71", "0.95"), ("0.95", "0.71")] {
+        let out = Lines.new("")
+        compare(in_folder(1, was), in_folder(2, is), mut out)
+        assert out.text.contains("acc $was -> $is")
+    }
+}
+
+/// A run that writes two files with one name.
+fn in_two(files: (str, str), a: str, b: str) -> Numbers {
+    let all = read(files.0, "{\"acc\": $a}")
+    all.series.append_move(read(files.1, "{\"acc\": $b}").series.clone())
+    all
+}
+
+/// Which folder of a second run is compared with which of the first, as "new=old". Each holds one file with the same name.
+fn partners(old: str, new: str) -> str {
+    let all: Vec<Vec<Series>> = [[Series { file: "${folder}/best.json", name: "acc" } for folder in side.split(" ")] for side in [old.clone(), new.clone()]]
+    std.text.join(["${all[1][j].file.replace("/best.json", "")}=${all[0][i].file.replace("/best.json", "")}" for (i, j) in matched(all[0], all[1])], " ")
+}
+
+test "files of two runs are compared only if they belong together" {
+    // The same folders, some more, some fewer, and a run with a folder of its own.
+    assert partners("s-1 s-2 s-3", "s-1 s-2 s-3 s-10") == "s-1=s-1 s-2=s-2 s-3=s-3"
+    assert partners("s-1 s-2 s-3", "s-2 s-3 s-4") == "s-2=s-2 s-3=s-3"
+    assert partners("r1/s-1 r1/s-2", "r2/s-1 r2/s-2 r2/s-11") == "r2/s-1=r1/s-1 r2/s-2=r1/s-2"
+    assert partners("old/s-1 old/s-2", "new/deep/s-2") == "new/deep/s-2=old/s-2"
+    assert partners("a_seed0 b_seed0", "a_seed1 b_seed1") == "a_seed1=a_seed0 b_seed1=b_seed0"
+    assert partners("r1/gpt-2 r1/gpt-2-xl", "r2/gpt-2 r2/gpt-4") == "r2/gpt-2=r1/gpt-2"
+    // One file against one is what somebody wants to compare, whatever its folder is called.
+    assert partners("s-1", "s-10") == "s-10=s-1" && partners("14-05-01", "15-08-22") == "15-08-22=14-05-01"
+    // Another seed, model or rate: nobody can say which belongs to which, also if a part of the name is the same.
+    for (old, new) in [("s-1 s-2 s-3", "s-10 s-20 s-30"), ("s-1 s-2 s-3", "s-42 s-43 s-44"), ("s-1 s-2 s-3", "s-10"), ("s-1", "s-2 s-10"), ("r1/s-1 r1/s-2", "r2/s-3 r2/s-4"), ("0.1 0.01", "0.001 0.0001"), ("lr1e-3 lr5e-4", "lr1e-4 lr5e-5")
+        ("ckpt50000 ckpt100000", "ckpt60000 ckpt120000"), ("16-32-48 16-16", "16-32-56 16-24"), ("adam sgd", "adamw lion"), ("small large", "smaller larger"), ("gpt-2 gpt-4", "gpt-2-xl"), ("sgd-m adamw", "sgd adam"), ("2-4 4-2", "4-8 2-2")
+        ("lr0.1/1 lr0.01/2", "lr0.1/3 lr0.01/4"), ("a/s-1 b/s-2", "a/s-2 b/s-1"), ("exp-1/s-1 exp-1/s-2", "exp-2/s-3")] {
+        assert partners(old, new) == ""
+    }
+    // A time says nothing, also not if two runs share its hour, but the number beside it does.
+    let (day, next) = ("20261229-1405", "2026-12-30_07-31-")
+    assert partners("${day}01-a ${day}33-b", "${next}02-b ${next}38-a") == "${next}38-a=${day}01-a ${next}02-b=${day}33-b"
+    assert partners("s1_${day}01 s2_${day}33 s10_${day}59", "s1_${next}02 s2_${next}38 s42_${next}51") == "s1_${next}02=s1_${day}01 s2_${next}38=s2_${day}33"
+    assert partners("${day}01_10 ${day}01_11", "${next}02/11 ${next}02/10") == ""
+    for (old, new) in [("14-58-01 15-02-10", "15-20-11 16-01-12"), ("2026-12-29T14:05:01 2026-12-29T14:07:33", "2026-12-29T14:25:01 2026-12-29T14:31:38"), ("run-20261229_140501-k3j2h1g4 run-20261229_140733-a1b2c3d4", "run-20261229_150502-z9y8x7w4 run-20261229_150738-q5r6s7t8")] {
+        assert partners(old, new) == ""
+    }
+}
+
+test "of two files with one name each is compared with its own" {
+    for (a, b) in [("out/1/a", "out/1/b"), ("a/1", "b/1"), ("out/a-1", "out/b-1"), ("a_seed1", "b_seed1"), ("1é/a", "1é/b")] {
+        let out = Lines.new("")
+        compare(in_two(("$a/best.json", "$b/best.json"), "0.5", "0.6"), in_two(("${a.replace("1", "2")}/best.json", "${b.replace("1", "2")}/best.json"), "0.5", "0.8"), mut out)
+        assert out.text.contains("acc 0.6 -> 0.8 (") && out.text.contains("), 1 the same")
+    }
+    let stamped = Lines.new("")
+    compare(in_two(("fo/results_20261229-140501.json", "fo/base.json"), "0.5", "0.1"), in_two(("fo/results_20261229-150738.json", "fo/base.json"), "0.8", "0.1"), mut stamped)
+    assert stamped.text.contains("acc 0.5 -> 0.8, 1 the same")
+    // Which of seed 1 and 2 belongs to seed 3, nobody can tell.
+    let (out, more) = (Lines.new(""), Lines.new(""))
+    let was = in_two(("seed-1/best.json", "seed-2/best.json"), "0.5", "0.6")
+    compare(was, in_two(("seed-3/best.json", "seed-4/best.json"), "0.7", "0.8"), mut out)
+    assert out.text.contains("none to compare, 4 without a match")
+    // Nor does a file belong to the other model only because it carries the same epoch in its name.
+    let epochs = Lines.new("")
+    compare(in_two(("adam/epoch3.json", "sgd/epoch7.json"), "0.95", "0.6"), in_two(("adam/epoch7.json", "sgd/epoch5.json"), "0.95", "0.6"), mut epochs)
+    assert epochs.text.contains("none to compare, 4 without a match")
+    // A file with another name takes no partner away, wherever it stands.
+    for (file, other) in [("out/logs/abc/metrics.json", "out/results/abc/summary.json"), ("out/runs/abc/best.json", "out/last.json"), ("abc/log/m.json", "abc/s.json")] {
+        let beside = Lines.new("")
+        compare(in_two((file.clone(), other.clone()), "0.5", "0.6"), in_two((file.replace("abc", "xyz"), other.replace("abc", "xyz")), "0.8", "0.6"), mut beside)
+        assert beside.text.contains("acc 0.5 -> 0.8 (abc -> xyz), 1 the same") && !beside.text.contains("without")
+    }
+    // What is only a guess can be seen.
+    for (old, new, said) in [("adam", "sgd", "adam -> sgd"), ("a", "a/b", "a/m.json -> a/b/m.json"), ("20261229-140501-é", "20261229-150738-è", "é -> è")] {
+        let guess = Lines.new("")
+        compare(read("$old/m.json", "{\"acc\": 0.5}"), read("$new/m.json", "{\"acc\": 0.7}"), mut guess)
+        assert guess.text.contains("acc 0.5 -> 0.7 ($said)")
+    }
+    // A new file has no twin in the run before.
+    let next = in_two(("seed-1/best.json", "seed-2/best.json"), "0.5", "0.6")
+    next.series.append_cloned(in_two(("seed-10/best.json", "x"), "0.9", "0.1").series)
+    compare(was, next, mut more)
+    assert more.text.contains("2 numbers with the same name, all the same, 2 without a match")
 }
 
 test "whatever a run writes, hound reads on" {

@@ -6,7 +6,7 @@ cd "$(dirname "$0")" || exit 2
 export PATH="$HOME/.blood/bin:$PATH" BLOOD_JOBS="${BLOOD_JOBS:-4}"
 failed=0
 # hound writes down whether this passed, if it is on here and may write. HOUND_RUN says what it holds: "r31 ./check".
-recorded() { case "${HOUND_RUN#* } " in "./check ") return 0 ;; esac; return 1; }
+recorded() { case "${HOUND_RUN#* }" in ./check | ./slot) return 0 ;; esac; return 1; }
 if ! recorded && [ -w "${HOUND_HOME:-$HOME/.hound}/mail" ] && hound options >/dev/null 2>&1; then
     # An older hound doesn't say it.
     HOUND_RUN="r0 ./check" exec hound run -- ./check "$@"

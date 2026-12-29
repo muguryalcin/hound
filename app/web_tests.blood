@@ -256,14 +256,20 @@ test "what a killed server left half written goes, and nothing else" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("hound-sweep")?
         defer t.close()?
-        std.sys.Fs.make_dir_all(t.join("copies")?)?
-        let names = [".old.blood-tmp-1-1", ".new.blood-tmp-1-1", "old.json", "copies/.old.blood-tmp-1-1"]
+        let top = std.sys.Fs.resolve(t.path())?
+        for dir in ["home/copies", "home/mail", "birds/mail", "other/mail"] { std.sys.Fs.make_dir_all("$top/$dir")? }
+        std.sys.Fs.symlink("$top/other", "$top/link")?
+        let go = ["home/.old.blood-tmp-1-1", "home/mail/old.reply", "home/mail/.old.json", "birds/mail/old.reply"]
+        let stay = ["home/.new.blood-tmp-1-1", "home/old.json", "home/copies/.old.blood-tmp-1-1", "home/mail/new.reply", "birds/mail/bell-old", "other/mail/old.reply"]
+        let names: Vec<str> = []
+        for name in go { names.push(name.clone()) }
+        for name in stay { names.push(name.clone()) }
         for name in names {
             std.sys.write_text(t.join(name)?, "x")?
             if name.contains("old") { let _ = tool(t.path(), ["touch", "-t", "202601010000", name.clone()])? }
         }
-        sweep(t.path())
-        assert [std.sys.Fs.exists(t.join(name)?)? for name in names] == [false, true, true, true]
+        sweep("$top/home", ["$top/home/mail", "$top/gone/mail", "$top/birds/mail", "$top/link/mail"])
+        assert names.filter { name => std.sys.Fs.exists("$top/$name") ?? false } == stay
     }
 }
 

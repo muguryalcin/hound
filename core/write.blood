@@ -3,6 +3,9 @@ namespace core
 
 pub fn no(say: str) -> Refusal { Refusal { say: say.clone() } }
 
+/// A text as an argument of a command that hound names. A shell would read some letters in it differently.
+fn in_quotes(text: str) -> str { if text.len() > 80 || ["\"", "$", "`", "\\", "!", "\n"].any({ odd => text.contains(odd) }) { "\"...\"" } else { "\"$text\"" } }
+
 /// A thread by the name that somebody typed.
 pub fn Project.named(p: Project, name: str) -> Id fails { Refusal } {
     if Id.parse(name) is .Some(id) {
@@ -220,6 +223,8 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, file: Opti
     } else {
         out.add("runs", if behind.is_empty() { "none ended well${if last == 0 { "" } else { " since the last result" }}" } else if stands.is_empty() { listed(behind) } else { what })
     }
+    let doubt = p.rows([id.clone()])[0].doubt.clone()
+    if !doubt.is_empty() { out.add("check again", doubt) }
     if !left.is_empty() { out.add("not named", "${either(["$r" for r in left])} ended well") }
     p.say_written(call, id, before, mut out)
     for (n, _, _) in p.all_open() { if p.path(p.entry(n).thread).contains(id) { out.add("open", "${p.point(call, n)}${p.next_step(n)}") } }
@@ -303,9 +308,16 @@ pub fn Project.answer(mut p: Project, call: Call, place: str, answer: str, fixed
         // Limits, rules and fences hold once the owner says yes.
         if p.entry(n).what is .Limit | .Rule | .Fence { fail no("$on is a proposal: answer it with yes or no") }
     }
+    // An open question can ask for a number.
+    let number: Option<u64> = try std.num.parse_u64(answer.trim())
+    if said == answer && number is .Some(_) {
+        let (post, choices) = (p.post_at(on), if p.post_at(on) is .Some(n) { p.choices(n) } else { [] })
+        if !choices.is_empty() { fail no("$on has no choice $said, only${p.offers(post ?? 0)}") }
+        if !(post is .Some(n) && p.entry(n).what is .Asks) { fail no("$on has no choices, so nobody knows what $said means. Say it in words: hound answer $on \"...\"") }
+    }
     let n = p.write(call, by, id, .Answered { on: on.clone(), yes, text: if is_verdict(said) { "" } else { said.trim() }, fixed: repair, saw: call.saw.clone() })?
     if by is .Quoted && p.post_at(on) is .Some(post) && p.waiting().contains(post) {
-        return "${p.tells(n)}\nIt doesn't hold yet: ${if by.message() is .Some(_) { "what the owner pasted can be somebody else's" } else { "hound can't find these words of the owner" }}. They can type it: hound answer $on \"$answer\""
+        return "${p.tells(n)}\nIt doesn't hold yet: ${if by.message() is .Some(_) { "what the owner pasted can be somebody else's" } else { "hound can't find these words of the owner" }}. They can type it: hound answer $on ${in_quotes(answer)}"
     }
     p.tells(n)
 }

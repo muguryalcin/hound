@@ -59,10 +59,16 @@ pub struct Row {
     pub last: u64
 }
 
+/// Behind the end of a run that somebody marked as wrong.
+const MARKED: str = ", marked wrong"
+
 pub fn Project.rows(p: Project, ids: Vec<Id>) -> Vec<Row> {
-    let doubts = p.doubts()
-    let waiting = p.waiting()
-    [p.row(id, doubts, waiting) for id in ids]
+    let ((doubts, wrong, _), waiting) = (p.doubts_and_wrong(), p.waiting())
+    [{
+        let row = p.row(id, doubts, waiting)
+        if !row.end.is_empty() && wrong.contains("$id") { row.end.push(MARKED) }
+        row
+    } for id in ids]
 }
 
 pub fn Project.row(p: Project, id: Id, doubts: Map<str, u64>, waiting: Vec<u64>) -> Row {
@@ -242,7 +248,7 @@ fn Project.spoken(p: Project, n: u64, most: u64) -> str {
     "${if p.is_word(n) || p.entry(n).what is .Asks || !p.called(n).is_empty() { p.in_whole(n) } else { short(p.text(n), most) }}${p.offers(n)}"
 }
 
-priv fn Project.offers(p: Project, n: u64) -> str {
+fn Project.offers(p: Project, n: u64) -> str {
     let choices = p.choices(n)
     std.text.join(["  ${i + 1}) ${choices[i]}" for i in 0..choices.len()], "")
 }
@@ -373,7 +379,7 @@ priv fn Project.held_text(p: Project, n: u64) -> str {
 
 pub fn Project.show(p: Project, call: Call, name: str, full: bool) -> str fails { Refusal } {
     if name == "waiting" {
-        let waits = if p.waiting().is_empty() { "nothing waits for the owner" } else { std.text.join([p.point(call, n) for n in p.waiting()], "\n") }
+        let waits = if p.waiting().is_empty() { "nothing waits for the owner" } else { "${std.text.join([p.point(call, n) for n in p.waiting()], "\n")}${p.how_to_answer(call)}" }
         let counts = p.mark_counts()
         return if counts.is_empty() { waits } else { "$waits\n\nmarks so far: $counts" }
     }
@@ -470,10 +476,11 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     p.say_used(id, mut out)
     let all = p.thread(id).inside.filter { t => p.state(t) != .Deleted }
     if id.kind() == .Experiment && !full && !all.is_empty() {
-        let ends = [r.end.clone() for r in p.rows(all)]
+        let rows = p.rows(all)
+        let (ends, wrong) = ([r.end.clone() for r in rows], [r.id.clone() for r in rows if r.end.ends_with(MARKED)])
         let (bad, last) = (ends.count { e => !e.is_empty() && (!e.starts_with("ok") || e.contains("breaks")) }, all[all.len() - 1].clone())
         let end = if ends[ends.len() - 1].is_empty() { "running" } else { ends[ends.len() - 1].clone() }
-        out.add("runs", "${some(all.len(), "run")}${if bad > 0 { ", $bad ended badly" } else { "" }}, the last $last   ${short(p.title(last), 90)}, $end. All: hound show $id --full")
+        out.add("runs", "${some(all.len(), "run")}${if bad > 0 { ", $bad ended badly" } else { "" }}${if wrong.is_empty() { "" } else { ", ${runs_in_words(wrong)} marked wrong" }}, the last $last   ${short(p.title(last), 90)}, $end. All: hound show $id --full")
         p.say_holding(call, id, mut out)
         return out.text
     }
@@ -561,7 +568,7 @@ pub fn Project.overview(p: Project, call: Call) -> str {
     let hidden = if all.len() > every.len() { ", ${all.len() - every.len()} hidden" } else { "" }
     let out = Lines.new("${some(count(every, .Question), "question")}, ${some(count(every, .Experiment), "experiment")}, ${some(count(every, .Run), "run")}, $running running$hidden")
     for (run, does) in p.instead.entries() { out.add("$run", does) }
-    if call.by == .Owner { push_some("WAITING FOR YOU", [p.point(call, n) for n in p.waiting()], 10, "waiting", mut out) }
+    if call.by == .Owner { push_some("WAITING FOR YOU", [p.point(call, n) for n in p.waiting()], 10, "waiting", mut out); out.text.push(p.how_to_answer(call).replace("\n", "\n  ")) }
 
     let open = rows.filter { r => r.id.kind() == .Question && r.state == .Open }
     open.sort_by { a, b => std.Ord.cmp(p.latest(b.id), p.latest(a.id)) }

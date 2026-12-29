@@ -73,7 +73,7 @@ pub fn count_runs(shown: Vec<Sample>, all: u64) -> str {
 /// Gives the runs their numbers. The file joins the name only if a run has the same name in two files, because
 /// many programs write a file with another name in every run.
 pub fn give_numbers(mut all: Vec<Sample>, found: Vec<Numbers>) {
-    let (ranked, exact): (Vec<Vec<Series>>, Map<str, u64>) = ([n.ranked() for n in found], Map.new())
+    let (ranked, exact): (Vec<Vec<Series>>, Map<str, u64>) = (shown(found), Map.new())
     for level in 1..3 {
         let twice: Vec<str> = []
         for list in ranked {
@@ -86,7 +86,7 @@ pub fn give_numbers(mut all: Vec<Sample>, found: Vec<Numbers>) {
 }
 
 priv fn Series.called(s: Series, exact: Map<str, u64>) -> str {
-    match exact.get_cloned(s.name) ?? 0 { 0 => s.name.clone(), 1 => "${s.name} in ${std.path.file_name(s.file) ?? s.file}", _ => "${s.name} in ${s.file}" }
+    match exact.get_cloned(s.name) ?? 0 { 0 => s.name.clone(), _ if s.file.is_empty() => s.name.clone(), 1 => "${s.name} in ${std.path.file_name(s.file) ?? s.file}", _ => "${s.name} in ${s.file}" }
 }
 
 /// The names of all numbers. The most telling come first, of those the ones that most runs have.

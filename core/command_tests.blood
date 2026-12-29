@@ -423,3 +423,21 @@ test "check gives a chat its news and nothing else" {
     d.chat = "c1"
     assert d.type("check").starts_with("YOUR TURN\ne1.") && d.type("check") == "nothing new"
 }
+
+test "a run that is marked wrong says so wherever it stands, until somebody else checked it" {
+    let d = day()?
+    let _ = d.type("done e1 'The leak drops to 0.12 bits' --runs r2")
+    d.chat = ""
+    let _ = d.type("wrong r1 'the rate was wrong'")
+    d.chat = "c2"
+    assert d.type("show e1 --full").contains("ok, 6m, marked wrong") && d.type("show e1").contains("2 runs, r1 marked wrong, the last r2") && d.type("show r1").contains("   ok, 6m, marked wrong\n")
+    assert d.type("done e1 'The leak drops to 0.12 bits in the first run' --runs r1").contains("\ncheck again r1.")
+    let _ = d.as("", "note r1 'the rate was right' --as checked")
+    assert !d.as("c2", "show e1 --full").contains("marked wrong") && !d.type("show e1").contains("marked wrong")
+}
+
+test "- stands for a text wherever one is written" {
+    for (line, yes) in [("answer e1.1 -", true), ("ask e1 -", true), ("wrong r1 -", true), ("note e1 -", true), ("done e1 -", true), ("new x -u -", true), ("find -", false), ("run -- cat -", false)] {
+        assert (cli.parse<Command>(line.split(" "))?).takes_text() == yes
+    }
+}

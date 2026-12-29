@@ -11,7 +11,7 @@ priv fn claude(mut r: Reader, row: std.json.DocNode, mut out: Vec<Step>) {
             if kind == "user" { claude_prompt(mut r, row, row, string(m, "content"), mut out) }
         }
         // Only a prompt that waited in line has this field. All others tell the model about its surroundings.
-        "attachment" => if row.get("attachment") is .Some(a) { claude_prompt(mut r, row, a, string(a, "prompt"), mut out) },
+        "attachment" => if row.get("attachment") is .Some(a) { if string(a, "type") == "goal_status" { goal(mut r, row, a, mut out) } else { claude_prompt(mut r, row, a, string(a, "prompt"), mut out) } },
         "system" => add(mut r, blank(r, id, .Other, .Program, string(row, "content"), at), mut out),
         // Nothing of the conversation. A queued prompt comes again once it is delivered.
         "mode" | "permission-mode" | "session-owner" | "atis-latch" | "last-prompt" | "ai-title" | "tools-used" | "bridge-session" | "cost-state"
@@ -49,6 +49,15 @@ priv fn claude_prompt(mut r: Reader, row: std.json.DocNode, about: std.json.DocN
         else if origin == "peer" || origin == "coordinator" || (helper && !made) { .Agent }
         else if string(row, "promptSource") == "sdk" { .Unsure } else { .Program }
     prompt(mut r, string(row, "uuid"), who, text, time(row), mut out)
+}
+
+/// What the owner typed with /goal stands nowhere else, and it is logged again and again.
+priv fn goal(mut r: Reader, row: std.json.DocNode, a: std.json.DocNode, mut out: Vec<Step>) {
+    let text = string(a, "condition")
+    let key = "goal ${std.hash.wyhash(text, 0)}"
+    if !yes(a, "sentinel") || r.given.get_cloned(key) is .Some(old) && old.done { return }
+    prompt(mut r, key, if r.helper || yes(row, "isSidechain") { .Agent } else { .Owner }, text, time(row), mut out)
+    r.given.insert(key, Given { n: 0, print: 0, done: true })
 }
 
 priv fn claude_result(mut r: Reader, row: std.json.DocNode, b: std.json.DocNode, mut out: Vec<Step>) {

@@ -70,6 +70,11 @@ test "a change in the second of a save is seen, also if the file keeps its old t
             let is = d.c.save(d.top)?.tree
             assert read(d, was, "a")? == "1\n"
             assert read(d, is, "a")? == "2\n"
+            // One with the date 0 doesn't hide the change of another one.
+            sh(d.top, "echo 1 > b; echo 0 > old; TZ=UTC touch -t 197001010000 old")?
+            let _ = d.c.save(d.top)?
+            sh(d.top, "echo 2 > b")?
+            assert read(d, d.c.save(d.top)?.tree, "b")? == "2\n"
         }?
     }
 }
@@ -292,6 +297,8 @@ test "an error is what git said" {
         at_desk { d =>
             let text = try { d.c.read("0000000000000000000000000000000000000000", "a")?; "" } catch { GitError { text } => text, e => fail e }
             assert text.starts_with("git: fatal: ")
+            text = try { d.c.changes("1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222")?; "" } catch { GitError { text } => text, e => fail e }
+            assert text.contains("types that delete again")
         }?
     }
 }

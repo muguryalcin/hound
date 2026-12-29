@@ -37,7 +37,7 @@ pub struct Look {
 pub struct Tab { pub name: str, pub waiting: u64, pub last: Option<core.Time> }
 
 /// What is worked out from the whole project and needed all over a page. `last` is the latest entry in a thread or in anything inside it.
-struct Known { waiting: Vec<u64>, doubts: Map<str, u64>, ties: core.Ties, busy: Vec<core.Busy>, last: Map<core.Id, u64> }
+struct Known { waiting: Vec<u64>, doubts: Map<str, u64>, wrong: std.Set<str>, ties: core.Ties, busy: Vec<core.Busy>, last: Map<core.Id, u64> }
 
 fn Known.of(p: core.Project, look: Look) -> Known {
     let last: Map<core.Id, u64> = Map.new()
@@ -45,7 +45,8 @@ fn Known.of(p: core.Project, look: Look) -> Known {
         let n = p.posts(t.id).fold(t.opened) { _, m => m }
         for id in p.path(t.id) { if n > (last.get_cloned(id) ?? 0) { last.insert(id.clone(), n) } }
     }
-    Known { waiting: p.waiting(), doubts: p.doubts(), ties: p.ties(), busy: p.busy(look.now), last }
+    let (doubts, wrong, _) = p.doubts_and_wrong()
+    Known { waiting: p.waiting(), doubts, wrong, ties: p.ties(), busy: p.busy(look.now), last }
 }
 
 /// Whether the last answer came since the owner was here last, and they haven't opened it.
@@ -188,7 +189,8 @@ fn trust(p: core.Project, look: Look, k: Known, id: core.Id) -> (str, str) {
         let (say, colour) = outcome(p.row(id, k.doubts, k.waiting).end)
         if p.instead.get_view(id) is .Some(does) { ("work", does.to_owned()) } else { (if say == "running" { "work" } else if say == "stopped" { "open" } else if colour.is_empty() { "good" } else { "bad" }, say) }
     } else if id.kind() == .Experiment { tried(p, look, k, id) } else { asked(p, look, k, id) }
-    if k.doubts.contains("$id") { sign = "bad"; say = if say.is_empty() { "check again" } else { "check again, $say" } }
+    let wrong = if k.wrong.contains("$id") { "marked wrong" } else if k.doubts.contains("$id") { "check again" } else { "" }
+    if !wrong.is_empty() { sign = "bad"; say = if say.is_empty() { wrong } else { "$wrong, $say" } }
     if k.waits_in(p, id) > 0 { sign = "ask"; say = "waits for you" }
     (sign, core.capital(say))
 }

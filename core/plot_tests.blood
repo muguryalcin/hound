@@ -57,6 +57,12 @@ test "the rows of a table that a run printed are no course, unless one of them c
     for course in ["loss 3\nloss 2", "epoch 1, loss 3\nepoch 2, loss 2", "loss 3, time 1s\nloss 2, time 5s"] { let all = printed(course); assert !is_table(all, "loss") && plot(all, "loss").lines }
 }
 
+test "a run whose printed number is that of its file has it in a plot too, if it differs in another run" {
+    let all: Vec<Sample> = [sample(1, "fit --lr 1", "").0, sample(2, "fit --lr 2", "").0]
+    give_numbers(mut all, [printed_beside("0.71", "0.71"), printed_beside("0.95", "0.71")])
+    for (i, x) in [(0u64, 0.71f64), (1, 0.95)] { assert all[i].numbers.get("acc")?.last.value == x && all[i].numbers.get("acc in best.json")?.last.value == 0.71 }
+}
+
 test "what is not drawn is said" {
     let (all, numbers): (Vec<Sample>, Vec<Numbers>) = ([], [])
     for (s, n) in [sample(1, "t", "{\"loss\": 3}\n{\"loss\": NaN}\n{\"loss\": 1}"), sample(2, "t", "{\"loss\": 3}\n{\"loss\": 99}\n{\"loss\": 1}"), sample(3, "t", "", "failed with 1"), sample(4, "t", "", "stopped"), sample(5, "t", "")] { all.push(s.clone()); numbers.push(n.clone()) }

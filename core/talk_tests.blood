@@ -67,7 +67,7 @@ test "after two answers from each side the owner decides, and a repair is always
     assert d.turns() == "r1:1 Nobody"
     let _ = d.as("c2", "answer e1.6 'not fixed'")
     assert d.turns() == "r1:1 Owner" && d.type("answer e1.6 'and now?'").starts_with("NO you have answered 2 times here")
-    assert d.as("", "show waiting") == "e1.6  mistake on r1:1: It says \"0.71\"   (codex c2) | claude c1: fixed in r1: done again | codex c2: not fixed"
+    assert d.as("", "show waiting").starts_with("e1.6  mistake on r1:1: It says \"0.71\"   (codex c2) | claude c1: fixed in r1: done again | codex c2: not fixed\nto answer: ")
     // Yes, it matters.
     let _ = d.type("answer e1.6 yes")
     assert d.turns() == "r1:1 Agent" && !d.as("c1", "answer e1.6 'took them out' --no").starts_with("NO")
@@ -273,7 +273,7 @@ test "the owner chooses by number, by a click or in their own words" {
     assert d.type("show e1").contains("I would do it.  1) Yes, run it  2) No, leave it") && d.as("", "").contains("  2) No, leave it")
     assert d.type("answer e1.6 2 -w 'the second'").contains("answer on e1.6: No, leave it")
     d.chat = "c1"
-    for (typed, read) in [("1", "Yes, run it"), ("4", "4"), ("'only half of it'", "only half of it"), ("'No, leave it'", "No, leave it")] {
+    for (typed, read) in [("1", "Yes, run it"), ("'only half of it'", "only half of it"), ("'No, leave it'", "No, leave it")] {
         let _ = d.type(ask)
         let n = d.project.entries.len()
         while d.project.choices(n).is_empty() { n -= 1 }
@@ -368,4 +368,31 @@ test "a chat that never typed a command here can't be called, and hound says so"
     let _ = d.as("c2", "tag project birds")
     // Who came later wasn't meant.
     assert !d.type("show e1").contains(" waits for ") && d.as("c1", "note e1 '@c2 again'").contains("reaches     codex c2")
+}
+
+test "what was taken back takes no answer, not even a yes of the owner" {
+    let d = day()?
+    for line in ["limit e1 5", "ask e1 'which split?'"] {
+        let _ = d.as("c1", line)
+        let place = d.project.name(d.project.waiting()[0])
+        assert d.type("undo $place").contains("is taken back")
+        for who in ["", "c1"] { assert d.as(who, "answer $place yes").starts_with("NO $place was taken back") }
+    }
+}
+
+test "a number answers only a question that has this choice or none at all" {
+    let d = day()?
+    let _ = d.type("note e1 'the photos are the same'")
+    let note = d.project.name(d.project.entries.len())
+    let _ = d.type("ask e1 'rare birds?' --or 'Leave them out' --or 'Keep them'")
+    let asked = d.project.name(d.project.waiting()[0])
+    assert d.as("", "answer $note 2").starts_with("NO $note has no choices")
+    for n in [0u64, 3] { assert d.type("answer $asked $n") == "NO $asked has no choice $n, only  1) Leave them out  2) Keep them" }
+    assert d.type("show waiting").ends_with("\nto answer: hound answer $asked 1, or click: hound open. A choice by its number, a proposal with yes or no") && d.type("").contains("\n  to answer: hound answer $asked 1")
+    assert !d.as("c1", "show waiting").contains("to answer")
+    // The command that a refusal names can be typed as it is.
+    assert d.type("answer $asked 'Keep them'").contains("hound answer $asked \"Keep them\" -w ") && d.type("answer $asked '5 $'").contains("hound answer $asked \"...\" -w ")
+    assert d.as("", "answer $asked 2").ends_with("Keep them")
+    let _ = d.as("c1", "ask e1 'how many epochs?'")
+    assert d.as("", "answer ${d.project.name(d.project.waiting()[0])} 3").ends_with(": 3") && d.type("show waiting") == "nothing waits for the owner"
 }

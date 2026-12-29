@@ -104,7 +104,7 @@ fn Project.is_no_check(p: Project, n: u64) -> bool {
 }
 
 /// The doubts, what they start at, and every step from one to the next.
-fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>, Vec<(str, str)>) {
+pub fn Project.doubts_and_wrong(p: Project) -> (Map<str, u64>, std.Set<str>, Vec<(str, str)>) {
     let users: Map<str, Vec<str>> = Map.new()
     let checked: Map<str, u64> = Map.new()
     let wrong: Vec<(u64, str)> = []

@@ -265,3 +265,16 @@ test "Antigravity: a big answer is read whole" {
     assert r.feed_payload(1, row([field(1, [], 15), put_in(20, [text_in(8, "I write"), put_in(7, call)])])).len() == 2
     assert r.odd.is_empty()
 }
+
+test "Claude Code: what the owner typed with /goal is theirs, and each goal comes once" {
+    let lines = [r#"{"type":"attachment","uuid":"x","attachment":{"type":"goal_status","sentinel":SENT,"condition":"TEXT"}}"#.replace("SENT", sent).replace("TEXT", text)
+        for (sent, text) in [("true", "all birds are named"), ("true", "all birds are named"), ("false", "not typed"), ("true", "and the tests pass")]]
+    let steps = read(.Claude, lines)?
+    assert short(steps) == ["1 Typed Owner all birds are named", "2 Typed Owner and the tests pass"]
+    // A log that was written anew keeps the numbers.
+    let (r, again): (Reader, Vec<Step>) = (Reader.new(.Claude, false).again(steps), [])
+    for line in lines { again.append_move(r.feed(line)) }
+    assert short(again) == short(steps)
+    let helper = Reader.new(.Claude, true)
+    assert short(helper.feed(lines[0])) == ["1 Told Agent all birds are named"]
+}

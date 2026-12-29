@@ -78,6 +78,40 @@ HOUND_HOME=$box/stuck "$hound" show project >/dev/null
 kill -STOP "$(server "$box/stuck")"
 HOUND_PATIENCE=1 HOUND_HOME=$box/stuck "$hound" note project "stuck" >/dev/null 2>"$box/stuck.err" & stuck=$!
 
+# A server that can't write: first only the record, then no file over 300 bytes, as on a full disk (see tests/hold.py).
+full() { HOUND_HOME=$box/full "$hound" "$@"; }
+mkdir -p "$box/full"; cp -R "$HOUND_HOME/projects" "$box/full/"
+full new "a full disk" --own "to see it" -u "$why" >/dev/null
+(cd "$box/copy" && full run e1 -- true 2>/dev/null)
+HOUND_HOME=$box/full record=$box/full/projects/birds/record.jsonl owner_says e1 '{"kind":"fence","off":"network","open":false}'
+chmod 400 "$box/full/projects/birds/record.jsonl"
+is "a record that nobody can write stops no program" "[ran]" "[$(full run -- echo ran 2>"$box/err")]"
+is "and hound says so" "without being recorded" "$(cat "$box/err")"
+chmod 600 "$box/full/projects/birds/record.jsonl"
+end_server "$box/full"
+HOUND_HOME=$box/full python3 -I -c 'import os, resource, signal, sys
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN); resource.setrlimit(resource.RLIMIT_FSIZE, (300, 300)); os.execv(sys.argv[1], [sys.argv[1], "serve"])' "$hound" >/dev/null 2>&1 & disown
+soon server "$box/full" >/dev/null
+is "nor does a full disk" "[ran]" "[$(full run -- echo ran 2>"$box/err")]"
+is "and it says why" "File too large" "$(cat "$box/err")"
+out=$(full run e1 -- echo ran 2>"$box/err")
+is "a fence holds there too" "[1] []" "[$?] [$out]"
+is "and hound says that nothing started" "not started: a fence" "$(cat "$box/err")"
+end_server "$box/full"
+# A server that ends in the middle of its work: it takes a request, and nobody answers.
+dying() {
+    rm -f "$box/ready"; HOUND_HOME=$box/full python3 -I -c 'import fcntl, glob, os, sys, time
+home = os.environ["HOUND_HOME"]; lock = open(home + "/server.lock", "w"); fcntl.flock(lock, fcntl.LOCK_EX); open(sys.argv[1], "w").close()
+while not (new := glob.glob(home + "/mail/*.json")): time.sleep(0.01)
+os.rename(new[0], new[0][:-5] + ".taken")' "$box/ready" & soon test -e "$box/ready"
+}
+dying; is "a server that ends stops no program" "[ran]" "[$(full run -- echo ran 2>"$box/err")]"
+dying; out=$(full run e1 -- echo ran 2>"$box/err")
+is "but a fence holds then too" "[1] []" "[$?] [$out]"
+is "and hound says both" "stopped while it worked on this" "$(cat "$box/err")"
+dying; out=$(cd "$box/copy" && full run -- echo ran 2>"$box/err")
+is "also in a copy whose last work was for e1" "[1] []" "[$?] [$out]"
+
 # The first command finds no server and starts one.
 first=$("$hound" note project "64 birds" 2>&1)
 is "first command" "project." "$first"
@@ -278,6 +312,7 @@ is "only what is running" "r5 is over already" "$("$hound" stop r5 2>&1)"
 "$hound" done e1 "it reads the split" --runs r2 >/dev/null
 reader() { CODEX_SESSION_ID=b3 "$box/codex" "'$hound' $1" 2>&1; }
 packet=$(reader "read e1")
+is "the place of a post reads its thread" "bird,1" "$(reader "read e1.1")"
 is "what a run printed" "     1|bird,1" "$packet"
 is "a failed run" "failed      r1" "$packet"
 is "the report" "| it reads the split" "$packet"
@@ -329,6 +364,7 @@ echo "bird,2" >split.csv
 is "a changed file" "  changed since r13" "$("$hound" show split.csv)"
 is "what is different now" "since then  src/split.csv:1 1 -> 2   (read while r13 ran)" "$("$hound" show r13)"
 is "a file as a run found it" "> 1  bird,1" "$("$hound" show split.csv:1@r1)"
+is "and a reader gets it by the same name" "1|bird,1" "$("$hound" read split.csv@r1 2>&1)"
 "$hound" run e1 -- cat split.csv >/dev/null 2>&1
 is "what differs" "split.csv:1           1 -> 2" "$("$hound" diff r13 r14)"
 is "and nothing now" "since then  nothing that r14 read has changed" "$("$hound" show r14)"
@@ -381,10 +417,10 @@ is "other data" "[]" "[$("$hound" run -- cat "$box/data/all.csv" 2>&1 | grep alr
 echo "lr: 1" >conf.yaml; "$hound" run -- cat conf.yaml >/dev/null 2>&1
 "$hound" run -- sh -c 'echo "lr: 2" >conf.yaml' 2>/dev/null
 is "what a later run changed" "since then  src/conf.yaml:1 lr 1 -> 2   (read while r4 ran)" "$("$hound" show r4)"
-"$hound" run -- sh -c 'cat conf.yaml; echo "lr: 3" >conf.yaml' >/dev/null 2>&1
+echo "lr,1" >state.csv; "$hound" run -- sh -c 'cat state.csv; echo "lr,3" >state.csv' >/dev/null 2>&1
 is "as the run itself left it" "nothing that r6 read has changed" "$("$hound" show r6)"
-echo "lr: 4" >conf.yaml
-is "and changed after it" "src/conf.yaml has another time, and hound kept no content of it" "$("$hound" show r6)"
+echo "lr,4" >state.csv
+is "and changed after it" "src/state.csv has another time, and hound kept no content of it" "$("$hound" show r6)"
 # What makes a result look better than it is: the same rows twice, one of three seeds.
 (echo id,what; seq -f "%g,a bird with a number" 9) >train.csv; (echo id,what; seq -f "%g,a bird with a number" 8 12) >test.csv
 "$hound" new "is it too good" --own "to see it" -u "$why" >"$box/out"
@@ -452,7 +488,8 @@ echo 1 >b; is "and for its files" "crow/b in" "$(removed)"
 rm b; cd "$box/mono/crow" || exit 2
 is "and goes" "is gone" "$(removed)"
 cd "$box/fish/src" || exit 2
-# Only the owner types `hound off`, and this test can be run by an agent.
+# Only the owner types `hound off`, and this test can be run by an agent. Then no fence holds either.
+record=$HOUND_HOME/projects/fish/record.jsonl owner_says project '{"kind":"fence","off":"network","open":false}'
 sed -i.old 's/"off":false/"off":true/' "$HOUND_HOME/projects/fish/options.json"
 is "off" "hound is off in the project fish" "$("$hound" 2>&1)"
 is "a run while it is off" "[hi]" "[$("$hound" run -- echo hi 2>/dev/null)]"
@@ -715,6 +752,9 @@ is "its rows" "\"run\":\"$leak\"" "$(get "${page}rows?view=mine&of=e4")"
 is "a name that is none" "there is no e99" "$("$hound" open e1 e99 2>&1)"
 echo "It is 0.26 and 0.8, not 0.7" >result.md
 said=$("$hound" done e4 --file result.md)
+# The check of this project writes itself down once, also if somebody puts ./slot in front of it.
+eval "$(grep '^recorded()' "$tests/../check")"
+is "who records a check" "[yes yes no no]" "[$(for by in "r1 ./check" "r1 ./slot" "r1 sh" ""; do HOUND_RUN=$by; recorded && echo yes || echo no; done | xargs)]"
 is "a number from nowhere" "0.7 is nowhere in $leak. leak ended at 0.2589" "$said"
 is "a file from elsewhere" "outside of the project" "$(cd .. && "$hound" done e4 --file ../err 2>&1)"
 is "the file is kept" "\"text\":\"It is 0.26 and 0.8, not 0.7\",\"runs\":[\"$leak\"],\"file\":{\"path\":\"src/result.md\"" "$(cat "$record")"
@@ -773,6 +813,7 @@ is "a wait hears the owner" "why not 2?" "$(cat "$box/heard")"
 click "[\"note\",\"$second:1\",\"--\",\"or 4?\"]" >/dev/null
 is "a word of the owner stands above the output" "or 4?" "$(author "run $talk -- echo printed" | sed '/^printed/,$d')"
 is "only words from a chat take it back" "${note%.*}.4 is the owner's" "$(author "undo ${note%.*}.4 -w 'or 4?'")"
+is "an answer from the input" ": a long one" "$(echo "a long one" | reader "answer $mark -")"
 is "an agent's no" "declined: 2 was slow" "$(author "answer $note '2 was slow' --no")"
 is "is for the owner to see" "declined: 2 was slow" "$("$hound" show waiting)"
 
@@ -962,6 +1003,23 @@ is "one that can be of two" "total 0.555 (r" "$(cat "$box/out")"
 is "the files of others don't count as too many" "[0]" "[$(grep -c "more files" "$box/out")]"
 is "a result with it" "0.555 can be of r" "$("$hound" done "$twins" "The total is 0.555." --runs "$a")"
 is "a name is only a guess" "0.612 can be of $b or $a: they were going when src/seed-2.csv changed" "$("$hound" done "$twins" "The score is 0.612." --runs "$a")"
+
+# One writes into the file of the other one and ends, and then that one writes over it.
+echo '[ $2 = 1 ] || touch second; while [ $2 = 2 ] && [ ! -e first ]; do sleep 0.01; done; until [ -e second ]; do sleep 0.01; done; printf "score\n0.8$2\n" >seed-2.csv' >late.sh
+rm seed-2.csv
+"$hound" run "$twins" -- sh late.sh --seed 2 >/dev/null 2>"$box/b" & "$hound" run "$twins" -- sh late.sh --seed 1 >/dev/null 2>"$box/a"; touch first; wait $!
+a=$(sed -n 's/ started for.*//p' "$box/a") b=$(sed -n 's/ started for.*//p' "$box/b")
+is "a lost file of one run is said when both are searched" "not read    src/seed-2.csv, it changed since $a" "$("$hound" done "$twins" "The score is 0.81." --runs "$a,$b")"
+
+# Somebody goes on working on a program and its settings while it runs.
+echo 'lr: 0.1' >held.yaml; echo 'cat held.yaml; touch held; while [ -e held ]; do sleep 0.01; done' >held.sh
+"$hound" run "$twins" -- sh held.sh >/dev/null 2>"$box/a" & until [ -e held ]; do sleep 0.01; done
+echo 'lr: 0.25' >held.yaml; echo '# more' >>held.sh; rm held; wait $!
+a=$(sed -n 's/ started for.*//p' "$box/a") said=$("$hound" show "$a")
+is "a program that was edited meanwhile isn't what ran" "src/held.sh +1" "$(echo "$said" | grep '^since then')"
+is "nor are its settings" "0.1 -> 0.25" "$(echo "$said" | grep '^since then')"
+"$hound" run "$twins" -- cat held.yaml >/dev/null 2>"$box/b"
+is "nobody knows which of them it read" "not seen    $a: src/held.sh and src/held.yaml changed while it ran, so it can have read either state" "$("$hound" diff "$a" "$(sed -n 's/ started for.*//p' "$box/b")")"
 
 # A file that somebody edits while a run goes is no output.
 echo a >a1.csv; echo b >b1.csv; echo 'print(open(__import__("sys").argv[1]).read())' >ev.py

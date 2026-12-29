@@ -61,8 +61,8 @@ pub fn Code.save(c: Code, top: str, more: Vec<(str, str)> = []) -> Saved needs {
         for (name, _) in more { let _ = found.files.insert(name.clone()) }
     }
     let tree = c.text(top, ["write-tree"], c.ours(top, index), "")?.trim().clone()
-    // On most systems git compares times only to the second. It reads a file again that isn't older than its own list.
-    for list in [index.clone(), "$index-big"] { std.sys.Fs.set_times_nofollow(list, .Omit, .At { value: std.time.Timestamp { ns: found.oldest } }) ?? () }
+    // On most systems git compares times only to the second. It reads a file again that isn't older than its own list, but none if that has the time 0.
+    for list in [index.clone(), "$index-big"] { std.sys.Fs.set_times_nofollow(list, .Omit, .At { value: std.time.Timestamp { ns: std.num.max(found.oldest, SECOND) } }) ?? () }
     Saved { tree, big: found.big, files: found.files.items() }
 }
 
@@ -362,7 +362,11 @@ priv fn Code.git(c: Code, dir: str, args: Vec<str>, env: Vec<str>, input: str, m
     // git goes on after a warning, for example without a folder that it can't read. We don't.
     let lines = end.stderr.lines()
     let bad = lines.find { l => l.starts_with("fatal: ") || l.starts_with("error: ") }
-    if end.status != std.sys.Exit.Code(0) || lines.any({ l => l.starts_with("warning: ") }) { fail GitError { text: "git: ${bad ?? end.stderr.trim()}" } }
+    if end.status != std.sys.Exit.Code(0) || lines.any({ l => l.starts_with("warning: ") }) {
+        // A delete takes the code out first and the record last.
+        let hint = if (bad ?? "").contains("bad object") { ". This saved code is gone, as after a hound delete that broke off. Then the owner types that delete again" } else { "" }
+        fail GitError { text: "git: ${bad ?? end.stderr.trim()}$hint" }
+    }
     written?
     std.bytes.Bytes.into_vec(move out)
 }

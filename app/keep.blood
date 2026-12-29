@@ -92,10 +92,15 @@ priv fn tool(dir: str, words: Vec<str>) -> str needs { std.sys.Process } fails {
     said.stdout
 }
 
-/// Removes what a server left that was killed while it wrote, such as `.c5.json.blood-tmp-1234-1`. The code and the copies
+/// Removes what was left by a server or a command that was killed: half a file such as `.c5.json.blood-tmp-1234-1`, and in
+/// the mail folders an answer that nobody fetched. A link leads out of ours. The code and the copies
 /// of a project aren't searched: they are big, and what stands in a copy isn't ours.
-fn sweep(home: str) needs { std.sys.Process } {
-    let _ = tool(home, ["find", ".", "(", "-name", "code.git", "-o", "-name", "copies", ")", "-prune", "-o", "-type", "f", "-name", ".*.blood-tmp-*", "-mmin", "+60", "-exec", "rm", "-f", "{}", "+"]) ?? ""
+fn sweep(home: str, mail: Vec<str>) needs { std.sys.Fs, std.sys.Process } {
+    let words: Vec<str> = ["find", "."]
+    words.append_move(mail.filter { m => (std.sys.Fs.resolve(m) ?? "") == m })
+    words.append_move(["(", "-name", "code.git", "-o", "-name", "copies", ")", "-prune", "-o", "-type", "f", "-mmin", "+60"])
+    words.append_move(["(", "-name", ".*.blood-tmp-*", "-o", "-path", "*/mail/*.reply", "-o", "-path", "*/mail/.*.json", ")", "-exec", "rm", "-f", "{}", "+"])
+    let _ = tool(home, words) ?? ""
 }
 
 /// Says what deleting something means, and does it after a yes. The files go first and the record last: if

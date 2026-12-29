@@ -49,28 +49,41 @@ pub fn Loaded.load(home: str, name: str) -> Loaded needs { std.sys.Fs } fails { 
     // Before reading, so that a change in between is seen as one.
     let changed = (std.sys.Fs.stat(file)?).modified
     let bytes = std.sys.Fs.read(file)?
-    let whole = if std.bytes.rfind_byte(bytes, '\n') is .Some(at) { at + 1 } else { 0 }
-    let project = read_record(file, bytes[0..whole])?
+    let size = whole(bytes)
+    let project = read_record(file, bytes[0..size])?
     project.name = name.clone()
     let news = ""
-    if whole < bytes.len() {
+    if size < bytes.len() || bytes[size - 1] != '\n' {
         // Only after everything else was read: a record of a newer hound stays as it is.
-        let fd = std.sys.Fs.open(file, .ReadWrite)?
+        let fd = std.sys.Fs.open(file, .Append)?
         defer std.sys.Fs.close_quiet(move fd)
-        std.sys.Fs.truncate(fd, whole)?
+        if size < bytes.len() {
+            std.sys.Fs.truncate(fd, size)?
+            news = "the last line of $file was torn and is cut off. It was never answered"
+        } else {
+            std.sys.Fs.write_all(fd, "\n")?
+            size += 1
+        }
         changed = (std.sys.Fs.stat_fd(fd)?).modified
-        news = "the last line of $file was torn and is cut off. It was never answered"
     }
     let heard: Map<str, u64> = read_json("$home/projects/$name/seen.json") ?? Map.new()
-    Loaded { name: name.clone(), options, news, dir: "$home/projects/$name", heard, file, saved: project.entries.len(), project, size: whole, changed }
+    Loaded { name: name.clone(), options, news, dir: "$home/projects/$name", heard, file, saved: project.entries.len(), project, size, changed }
 }
 
 /// The project as it is on the disk, only to look at. Workers can't open the code themselves.
 fn Loaded.glance(home: str, name: str, code: Option<code.Code>) -> Loaded needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     Loaded {
         name: name.clone(), options: read_options(home, name)?, project: read_project(home, name)?, news: "", dir: "$home/projects/$name", code: code.clone()
-        heard: Map.new(), file: "", saved: 0, size: 0, changed: std.time.Timestamp { ns: 0 }
+        heard: read_json("$home/projects/$name/seen.json") ?? Map.new(), file: "", saved: 0, size: 0, changed: std.time.Timestamp { ns: 0 }
     }
+}
+
+/// How much of a record is there to read. An editor can leave out the last line break, so only a last line that broke
+/// off in the middle doesn't count.
+fn whole(bytes: [u8]) -> u64 {
+    let last = if std.bytes.rfind_byte(bytes, '\n') is .Some(at) { at + 1 } else { 0 }
+    let end = last
+    try { std.json.skip_value(bytes, mut end)?; bytes.len() } catch { std.json.Bad { .. } => last }
 }
 
 pub fn read_record(file: str, bytes: [u8]) -> core.Project fails { Refusal } {

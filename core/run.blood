@@ -72,6 +72,13 @@ fn hold_back(label: str, text: str, force: Force, because: str, mut out: Lines, 
     out.add(label, text)
 }
 
+/// Whether something of the owner can stand in the way of a run here, so that it may not go without hound.
+pub fn Project.is_held(p: Project, to: Id, now: Time) -> bool {
+    p.holding(to).any { n =>
+        match p.entry(n).what { .Fence { open, .. } => !open, .Rule { force, .. } => force != .Tell, .Limit { force, .. } => force != .Tell && p.is_over(n, now, 1), _ => false }
+    }
+}
+
 /// The limits that are used up. An experiment that is counted
 /// already doesn't need more of a limit.
 priv fn Project.hurdles(p: Project, call: Call, to: Id) -> Vec<(str, Force)> {

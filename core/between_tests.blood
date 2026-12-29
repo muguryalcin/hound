@@ -47,7 +47,7 @@ test "what goes on in a later experiment is what that one builds on" {
     assert d.project.grounds(Id.new(.Experiment, 1)) == [Id.new(.Experiment, 2)]
 }
 
-test "a number with two digits belongs to no other experiment" {
+test "a number with two digits belongs to no other experiment, and is told as one that no run has" {
     let d = day()?
     let _ = d.type("done e1 'it takes 0.2 seconds and leaks 0.412 bits'")
     let _ = d.type("new other -u why -w other")
@@ -56,7 +56,7 @@ test "a number with two digits belongs to no other experiment" {
     let c = Checked { wanted: wanted("0.2 seconds, 0.41 bits"), found: [false, false] }
     let out = Lines.new("")
     d.project.say_checked(d.project.result(Id.new(.Experiment, 2)) ?? 0, c, mut out)
-    assert out.text.contains("0.41 is the result of e1") && !out.text.contains("0.2")
+    assert out.text.contains("0.41 is the result of e1, 0.2 is nowhere in r3")
 }
 
 test "files that only a merge brought are not asked about" {

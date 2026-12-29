@@ -24,9 +24,11 @@ pub fn ask(typed: Vec<str>) -> u8 needs { Machine } fails { Refusal, std.sys.IoE
     let caller = read_caller()
     let answer = try {
         if command is .Run { check_on()? }
-        send(command, args, caller)?
+        let said = send(command, args, caller)?
+        if said.alone && command is .Run { on: .None, .. } { fail Refusal { why: said.err["hound: ".len()..].trim().clone() } }
+        said
     } catch {
-        // hound is never the reason that a program doesn't run, but it was meant for another machine.
+        // hound is never the reason that a program doesn't run, if it wasn't meant for another machine.
         Refusal { why } if command is .Run { on: .None, .. } => { run_alone(command, why)?; return 125 }
         std.sys.IoError { path, kind } if command is .Run { on: .None, .. } => { run_alone(command, io_text(path, kind))?; return 125 }
         e => fail e
@@ -67,8 +69,18 @@ priv fn show_page(address: str) needs { std.sys.Env, std.sys.Process, std.sys.St
     if !(end is .Ok(out) && out.status == std.sys.Exit.Code(0)) { std.sys.Stdio.eprintln("No browser opened. Open this address yourself, it lets a browser in: $address") }
 }
 
-/// Becomes the program.
-priv fn run_alone(command: core.Command, why: str) needs { std.sys.Env, std.sys.Stdio, std.sys.ProcSys } fails { std.os.Errno } {
+/// Whether a fence, a rule or a used-up limit of the owner holds where this run belongs. The record tells that without a server.
+priv fn is_closed(command: core.Command) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Refusal, core.Refusal, std.sys.IoError } {
+    check_on()?
+    let found = find_project(".")?
+    let p = Loaded.glance(home_dir()?, found.name, .None)?
+    let name = command.works_on()
+    p.project.is_held(if name.is_empty() { p.home_of(found.top) } else { p.project.named(name)? }, core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 })
+}
+
+/// Becomes the program. What the owner closed stays closed.
+priv fn run_alone(command: core.Command, why: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.ProcSys } fails { Refusal, std.os.Errno } {
+    if is_closed(command) ?? false { fail Refusal { why: "$why\nhound: not started: a fence, a rule or a limit of the owner holds here, and nobody can keep it now" } }
     std.sys.Stdio.eprintln("hound: $why\nhound: the program runs anyway, without being recorded")
     let words: Vec<str> = ["env"]
     words.append_move(command.program())
@@ -86,7 +98,7 @@ priv fn send(command: core.Command, args: Vec<str>, caller: Option<Caller>) -> A
     let request = Request { args: args.clone(), dir: dir.clone(), caller: caller.clone() }
     // Where its Python and the packages are, only that.
     if command is .Run { request.vars = variables().filter { v => v.starts_with("PATH=") || v.starts_with("PYTHONPATH=") } }
-    if command is .Note | .Done && args.contains("-") { request.text = std.text.from_utf8_lossy(std.sys.Stdio.read_all_bytes(TEXT)?) }
+    if command.takes_text() && args.contains("-") { request.text = std.text.from_utf8_lossy(std.sys.Stdio.read_all_bytes(TEXT)?) }
     let id = "${std.sys.Clock.wall().ns}-${std.sys.Process.pid()}"
     let folder = "$home/mail"
     let fenced = false

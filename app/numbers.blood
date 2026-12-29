@@ -139,14 +139,14 @@ fn Loaded.sort_out(p: Loaded, run: core.Id, move n: core.Numbers) -> core.Number
 }
 
 /// Notes which files of a run can be of one that isn't among `runs`. A name is a guess, so what it gives to another run
-/// can still be of this one. It is left out only if that other run is searched too.
-priv fn Loaded.share(p: Loaded, mut l: Left, runs: Vec<core.Id>) {
+/// can still be of this one. It is left out only if that other run is searched too, and has it as this one left it.
+priv fn Loaded.share(p: Loaded, mut l: Left, runs: Vec<core.Id>) needs { std.os.Libc } {
     let (beside, all) = (p.project.beside(l.run), l.files.clone())
     if beside.is_empty() { return }
     l.files = []
     for f in all {
         let who = p.project.owners(l.run, beside, f.path, f.changed / 1_000_000).0
-        if !who.contains(l.run) { if runs.contains(who[0]) { continue }; who.push(l.run.clone()) }
+        if !who.contains(l.run) { if runs.contains(who[0]) && files.stamp_of(l.top, f.path) == .Some(f.clone()) { continue }; who.push(l.run.clone()) }
         if !who.all({ r => runs.contains(r) }) { l.shared.insert(f.path.clone(), "${core.either_of(who)}: they were going when ${f.path} changed") }
         l.files.push(f.clone())
     }

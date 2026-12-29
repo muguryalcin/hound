@@ -79,6 +79,7 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
         std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind))
         std.os.Errno { code } => std.sys.Stdio.eprintln("no key for the page: error $code")
     }
+    let mail = s.folders.clone()
     scope {
         let ears = Vec.new_linear()
         for i in 0..DESKS * lines.len() {
@@ -89,7 +90,7 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
         }
         // If the line is full, the next tick finds the mail.
         ears.push_linear(fork { while true { let _ = jobs.try_send(.Tick); std.sys.Clock.sleep(TICK) } })
-        ears.push_linear(fork { sweep(home) })
+        ears.push_linear(fork { sweep(home, mail) })
         // Three, so that a long errand doesn't hold up the others.
         for _i in 0..3 { ears.push_linear(fork { while (try errands.recv()) is .Ok(e) { let _ = jobs.send(.Done { errand: e.run() }) } }) }
         let (heard, ticks) = (0u64, 0u64)
@@ -266,7 +267,7 @@ priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) n
     if !l.is_waiting() { s.forget(l.sent()); l.close(); return }
     let reply = try { s.answer(l)? } catch {
         Refusal { why } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
-        std.sys.IoError { path, kind } => Reply.Now(Answer { code: 1, err: "hound: ${io_text(path, kind)}\n" })
+        std.sys.IoError { path, kind } => Reply.Now(failed(path, kind))
     }
     match reply {
         .Later => waiting.push_linear(l)
@@ -347,14 +348,15 @@ fn Server.obey(mut s: Server, name: str, call: Call, c: core.Command) -> Reply n
         } else { Reply.Later }
     } catch {
         Refusal { why } | core.Refusal { say: why } | core.Misfit { why, .. } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
-        std.sys.IoError { path, kind } => Reply.Now(Answer { code: 1, err: "hound: ${io_text(path, kind)}\n" })
+        std.sys.IoError { path, kind } => Reply.Now(failed(path, kind))
     }
     if !(reply is .Begun || reply is .Now(answer) && (answer.code == 0 || c is .Wait)) { p.project.rewind(before) }
     if reply is .Now(answer) && answer.code == 0 { reply = .Now(Answer { out: p.project.signs(before, answer.out, answer.err), ..answer.clone() }) }
     p.typed(call.top, before)
     if std.mem.replace(mut p.step, .None) is .Some(step) { p.project.came_from(before, step) }
     p.flush() catch {
-        std.sys.IoError { path, kind } => fail Refusal { why: "nothing was recorded. ${io_text(path, kind)}" }
+        // One from a sandbox can run by now.
+        std.sys.IoError { path, kind } => return .Now(Answer { alone: !(reply is .Begun || reply is .Now(a) && a.begun), ..failed(path, kind, "nothing was recorded. ") })
         e => fail e
     }
     if reply is .Now(answer) && !p.news.is_empty() {

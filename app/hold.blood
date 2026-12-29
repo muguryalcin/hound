@@ -17,6 +17,7 @@ pub shareable extern service Sys {
     fn sit(dir: [u8], vars: [u8]) -> i32 fails { std.os.Errno } = "hold_sit"
     fn start(words: [u8], @ptr mut from: [i32]) -> i32 fails { std.os.Errno } = "hold_start"
     fn ended(pid: i32) -> i32 = "hold_ended"
+    fn past_now() = "hold_past_now"
     fn alone(terminal: i32) -> i32 = "hold_alone"
     fn mkfifo(@ptr path: [u8], mode: u32) -> i32 fails { std.os.Errno } = "mkfifo"
     fn cut(file: i32, length: u64) = "hold_cut"
@@ -310,6 +311,7 @@ pub fn keep(dir: str, agent: i32, bell: i32, command: [str]) -> u8 needs { Machi
                 farewell.push_str(std.json.encode(end))
                 // If this fails, the caller still hears it.
                 let _ = std.sys.Fs.write_atomic("$dir/end.json", farewell.view_of()) ?? ()
+                Sys.past_now()
                 // The server writes it down before somebody else uses the same files.
                 app.ring_bell(std.path.normalize("$dir/../../../../mail")) ?? ()
             }
