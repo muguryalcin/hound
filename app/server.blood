@@ -276,9 +276,10 @@ priv fn Server.handle(mut s: Server, move l: Letter, mut waiting: Vec<Letter>) n
             l.close()
         }
         .Begun(answer) => {
-            send_reply(l.folder, l.id, answer) catch { e => std.sys.Stdio.eprintln(io_text(e.path, e.kind)) }
             l.run = answer.run.clone()
+            // Before the answer: whoever has it can be killed at once, and then nobody knows its agent any more.
             l.agent = agent_around(l.sender())
+            send_reply(l.folder, l.id, answer) catch { e => std.sys.Stdio.eprintln(io_text(e.path, e.kind)) }
             waiting.push_linear(l)
         }
     }

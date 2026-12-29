@@ -402,7 +402,7 @@ test "hound's own answer in the log of a script tells who typed it, once the scr
         let box = std.sys.Fs.resolve(t.path())?
         let s = birds(box)?
         s.allow(box)?
-        let (second, main, fork) = (helper_log(box).replace("b1", "b2"), "${prompt(box, "u1", "hi")}${script("t1")}", script("t2"))
+        let (second, main, fork) = (std.text.replace(helper_log(box), "agent-b1", "agent-b2"), "${prompt(box, "u1", "hi")}${script("t1")}", script("t2"))
         for (path, text) in [(main_log(box), main.clone()), (helper_log(box), fork.clone()), (second.clone(), script("t3"))] { std.sys.write_text(path, text)? }
         s.read_all()
         // Everybody types the same at once. One answer is cut away, and the text of the note looks like an answer.
@@ -413,6 +413,8 @@ test "hound's own answer in the log of a script tells who typed it, once the scr
         // One helper is a fork, so its log holds what the main chat did, and here it is read first.
         let done = over("t1", [("hound note", said[3].clone())])
         std.sys.write_text(main_log(box), "$main$done")?
+        // The newest log is read first, and Linux counts file times in steps of some milliseconds.
+        code.sh(box, "sleep 0.03")?
         std.sys.write_text(helper_log(box), "$fork${script("t1")}$done${over("t2", [("hound note", said[0].clone()), ("hound note | tail -1", "ok")])}")?
         s.look_for_chats()
         if s.next_errand() is .Some(e) { s.took(e.run()) }
