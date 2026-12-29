@@ -52,7 +52,9 @@ fn Loaded.read_lines(mut p: Loaded, id: core.Id) needs { Machine } {
             .Line { run, line } => (core.printed_lines(p.printed(run) ?? ""), line),
             _ => continue,
         }
-        p.lines.insert("$on", if line == 0 { "" } else { core.short((rows.get_cloned(line - 1) ?? "").trim(), 160) })
+        // With the two before and after it, somebody sees what is meant.
+        let (from, to) = (std.num.max(line, 3) - 3, std.num.min(line + 2, rows.len()))
+        p.lines.insert("$on", if line == 0 || line > rows.len() { "" } else { std.text.join([core.short(row, 160) for row in rows.slice(from, to)], "\n") })
     }
 }
 

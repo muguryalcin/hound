@@ -228,3 +228,7 @@ test "a number of a chapter was measured by nobody" {
     assert [w.text.clone() for w in wanted("Accuracy per version\n91.37 for the first\n## Table\n\n1.5\ntimes are in seconds")] == ["91.37", "1.5"]
     assert [w.text.clone() for w in wanted("Best version: 1.913, final table: 1.777, section 0.555, sections 1.5 and chapter 4.7")] == ["1.913", "1.777", "0.555", "1.5"]
 }
+
+test "what was measured on other data says most, and a counter or one of a list nothing" {
+    assert [weight(name) for name in ["val_loss", "loss", "cells", "cells.3", "epoch"]] == [5, 4, 1, 0, 0]
+}

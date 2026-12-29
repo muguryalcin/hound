@@ -5,12 +5,14 @@ namespace core
 @derive(Copy, Eq, Show)
 pub enum Step { Begin, GoOn, Check, Repair, Recheck, Over }
 
-/// `at` is the entry that brought it there, `broke` the beginning of a check that broke off, or 0, and `since` where the last check began, or 0. `comments` are all of them with their answers, and whether each is still to repair.
-pub struct Stand { pub step: Step, pub say: str, pub busy: bool = false, pub at: u64 = 0, pub broke: u64 = 0, pub since: u64 = 0, pub comments: Vec<(Vec<u64>, bool)> = [] }
+/// `at` is the entry that brought it there, `broke` the beginning of a check that broke off, or 0, and `since` where the last check began, or 0. `comments` are all of them with
+/// their answers, and whether each is still to repair, and `fell` those that a program should show as repaired which failed, unless somebody checked it since.
+pub struct Stand { pub step: Step, pub say: str, pub busy: bool = false, pub at: u64 = 0, pub broke: u64 = 0, pub since: u64 = 0, pub comments: Vec<(Vec<u64>, bool)> = [], pub fell: Vec<u64> = [] }
 
 pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     let (posts, result) = (p.posts(id), p.result(id) ?? 0)
-    let ends = posts.filter { n => p.checked_since(n) is .Some(_) }
+    // Who checked an answer that somebody took back since didn't check the one that stands now.
+    let ends = posts.filter { n => p.checked_since(n) is .Some(from) && !(p.counted(id, from) is .Some(read) && p.is_gone(read)) }
     let (times, end) = (ends.len(), ends.fold(0) { _, n => n })
     let s = Stand { step: .GoOn, say: "", since: if end > 0 { p.checked_since(end) ?? 0 } else { 0 } }
     let threads = p.within(id)
@@ -29,6 +31,7 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
             if closing.try_pop() is .Some(n) && p.entry(n).what is .Answered { fixed: .Some(by), .. } && !p.fell_in(by).is_empty() {
                 let fell = "$by ${p.fell_in(by)}"
                 if !bad.contains(fell) { bad.push(fell) }
+                s.fell.push(chain[0])
             }
             s.comments.push((chain.clone(), turn == .Agent))
         }
@@ -41,7 +44,7 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     if result == 0 && end == 0 {
         let first = p.entry(p.thread(id).opened).by.chat()
         let busy = p.at_work(id, call.now)
-        if !p.worked(id).any({ w => first != .Some(w.1.clone()) }) && p.runs_of(id).is_empty() { s.step = .Begin; s.say = "nobody has worked on it" }
+        if !p.worked(id).any({ w => first != .Some(w.1.clone()) }) && p.runs_of(id).is_empty() { s.step = .Begin; s.say = "not begun" }
         else if busy.is_empty() { s.say = "stopped without a result" }
         else { s.busy = true; s.say = "in work by ${std.text.join(["${p.who(by, call.by)} since ${at.said(call.now, call.zone)}" for (by, at) in busy], ", ")}" }
         if open > 0 { s.say.push(", ${some(open, "comment")} to repair") }
@@ -51,7 +54,11 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
         else if answered > 0 { s.step = next; s.say = if bad.is_empty() { "repaired, not checked" } else { "answered, but ${either(bad, 3)}, not checked" } }
         else if end == 0 { s.step = next; s.say = "done, not checked" }
         else if result > s.since { s.step = next; s.say = "done again, not checked" }
-        else { s.step = .Over; s.say = "checked ${if times == 1 { "" } else if times == 2 { "twice, last " } else { "$times times, last " }}by ${p.who(p.entry(end).by, call.by)}${if owners.is_empty() { ", nothing open" } else { "" }}" }
+        else {
+            let (by, fine) = ("by ${p.who(p.entry(end).by, call.by)}", if owners.is_empty() { ", nothing open" } else { "" })
+            s.step = .Over
+            s.say = if times == 1 { "checked $by$fine" } else { "checked ${if times == 2 { "twice" } else { "$times times" }}$fine, last $by" }
+        }
         // Who only looks at a checked one begins no check.
         if s.step != .Over && readers.try_pop() is .Some(n) {
             let by = p.entry(n).by

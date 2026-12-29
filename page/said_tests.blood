@@ -1,0 +1,303 @@
+/// What the page says about checks, runs and searches has to be so. Each of these it once said wrong.
+namespace page
+
+priv fn a(n: u64) -> core.By { .Agent { chat: id("c$n") } }
+
+priv fn chats() -> Story fails { core.Misfit } {
+    let s = Story.new()?
+    for i in 2..=5 { s.tell(.Hound, "project", .Met { id: id("c$i"), program: if i > 3 { "codex" } else { "claude" }, session: "s$i", parent: .None })? }
+    s
+}
+
+priv fn Story.res(mut s: Story, by: u64, at: str, text: str, runs: Vec<str> = []) fails { core.Misfit } { s.tell(a(by), at, .Result { text: text.clone(), runs: [id(r) for r in runs], file: .None })? }
+priv fn Story.check(mut s: Story, by: u64, at: str) fails { core.Misfit } { s.tell(a(by), at, .Read { part: 1, of: 1 })?; s.tell(a(by), at, .ReadEnd)? }
+priv fn Story.go(mut s: Story, by: u64, at: str, r: str) fails { core.Misfit } { s.tell(a(by), at, .Started { id: id(r), run: core.Start { command: ["python", "$r.py"], host: "mac", code: "" } })? }
+priv fn Story.end(mut s: Story, r: str, how: core.Exit) fails { core.Misfit } { s.tell(.Hound, r, .Ended { how, ms: 4000, files: .No })? }
+priv fn Story.sign(s: Story, t: str) -> str { let (x, y) = trust(s.p, soon(s), Known.of(s.p, soon(s)), id(t)); "$t: $x / $y" }
+/// A minute after the last entry.
+priv fn soon(s: Story) -> Look { Look { now: core.Time { ms: s.p.entry(s.p.entries.len()).at.ms + 60_000 }, ..look() } }
+priv fn Story.bad(mut s: Story, at: str, on: str) fails { core.Misfit } { s.tell(a(4), at, .Mark { sign: .Mistake, on: core.Place.parse(on), text: "It reads the old split." })? }
+priv fn Story.since(s: Story, then: core.Time) -> str { now(s.p, Look { looked: .Some(then), ..soon(s) }) }
+priv fn went(s: Story) -> str { thread(s.p, soon(s), Open { id: id("e1") }) }
+priv fn begun() -> Story fails { core.Misfit } {
+    let s = chats()?
+    s.open("project", "q1", "which layer?")?
+    s.open("q1", "e1", "without it")?
+    s.tell(a(1), "e1", .Understood { text: "why" })?
+    s
+}
+
+test "what has no answer any more isn't checked" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.check(4, "e1")?
+    s.tell(a(1), "e1", .TakenBack { post: 2, why: "wrong split" })?
+    assert !s.sign("e1").contains("good")
+}
+
+test "an older answer isn't checked because a later one was, that somebody took back" {
+    let s = begun()?
+    s.res(1, "e1", "It rises.")?
+    s.res(1, "e1", "It drops.")?
+    s.check(4, "e1")?
+    s.tell(a(1), "e1", .TakenBack { post: 3, why: "wrong split" })?
+    assert !s.sign("e1").contains("good")
+}
+
+test "who comments doesn't run the program of somebody else" {
+    let s = begun()?
+    s.go(1, "e1", "r1")?
+    s.tell(a(4), "e1", .Mark { sign: .Mistake, on: core.Place.parse("train.py:4"), text: "the old split" })?
+    assert !now(s.p, soon(s)).contains("Checker runs r1")
+}
+
+test "what waits in a queue doesn't run" {
+    let s = begun()?
+    s.go(1, "e1", "r1")?
+    s.p.instead.insert(id("r1"), "waits in the queue of lab, job 7")
+    assert went(s).contains("queue") || !went(s).contains(">Running</td>")
+    assert !now(s.p, soon(s)).contains("runs r1, for")
+}
+
+test "a comment whose repair failed isn't green" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.tell(a(4), "e1", .Mark { sign: .Mistake, on: core.Place.parse("train.py:4"), text: "the old split" })?
+    s.go(1, "e1", "r2")?
+    s.end("r2", .Code(1))?
+    s.tell(a(1), "e1", .Answered { on: core.Place.parse("e1.3"), yes: .None, fixed: .Some(core.Place.parse("r2")) })?
+    assert !went(s).contains("i-good\" title=\"repaired in r2, which failed with 1\"")
+}
+
+test "what the owner wrote stays open when its repair failed" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.tell(.Owner, "e1", .Note { text: "Please use the new split.", on: .Some(core.Place.parse("train.py:4")) })?
+    s.go(1, "e1", "r2")?
+    s.end("r2", .Code(1))?
+    s.tell(a(1), "e1", .Answered { on: core.Place.parse("e1.3"), yes: .None, fixed: .Some(core.Place.parse("r2")) })?
+    assert went(s).contains("You wrote, still open") && went(s).contains("id=\"open-e1.3\"") && !went(s).contains("closed")
+}
+
+test "a round of two doesn't name the first for the answer of the second" {
+    let s = begun()?
+    s.go(1, "e1", "r1")?
+    s.end("r1", .Code(0))?
+    s.res(2, "e1", "It drops.", ["r1"])?
+    assert !went(s).contains("title=\"Claude c1\">Claude</a> wrote the answer")
+}
+
+test "a program that somebody stopped didn't fail" {
+    let s = begun()?
+    s.go(1, "e1", "r1")?
+    s.end("r1", .Stopped(143))?
+    assert !went(s).contains("ran 1 program, 1 failed")
+}
+
+test "a stopped program in the answer isn't green without a word" {
+    let s = begun()?
+    s.go(1, "e1", "r1")?
+    s.end("r1", .Stopped(143))?
+    s.res(1, "e1", "It drops.", ["r1"])?
+    assert !went(s).contains("i-good\" title=\"Stopped\"")
+}
+
+test "a look at one run is no check of the answer" {
+    let s = begun()?
+    s.go(1, "e1", "r1")?
+    s.end("r1", .Code(0))?
+    s.res(1, "e1", "It drops.", ["r1"])?
+    s.tell(a(4), "e1", .Mark { sign: .Checked, on: core.Place.parse("r1"), text: "the output is as said" })?
+    let html = went(s)
+    assert html.contains("Done, not checked") && !html.contains("checked it, nothing to repair")
+}
+
+test "a search says how many there are, not how many it shows" {
+    let s = chats()?
+    for i in 1..=14 { s.open("project", "e$i", "does zebra number $i sing?")? }
+    let q = core.Query.new("zebra", [])
+    assert !found(s.p, soon(s), "zebra", s.p.find(q, s.p.lines(q), [], "", [])).contains("Found in 10 threads.")
+}
+
+test "a thread with one of two words doesn't have both" {
+    let s = chats()?
+    s.open("project", "e1", "do ducks swim?")?
+    let q = core.Query.new("ducks unicorn", [])
+    assert !found(s.p, soon(s), "ducks unicorn", s.p.find(q, s.p.lines(q), [], "", [])).contains("Found in 1 thread.")
+}
+
+test "the experiments of a question can be put side by side" {
+    let s = begun()?
+    let _ = s.open("q1", "e2", "with two")?
+    for n in 1..=2 {
+        s.go(1, "e$n", "r$n")?
+        s.end("r$n", .Code(0))?
+        s.res(1, "e$n", "It drops.", ["r$n"])?
+        assert thread(s.p, soon(s), Open { id: id("q1") }).contains("href=\"compare?of=e1,e2\"") == (n == 2)
+    }
+}
+
+test "an answer with an open mistake stands on the first page with the words of the mistake" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.tell(a(4), "e1", .Mark { sign: .Mistake, on: core.Place.parse("train.py:4"), text: "It reads the old split." })?
+    let open = now(s.p, soon(s))
+    assert open.contains("id=\"wrong-e1\"") && open.contains(">To repair: It reads the old split.</div>")
+    s.go(1, "e1", "r2")?
+    s.end("r2", .Code(0))?
+    s.tell(a(1), "e1", .Answered { on: core.Place.parse("e1.3"), yes: .None, fixed: .Some(core.Place.parse("r2")) })?
+    assert !now(s.p, soon(s)).contains("id=\"wrong\"")
+}
+
+test "the first page has the answers since the last visit, and counts the older ones" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    let then = s.p.entry(s.p.entries.len()).at
+    s.open("q1", "e2", "with two")?
+    s.res(1, "e2", "It rises.")?
+    let html = s.since(then)
+    assert html.contains(">1 new answer since ") && names_in(html, "answers") == "e2" && html.contains(">1 older answer that you haven&#39;t opened</a>")
+    let all = now(s.p, Look { looked: .Some(then), most: std.u64.MAX, ..soon(s) })
+    assert names_in(all, "answers") == "e2" && all.contains("1 more new answer") && !all.contains("id=\"older\"")
+    assert s.since(soon(s).now).contains(">No new answers since ")
+}
+
+test "an open mistake stays on the first page while its repair runs, somebody reads, or the agent asks something" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.bad("e1", "train.py:4")?
+    for (by, what) in [(1u64, core.What.Started { id: id("r1"), run: core.Start { command: ["python", "r1.py"], host: "mac", code: "" } }), (5, .Read { part: 1, of: 2 }), (1, .Asks { text: "May I use the big machine?", choices: [] })] {
+        s.tell(a(by), "e1", what.clone())?
+        assert now(s.p, soon(s)).contains("id=\"wrong-e1\"")
+    }
+}
+
+test "what isn't to be built on stands in the order of the last work" {
+    let s = begun()?
+    s.open("q1", "e2", "with two")?
+    for e in ["e1", "e2"] { s.res(1, e, "It drops.")?; s.bad(e, "train.py:4")? }
+    s.tell(a(1), "e1", .Note { on: .None, text: "I look at it." })?
+    let html = now(s.p, soon(s))
+    assert (html.find("id=\"wrong-e1\"") ?? 0) < (html.find("id=\"wrong-e2\"") ?? 0)
+}
+
+test "a repair that failed is no danger any more once somebody has checked the answer" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.bad("e1", "train.py:4")?
+    s.go(1, "e1", "r1")?
+    s.end("r1", .Code(1))?
+    s.tell(a(1), "e1", .Answered { on: core.Place.parse("e1.3"), yes: .None, fixed: .Some(core.Place.parse("r1")) })?
+    assert s.sign("e1").starts_with("e1: bad") && went(s).contains("Found, not repaired yet")
+    s.check(5, "e1")?
+    assert s.sign("e1").starts_with("e1: good / Checked") && !went(s).contains("Found, not repaired yet") && !went(s).contains("i-bad\" title=\"repaired in r1") && !now(s.p, soon(s)).contains("id=\"wrong\"")
+}
+
+test "without an answer nothing is wrong, and a question names the experiment behind it that has a mistake" {
+    let s = begun()?
+    s.bad("e1", "train.py:4")?
+    let later = Look { now: core.Time { ms: soon(s).now.ms + 7_200_000 }, ..look() }
+    assert s.sign("e1").starts_with("e1: work") && trust(s.p, later, Known.of(s.p, later), id("e1")).0 == "open"
+    s.res(1, "e1", "It drops.")?
+    s.res(1, "q1", "The third.")?
+    assert s.sign("q1") == "q1: said / Rests on e1, which has a mistake to repair"
+}
+
+test "a question of the owner is no mistake" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.tell(.Owner, "e1", .Note { on: .Some(core.Place.parse("train.py:4")), text: "Nice. Can you also plot this?" })?
+    assert !now(s.p, soon(s)).contains("id=\"wrong\"") && !went(s).contains("Found, not repaired yet") && went(s).contains("You wrote, still open")
+}
+
+test "who runs one program doesn't run that of somebody else, nor one that waits in a queue" {
+    let s = begun()?
+    s.go(1, "e1", "r1")?
+    s.go(4, "e1", "r2")?
+    s.go(1, "e1", "r3")?
+    s.p.instead.insert(id("r3"), "waits in the queue of lab, job 7")
+    let html = now(s.p, soon(s))
+    assert html.contains(" runs r1, for ") && html.contains(". 2 more there")
+}
+
+test "who reads their own work checks nothing" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.check(1, "e1")?
+    assert !went(s).contains("checked it, nothing to repair")
+}
+
+test "a search doesn't count threads without a word as found" {
+    let s = chats()?
+    s.open("project", "e1", "do ducks swim with a unicorn?")?
+    for i in 2..=6 { s.open("project", "e$i", "do ducks number $i swim?")? }
+    let q = core.Query.new("ducks unicorn", [])
+    assert found(s.p, soon(s), "ducks unicorn", s.p.find(q, s.p.lines(q), [], "", [])).contains("Found in 1 thread. The others have only some of the words.")
+}
+
+test "a comment in a run of an inner experiment opens" {
+    let s = begun()?
+    s.open("e1", "e2", "with less data")?
+    s.tell(a(1), "e2", .Understood { text: "why" })?
+    s.go(1, "e2", "r1")?
+    s.end("r1", .Code(0))?
+    s.res(1, "e1", "It drops.")?
+    s.bad("r1", "r1")?
+    assert went(s).contains("href=\"e1?to=r1.2\"") && thread(s.p, Look { to: "r1.2", ..soon(s) }, Open { id: id("e1") }).contains("id=\"write-to\"")
+}
+
+test "a question isn't green while one of its own experiments has to be checked again" {
+    let s = begun()?
+    s.go(1, "e1", "r1")?
+    s.end("r1", .Code(0))?
+    s.res(1, "e1", "It drops.", ["r1"])?
+    s.check(4, "e1")?
+    // The answer names no experiment. hound done only advises to.
+    s.res(1, "q1", "The third.")?
+    s.tell(.Owner, "r1", .Mark { sign: .Wrong, on: core.Place.parse("r1"), text: "It used the old split." })?
+    assert s.sign("e1").starts_with("e1: bad / Check again")
+    assert !s.sign("q1").contains("good")
+}
+
+test "a question with an open mistake of its own is red, and stands with those not to build on" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.check(4, "e1")?
+    s.res(1, "q1", "The third.")?
+    s.bad("q1", "q1")?
+    assert s.sign("q1") == "q1: bad / 1 comment to repair"
+    assert now(s.p, soon(s)).contains("id=\"wrong-q1\"")
+    // A mistake in the experiment is one of the experiment, and the question only rests on it.
+    let t = begun()?
+    t.res(1, "e1", "It drops.")?
+    t.res(1, "q1", "The third.")?
+    t.bad("e1", "train.py:4")?
+    // Nor is it one of the project, or of the question around this one.
+    t.res(1, "project", "Dropout helps.")?
+    t.open("q1", "q2", "and how much?")?
+    t.res(1, "q2", "Three points.")?
+    t.bad("q2", "q2")?
+    assert t.sign("q2") == "q2: bad / 1 comment to repair" && t.sign("project") == "project: said / Answered"
+    assert thread(t.p, soon(t), Open { id: id("q2") }).contains("Found, not repaired yet") && !thread(t.p, soon(t), Open { id: id("q1") }).contains("id=\"comments\"")
+    assert t.sign("q1").starts_with("q1: said / Rests on e1")
+    assert now(t.p, soon(t)).contains("id=\"wrong-e1\"") && !now(t.p, soon(t)).contains("id=\"wrong-q1\"")
+}
+
+test "a question names the mistake behind it while the repair runs" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.bad("e1", "train.py:4")?
+    s.res(1, "q1", "The third.")?
+    assert s.sign("q1").contains("Rests on e1, which has a mistake")
+    s.go(1, "e1", "r1")?
+    assert s.sign("q1").contains("Rests on e1, which has a mistake")
+}
+
+test "a checked experiment stays checked for its question while a program goes on" {
+    let s = begun()?
+    s.res(1, "e1", "It drops.")?
+    s.check(4, "e1")?
+    s.res(1, "q1", "The third.")?
+    s.go(1, "e1", "r1")?
+    assert s.sign("e1").contains("Checked by") && s.sign("q1") == "q1: good / Checked, nothing open"
+}

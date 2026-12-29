@@ -1,0 +1,44 @@
+/// Signs, faces and small pictures, all drawn on 16 by 16. Each is a mask, so it takes the colour of what it stands in.
+namespace page
+
+/// A name, and what is drawn for it. With "!" it is cut out of a full circle.
+priv const ICONS: str = r##"now <path d='M2.25 9.25 3.9 4.2a1.5 1.5 0 0 1 1.43-1.05h5.34A1.5 1.5 0 0 1 12.1 4.2l1.65 5.05v2.1a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5v-2.1Zm.1 0h3.1l.95 1.6h3.2l.95-1.6h3.1'/>
+question <circle cx='8' cy='8' r='5.75'/><path d='M6.35 6.35a1.7 1.7 0 1 1 2.45 1.5c-.5.26-.8.55-.8 1.1M8 11v.01'/>
+graph <circle cx='4' cy='3.9' r='1.65'/><circle cx='4' cy='12.1' r='1.65'/><circle cx='12' cy='8' r='1.65'/><path d='M4 5.6v4.8M5.6 4.4c2.6.6 3 2.2 4.8 3.1M5.6 11.6c2.6-.6 3-2.2 4.8-3.1'/>
+find <circle cx='7.1' cy='7.1' r='4.35'/><path d='m10.4 10.4 3 3'/>
+split <path d='M3.75 2.75v3.9a3 3 0 0 0 3 3h5.5M9.75 7.1l2.55 2.55L9.75 12.2'/>
+talk <path d='M2.75 4.5c0-.83.67-1.5 1.5-1.5h7.5c.83 0 1.5.67 1.5 1.5v4.75c0 .83-.67 1.5-1.5 1.5H7.4l-2.9 2.4v-2.4h-.25c-.83 0-1.5-.67-1.5-1.5V4.5Z'/>
+warn,.note <path d='M8 2.9 13.7 12.8H2.3L8 2.9ZM8 6.6v2.9M8 11.25v.01'/>
+right <path d='m6.25 4 4 4-4 4'/>
+left <path d='m9.75 4-4 4 4 4'/>
+down <path d='m4 6.25 4 4 4-4'/>
+close <path d='m4.25 4.25 7.5 7.5M11.75 4.25l-7.5 7.5'/>
+side <path d='M4.25 2.75h7.5c.83 0 1.5.67 1.5 1.5v7.5c0 .83-.67 1.5-1.5 1.5h-7.5c-.83 0-1.5-.67-1.5-1.5v-7.5c0-.83.67-1.5 1.5-1.5ZM9.75 2.9v10.2'/>
+dots <path d='M3.5 8h.01M8 8h.01M12.5 8h.01' stroke-width='2.3'/>
+send <path d='M8 12.75v-9.5M4 7.25l4-4 4 4' stroke-width='1.7'/>
+hound <path d='M3.5 13.2V2.8M3.5 9.3c1.3-1.7 2.9-2.4 4.6-2.4 2.5 0 4.1 1.5 4.1 3.9v2.4' stroke-width='2'/>
+you <circle cx='8' cy='5.4' r='2.4'/><path d='M3.4 13.1c.55-2.35 2.35-3.6 4.6-3.6s4.05 1.25 4.6 3.6'/>
+lead <path d='M8 2.6 9.35 6.65 13.4 8 9.35 9.35 8 13.4 6.65 9.35 2.6 8l4.05-1.35L8 2.6Z'/>
+builder <path d='m8 2.4 4.9 2.8v5.6L8 13.6l-4.9-2.8V5.2L8 2.4ZM3.2 5.3 8 8l4.8-2.7M8 8v5.5'/>
+checker <path d='M8 2.5 12.6 4v3.7c0 2.8-1.85 4.9-4.6 5.9-2.75-1-4.6-3.1-4.6-5.9V4L8 2.5Zm-2 5.4 1.5 1.5 2.6-3'/>
+repairer <path d='M10.7 2.9a3.1 3.1 0 0 0-3.9 3.9L3 10.6a1.5 1.5 0 0 0 2.15 2.15l3.85-3.8a3.1 3.1 0 0 0 3.9-3.9l-1.9 1.9-1.75-.45-.45-1.75 1.9-1.85Z'/>
+good! <path d='m4.9 8.3 2.1 2.1 4.1-4.7' stroke-width='1.7'/>
+bad! <path d='M8 4.5v4.2M8 11.3v.01' stroke-width='1.7'/>
+ask! <path d='M6.35 6.35a1.7 1.7 0 1 1 2.45 1.5c-.5.26-.8.55-.8 1.1M8 11.2v.01' stroke-width='1.5'/>
+mend <circle cx='8' cy='8' r='6.2'/><path d='m5.3 8.2 1.8 1.8 3.5-3.9'/>
+said <circle cx='8' cy='8' r='6.2'/><path d='M8 8h.01' stroke-width='3.4'/>
+work <circle cx='8' cy='8' r='6.2'/><path d='M8 4.4a3.6 3.6 0 0 1 0 7.2Z' fill='%23000' stroke='none'/>
+open <circle cx='8' cy='8' r='6.2' stroke-dasharray='2.1 2.23'/>
+"##
+
+/// Everything that decides how a page looks. The class ".i-now" shows the picture "now".
+pub fn css() -> str {
+    let all = "$CSS$PIECES$GRAPH_CSS"
+    for line in ICONS.lines() {
+        let at = line.find(" ") ?? continue
+        let (name, drawn) = (line[0..at].clone(), line[at + 1..].clone())
+        if name.ends_with("!") { drawn = "<mask id='m'><path d='M0 0h16v16H0z' fill='%23fff' stroke='none'/>$drawn</mask><circle cx='8' cy='8' r='7' fill='%23000' stroke='none' mask='url(%23m)'/>" }
+        all.push(".i-${name.replace("!", "")}{--i:url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'>$drawn</svg>\")}\n")
+    }
+    all
+}

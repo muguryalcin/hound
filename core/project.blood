@@ -153,8 +153,12 @@ pub fn Project.rewind(mut p: Project, to: u64) {
 }
 
 /// Whether a thread was taken out of the lists, or sits in one that was.
-pub fn Project.is_hidden(p: Project, id: Id) -> bool {
-    p.path(id).any { t => p.thread(t).posts.any { n => p.entry(n).what is .Hidden { .. } && !p.gone.contains(n) } }
+pub fn Project.is_hidden(p: Project, id: Id) -> bool { p.hidden_by(id) is .Some(_) }
+
+/// The entry that says who took it out of the lists, and why.
+pub fn Project.hidden_by(p: Project, id: Id) -> Option<u64> {
+    for t in p.path(id) { if p.thread(t).posts.find({ n => p.entry(n).what is .Hidden { .. } && !p.gone.contains(n) }) is .Some(n) { return .Some(n) } }
+    .None
 }
 
 /// Whether a thread can hold others. A run can't.
@@ -227,6 +231,12 @@ pub fn Project.next(p: Project, kind: Kind) -> Id {
 /// The last result of a thread that still counts, or that did before an entry.
 pub fn Project.result(p: Project, id: Id, before: u64 = std.u64.MAX) -> Option<u64> {
     let all = p.posts(id).filter { n => n < before && p.entry(n).what is .Result }
+    all.try_pop()
+}
+
+/// The result that counted at an entry, also if somebody took it back since.
+fn Project.counted(p: Project, id: Id, at: u64) -> Option<u64> {
+    let all = p.thread(id).posts.filter { n => n < at && p.entry(n).what is .Result && (p.gone.get_cloned(n) ?? at) >= at }
     all.try_pop()
 }
 

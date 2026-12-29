@@ -3,14 +3,14 @@
 namespace core
 
 /// Pixels. The style of the page has the same.
-pub const CARD: (u64, u64) = (192, 108)
+pub const CARD: (u64, u64) = (212, 72)
 /// Between two cards beside and below each other. All lines run there.
 priv const GAP: (u64, u64) = (34, 14)
 /// The title of a lane stands left of this.
 priv const LEFT: u64 = 206
 priv const TOP: u64 = 16
 /// The height of a lane that only shows dots.
-priv const FOLDED: u64 = 72
+priv const FOLDED: u64 = 56
 /// As many dots fit beside each other in a column without covering one another.
 priv const DOTS: u64 = 16
 
@@ -65,6 +65,9 @@ pub fn Project.ties(p: Project) -> Ties {
 /// The question that an experiment belongs to, else the project.
 pub fn Ties.question(t: Ties, id: Id) -> Id { t.lane.get_cloned(id) ?? Id.project() }
 
+/// Whether a line begins or ends at an experiment.
+pub fn Ties.is_tied(t: Ties, id: Id) -> bool { !(t.on.get_cloned(id) ?? []).is_empty() || t.next.contains(id) }
+
 /// Whether one builds on another, also through others.
 priv fn Ties.reaches(t: Ties, from: Id, to: Id) -> bool {
     let (all, i): (Vec<Id>, u64) = ([from.clone()], 0)
@@ -93,12 +96,15 @@ pub fn Project.passed_on(p: Project) -> std.Set<str> {
     all
 }
 
-/// The picture. Lanes in `early` come first, and after each those that hang together with it. `open` show cards, the others dots.
+/// The picture. Lanes in `early` come first, before all those with lines, and after each those that hang together with it. `open` show
+/// cards, the others dots.
 pub fn Project.graph(p: Project, t: Ties, early: std.Set<Id>, open: std.Set<Id>) -> Graph {
     let left = p.listed_in(Id.project(), .Question)
     if t.lane.values().contains(Id.project()) { left.push(Id.project()) }
-    left.sort_by { a, b => std.Ord.cmp((early.contains(b), p.thread(b).opened), (early.contains(a), p.thread(a).opened)) }
     let (near, close): (Map<Id, Vec<Id>>, std.Set<Id>) = (Map.new(), std.Set.new())
+    let tied: std.Set<Id> = std.Set.new()
+    for (id, q) in t.lane.entries() { if t.is_tied(id) { let _ = tied.insert(q.clone()) } }
+    left.sort_by { a, b => std.Ord.cmp((early.contains(b), tied.contains(b), p.thread(b).opened), (early.contains(a), tied.contains(a), p.thread(a).opened)) }
     for (id, on) in t.on.entries() { for g in on { near.push_entry(t.question(id), t.question(g)); near.push_entry(t.question(g), t.question(id)) } }
     let (g, seats): (Graph, Map<Id, Seat>) = (Graph { lanes: [], ways: [], width: 0, height: 0 }, Map.new())
     while !left.is_empty() {
@@ -120,7 +126,7 @@ pub fn Project.graph(p: Project, t: Ties, early: std.Set<Id>, open: std.Set<Id>)
                 if later >= DOTS { lane.more += 1; continue }
                 let most = std.num.min(many, DOTS)
                 s.x += 8 + (most - 1 - later) * std.num.min(18, (CARD.0 - 16) / most)
-                s.y = lane.top + 36
+                s.y = lane.top + FOLDED / 2
             } else { lane.height = std.num.max(lane.height, TOP + (s.row + 1) * (CARD.1 + GAP.1)) }
             g.width = std.num.max(g.width, LEFT + (s.col + 1) * (CARD.0 + GAP.0))
             seats.insert(s.id.clone(), s.clone())

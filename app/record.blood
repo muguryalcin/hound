@@ -115,10 +115,12 @@ pub fn Loaded.hears(mut l: Loaded, by: core.By, all: u64) needs { std.sys.Fs } {
 priv fn Loaded.hear(mut l: Loaded, move who: str, all: u64) needs { std.sys.Fs } {
     if l.heard.get_cloned(who) == .Some(all) { return }
     l.heard.insert(who, all)
-    // If this is lost, nobody hears again what they missed. It stays in the record.
-    // So nobody waits until the disk has it, as with `write_text`: that takes 10 ms on a Mac.
-    std.sys.Fs.write_atomic("${l.dir}/seen.json", std.json.encode(l.heard)) ?? ()
+    l.keep_heard()
 }
+
+/// If this is lost, nobody hears again what they missed. It stays in the record. So nobody waits until the disk has it, as with
+/// `write_text`: that takes 10 ms on a Mac.
+priv fn Loaded.keep_heard(l: Loaded) needs { std.sys.Fs } { std.sys.Fs.write_atomic("${l.dir}/seen.json", std.json.encode(l.heard)) ?? () }
 
 /// What the owner has seen of each thread on the page. It stands next to the chats, under the name of the thread.
 pub fn Loaded.seen(l: Loaded) -> Map<core.Id, u64> {
@@ -127,25 +129,30 @@ pub fn Loaded.seen(l: Loaded) -> Map<core.Id, u64> {
     seen
 }
 
-/// When they were there last.
-pub fn Loaded.visits(l: Loaded) -> Map<core.Id, core.Time> {
-    let visits: Map<core.Id, core.Time> = Map.new()
-    for t in l.project.threads { if l.heard.get_cloned("${t.id} at") is .Some(ms) { visits.insert(t.id.clone(), core.Time { ms: ms.to_i64() }) } }
-    visits
-}
-
-/// A page that is older than another one takes nothing back. A page that stays open looks again and again, and a minute
-/// is exact enough. `n` is 0 for a page that shows no thread in full.
-pub fn Loaded.sees(mut l: Loaded, id: core.Id, n: u64, at: core.Time) needs { std.sys.Fs } {
+/// They saw these threads up to the entry `n`, or only the page of what is new. A page that is older than another one takes nothing
+/// back. A page that stays open looks again and again, and a minute is exact enough.
+pub fn Loaded.sees(mut l: Loaded, ids: Vec<core.Id>, n: u64, at: core.Time) needs { std.sys.Fs } {
     if n > l.project.entries.len() { return }
-    for key in ["looked", "$id at"] {
-        if (n > 0 || key == "looked") && at.ms.to_u64() > (l.heard.get_cloned(key) ?? 0) + 60_000 { l.hear(key.clone(), at.ms.to_u64()) }
+    let (now, before) = (at.ms.to_u64(), l.heard.get_cloned("looked") ?? 0)
+    let news = [("$id", n) for id in ids if n > (l.heard.get_cloned("$id") ?? 0)]
+    if now > before + 60_000 {
+        if now > before + A_BREAK { news.push(("visit", before)) }
+        news.push(("looked", now))
     }
-    if n > (l.heard.get_cloned("$id") ?? 0) { l.hear("$id", n) }
+    if news.is_empty() { return }
+    for (key, value) in news { l.heard.insert(key.clone(), value) }
+    l.keep_heard()
 }
 
-/// When the owner last looked at a thread.
-pub fn Loaded.last_look(l: Loaded) -> Option<core.Time> { if l.heard.get_cloned("looked") is .Some(ms) { .Some(core.Time { ms: ms.to_i64() }) } else { .None } }
+/// After so long without a look the next one is another visit.
+priv const A_BREAK: u64 = 1_800_000
+
+/// When the owner looked at the project the last time before this visit. So what is new stays new while they read it.
+pub fn Loaded.last_visit(l: Loaded, now: core.Time) -> Option<core.Time> {
+    let looked = l.heard.get_cloned("looked")?
+    let end = if now.ms.to_u64() > looked + A_BREAK { looked } else { l.heard.get_cloned("visit") ?? 0 }
+    if end == 0 { .None } else { .Some(core.Time { ms: end.to_i64() }) }
+}
 
 /// Notes that a chat asked about a thread, next to what it has heard: "c5 e12".
 pub fn Loaded.looks(mut l: Loaded, by: core.By, id: core.Id) needs { std.sys.Fs } {

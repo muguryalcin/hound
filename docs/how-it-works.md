@@ -26,7 +26,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | mark | a note with a kind, which points at a place: mistake, decision, request, look, checked, wrong |
 | turn | who has to say the next word in a conversation: the owner, an agent or nobody |
 | check | a reading that opened every part and was ended by a known chat that did no work there |
-| stands | where the work on an experiment is, as `core/stand.blood` works it out: nobody has worked on it, in work, done, being checked, comments to repair, repaired, checked. Every command and the page say it in the same words |
+| stands | where the work on an experiment is, as `core/stand.blood` works it out: not begun, in work, done, being checked, comments to repair, repaired, checked. Every command and the page say it in the same words |
 | result | what somebody says came out, with the runs it stands on: those that its text or `--runs` names, else all that ended well since the last result, else those of the last result. An experiment can have several, the last one counts |
 | doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted. It ends when the owner or a known chat that did no work there says that it holds |
 | rule | one sentence of the owner about runs or answers, as a small Blood program in `.hound/rules` |

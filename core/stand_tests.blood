@@ -14,7 +14,7 @@ test "where an experiment stands follows from the record, the whole way round" {
     let d = Desk.new()?
     d.chat = "c1"
     let _ = d.type("new 'does it work?' -u why --own x")
-    assert d.stands() == "Begin nobody has worked on it"
+    assert d.stands() == "Begin not begun"
     d.runs("e1", "r1", "python train.py", 0)?
     assert d.stands().starts_with("GoOn in work by you since ")
     let later = Call { now: Time { ms: d.now().ms + 3_700_000 }, ..d.call() }
@@ -41,7 +41,7 @@ test "where an experiment stands follows from the record, the whole way round" {
     assert d.checked("c4", "answer ${d.project.name(note)} 'line 2 still has it'")?.starts_with("read by pi c4") && d.stands() == "Repair 1 comment to repair"
     let _ = d.as("c3", "answer ${d.project.name(note)} 'now it is' --fixed r1")
     let _ = d.checked("c2", "")?
-    assert d.stands() == "Over checked 3 times, last by you, nothing open"
+    assert d.stands() == "Over checked 3 times, nothing open, last by you"
     let _ = d.as("c1", "done e1 'It works better' --runs r1")
     assert d.stands() == "Recheck done again, not checked"
 }
@@ -197,7 +197,7 @@ test "a comment that a checker declines during their check is no repair" {
     let _ = d.as("c1", "answer $note 'it is meant so' --no")
     assert d.stands() == "Recheck repaired, not checked"
     let _ = d.checked("c3", "answer $note 'right' --no")?
-    assert d.stands() == "Over checked twice, last by you, nothing open" && d.project.turns(builder).is_empty()
+    assert d.stands() == "Over checked twice, nothing open, last by you" && d.project.turns(builder).is_empty()
 }
 
 test "what somebody declines or repairs who only read before is still to check" {

@@ -18,10 +18,13 @@ pub struct LongText { pub place: Place, pub at: Time, pub score: f64, pub line: 
 @derive(std.Json)
 pub struct WordCount { pub word: str, pub threads: u64, pub texts: u64 }
 
-/// `fits` says how many threads hold at least half of the question, `missed` what couldn't be searched.
+/// `fits` says how many threads hold at least half of the question, `whole_threads` and `whole_texts` how many have every word of
+/// it, and `missed` what couldn't be searched.
 @derive(std.Json)
 pub struct Found {
     pub fits: u64
+    pub whole_threads: u64
+    pub whole_texts: u64
     pub threads: Vec<FoundThread>
     pub more_threads: u64
     pub texts: Vec<LongText>
@@ -230,6 +233,8 @@ pub fn Project.find(p: Project, query: Query, texts: Vec<LongText>, chats: Vec<L
     let experiments = cards.filter { c => c.id.kind() == .Experiment }.len()
     let hidden = p.within(Id.project()).filter { t => t.kind() != .Run && p.is_hidden(t) }.len()
     Found {
+        whole_threads: hits.count { h => h.lacks.all({ w => w >= query.asked }) }
+        whole_texts: texts.count { t => t.counts.slice(0, query.asked).all({ n => n > 0 }) }
         fits, counts, missed: missed.clone(), texts: best_texts, more_texts, chats: best_chats, more_chats
         left: if few + few_steps > 0 { ["${some(few + few_steps, "text")} with too few of the words"] } else { [] }
         threads: [FoundThread { row: rows[i].clone(), score: best[i].score, without: [query.list[w].clone() for w in best[i].lacks if w < query.asked],

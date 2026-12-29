@@ -212,6 +212,17 @@ pub fn is_table(all: Vec<Sample>, name: str) -> bool {
     })
 }
 
+/// The numbers of some runs that a page draws by itself, the most telling first. What never changes is no picture. A number with a
+/// name that says nothing is one only as a curve over steps, and two or three lines that nothing counts are no curve. For any other
+/// an agent draws a chart, or somebody asks for it.
+pub fn telling_ones(all: Vec<Sample>) -> Vec<str> {
+    all_numbers(all).filter { name =>
+        let known = [(s.numbers.values_view().to_vec(), n) for s in all if s.numbers.get_cloned(name) is .Some(n)]
+        let climbs = known.any { k => k.1.low < k.1.high && k.0.any({ x => x.file == k.1.file && is_step(x.name) && x.low < x.high }) }
+        !is_table(all, name) && (climbs || known.all({ k => k.1.count < 2 }) || known.any({ k => k.1.count > 9 })) && known.any({ k => k.1.low < k.1.high || k.1.low != known[0].1.low }) && (weight(name) > 2 || weight(name) > 0 && climbs)
+    }
+}
+
 /// The column that counts the steps in a file, unless it ever goes back.
 priv fn Sample.steps(s: Sample, file: str, step: str) -> Option<Curve> {
     let c = s.curves.find { c => c.file == file && c.name.lower() == step }?

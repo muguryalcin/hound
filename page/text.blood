@@ -128,7 +128,7 @@ priv fn utf8(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
 
 priv fn list(kind: md.ListKind) -> str { if kind is .Bullet { "ul" } else { "ol" } }
 
-/// The first line is the head and the second one only draws a line.
+/// The first line is the head and the second one only draws a line. A short cell that begins with a digit is a number.
 priv fn Html.table(mut h: Html, p: core.Project, v: Voice, mut inlines: md.Inlines, text: str, body: u64) {
     let rows = [cells(row) for row in text[body..].lines() if !row.trim().is_empty()]
     let head = cells(text.lines()[0])
@@ -139,7 +139,7 @@ priv fn Html.table(mut h: Html, p: core.Project, v: Voice, mut inlines: md.Inlin
                 let row = if r == 0 { head.clone() } else { rows[r - 1].clone() }
                 for i in 0..std.num.min(head.len(), row.len()) {
                     let first = if rows.is_empty() { "" } else { rows[0].get_cloned(i) ?? "" }
-                    let class = if !first.is_empty() && first.byte(0) >= '+' && first.byte(0) <= '9' { "n" } else { "" }
+                    let class = if !first.is_empty() && first.len() < 13 && first.byte(0) >= '+' && first.byte(0) <= '9' { "n" } else { "" }
                     h.inline(if r == 0 { "th" } else { "td" }, class, p, v, mut inlines, row[i])
                 }
             }

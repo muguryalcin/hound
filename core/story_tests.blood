@@ -32,3 +32,8 @@ test "a quote that nobody could check says no yes for the owner" {
     ] { p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 0 }, thread: e1.clone(), by: by.clone(), what: what.clone() })? }
     assert p.rows([e1.clone()])[0].verdict is .None
 }
+
+test "what nobody tested is told apart from what came out" {
+    assert untested("It drops.\n\nNot tested: a phone.") == ("It drops.", "Not tested: a phone.") && untested("It drops. **Not tested:** a phone.") == ("It drops.", "**Not tested:** a phone.")
+    for whole in ["It drops.", "Not tested: a phone.\n\nIt drops.", "- It drops\n- Not tested: a phone"] { assert untested(whole) == (whole.clone(), "") }
+}

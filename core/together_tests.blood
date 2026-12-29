@@ -74,7 +74,7 @@ test "pictures with one name stand together, from each side the newest" {
     let same = d.project.same_pictures([[Id.new(.Run, 1), Id.new(.Run, 2)], [Id.new(.Run, 3)]])
     assert same.len() == 1 && same[0].0 == "loss.png" && ["${x.0}" for x in same[0].1] == ["r2", "r3"]
     // They are on the page of the run, and nothing that somebody said.
-    assert !d.type("show r2").contains("map.png") && d.project.told_since(Id.new(.Run, 2), 0).is_empty()
+    assert !d.type("show r2").contains("map.png")
 }
 
 test "a comment of the owner on a line of a file is no note for the whole project" {

@@ -17,18 +17,14 @@ pub fn Project.fallen(p: Project, doubts: Map<str, u64>) -> Vec<Fallen> {
     all
 }
 
-/// Why the answer of a thread may not hold: who says so, and the reason. Of a question also what no longer holds or is to repair in the
-/// experiments behind its answer.
-pub fn Project.doubts_in(p: Project, id: Id, doubts: Map<str, u64>, call: Call) -> Vec<(str, str)> {
+/// Why the answer of a thread may not hold: who says so, and the reason. Of a question also what no longer holds behind its answer.
+pub fn Project.doubts_in(p: Project, id: Id, doubts: Map<str, u64>) -> Vec<(str, str)> {
     let all: Vec<(str, str)> = []
     for n in p.posts(id) { if p.entry(n).what is .Mark { sign: .Wrong, on, text } && on == (Place.Whole { id: id.clone() }) { all.push(("${p.known_as(p.entry(n).by, p.entry(n).thread)} found it wrong: ", text.clone())) } }
     let fell = doubts.get_cloned("$id") ?? 0
     if fell > 0 { all.push(("Has to be checked again. ", if p.text(fell).is_empty() { "Something it stands on was taken back" } else { short(p.text(fell), 200) })) }
     if id.kind() != .Question || p.result(id) is .None { return all }
-    for t in p.grounds(id) {
-        if doubts.get_cloned("$t") is .Some(n) { if n != fell { all.push(("$t has to be checked again. ", short(p.text(n), 200))) } }
-        else if t.kind() == .Experiment { let s = p.stand(t, call); if s.step == .Repair { all.push(("$t: ", s.say)) } }
-    }
+    for t in p.grounds(id) { if doubts.get_cloned("$t") is .Some(n) && n != fell { all.push(("$t has to be checked again. ", short(p.text(n), 200))) } }
     all
 }
 
@@ -42,7 +38,8 @@ pub fn Project.unanswered(p: Project, id: Id) -> str {
     if id.kind() == .Question {
         let tried = p.listed_in(id, .Experiment).filter { t => p.state(t) != .Idea }
         let have = tried.count { t => p.result(t) is .Some(_) }
-        if have > 0 { return "No answer yet, $have of ${some(tried.len(), "experiment")} ${if have == 1 { "has" } else { "have" }} one" }
+        if have == tried.len() && have > 0 { return "No answer yet, but ${if have == 1 { "its experiment has one" } else { "all $have experiments have one" }}" }
+        if have > 0 { return "No answer yet, $have of ${tried.len()} experiments ${if have == 1 { "has" } else { "have" }} one" }
     }
     if going > 0 { return "${some(going, "run")} going${if runs.len() > going { ", ${runs.len() - going} done" } else { "" }}" }
     if id.kind() == .Question { return if p.listed_in(id, .Experiment).any({ t => p.state(t) != .Idea }) { "No answer yet" } else { "Nobody has tried it yet" } }
@@ -74,6 +71,16 @@ pub fn headline(text: str) -> (str, str) {
     if short(line, 240) == line { (line, all[end..].trim().clone()) } else { ("", all) }
 }
 
+/// A text without what it says at its very end about what nobody tried, and that: "Not tested: a phone."
+pub fn untested(text: str) -> (str, str) {
+    let at = std.text.rfind(text, "Not tested") ?? text.len()
+    let cut = if text[0..at].ends_with("**") { at - 2 } else { at }
+    let before = text[0..cut].trim_end().clone()
+    // As a point of a list it stays there.
+    if cut == text.len() || text[at..].contains("\n\n") || before == "-" || before.ends_with("\n-") { return (text.clone(), "") }
+    (before, text[cut..].clone())
+}
+
 /// Whether one of these texts has just these words. A single word proves nothing.
 pub fn is_quote(quote: str, heard: Vec<str>) -> bool { std.text.split_whitespace(quote).len() > 1 && heard.any { text => is_whole(text, quote) } }
 
@@ -90,14 +97,6 @@ priv fn is_whole(text: str, quote: str) -> bool {
         if !cut { return true }
     }
     false
-}
-
-/// What agents wrote into a thread after an entry. That a program started or ended is no news.
-pub fn Project.told_since(p: Project, id: Id, seen: u64) -> Vec<u64> {
-    p.posts(id).filter { n =>
-        n > seen && !p.entry(n).by.is_owner() && !p.is_kept(n) && p.entry(n).what
-            is .Unfound | .Own | .Understood | .Decided | .Note | .Result | .File | .Asks | .Answered | .Mark | .Limit | .Rule | .Fence
-    }
 }
 
 /// What the owner typed, and what they pasted. That can be somebody else's, and could hold an end mark without the id.

@@ -2,20 +2,27 @@ namespace page
 
 /// The server writes every page in full. The script sends answers, and swaps what is different.
 pub const JS: str = r##"'use strict'
-const all = (q, at = document) => [...at.querySelectorAll(q)], $ = (q, at = document) => at.querySelector(q)
-// On a phone all of it scrolls, elsewhere only the talk below the head.
-const box = area => $(area + ' > .scroll')?.computedStyleMap?.().get('overflow-y') == 'visible' ? $(area) : $(area + ' > .scroll'), url = () => location.pathname + location.search
+const all = (q, at = document) => [...at.querySelectorAll(q)], $ = (q, at = document) => at.querySelector(q), url = () => location.pathname + location.search
 let shown = document.cloneNode(true) // the page as the server last wrote it
 let turn = new AbortController() // ends what still waits for the page before
 let sent = false, here = url()
-const tops = {} // how far they were down
+const tops = {} // how far down each page was
 const busy = new Set() // what is on its way
+const MENUS = ':is(.more, .menu)[open]'
+// What lies over the page: menus, and in a narrow window the details.
+const over = () => [...all(MENUS), ...all('#side[open]').filter(() => innerWidth <= 1120)]
 
+// Words that nobody has sent stay in sight, also when what they answer is over, but not on another page.
+function drop(e, same) {
+  if (!same || !all('.ask textarea', e).some(f => f.value.trim())) return e.remove()
+  e.classList.add('over')
+  if (!e.matches('.ask')) for (const c of [...e.children]) drop(c, same)
+}
 // Swaps what the server wrote differently, in elements as small as the ids allow. The rest isn't touched.
-function patch(live, was, now) {
+function patch(live, was, now, same) {
   if (was?.outerHTML === now.outerHTML) return
   const parts = [...now.children], own = (at, id) => [...at?.children ?? []].find(c => c.id === id)
-  if (live.localName !== now.localName || !parts.length || !parts.every(c => c.id)) {
+  if (live.localName !== now.localName || !parts.every(c => c.id) || !parts.length && (now.textContent || ![...live.children].every(c => c.id))) {
     const next = document.importNode(now, true)
     for (const d of all('details[open]', live)) all('details', next).find(n => n.id === d.id)?.setAttribute('open', '')
     if (live.open && next.localName === 'details') next.open = true
@@ -23,76 +30,85 @@ function patch(live, was, now) {
   }
   for (const a of [...live.attributes]) if (!now.hasAttribute(a.name) && a.name !== 'open') live.removeAttribute(a.name)
   for (const a of now.attributes) live.setAttribute(a.name, a.value)
-  for (const c of [...live.children]) if (!own(now, c.id)) c.remove()
-  parts.forEach((n, i) => {
+  for (const c of [...live.children]) if (!own(now, c.id)) drop(c, same)
+  let at = live.firstElementChild
+  for (const n of parts) {
+    while (at && !own(now, at.id)) at = at.nextElementSibling
     const old = own(live, n.id)
-    if (old !== live.children[i] || !old) live.insertBefore(old ?? document.importNode(n, true), live.children[i] ?? null)
-    if (old) patch(old, own(was, n.id), n)
-  })
+    if (old && old === at) at = at.nextElementSibling
+    else live.insertBefore(old ?? document.importNode(n, true), at)
+    if (old) patch(old, own(was, n.id), n, same)
+  }
+}
+// A page that changes by itself moves nothing under the hand. What somebody writes in, points at or reads stays where it is, and a
+// button that moved or is new takes no click for a moment: the click was meant for something else.
+let hand = null
+const late = new WeakMap(), box = e => e.getBoundingClientRect(), spot = b => box(b).x + ' ' + box(b).y
+function hold(room) {
+  const { top, bottom } = box(room), inside = e => e && room.contains(e) && !e.closest('.beside') && box(e).bottom > top && box(e).top < bottom
+  const spots = new Map(all('button[data-do]').map(b => [b, spot(b)])), read = room.scrollTop > 0 ? all('[id]', room).filter(inside) : []
+  const e = [document.activeElement, hand && document.elementFromPoint(...hand)?.closest('a, button, summary, textarea')].find(inside)?.closest('[id]') ?? read.find(e => box(e).top >= top) ?? read.at(-1)
+  const y = e && box(e).top
+  return () => {
+    const now = e && document.getElementById(e.id)
+    if (now) room.scrollTop += box(now).top - y
+    for (const b of all('button[data-do]')) if (spots.get(b) !== spot(b)) {
+      b.classList.add('late')
+      clearTimeout(late.get(b))
+      late.set(b, setTimeout(() => b.classList.remove('late'), 700))
+    }
+  }
 }
 // Nobody loses what they are writing. The browser keeps it by the name of what it answers.
 const folder = () => location.pathname.slice(0, location.pathname.lastIndexOf('/') + 1)
-const dock = () => $('.panel .write textarea') ?? $('.room .write textarea')
+const main = () => $('#write textarea'), beside = () => $('.beside .write textarea')
 const fields = () => all('form[data-do] textarea'), draft = f => 'draft ' + folder() + f.form.dataset.do
 const keep = f => f.value ? sessionStorage.setItem(draft(f), f.value) : sessionStorage.removeItem(draft(f))
 const fill = () => { for (const f of fields()) f.value ||= sessionStorage.getItem(draft(f)) ?? '' }
 function put(held, live) {
-  const same = fields().find(f => f.form.dataset.do === held.key), room = dock()
+  const same = fields().find(f => f.form.dataset.do === held.key), room = main()
   if (same && same !== document.activeElement) {
-    same.focus()
+    same.focus({ preventScroll: true })
     same.setSelectionRange(held.at, held.at)
   // What it answered is over. The words stay in sight, but Enter must not send them to everybody.
   } else if (!same && live && held.text && !busy.size && room && !room.value) { room.value = held.text; keep(room) }
 }
-// The head gets smaller further down, but not where so little is left that this would lead back up.
-const tall = at => {
-  const up = at.scrollTop, area = at.parentNode, head = $('header', area)
-  if (up < 8) area.classList.remove('down')
-  else if (up > 90 && head && at.scrollHeight - at.clientHeight > 90 + head.offsetHeight) area.classList.add('down')
-}
-document.addEventListener('scroll', e => e.target.matches?.('.room > .scroll, .panel > .scroll') && tall(e.target), true)
-const fresh = talk => { const line = $('.line', talk); return line ? line.offsetTop - talk.offsetTop - (talk.matches('.scroll') ? 12 : 110) : 0 }
-const places = () => ['#room', '#panel'].map(a => [a, $(a)?.dataset.at, box(a)?.scrollTop ?? 0])
 
 function swap(next, back, live) {
-  const was = places(), f = document.activeElement, out = $('#out'), picked = all('.pick:checked').map(b => b.value)
-  const held = f?.matches('form[data-do] textarea') && { key: f.form.dataset.do, text: f.value.trim(), at: f.selectionStart }
+  const at = $('#main').dataset.at, top = $('#scroll').scrollTop, f = document.activeElement, out = $('#out'), picked = all('.pick:checked').map(b => b.value)
+  const settle = live && hold($('#scroll')), held = f?.matches('form[data-do] textarea') && { key: f.form.dataset.do, text: f.value.trim(), at: f.selectionStart }
   const up = out && out.scrollHeight - out.scrollTop - out.clientHeight > 8 && out.scrollTop
-  for (const [area, at, top] of was) if (at) tops[area + at] = top
-  patch(document.body, shown.body, next.body)
+  tops[at] = top
+  patch(document.body, shown.body, next.body, $('#main', next).dataset.at === at)
   document.title = next.title
   shown = next
   fill()
   if (held) put(held, live)
   else if (live && f?.id && !f.isConnected) document.getElementById(f.id)?.focus({ preventScroll: true })
-  for (const [area, at] of places()) {
-    const talk = box(area), old = was.find(w => w[0] === area && w[1] === at)
-    if (!at || !talk) continue
-    talk.scrollTop = old ? old[2] : back && tops[area + at] || fresh(talk)
-    if (talk.matches('.scroll')) tall(talk)
-  }
-  if (!was[1][1] && $('#panel') || was[1][1] !== $('#panel')?.dataset.at) $('.room .on')?.scrollIntoView({ block: 'nearest' })
+  const to = $('#main').dataset.at
+  $('#scroll').scrollTop = to === at ? top : back && tops[to] || 0
+  if (!live) $('#beside')?.scrollTo(0, 0)
   for (const b of all('.pick')) b.checked = picked.includes(b.value)
   if ($('#out')) $('#out').scrollTop = out && up !== false ? up : 1e9
   all('#views iframe').forEach(feed)
-  if (sent) last()
+  if (sent) $('#write')?.scrollIntoView({ block: 'nearest' })
+  else if (settle) settle()
   sent = false
 }
-// `held`: threads in which stays new what was new when they were opened.
+// `held`: what stays new on this page, as when it was opened.
 async function get(to, held, signal) {
   const page = await fetch(to + (to.includes('?') ? '&' : '?') + 'seen=' + encodeURIComponent(held), { signal })
   if (!page.ok || !page.headers.get('Content-Type').startsWith('text/html')) throw page
   return new DOMParser().parseFromString(await page.text(), 'text/html')
 }
 async function go(to, back) {
-  $('#side:popover-open')?.hidePopover()
   turn.abort()
-  const mine = turn = new AbortController()
-  const room = $('#room').dataset.at, held = document.body.dataset.seen.split(' ').filter(s => s.startsWith(room + ':') || s.startsWith('looked:')).join(' ')
+  const mine = turn = new AbortController(), { seen } = document.body.dataset, held = seen.startsWith(to.pathname.split('/').at(-1) + ':') ? seen : ''
   try {
     const next = await get(to.pathname + to.search, held, mine.signal)
     if (!back) history.pushState(null, '', to)
     here = url()
+    for (const card of over()) card.open = false
     swap(next, back)
     there()
     follow(mine.signal)
@@ -105,9 +121,7 @@ async function follow(signal) {
     const news = await fetch(`changes?since=${last}&of=${of}`, { signal })
     if (!news.ok) throw news
     if (await news.text() === last) continue
-    // The question that somebody answers stays, whatever comes before it now.
-    const ask = $('.panel .dock .ask') ?? $('.room .dock .ask'), at = url().replace(/([?&])ask=[^&]*/, '$1')
-    const next = await get(ask ? at + (at.includes('?') ? '&' : '?') + 'ask=' + ask.id.slice(5) : at, seen, signal)
+    const next = await get(url(), seen, signal)
     if (!signal.aborted) swap(next, false, true)
   } catch { await new Promise(r => setTimeout(r, 2000)) }
 }
@@ -122,7 +136,8 @@ addEventListener('message', e => {
   if (frame && Number.isFinite(e.data)) frame.style.height = Math.min(e.data, 3000) + 'px'
 })
 async function send(at, words, field) {
-  const key = JSON.stringify(words)
+  // One answer at a time, whatever it says.
+  const key = words[0] === 'answer' ? words[1] : JSON.stringify(words)
   if (busy.has(key)) return
   busy.add(key)
   const got = await fetch('do', { method: 'POST', body: JSON.stringify(words) }).catch(() => null)
@@ -139,26 +154,26 @@ async function send(at, words, field) {
   }
   if (!got?.ok || !field) return
   for (const f of [field, ...fields()]) if (f.form.dataset.do === field.form.dataset.do && f.value.trim() === words.at(-1)) { f.value = ''; keep(f) }
-  // An answer to one post is given. The next words are for everybody again.
-  if (/[?&]to=/.test(location.search)) history.replaceState(null, '', location.pathname)
+  at.closest('.over')?.remove()
 }
-const last = () => ($('.panel .newest') ?? $('.room .newest'))?.click()
 document.addEventListener('submit', e => {
   if (!e.target.dataset.do) return
   e.preventDefault()
   const field = $('textarea', e.target), text = field.value.trim()
-  if (text) { sent = !e.target.closest('.fresh'); send(e.target, [...JSON.parse(e.target.dataset.do), text], field) }
+  if (text) { sent = e.target.id === 'write'; send(e.target, [...JSON.parse(e.target.dataset.do), text], field) }
 })
 document.addEventListener('input', e => {
   const f = e.target.closest('form[data-do] textarea')
   if (!f) return
   keep(f)
+  $('output', f.form)?.remove()
   f.form.classList.toggle('calling', /(^|\s)@\w*$/.test(f.value.slice(0, f.selectionStart)))
 })
+document.addEventListener('pointermove', e => { hand = [e.clientX, e.clientY] }, { passive: true })
 document.addEventListener('click', e => {
-  const button = e.target.closest('button'), menu = e.target.closest('.more'), a = e.target.closest('a[href]')
-  for (const open of all('.more[open]')) if (open !== menu) open.open = false
-  if (button?.dataset.do) { sent = button.closest('.ask') !== null; return send(button.closest('output')?.parentNode ?? button.parentNode, JSON.parse(button.dataset.do)) }
+  const button = e.target.closest('button'), menu = e.target.closest('.more, .menu'), a = e.target.closest('a[href]')
+  for (const open of all(MENUS)) if (open !== menu) open.open = false
+  if (button?.dataset.do) return send(button.closest('output')?.parentNode ?? button.parentNode, JSON.parse(button.dataset.do))
   if (button?.dataset.call) {
     const f = $('textarea', button.form), at = f.selectionStart
     f.setRangeText(button.dataset.call, f.value.slice(0, at).lastIndexOf('@'), at, 'end')
@@ -168,37 +183,38 @@ document.addEventListener('click', e => {
   }
   if (button?.dataset.read) return fetch('seen?' + button.dataset.read, { method: 'POST' }).then(() => { document.body.dataset.seen = ''; go(location, true) })
   if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-  const to = new URL(a.href), its = to.pathname.slice(0, to.pathname.lastIndexOf('/') + 1)
+  const to = new URL(a.getAttribute('href'), location), its = to.pathname.slice(0, to.pathname.lastIndexOf('/') + 1)
   if (to.origin !== location.origin || its === '/' || !location.pathname.startsWith(its)) return
   if (to.pathname + to.search === url() && to.hash) return to.hash === location.hash && there()
   e.preventDefault()
   go(to)
 })
 document.addEventListener('keydown', e => {
-  const plain = !e.metaKey && !e.ctrlKey && !e.altKey, field = e.target.closest('textarea')
+  const plain = !e.metaKey && !e.ctrlKey && !e.altKey, field = e.target.closest('textarea'), input = e.target.closest('textarea, input:not(.pick)')
   if (field && plain && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); field.form.requestSubmit() }
-  const input = e.target.closest('textarea, input')
-  if (e.key === 'Escape') return input ? input.blur() : $('.close')?.click()
+  if (e.key === 'Escape') {
+    const card = over()[0]
+    return card ? card.open = false : input?.value ? input.blur() : $('.close')?.click()
+  }
+  if (e.key === 'k' && (e.metaKey || e.ctrlKey) || e.key === '/' && plain && !input) { e.preventDefault(); return $('#find input').focus() }
   if (!plain || input) return
-  const posts = all('.room :is(.exp, .know)'), at = posts.indexOf(document.activeElement)
-  if (e.key === 'j') posts[at + 1]?.focus()
-  else if (e.key === 'k') posts[at - 1]?.focus()
-  else if (e.key === '/') { e.preventDefault(); $('#find input').focus() }
+  const rows = all('#scroll .row'), at = rows.indexOf(document.activeElement)
+  if (e.key === 'j') rows[at + 1]?.focus()
+  else if (e.key === 'k') rows[at - 1]?.focus()
 })
 const there = () => { // a link can lead into something that is folded
   const e = document.getElementById(decodeURIComponent(location.hash.slice(1)))
   for (let d = e?.closest('details'); d; d = d.parentNode.closest('details')) d.open = true
   e?.scrollIntoView({ block: 'center' })
   if (!e && /^#\d+$/.test(location.hash) && !location.search.includes('at=')) location.search = '?at=' + location.hash.slice(1) // a step of a chat that isn't on the page
-  if (/[?&]to=/.test(location.search)) dock()?.focus()
+  beside()?.focus({ preventScroll: true })
 }
 addEventListener('hashchange', there)
 addEventListener('popstate', () => url() !== here && go(location, true))
-for (const [area] of places()) { const talk = box(area); if (talk) talk.scrollTop = fresh(talk) }
-$('.room .on')?.scrollIntoView({ block: 'nearest' })
 fill()
 there()
-if ($('li.at')) $('li.at').scrollIntoView({ block: 'center' })
+const line = !location.hash && $(':is(#out, #text) .at')
+if (line) line.scrollIntoView({ block: 'center' })
 else if ($('#out')) $('#out').scrollTop = 1e9
 all('#views iframe').forEach(feed)
 follow(turn.signal)

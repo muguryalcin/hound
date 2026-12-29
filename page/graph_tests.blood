@@ -14,19 +14,22 @@ test "a quiet question folds to dots, and a click opens it and folds it again" {
     s.tell(agent(), "e2", .Linked { to: core.Place.parse("e1"), tie: .BuildsOn, source: .Said })?
     for e in ["e1", "e2", "e3"] { s.result(e, "result of $e", [])? }
     let html = graph(s.p, read_until(s.p, 99), [])
-    assert lanes(html) == "-q3 -q2 -q1" && html.split("<circle").len() == 5 && html.contains("id=\"e1-e2\"") && !html.contains("<b>result")
+    // What hangs together comes first.
+    assert lanes(html) == "-q1 -q3 -q2" && html.split("<circle").len() == 5 && html.contains("id=\"e1-e2\"") && !html.contains("<span>title")
     assert html.contains("href=\"graph?open=q1#lane-q1\"")
     html = graph(s.p, read_until(s.p, 99), [id("q1"), id("q9")])
-    assert lanes(html) == "-q3 -q2 q1" && html.contains("<b>result of e2</b>") && html.contains("href=\"graph?open=q9\">Fold</a>") && html.contains("href=\"graph?open=q1,q9,q2#")
-    // What the owner hasn't read, and what waits for them, is open and comes first.
+    assert lanes(html) == "q1 -q3 -q2" && html.contains("<span>title of e2</span>") && !html.contains("result of e2</") && html.contains("href=\"graph?open=q9\">Fold</a>") && html.contains("href=\"graph?open=q1,q9,q2#")
+    // What the owner hasn't read is open if it hangs together with others, and else a dot in colour. What waits for them always is.
     let look = read_until(s.p, 99)
     look.seen.insert(id("e3"), 0)
-    assert lanes(graph(s.p, look, [])) == "q2 -q3 -q1" && graph(s.p, look, []).contains("<a class=\"fresh\" href=\"graph?at=e3\">")
-    s.tell(agent(), "e1", .Asks { text: "drop two?" })?
-    assert lanes(graph(s.p, read_until(s.p, 99), [])) == "q1 -q3 -q2"
+    assert lanes(graph(s.p, look, [])) == "-q1 -q3 -q2" && graph(s.p, look, []).contains("<a class=\"fresh\" href=\"graph?at=e3\">")
+    look.seen.insert(id("e2"), 0)
+    assert lanes(graph(s.p, look, [])) == "q1 -q3 -q2"
+    s.tell(agent(), "e3", .Asks { text: "drop two?" })?
+    assert lanes(graph(s.p, read_until(s.p, 99), [])) == "q2 -q1 -q3"
 }
 
-test "a card says what is doubtful, and the line to what stands on it is red" {
+test "a card shows how sure it is, and the line to what stands on a wrong one is red" {
     let s = Story.new()?
     s.open("project", "q1", "<b>q")?
     for e in ["e1", "e2", "e3"] { s.open("q1", e, "<b>title")?; s.result(e, "**<i>0.3**\n\nmore", [])? }
@@ -35,7 +38,7 @@ test "a card says what is doubtful, and the line to what stands on it is red" {
     s.tell(.Owner, "e3", .Mark { sign: .Checked, on: core.Place.parse("e3.1"), text: "looked" })?
     let html = graph(s.p, look(), [])
     assert html.contains("<path class=\"fell\" id=\"e1-e2\"") && html.contains("<path id=\"e2-e3\"")
-    assert html.split("<del>&lt;i&gt;0.3</del>").len() == 3 && html.split("<em class=\"bad\">Check again, done, not checked</em>").len() == 3 && html.split("<em>Done, not checked</em>").len() == 2
+    assert html.split("<a class=\"fresh fell\"").len() == 3 && html.split("<i class=\"i-bad\"></i><span>").len() == 3 && html.split("<i class=\"i-said\"></i><span>").len() == 2
     assert !html.contains("<b>title") && !html.contains("<i>0.3")
 }
 
@@ -44,15 +47,15 @@ test "a corner is round, and where there is little room it is smaller" {
     assert rounded([(0, 9), (20, 9), (20, 5), (40, 5)]) == "M0 9h18q2 0 2 -2v0q0 -2 2 -2h18"
 }
 
-test "the head of an experiment names what is around it, and a thread can stand beside the graph" {
+test "an experiment names what is around it, and stands beside the graph in short" {
     let s = Story.new()?
     s.open("project", "q1", "which?")?
     for i in 1..=9 { s.open("q1", "e$i", "title of e$i")? }
-    for (from, to) in [("e2", "e1"), ("e3", "e1"), ("e4", "e1"), ("e5", "e1"), ("e1", "e2")] { s.tell(agent(), from, .Linked { to: core.Place.parse(to), tie: .BuildsOn, source: .Said })? }
+    for (from, to) in [("e2", "e1"), ("e3", "e1"), ("e4", "e1"), ("e5", "e1"), ("e6", "e1"), ("e1", "e2")] { s.tell(agent(), from, .Linked { to: core.Place.parse(to), tie: .BuildsOn, source: .Said })? }
     let html = thread(s.p, look(), Open { id: id("e1") })
-    assert html.contains(", goes on in <a class=\"u\" href=\"e2\" title=\"title of e2\">e2</a>, ") && html.contains(" and <a class=\"u\" href=\"graph?open=q1&amp;at=e1\">1 more</a>")
-    let both = graph(s.p, look(), [id("q1")], .Some(Open { id: id("e4") }))
-    assert both.contains("id=\"canvas\"") && both.contains("data-at=\"e4\"") && both.contains("Experiment e4, builds on ") && both.contains("href=\"graph?open=q1\">Close</a>") && both.contains("class=\"fresh on\" href=\"graph?open=q1&amp;at=e4\"") == false
+    assert html.contains("<span>Goes on in</span>") && html.contains("href=\"e2\" title=\"e2 title of e2\"") && html.contains("href=\"graph?open=q1&amp;at=e1\">1 more</a>")
+    let both = graph(s.p, look(), [id("q1")], .Some(id("e4")))
+    for part in ["id=\"canvas\"", "<span>e4</span>", "<span>Builds on</span>", "href=\"graph?open=q1&amp;at=e1\" title=\"e1 title of e1\"", "href=\"graph?open=q1\" title=\"Close\"", "<a class=\"idea on\" href=\"graph?open=q1&amp;at=e4\">", "href=\"e4\">Open it</a>"] { assert both.contains(part) }
 }
 
 test "a folded question says how many dots have no place" {

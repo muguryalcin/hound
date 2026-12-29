@@ -66,7 +66,7 @@ change what a reader finds: "Go on with e48: type hound read e48 and do what it 
 
 | It stands | Who types it gets |
 |---|---|
-| nobody has worked on it, or no result | what was asked and is known, what ran last, the change so far |
+| not begun, or no result | what was asked and is known, what ran last, the change so far |
 | done | a check: what was asked and decided, how to try it, the whole change, the report last |
 | comments to repair | a repair: the comments with the code around them, then the same. Whoever worked there only the comments |
 | repaired | a second check: each comment with its answer and run, and only what changed since the last run before the first check |

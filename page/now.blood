@@ -1,94 +1,124 @@
-/// Where a project stands, the page of all projects, and what a search found.
+/// What needs the owner now and what is new, the page of all projects, and what a search found.
 namespace page
+
+/// So many new answers are shown at once.
+priv const NEW_ONES: u64 = 5
 
 /// `going` has the numbers of runs that go on, one at a time.
 pub fn now(p: core.Project, look: Look, views: Vec<Framed> = [], going: Vec<Shown> = []) -> str {
-    let (k, all) = (Known.of(p), core.Id.project())
-    frame(p, look, k, Frame { title: look.name.clone(), here: "./", of: "project", read: "looked", side: false }, { h =>
-        h.el("div", "scroll", [("id", "room-talk")]) { h =>
-            h.put("h1", "", look.name, [("id", "name")])
-            // What the lead says about the whole of it. Before that, what the project is.
-            if p.result(all) is .Some(n) {
-                h.el("section", "", [("id", "says")]) { h =>
-                    let (first, rest) = core.headline(p.text(n))
-                    if !first.is_empty() { h.el("p", "a", []) { h => h.words(p, Voice.of(p, all), first.replace("**", "").replace("`", ""), true) } }
-                    // Up to 900 characters it is there whole.
-                    if !rest.is_empty() { h.long(p, look, Voice.of(p, all), rest, p.entry(n).by, "says", 600) }
-                    h.el("div", "stand", []) { h => h.say("${p.known_as(p.entry(n).by)} wrote this ${look.said(p.entry(n).at)}"); h.kept(p, n); h.more(p, n) }
-                }
-            } else if p.about(all) is .Some(n) { h.el("div", "why one", [("id", "about")]) { h => h.more(p, n); h.long(p, look, Voice.of(p, all), p.text(n), p.entry(n).by, "about", 420) } }
-            else if !look.intro.is_empty() { h.put("p", "why", look.intro, [("id", "about")]) }
+    let (k, all) = (Known.of(p, look), core.Id.project())
+    let (news, older) = new_answers(p, look, k)
+    frame(p, look, k, Frame { title: look.name.clone(), here: "./", way: [("Now", "")], of: "project", read: "looked" }, { h =>
+        h.el("div", "col", [("id", "now")]) { h =>
+            let n = k.waiting.len()
+            h.put("h1", "", if n == 0 { "Nothing needs you" } else if n == 1 { "One thing needs you" } else { "$n things need you" }, [("id", "name")])
             if p.within(all).is_empty() {
-                return h.el("div", "", [("id", "begin")]) { h => h.put("p", "", "Nothing here yet. Tell your agent what you want to find out, and to begin with: hound skill"); h.put("p", "", "What it runs, decides and finds shows up here by itself.") }
+                return h.el("div", "sub", [("id", "begin")]) { h => h.put("p", "", "Nothing here yet. Tell your agent what you want to find out, and to begin with: hound skill"); h.put("p", "", "What it runs, decides and finds shows up here by itself.") }
             }
-            h.news(p, look, k, going)
+            h.put("p", "sub", "${since(look, news)} ${if k.busy.is_empty() { "Nobody is at work." } else { "Work goes on in ${core.some(k.busy.len(), "place")}." }}", [("id", "sub")])
+            h.needs(p, look, k)
+            h.news(p, look, k, news)
+            if older > 0 { h.put("a", "rest", "${core.some(older, "older answer")} that you haven't opened", [("id", "older"), ("href", "./?all")]) }
+            h.wrong(p, look, k)
+            if !k.busy.is_empty() { h.el("section", "", [("id", "work")]) { h => h.put("h2", "", "At work now"); for w in k.busy { h.work(p, look, w, going) } } }
             h.views(p, all, views)
         }
-    }, { _ => {} })
+    })
 }
 
-/// Where somebody is at work, who it was last, and what runs there.
-priv fn Html.work(mut h: Html, p: core.Project, look: Look, going: Vec<Shown>) {
-    let busy = p.busy(look.now)
-    h.el("section", "", [("id", "work")]) { h =>
-        if busy.is_empty() { return h.put("p", "s dim", "Nobody is at work now.") }
-        h.put("h2", "", "At work now")
-        for w in busy {
-            let (e, said) = (p.entry(w.last), p.did(core.Post { n: w.last, weight: .Happened, id: w.at.clone(), all: [w.last] }))
-            h.el("a", "work", [("href", "${w.at}"), ("id", "work-${w.at}")]) { h =>
-                h.face(p, e.by, w.at)
-                h.el("div", "", []) { h =>
-                    h.put("b", "", if w.at == core.Id.project() { "Without an experiment" } else { p.title(w.at) })
-                    let does = if e.what is .Started { "" } else { "${p.known_as(e.by, w.at)} ${if e.what is .Opened { "opened it" } else if p.is_said(w.last) { p.verb(w.last).0 } else { said }}, ${look.said(e.at)}" }
-                    let runs = if w.going.is_empty() { "" } else { "${either_run(w.going)}, for ${core.lasted(p.took(w.going[0], look.now))}" }
-                    h.put("div", "s dim", std.text.join([x.clone() for x in [does, runs] if !x.is_empty()], ". "))
-                    if going.find({ s => !s.all.is_empty() && w.going.contains(s.all[0].run) }) is .Some(s) { h.spark(s) }
-                }
-            }
-        }
-    }
+/// How many answers came since the owner was here last. The first time it is what they haven't read.
+priv fn since(look: Look, news: Vec<(u64, core.Id, u64)>) -> str {
+    let (n, then) = (news.fold(0u64) { n, x => n + x.2 }, if look.looked is .Some(at) { " since ${look.said(at)}" } else { "" })
+    "${if n == 0 { "No new answers" } else { core.some(n, "new answer") }}$then."
 }
 
-priv fn either_run(runs: Vec<core.Id>) -> str { "${core.either(["$r" for r in runs], 2)} ${if runs.len() == 1 { "runs" } else { "run" }}" }
-
-/// What was found wrong, what needs the owner, where somebody is at work, and what came out since they were here.
-priv fn Html.news(mut h: Html, p: core.Project, look: Look, k: Known, going: Vec<Shown> = []) {
-    let (waiting, fallen) = (k.waiting.clone(), p.fallen(k.doubts))
-    // What stops an agent comes first.
+/// What was found wrong, and what waits for the owner. What stops an agent comes first.
+priv fn Html.needs(mut h: Html, p: core.Project, look: Look, k: Known) {
+    let waiting = k.waiting.clone()
     waiting.sort_by { a, b => std.Ord.cmp(p.entry(b).what is .Asks, p.entry(a).what is .Asks) }
-    h.el("section", "", [("id", "${h.at}broken")]) { h => for f in fallen { h.fell(p, look, f) } }
-    h.el("section", "", [("id", "${h.at}needs")]) { h =>
-        if !waiting.is_empty() { h.put("h2", "", "Needs you") } else if h.at.is_empty() { h.put("p", "s dim", "Nothing needs you.") }
-        for n in waiting.slice(0, std.num.min(look.most, waiting.len())) { h.ask(p, look, n, .None, true) }
+    h.el("section", "", [("id", "${h.at}needs")]) { h => 
+        for n in waiting.slice(0, std.num.min(look.most, waiting.len())) { h.ask(p, look, n, true) }
+        if waiting.len() > look.most { h.put("a", "rest", "${waiting.len() - look.most} more", [("id", "${h.at}needs-more"), ("href", if h.at.is_empty() { "./?all" } else { h.at.clone() })]) }
     }
-    if h.at.is_empty() { h.work(p, look, going) }
-    // By question. What has none stands for itself.
-    let news: Vec<(u64, core.Id, u64)> = []
-    let all = p.listed_in(core.Id.project(), .Question)
-    all.append_move(own(p, core.Id.project()))
-    for id in all {
+    h.el("section", "", [("id", "${h.at}broken")]) { h => for f in p.fallen(k.doubts) { h.fell(p, look, f) } }
+}
+
+/// Answers in which somebody found a mistake that nobody has repaired yet, with the first of them in its words, whatever else goes on there.
+priv fn Html.wrong(mut h: Html, p: core.Project, look: Look, k: Known) {
+    let all: Vec<(core.Id, u64)> = []
+    for kind in [core.Kind.Question, core.Kind.Experiment] {
+        for t in p.listed_in(core.Id.project(), kind) { if p.result(t) is .Some(_) && !k.doubts.contains("$t") && faults(p, stand(p, look, t)).get_cloned(0) is .Some(n) { all.push((t.clone(), n)) } }
+    }
+    if all.is_empty() { return }
+    all.sort_by { a, b => std.Ord.cmp(k.last.get_cloned(b.0), k.last.get_cloned(a.0)) }
+    let most = std.num.min(if look.most == std.u64.MAX { all.len() } else { 3 }, all.len())
+    h.el("section", "", [("id", "wrong")]) { h =>
+        h.el("div", "sec", []) { h => h.put("h2", "", "Don't build on these yet"); h.put("span", "", "${all.len()}") }
+        for (t, n) in all.slice(0, most) { h.row(p, look, k, t, "To repair: ${core.first_sentence(p.text(n)).replace("**", "").replace("`", "")}", "wrong") }
+        if all.len() > most { h.link("rest", "${all.len() - most} more", "./?all") }
+    }
+}
+
+/// Where somebody is at work: who it was last, what they did, and what runs there. Who runs it is who started it.
+priv fn Html.work(mut h: Html, p: core.Project, look: Look, w: core.Busy, going: Vec<Shown>) {
+    // What waits in a queue doesn't run, and others can run something there too.
+    let running = w.going.filter { r => p.instead.get_view(r) is .None }
+    let first = if running.is_empty() { w.going.get_cloned(0) } else { running.get_cloned(0) }
+    let e = p.entry(if first is .Some(r) { p.thread(r).opened } else { w.last })
+    let said = p.did(core.Post { n: w.last, weight: .Happened, id: w.at.clone(), all: [w.last] })
+    let does = if first is .Some(r) {
+        let its = running.filter { r => p.entry(p.thread(r).opened).by == e.by }
+        let more = w.going.len() - std.num.max(its.len(), 1)
+        "${if its.is_empty() { "started $r. It ${p.instead.get_cloned(r) ?? "waits"}" } else { "runs ${core.either(["$r" for r in its], 2)}" }}, for ${core.lasted(p.took(r, look.now))}${if more > 0 { ". $more more there" } else { "" }}"
+    } else if e.what is .Started { "ran a program" } else if e.what is .Opened { "opened it" } else if p.is_said(w.last) { p.verb(w.last).0 } else { said }
+    h.el("a", "row", [("href", "${w.at}"), ("id", "work-${w.at}")]) { h =>
+        h.face(p, e.by, w.at)
+        h.el("div", "", []) { h =>
+            h.put("div", "q", "${p.known_as(e.by, w.at).split(" ")[0]} $does")
+            h.put("div", "a", if w.at == core.Id.project() { "Without an experiment" } else { p.title(w.at) })
+            if going.find({ s => !s.all.is_empty() && w.going.contains(s.all[0].run) }) is .Some(s) { h.spark(s) }
+        }
+        h.put("div", "when", look.said(e.at))
+    }
+}
+
+/// What came since the owner was here last, by question, the last one first: its newest answer, where that stands, and how many there are.
+/// What has no question stands for itself. Then how many older ones they haven't opened.
+priv fn new_answers(p: core.Project, look: Look, k: Known) -> (Vec<(u64, core.Id, u64)>, u64) {
+    let (news, rooms, older): (Vec<(u64, core.Id, u64)>, Vec<core.Id>, u64) = ([], p.listed_in(core.Id.project(), .Question), 0)
+    rooms.append_move(own(p, core.Id.project()))
+    rooms.push(core.Id.project())
+    for id in rooms {
         let inside = if id.kind() == .Question { own(p, id) } else { [] }
         inside.push(id.clone())
-        let fresh = [p.result(t) ?? 0 for t in inside if !k.doubts.contains("$t") && look.is_new(p, t)]
-        fresh.sort()
-        let count = fresh.len()
-        if fresh.try_pop() is .Some(last) { news.push((last, id.clone(), count)) }
+        let unread = inside.filter { t => !k.doubts.contains("$t") && look.is_new(p, t) }
+        let fresh = if look.most == std.u64.MAX { unread.clone() } else { unread.filter { t => look.is_news(p, t) } }
+        older += unread.len() - fresh.len()
+        if fresh.is_empty() { continue }
+        // Its own answer says more than one of its experiments.
+        fresh.sort_by { a, b => std.Ord.cmp((a == id, p.result(a) ?? 0), (b == id, p.result(b) ?? 0)) }
+        let last = fresh[fresh.len() - 1].clone()
+        news.push((p.result(last) ?? 0, last, fresh.len()))
     }
-    if news.is_empty() { return }
     news.sort_by { a, b => std.Ord.cmp(b.0, a.0) }
+    (news, older)
+}
+
+priv fn Html.news(mut h: Html, p: core.Project, look: Look, k: Known, news: Vec<(u64, core.Id, u64)>) {
+    if news.is_empty() { return }
+    let most = std.num.min(if look.most == std.u64.MAX { news.len() } else { NEW_ONES }, news.len())
     h.el("section", "", [("id", "${h.at}answers")]) { h =>
-        // Only if that is so for all of them.
-        h.put("h2", "", if look.looked is .Some(at) && news.all({ x => p.entry(x.0).at.ms > at.ms }) { "New since ${look.said(at)}" } else { "New answers" })
-        let most = std.num.min(std.num.max(look.most / 5, 12), news.len())
-        for (_, id, count) in news.slice(0, most) {
-            h.el("a", "know", [("href", "${h.at}$id"), ("id", "${h.at}at-$id")]) { h =>
-                h.el("b", "", []) { h => h.say(p.title(id)); h.id(id) }
-                h.answer(p, k, Voice.of(p, id), id)
-                h.el("div", "s", []) { h =>
-                    if id.kind() == .Question { h.put("span", "need", core.some(count, "new answer")) }
-                    let (say, colour) = state(p, look, k, id)
-                    h.put("span", colour, " $say")
+        h.el("div", "sec", []) { h => h.put("h2", "", "New answers"); h.put("span", "", ""); if h.at.is_empty() { h.put("button", "bare", "I have read them", [("type", "button"), ("data-read", "all=${p.entries.len()}")]) } }
+        for (n, id, count) in news.slice(0, most) {
+            let room = p.room_of(id)
+            h.el("a", "row", [("href", "${h.at}$id"), ("id", "${h.at}at-$id"), ("title", "$id")]) { h =>
+                h.sign(trust(p, look, k, id))
+                h.el("div", "", []) { h =>
+                    h.put("div", "q", if id == core.Id.project() { "The whole project" } else { p.title(id) })
+                    h.answer(p, k, Voice.of(p, id), id)
+                    if count > 1 || room != id && room != core.Id.project() { h.put("div", "s dim", "${if count > 1 { "${core.some(count - 1, "more new answer")}${if room == id { "" } else { ". " }}" } else { "" }}${if room == id { "" } else { "For: ${p.title(room)}" }}") }
                 }
+                h.put("div", "when", look.said(p.entry(n).at))
             }
         }
         if news.len() > most { h.link("rest", "${news.len() - most} more", if h.at.is_empty() { "./?all" } else { "" }) }
@@ -97,12 +127,12 @@ priv fn Html.news(mut h: Html, p: core.Project, look: Look, k: Known, going: Vec
 
 /// A mistake, what it hit first, and what stands on that.
 priv fn Html.fell(mut h: Html, p: core.Project, look: Look, f: core.Fallen) {
-    let e = p.entry(f.why)
-    h.el("div", "msg found", [("id", "${h.at}fell-${p.name(f.why)}")]) { h =>
-        h.face(p, e.by, e.thread)
+    let (e, key) = (p.entry(f.why), "${h.at}fell-${p.name(f.why)}")
+    h.el("div", "ask fell", [("id", key.clone())]) { h =>
+        h.put("span", "tile i-warn", "")
         h.el("div", "", []) { h =>
-            h.el("div", "who", []) { h => h.name(p, e.by, e.thread); h.say(" "); h.put("span", "bad", if e.what is .Mark { "found a mistake" } else { "took something back" }); h.put("time", "", look.said(e.at)) }
-            if !p.text(f.why).is_empty() { h.long(p, look, Voice.of(p, e.thread), p.text(f.why), e.by, "${h.at}fell-${p.name(f.why)}", 260) }
+            h.put("h3", "", if e.what is .Mark { "A mistake was found" } else { "Something was taken back" })
+            if !p.text(f.why).is_empty() { h.long(p, look, Voice.of(p, e.thread), p.text(f.why), e.by, key, 260) }
             for (say, ids) in [("To be checked again", f.first.clone()), ("Stands on that", f.on.clone())] {
                 if ids.is_empty() { continue }
                 h.el("p", "s", []) { h =>
@@ -112,6 +142,7 @@ priv fn Html.fell(mut h: Html, p: core.Project, look: Look, f: core.Fallen) {
                     if ids.len() > few { h.say(" and ${ids.len() - few} more") }
                 }
             }
+            h.el("p", "s dim", []) { h => h.name(p, e.by, e.thread, h.at.is_empty()); h.say(", ${look.said(e.at)}") }
         }
     }
 }
@@ -122,33 +153,60 @@ pub struct Home { priv h: Html }
 pub fn Home.new(look: Look) -> Home {
     let h = Html.page()
     h.head(look, "projects", "home", [])
-    h.open("main", "scroll", [("id", "room")])
-    if look.projects.is_empty() { h.put("p", "why", "No projects yet. Type hound init in the folder of one.") }
+    h.open("main", "", [("id", "main")])
+    h.put("h1", "", "Projects")
+    if look.projects.is_empty() { h.put("p", "sub", "No projects yet. Type hound init in the folder of one.") }
     Home { h }
 }
 
 pub fn Home.add(mut home: Home, p: core.Project, look: Look) {
+    let k = Known.of(p, look)
     home.h.at = "/${look.name}/"
-    home.h.el("h1", "", []) { h => h.link("", look.name, "") }
-    let going = (p.list("runs") ?? []).len()
-    if !p.entries.is_empty() { home.h.put("p", "s dim", "last ${look.said(p.entry(p.entries.len()).at)}${if going > 0 { ", ${core.some(going, "run")} going" } else { "" }}") }
-    home.h.news(p, look, Known.of(p))
+    home.h.el("h2", "project", []) { h => h.put("span", "logo i-hound", ""); h.link("", look.name, ""); if !p.entries.is_empty() { h.put("small", "", "${if k.busy.is_empty() { "last" } else { "at work," }} ${look.said(p.entry(p.entries.len()).at)}") } }
+    home.h.needs(p, look, k)
+    home.h.news(p, look, k, new_answers(p, look, k).0)
     home.h.at = ""
 }
 
 pub fn Home.done(move home: Home) -> str { home.h.done() }
 
+/// How many have all of the words, not how many stand here.
+priv fn how_many(look: Look, f: core.Found) -> str {
+    if f.counts.is_empty() { return "hound doesn't look for words that stand everywhere." }
+    let (threads, places) = (f.threads.len() + f.more_threads, f.texts.len() + f.more_texts)
+    if threads + places == 0 { return "Nothing in ${look.name} has ${if f.counts.len() == 1 { "this word" } else { "these words" }}." }
+    let all = [core.some(n, what) for (n, what) in [(f.whole_threads, "thread"), (f.whole_texts, "other place")] if n > 0]
+    if all.is_empty() { return "Nothing has all of these words. The closest are here." }
+    "Found in ${std.text.join(all, " and ")}.${if f.whole_threads > f.threads.len() || f.whole_texts > f.texts.len() { " The best of them are here." } else if threads > f.whole_threads || places > f.whole_texts { " The others have only some of the words." } else { "" }}"
+}
+
 /// What the record has about some words: threads first, then single posts and runs.
 pub fn found(p: core.Project, look: Look, words: str, f: core.Found) -> str {
-    let k = Known.of(p)
-    frame(p, look, k, Frame { title: words.clone(), here: "find", side: false }, { h =>
-        h.el("div", "scroll", [("id", "room-talk")]) { h =>
+    let k = Known.of(p, look)
+    frame(p, look, k, Frame { title: words.clone(), here: "find", way: [("Find", "")] }, { h =>
+        h.el("div", "col", [("id", "found")]) { h =>
             h.put("h1", "", words)
-            if f.threads.is_empty() && f.texts.is_empty() { h.put("p", "why", "Nothing in ${look.name} has these words.") }
-            for t in f.threads { h.card(p, look, k, t.row.id) }
+            h.put("p", "sub", how_many(look, f))
+            h.el("section", "", [("id", "threads")]) { h =>
+                for t in f.threads {
+                    // Where it was found, if the words aren't in sight. "e44.1 understood: " says nothing to the owner.
+                    let (shown, line) = ("${p.title(t.row.id)} ${gist(p, t.row.id).0}".lower(), t.line.split(": "))
+                    let why = if !t.without.is_empty() { "Without ${core.either(t.without)}" } else if std.text.split_whitespace(words.lower()).all({ w => shown.contains(w) }) { "" } else { std.text.join(line.slice(1, line.len()), ": ") }
+                    h.row(p, look, k, t.row.id, why)
+                }
+            }
             if f.texts.is_empty() { return }
-            h.put("h2", "", "In runs and posts")
-            for t in f.texts { h.el("p", "li", []) { h => h.el("span", "", []) { h => h.say(core.short(t.line, 200)); h.say(" "); h.link("id", "${t.place}", address(t.place) ?? "./") }; h.put("span", "id", look.said(t.at)) } }
+            h.el("section", "", []) { h =>
+                h.put("h2", "", "In programs and posts")
+                for t in f.texts {
+                    let run: Option<core.Id> = match t.place { .Whole { id } | .Line { run: id, .. } if id.kind() == .Run && p.has(id) => .Some(id.clone()), _ => .None }
+                    h.el("a", "row", [("href", address(t.place) ?? "./"), ("title", "${t.place}")]) { h =>
+                        if run is .Some(r) { h.sign(trust(p, look, k, r)) } else { h.icon("talk") }
+                        h.put("div", if run is .Some(_) { "s m" } else { "s" }, core.short(t.line, 200))
+                        h.put("div", "when", look.said(t.at))
+                    }
+                }
+            }
         }
-    }, { _ => {} })
+    })
 }

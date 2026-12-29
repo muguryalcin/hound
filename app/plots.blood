@@ -34,11 +34,17 @@ fn Loaded.shown(mut p: Loaded, runs: Vec<core.Id>, at: str, want: str, most: u64
     let (names, drawn): (Vec<str>, Vec<str>) = (core.all_numbers(all), [])
     if runs.len() > most { return page.Shown { all, of: runs.len(), names, drawn, at: at.clone() } }
     if names.contains(want) { drawn.push(want.clone()) }
+    let results = all.filter { s => !p.is_check(s.run) }
     // Three hundred lines weigh as much as the rest of the page three times over.
-    let plots = if all.len() > page.MANY { 1u64 } else { 2 }
-    for name in names { if drawn.len() < plots && core.weight(name) > 0 && !core.is_table(all, name) && !drawn.contains(name) { drawn.push(name.clone()) } }
+    for name in core.telling_ones(results) { if drawn.len() < (if all.len() > page.MANY { 1 } else { 2 }) && !drawn.contains(name) { drawn.push(name.clone()) } }
     p.read_curves_of(mut all, drawn)
     page.Shown { all, of: runs.len(), names, drawn, at: at.clone() }
+}
+
+/// What a check of the project prints is about the code and no result.
+fn Loaded.is_check(p: Loaded, run: core.Id) -> bool needs { std.sys.Fs } {
+    let command = " ${std.text.join(p.project.started(run).command, " ")} "
+    checks_of(p.options.top).any { check => command.contains(" $check ") }
 }
 
 fn Loaded.read_curves_of(p: Loaded, mut all: Vec<core.Sample>, names: Vec<str>) needs { std.sys.Fs } {

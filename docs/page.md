@@ -8,73 +8,111 @@ requests can make the page wait, but not the commands.
 | Address | What it is |
 |---|---|
 | `/`, `/P/` | all projects, and what needs the owner now in one |
-| `/P/q9`, `/P/project` | the room of a question, and the one of the project for what has no question |
-| `/P/e48`, `/P/r213` | the same room with this experiment or run open beside it. `?wide` leaves the room out, `?all` shows what is cut |
-| `/P/graph?open=q5&at=e48` | how the experiments hang together, with the lane of `q5` open and `e48` beside it |
+| `/P/project` | what is known in the project, its questions, and the experiments without one |
+| `/P/q9`, `/P/e48`, `/P/r213` | the page of a question, an experiment or a run. `?all` shows what is cut |
+| `/P/e48?to=e48.7` | the same page with this post and what was said about it beside the text, and a field that answers it. `?to=r213:41` or `?to=train.py:41` writes to a line, and `&wrong` asks why it is wrong |
+| `/P/graph?open=q5&at=e48` | how the experiments hang together, with the lane of `q5` open and `e48` in short beside it |
 | `/P/c5?at=120#120` | a chat, with the 200 steps around this one. `?out=120` is all of one step as plain text |
 | `/P/find?q=leak` | the threads, runs and posts that have these words. Outputs, files and chats only `hound find` reads |
 | `/P/r213?line=41#out` | a run with what it printed around line 41. Lines count as a terminal shows them, everywhere |
 | `/P/compare?of=e2,e3,r9` | their curves in one plot, the pictures with the same name, of each thread the newest, and a row for each run |
 | `/P/e48?plot=val.loss` | the same page with the plot of this number first |
 | `/P/own?at=r7:view.html@3fa9...` | the page of an agent in a post, for its frame |
-| `/P/e48?to=e48.7#e48.7`, `?ask=e48.9` | the field answers this post, the dock shows this one of the things that wait. `?to=r213:41` or `?to=train.py:41` writes to a line, and `&wrong` asks why it is wrong |
 | `/P/view?name=loss`, `/P/rows?view=loss&of=e48` | a view of the owner for the frame, and its runs as JSON |
 | `/P/file?at=train.py:41` | a file of the project now, with `&of=r213` as this run found it |
 | `/P/changes?since=N&of=e48` | waits until the page of `e48` would look different, 25 s at most |
-| `/P/do`, `/P/seen?e48=N` | a click as a list of words, and up to where the owner has read. `seen?looked=` only says that they looked, and `&all` counts for all experiments of a room |
+| `/P/do`, `/P/seen?e48=N` | a click as a list of words, and up to where the owner has read. `seen?all=N` counts for every thread, and `seen?looked=` only says that they looked |
 
-Four pages can wait at the same time, the next one is told to come again. With `HOUND_CLOCK=2026-12-28T17:40:00Z` a
-server takes that for now on its pages, so that `./see` can compare pictures. Everything else keeps the real time.
-Without Chrome or Chromium `./see` compares only what commands print, and says so.
+Four pages can wait at the same time, the next one is told to come again. With `HOUND_CLOCK=2026-12-28T17:40:00Z` a server
+takes that for now on its pages, so that `./see` can compare pictures. Everything else keeps the real time. Without Chrome
+or Chromium `./see` compares only what commands print, and says so. `tests/clicks.py` clicks and types in a real Chrome
+while an agent goes on with its work.
 
 **What it says.** Every sentence comes from the record. Only what a project is about can also come from outside: if nobody
-wrote it with `hound`, it is the first paragraph in the first 8 KB of its `README.md`. 
-**The first page** says what happened, and what now: what `hound done project "..."` wrote and when, what fell, what needs the owner,
-where somebody is at work, and the questions with new answers. At work is a thread where something runs, or where an agent did something in the last 15 minutes
-and no answer or end of a check came since. A thread is new as long as an agent wrote something in it
-after its page was open. Under the owner's words stands who saw them first, or that nobody has yet. Under an answer stands what the
-checks say about the code, if one ever ran. That is compared beside the loop when the page opens and after every new entry, so
-on a page that stays open it can be older than the files. The three dots hide or delete a thread and take
-back or delete a post. Behind them "This is wrong" opens the field for the reason. A click on the number of a line opens it for that line. For a file that goes to the experiment that
-last read it. hound keeps the content that the page shows, so the comment finds its line when the file has changed. On a phone there is no "New question". The dots open without a script, but every click that changes something needs it, and so do the
-live updates. The page of all projects only shows.
+wrote it with `hound`, it is the first paragraph in the first 8 KB of its `README.md`.
 
-**Rooms and threads.** The page has the areas `#rail`, `#room` and then `#side` or `#panel`. Every link works without the
-script. With it a click fetches the page and swaps the areas by their ids, so the room stays where it was scrolled.
-`core/room.blood` decides what the talk is: what somebody said, what only happened, and what stands below what. Small things
-of one author in a row are one line, and what an agent decided, understood or wrote within ten minutes is one post. All runs between two posts are one line, whoever
-started them. The comments of a check are one post with a line for each, the answers of one agent to them another one, and each answer also stands below its comment. A
-message of the owner that started several experiments stands in full only in the room. A long text shows its beginning, and a page only
-its newest part. The rest is behind "show all". What waits for the owner stands above the field to write, one at a time.
-What is half written is kept in the browser's tab, by the name of the post or thread it answers. If a question is over while somebody
-answers it, their words go to the field for everybody, but the cursor doesn't. `@` in the field lists the agents that can be called.
-Under 1,240 pixels `#side` folds to the line `#fold` under the head, and opens over the page.
+**One page shows one thing.** On the left (`#rail`) are the ways through a project: Now, Questions, Graph, Find, the questions
+without an answer, and who is at work, which Now itself has in its middle. The rest (`#main`) is one thing, with the way to it above.
+
+**Now** says what needs the owner, with the buttons that answer it, and how many answers came since their last visit.
+Half an hour without a look ends a visit, so what is new stays new while they read it. Then: what was found to be wrong
+and what stands on that, at most five of the new answers, one line for each question, a button for the older ones that
+they never opened, up to three answers with a mistake that nobody has repaired yet ("Don't build on these yet"), and last
+where somebody is at work. An answer is new until its page was open or somebody clicked "I have read them". At work is a
+thread where something runs, or where an agent did something in the last 15 minutes and no answer or end of a check came
+since. The page of all projects shows what needs the owner and the new answers of each project, five of both, and changes
+nothing.
+
+**A thread** always has the same order. Under its title stands a coloured label that says how far one can trust it, with
+who worked on it, how much there is and when somebody last did something. Then come whose idea it was and what the agent
+understood, the answer with what nobody tested, what needs the owner here, what others found in their words (what is
+open, and the rest behind a click), what is different from the experiment before, its experiments or its output, plots, pictures and
+views, what was decided without them, how it went, and the field to write. Everything one only looks up is behind
+"Details" (`#beside`): how sure the answer is, what it rests and builds on, which rules hold, and everybody who worked
+here. When somebody opens a comment it stands beside the text, with all that was said about it and the field to answer it.
+In a narrow window both lie over the text as a card. Until somebody has checked the answer, the line of the project's own
+checks stands under it. A list has the question, what came out and when somebody last worked there, the latest first.
+
+**How it went** is told in rounds (`core/round.blood`). A round is what one agent did without a break of an hour. It is
+one line that counts what came of it, and opens to its programs, comments, decisions and texts. What the owner wrote
+stands open between them. Of more than six only the last three are in sight. If at least two took turns, a table above
+shows who did what in which round, for the last 15 rounds that brought something, but not in a narrow window. `core/room.blood` decides what is one
+post and what stands below what: runs of one author in a row, the comments of a check, what an agent wrote within ten
+minutes. An answer stands below its comment. What the owner says about anything else stands for itself, so nobody has to
+open something to find it. A message of the owner that started several experiments stands in full only in the question. A
+long text shows its beginning, and a page only the newest part of a long talk. The rest is behind "show all".
+
+**Writing.** What is half written is kept in the browser's tab, by the name of the post or thread it answers. If a
+question is over while somebody answers it, its card stays until they send it, empty it or go to another page. `@` in the field lists the agents
+that can be called. Under the owner's words stands who saw them first, or that nobody has yet. The three dots hide or
+delete a thread and take back or delete a post. Behind them "This is wrong" opens the field for the reason. A click on the
+number of a line opens it for that line. For a file that goes to the experiment that last read it. hound keeps the content
+that the page shows, so the comment finds its line when the file has changed.
+
+Links and dots work without the script. With it a click fetches the page and swaps only what is different, by the ids, so
+everything stays where it was scrolled. What somebody writes in, points at or reads stays where it is when the page
+changes, and a button that is new or had to move takes no click for 0.7 s: otherwise "Yes" could land on another question. Every
+click that changes something needs the script, and so do the live updates. What the checks say about the code of an answer
+is compared beside the loop when the page opens and after every new entry, so on a page that stays open it can be older
+than the files.
 
 **Roles.** `Project.role` in `core/room.blood` says who somebody is in a thread. Who opened it and left the work to others is the lead, who only read
 and commented the checker, who began after the first comment and repaired something the repairer. Everybody else has the name of their program, also "c1 or a helper", because hound doesn't know who of them it was. Each role has one face and one
 colour. The chat stands behind it as a link.
 
-**Words of trust.** The head of an experiment, its card, the graph and the first page have the line of `core/stand.blood`, the same as `hound read`. "Check again" stands before it if the answer rests on a mistake. "Checked" stands only at an answer that somebody began to
-read after it was written. A comment says which run it was repaired in and how that ended, and the post of the repair counts one whose run failed as a try, and says so if nobody has checked it again.
+**Signs of trust.** The sign before a thread says how sure its answer is, by its shape and its colour: a full circle for
+checked with nothing open, a ring with a tick for checked but changed since, a grey ring for not checked, half a circle
+for at work, a dashed ring for no answer, red for an answer with an open mistake or one that stands on something wrong, and
+a question mark for what needs the owner. Without an answer nothing is red. A question is as sure as all its answered
+experiments and those that its answer names. If one of them has an open mistake it is grey and names it, and it is red
+only if its own answer doesn't hold. A program that somebody stopped has the dashed ring. The page of the project
+explains the signs at its end. The words for it are those of `core/stand.blood`, the same as in `hound read`. "Checked"
+stands only at an answer that somebody began to read after it was written. A comment says which run it was repaired in and
+how that ended. A repair whose run failed counts as a try until somebody has checked the answer again.
 
-**Graph.** A lane for each question, its experiments beside it, and a line from each to what builds on it, also to one that its opening sentence (`--own`) names. Lines between two questions are faint until somebody points at one of their ends. The column is one more
-than that of the deepest one it builds on. What builds on nothing is in the first. In its lane an experiment hangs on one ground: from the same question,
-then the deepest, then the latest. The head of an experiment follows the same rule, `Project.ties`. Of two
-that name each other the later one builds on the earlier one. A lane folds to dots if every answer in it was read, nothing in it has to be repaired or checked again, is running or without an
-answer, and nothing waits for the owner. In each column it shows the latest 16 dots and counts the others. Only experiments in the lists are
-drawn: what builds on a run without an experiment, on a question or on something hidden has no line for that. The head of its thread
-names it, and so does `hound show graph`. The head names three of each and counts the others. A click on a card opens the thread beside the graph.
+**Graph.** A lane for each question, its experiments beside it as cards with their sign and what they ask, and a line from
+each to what builds on it, also to one that its opening sentence (`--own`) names. Lines between two questions only show
+when somebody points at one of their ends or has opened it. The column is one more than that of the deepest one it builds on. What builds on nothing is in the first. In its
+lane an experiment hangs on one ground: from the same question, then the deepest, then the latest. The facts beside an
+experiment follow the same rule, `Project.ties`. Of two that name each other the later one builds on the earlier one.
+Lanes with lines come first. A lane shows cards if something in it needs the owner, has to be repaired or is at work, or
+if an answer with a line came since the last visit. The others are folded to dots. In each column it shows the latest 16 dots and counts the
+others. Only experiments in the lists are drawn: what builds on a run without an experiment, on a question or on something
+hidden has no line for that. Its own page names it, and so does `hound show graph`. A click on a card shows what came
+out beside the graph, and from there it opens.
 
-**Plots.** The page of a run or an experiment shows the two most telling numbers, with more than 60 runs only a link to all
-of them side by side. There it is one number with more than 100 runs. The others are links.
-A number with one value in each run is a point for each run, over the setting that changes if it is only one, not
-counting the seed. Everything else is a line, over the column `step` or `epoch` of its file if all runs have one that
-tells their rows apart, else over the rows. A table that a run printed is no line: several columns in the same rows, and none that counts steps,
-epochs or time. At most the last 300 runs are drawn, and a line above says how many there are, and
-which of them have no such number, a gap of NaN in between, or no points because of too many columns. What failed, is
-hidden or doesn't stand is drawn hollow, never left out. An experiment has one colour, the seventh and later ones are
-grey. The server draws finished SVG from `points.json`. While somebody looks at a run that goes on, its numbers are
-read again every 5 s, or less often if reading takes over half a second.
+**Plots.** The page of a run or an experiment shows the two most telling numbers, with more than 60 runs only a link to
+all of them side by side. There it is one number with more than 100 runs. The others are links. `core/plot.blood` picks
+them: never one that doesn't change, and one whose name says nothing only as a curve over steps. Three to nine values that
+no step counts aren't drawn either, and what the checks of the project print never is: such a run shows its output first.
+A number with one value in each run is a point for each run, over the setting that changes if it is only one, not counting
+the seed. Everything else is a line, over the column `step` or `epoch` of its file if all runs have one that tells their
+rows apart, else over the rows. A table that a run printed is no line: several columns in the same rows, and none that
+counts steps, epochs or time. At most the last 300 runs are drawn, and a line above says how many there are, and which of
+them have no such number, a gap of NaN in between, or no points because of too many columns. What failed, is hidden or
+doesn't stand is drawn hollow, never left out. An experiment has one colour, the seventh and later ones are grey. The
+server draws finished SVG from `points.json`. While somebody looks at a run that goes on, its numbers are read again every
+5 s, or less often if reading takes over half a second.
 
 **Pieces.** What an agent writes can show more than words: `![caption](r7:loss.png)` a picture, `rows.csv` a table, `split.py#40-52`
 lines of code, `page.html` a page of its own, and the blocks `mermaid` and `chart`. All of it is in the text of the post, so there
@@ -102,5 +140,5 @@ on to the right name. Everything needs the key from `server.json`, which `hound 
 stays there as a cookie. That stops other users of the machine. It doesn't stop a program of the same user: it can read
 the key and then click like the owner. So a click is a record and no proof.
 
-A file of the project is never a page of ours. Texts are shown as text, pictures get no scripts and an origin of
-their own, everything else is a download. Links and `..` are followed first, and what lies outside is refused.
+A file of the project is never a page of ours. Texts are shown as text, pictures get no scripts and an origin of their
+own, everything else is a download. Links and `..` are followed first, and what lies outside is refused.

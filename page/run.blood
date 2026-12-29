@@ -20,66 +20,73 @@ pub struct Ran {
     pub line: u64 = 0
 }
 
-/// How a run ended, in the head of its thread.
+/// How a run ended in one sentence, why somebody started it, and whether the same command went well later.
 fn Html.ended(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
     if p.state(id) == .Deleted { return }
-    let (start, by) = (p.started(id), p.entry(p.thread(id).opened))
-    let ((end, colour), took) = (outcome(p.row(id, k.doubts, k.waiting).end.split(",")[0]), core.lasted(p.took(id, look.now)))
-    h.put("p", "a $colour", if p.instead.get_view(id) is .Some(does) { "It $does, for $took" } else if end == "running" { "Running for $took" } else if end == "ok" { "Went well in $took" } else { "${end[0..1].upper()}${end[1..]} after $took" })
-    let dir = "${start.copy} ${start.dir}".trim().clone()
-    h.el("p", "meta", []) { h => h.put("b", "", p.known_as(by.by)); h.say(" started it"); if by.from is .Some(step) { h.say(" in "); h.link("u", "$step", address(step) ?? "") }; h.say(", ${look.said(by.at)}, on ${start.host}${if dir.is_empty() { "" } else { " in $dir" }}${if start.because.is_empty() { "" } else { ". Because: ${start.because}" }}") }
-    let set = p.said_in_files(id)
-    if !set.is_empty() { h.put("p", "meta", "Settings from its files: $set") }
-    for n in p.posts(id) { if p.entry(n).what is .Judged { .. } { h.put("p", "s bad", p.text(n)) } }
+    let (start, (end, colour), took) = (p.started(id), outcome(p.row(id, k.doubts, k.waiting).end.split(",")[0]), core.lasted(p.took(id, look.now)))
+    h.el("section", "ended", [("id", "answer")]) { h =>
+        h.el("p", "first", []) { h => h.sign(trust(p, look, k, id)); h.say(if p.instead.get_view(id) is .Some(does) { "It $does, for $took" } else if end == "running" { "Running for $took" } else if end == "ok" { "Went well in $took" } else { "${end[0..1].upper()}${end[1..]} after $took" }) }
+        let later: Option<core.Id> = if colour == "bad" { p.alike(start, std.u64.MAX).find({ r => r.number() > id.number() && p.row(r, k.doubts, k.waiting).end.starts_with("ok") }) } else { .None }
+        if later is .Some(r) { h.el("p", "s", []) { h => h.names(p, id, "The same command went well later, in $r.") } }
+        if !start.because.is_empty() { h.put("p", "s dim", "Because: ${start.because}") }
+        for n in p.posts(id) { if p.entry(n).what is .Judged { .. } { h.put("p", "note bad", p.text(n)) } }
+    }
 }
 
-/// Its numbers, what it printed and its files.
-fn Html.ran(mut h: Html, p: core.Project, look: Look, id: core.Id, r: Ran, shown: Option<Shown>) {
-    if shown is .Some(s) && !s.all.is_empty() && !s.names.is_empty() {
-        h.plots(p, s)
+/// Who started a run and where, its settings, and what it did to files.
+fn Html.run_facts(mut h: Html, p: core.Project, look: Look, id: core.Id, r: Ran) {
+    let (start, by, set) = (p.started(id), p.entry(p.thread(id).opened), p.said_in_files(id))
+    h.fact("Started by") { h => h.face(p, by.by, id); h.name(p, by.by, id); h.put("small", "", look.said(by.at)) }
+    if by.from is .Some(step) { h.fact("In the chat") { h => h.link("u", "$step", address(step) ?? "") } }
+    h.fact("On") { h => h.say(start.host) }
+    let dir = "${start.copy} ${start.dir}".trim().clone()
+    if !dir.is_empty() { h.fact("In") { h => h.say(dir) } }
+    if !set.is_empty() { h.fact("Settings") { h => h.say(set) } }
+    for (what, paths, link) in [
+        ("Read", r.read.clone(), "file?of=$id&at="), ("Read later", r.late.clone(), "file?of=$id&at="), ("New since", r.new.clone(), "file?at=")
+        ("Changed", r.changed.clone(), "file?at="), ("Gone since", r.gone.clone(), "file?of=$id&at=")
+    ] {
+        let most = std.num.min(if look.most == std.u64.MAX { look.most } else { 8 }, paths.len())
+        for i in 0..most { h.fact(if i == 0 { what } else { "" }) { h => h.jump(link, paths[i]) } }
+        if paths.len() > most { h.fact("") { h => h.link("u", "${paths.len() - most} more", "$id?all") } }
     }
+    if !r.partly.is_empty() { h.fact("Not seen") { h => h.say(r.partly) } }
+}
+
+/// Its numbers, its pictures and what it printed. Of one that failed, and of a check of the project, the end of that says most.
+fn Html.ran(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, r: Ran, shown: Option<Shown>) {
+    let first = trust(p, look, k, id).0 == "bad" || shown is .None
+    if first { h.printed(id, r) }
+    if shown is .Some(s) && !s.all.is_empty() && !s.names.is_empty() { h.plots(p, s) }
     let pictures = p.pictures(id)
     if !pictures.is_empty() {
         h.el("section", "", [("id", "pictures")]) { h =>
-            h.put("h2", "", if r.pictures > pictures.len() { "The newest ${pictures.len()} of ${r.pictures} pictures that were made while it was going" } else { "Pictures that were made while it was going" })
+            h.put("h2", "", "Pictures that it made${if r.pictures > pictures.len() { ", ${pictures.len()} of ${r.pictures} kept" } else { "" }}")
             let few = std.num.min(3, pictures.len())
             h.el("div", "pics", []) { h => for x in pictures.slice(0, few) { h.el("figure", "", []) { h => h.picture(x, x.path); h.put("figcaption", "", x.path) } } }
             if few < pictures.len() { h.el("p", "s", []) { h => for x in pictures.slice(few, pictures.len()) { h.link("u", x.path, kept_at(x)); h.say(" ") } } }
         }
     }
+    if !first { h.printed(id, r) }
+}
+
+priv fn Html.printed(mut h: Html, id: core.Id, r: Ran) {
     h.el("section", "", [("id", "printed")]) { h =>
-        h.el("h2", "", []) { h =>
-            h.say(r.head())
-            if r.line > 0 { h.link("u", "the end", "$id"); h.say(" ") }
+        h.el("div", "sec", []) { h =>
+            h.put("h2", "", r.head())
+            h.put("span", "", "")
+            if r.line > 0 { h.link("u", "the end", "$id") }
             if !r.printed.is_empty() { h.link("u", "all of it", "$id?out") }
         }
         if !r.printed.is_empty() { h.numbered("out", r.printed, r.first, r.line, { n => .Line { run: id.clone(), line: n } }) }
-    }
-    let files: Vec<(str, Vec<str>, str)> = [
-        ("It read", r.read.clone(), "file?of=$id&at="), ("It read later", r.late.clone(), "file?of=$id&at="), ("New since then", r.new.clone(), "file?at=")
-        ("Changed meanwhile", r.changed.clone(), "file?at="), ("Gone since then", r.gone.clone(), "file?of=$id&at=")
-    ]
-    files = files.filter { f => !f.1.is_empty() }
-    if files.is_empty() && r.partly.is_empty() { return }
-    h.el("section", "", [("id", "files")]) { h =>
-        h.put("h2", "", "Files")
-        for (what, paths, link) in files {
-            h.el("p", "s", []) { h =>
-                h.put("span", "dim", "$what ")
-                let most = std.num.min(look.most, paths.len())
-                for i in 0..most { if i > 0 { h.say(", ") }; h.jump(link, paths[i]) }
-                if paths.len() > most { h.say(" "); h.link("rest", "${paths.len() - most} more", "$id?all") }
-            }
-        }
-        if !r.partly.is_empty() { h.put("p", "s dim", "Not seen: ${r.partly}") }
     }
 }
 
 priv fn Ran.head(r: Ran) -> str {
     if r.printed.is_empty() { return "It has printed nothing" }
-    if r.line >= r.first + r.printed.len() { return "It has not printed a line ${r.line}. This is its end " }
-    if r.line > 0 { return "What it printed around line ${r.line} " }
-    if r.first > 1 { "The last lines it printed " } else { "What it printed " }
+    if r.line >= r.first + r.printed.len() { return "It has not printed a line ${r.line}. This is its end" }
+    if r.line > 0 { return "What it printed around line ${r.line}" }
+    if r.first > 1 { "The last lines it printed" } else { "What it printed" }
 }
 
 fn kept_at(x: core.Kept) -> str { address(.File { path: x.path.clone(), line: 0, print: x.print.clone() }) ?? "" }
@@ -95,12 +102,13 @@ priv fn Html.numbered(mut h: Html, id: str, lines: Vec<str>, first: u64, line: u
 
 /// A text file of the project. `line` is marked, 0 marks none, `when` says from when the content is, and words about it go to `id`.
 pub fn file(p: core.Project, look: Look, path: str, line: u64, text: str, when: str, id: core.Id, print: str) -> str {
-    frame(p, look, Known.of(p), Frame { title: path.clone(), here: "file", of: "file", side: false }, { h =>
+    frame(p, look, Known.of(p, look), Frame { title: path.clone(), here: "file", way: [(path.clone(), "")], of: "file" }, { h =>
         // Without its content nobody could tell later which line was meant.
         if !print.is_empty() { h.here = "$id" }
-        h.el("div", "scroll", [("id", "room-talk")]) { h =>
-            h.el("h1", "cmd", []) { h => h.say("$path "); h.put("span", "id", when) }
+        h.el("div", "col wide", [("id", "file")]) { h =>
+            h.put("h1", "cmd", path)
+            h.put("p", "sub", "${when[0..1].upper()}${when[1..]}")
             h.numbered("text", text.lines(), 1, line, { n => .File { path: path.clone(), line: n, print: print.clone() } })
         }
-    }, { _ => {} })
+    })
 }

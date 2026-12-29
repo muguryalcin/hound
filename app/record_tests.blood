@@ -54,3 +54,17 @@ test "entries are on the disk after a flush" {
         assert on_disk() == "somebody else"
     }
 }
+
+priv fn minute(m: i64) -> core.Time { core.Time { ms: 1_700_000_000_000 + m * 60_000 } }
+
+test "what is new stays new during a visit, and half an hour without a look ends it" {
+    provide { std.sys.MemFs } {
+        let _ = loaded(FORMAT_LINE)?
+        let l = Loaded.load("/h", "birds")?
+        for m in [0i64, 10, 35] { l.sees([], 0, minute(m)) }
+        assert l.last_visit(minute(36)) is .None
+        assert l.last_visit(minute(90)) == .Some(minute(35))
+        for m in [90i64, 100] { l.sees([], 0, minute(m)) }
+        assert l.last_visit(minute(101)) == .Some(minute(35))
+    }
+}

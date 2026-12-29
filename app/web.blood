@@ -47,10 +47,10 @@ fn Server.visit(mut s: Server, desk: u64, socket: i32, a: http.Ask) -> Option<ht
         if a.path == "/" {
             let look = s.look("")
             let home = page.Home.new(look)
-            for t in look.projects { if (try s.projects.get(t.name)) is .Ok(p) { home.add(p.project, page.Look { name: t.name.clone(), seen: p.seen(), most: 5, ..look.clone() }) } }
+            for t in look.projects { if (try s.projects.get(t.name)) is .Ok(p) { home.add(p.project, page.Look { name: t.name.clone(), seen: p.seen(), looked: p.last_visit(look.now), most: 5, ..look.clone() }) } }
             return .Some(http.whole("text/html", home.done()))
         }
-        if a.path == "/page.css" { return .Some(http.whole("text/css", "${page.CSS}${page.PIECES}${page.GRAPH_CSS}")) }
+        if a.path == "/page.css" { return .Some(http.whole("text/css", page.css())) }
         if a.path == "/page.js" { return .Some(http.whole("text/javascript", "${page.JS}${page.GRAPH_JS}")) }
         if parts.len() == 2 && name == plain_name(name) { return .Some(http.Reply { also: [("Location", "/$name/")], ..http.said("303 See Other", "") }) }
         if parts.len() != 3 || name != plain_name(name) { return .Some(nothing(a.path)) }
@@ -89,7 +89,7 @@ priv fn Server.look(s: Server, name: str) -> page.Look needs { std.sys.Clock, st
     for (other, p) in s.projects.entries() {
         let last = p.project.entries.len()
         tabs.push(page.Tab {
-            name: other.clone(), waiting: p.project.waiting().len(), running: (p.project.list("runs") ?? []).len()
+            name: other.clone(), waiting: p.project.waiting().len()
             last: if last == 0 { .None } else { .Some(p.project.entry(last).at) }
         })
     }
@@ -98,9 +98,10 @@ priv fn Server.look(s: Server, name: str) -> page.Look needs { std.sys.Clock, st
     if name.is_empty() { tabs.sort_by { a, b => std.Ord.cmp((b.waiting > 0, ms(b.last)), (a.waiting > 0, ms(a.last))) } } else { tabs.sort_by { a, b => std.Ord.cmp(a.name, b.name) } }
     // Pictures of a page can only be compared if they are taken at the same time.
     let at = std.time.parse_rfc3339(std.sys.Env.var("HOUND_CLOCK") ?? "") ?? std.sys.Clock.wall()
-    let (seen, visits, looked): (Map<core.Id, u64>, Map<core.Id, core.Time>, Option<core.Time>) = (Map.new(), Map.new(), .None)
-    if (try s.projects.get(name)) is .Ok(p) { seen = p.seen(); visits = p.visits(); looked = p.last_look() }
-    page.Look { name: name.clone(), now: core.Time { ms: at.ns / 1_000_000 }, zone: (std.sys.Clock.zone_offset(at) ?? 0) / 60, seen, visits, looked, projects: tabs }
+    let (seen, looked): (Map<core.Id, u64>, Option<core.Time>) = (Map.new(), .None)
+    let now = core.Time { ms: at.ns / 1_000_000 }
+    if (try s.projects.get(name)) is .Ok(p) { seen = p.seen(); looked = p.last_visit(now) }
+    page.Look { name: name.clone(), now, zone: (std.sys.Clock.zone_offset(at) ?? 0) / 60, seen, looked, projects: tabs }
 }
 
 priv fn ms(at: Option<core.Time>) -> i64 { if at is .Some(t) { t.ms } else { 0 } }
@@ -108,27 +109,21 @@ priv fn ms(at: Option<core.Time>) -> i64 { if at is .Some(t) { t.ms } else { 0 }
 /// One address inside of a project.
 priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) -> http.Reply needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
     if has(a, "all") { look.most = std.u64.MAX }
-    look.wide = has(a, "wide")
-    look.ask = a.word("ask")
     look.to = a.word("to")
     look.wrong = has(a, "wrong")
-    // A page that swaps its parts looked just now itself, so it says what was new when it was opened: `e48:120:1754000000000`.
-    for one in a.word("seen").split(" ") {
-        let parts = one.split(":")
-        if parts.len() != 3 { continue }
-        let (n, ms) = (http.number(parts[1]), http.number(parts[2]).to_i64())
-        if parts[0] == "looked" { look.looked = if ms > 0 { .Some(core.Time { ms }) } else { .None } }
-        if core.Id.parse(parts[0]) is .Some(id) { look.seen.insert(id.clone(), n); if ms > 0 { look.visits.insert(id, core.Time { ms }) } else { let _ = look.visits.remove(id) } }
-    }
+    // A page that swaps its parts looked just now itself, so it says what was new when it was opened: `e48:120`.
+    let held = a.word("seen").split(":")
+    if held.len() == 2 && core.Id.parse(held[0]) is .Some(id) { look.seen.insert(id, http.number(held[1])) }
     if leaf.is_empty() {
-        look.intro = p.introduction() ?? ""
         look.mark = p.mark("project")
         look.pieces = p.pieces(core.Id.project(), look)
         return http.whole("text/html", page.now(p.project, look, p.framed(core.Id.project()), [p.shown([w.going[0].clone()], "", "") for w in p.project.busy(look.now) if !w.going.is_empty()]))
     }
     if leaf == "graph" {
         look.mark = p.mark("project")
-        let at: Option<page.Open> = if core.Id.parse(a.word("at")) is .Some(id) && id.kind() != .Chat && p.project.has(id) { .Some(p.beside(id, mut look, a)) } else { .None }
+        let at = core.Id.parse(a.word("at"))
+        if at is .Some(id) && (id.kind() == .Chat || !p.project.has(id)) { at = .None }
+        look.pieces = p.pieces(at ?? core.Id.project(), look)
         return http.whole("text/html", page.graph(p.project, look, [id for name in a.word("open").split(",") if core.Id.parse(name) is .Some(id)], at))
     }
     if leaf == "find" {
@@ -140,10 +135,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
     if leaf == "seen" && a.post {
         let word = a.query.split("=")
         let n = http.number((word.get_cloned(1) ?? "").split(".")[0].split("&")[0])
-        if word[0] == "looked" { p.sees(core.Id.project(), 0, look.now); return http.said("200 OK", "") }
-        let id = p.project.named(word[0])?
-        p.sees(id, n, look.now)
-        if has(a, "all") { for t in p.project.within(id) { if id != core.Id.project() || p.project.room_of(t) == id { p.sees(t, n, look.now) } } }
+        p.sees(if word[0] == "looked" { [] } else if word[0] == "all" { [t.id.clone() for t in p.project.threads] } else { [p.project.named(word[0])?] }, n, look.now)
         return http.said("200 OK", "")
     }
     let want = a.word("plot")
@@ -173,6 +165,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
 /// What a page shows of a thread besides the record.
 priv fn Loaded.beside(mut p: Loaded, id: core.Id, mut look: page.Look, a: http.Ask) -> page.Open needs { Machine } {
     if p.checked.get_cloned(id) is .Some(c) { look.checks = c.lines }
+    if id == core.Id.project() && p.project.result(id) is .None { look.intro = p.introduction() ?? "" }
     p.read_lines(id)
     look.lines = p.lines.clone()
     look.pieces = p.pieces(id, look)
@@ -181,7 +174,7 @@ priv fn Loaded.beside(mut p: Loaded, id: core.Id, mut look: page.Look, a: http.A
     let shown = p.shown(runs, "$id?", a.word("plot"), look.most)
     let ran: Option<page.Ran> = if id.kind() == .Run { .Some(p.ran(id, http.number(a.word("line")))) } else { .None }
     let (files, more_files) = p.files_in(id)
-    page.Open { id: id.clone(), ran, shown: .Some(shown), views: p.framed(id), changed: p.changed(id), files, more_files }
+    page.Open { id: id.clone(), ran, shown: if id.kind() == .Run && p.is_check(id) { .None } else { .Some(shown) }, views: p.framed(id), changed: p.changed(id), files, more_files }
 }
 
 /// What the README of the project says first.

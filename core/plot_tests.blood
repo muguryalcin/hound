@@ -68,6 +68,23 @@ test "what is not drawn is said" {
     assert count_runs(all, 5) == "5 runs, 1 of them failed, 1 stopped"
 }
 
+/// The numbers that a page draws by itself of runs that printed these.
+priv fn telling_of(move runs: Vec<(Sample, Numbers)>) -> str {
+    let all = [r.0.clone() for r in runs]
+    give_numbers(mut all, [r.1.clone() for r in runs])
+    std.text.join(telling_ones(all), " ")
+}
+
+test "a page draws by itself only what says something" {
+    let (one, other) = ("{\"acc\": 0.5, \"cells\": 7, \"epoch\": 1}", "{\"acc\": 0.6, \"cells\": 9, \"epoch\": 2}")
+    // What never changes is no picture, and a name that says nothing is one only as a curve over steps.
+    assert telling_of([sample(1, "fit --lr 1", one), sample(2, "fit --lr 2", one)]) == "" && telling_of([sample(1, "fit --lr 1", one), sample(2, "fit --lr 2", other)]) == "acc"
+    assert telling_of([sample(1, "fit", "$one\n$other")]) == "acc cells" && telling_of([sample(1, "fit", "{\"cells\": 7}\n{\"cells\": 9}")]) == ""
+    // Two lines that nothing counts are no curve, and ten are.
+    let few = "{\"acc\": 0.5}\n{\"acc\": 0.6}\n"
+    assert telling_of([sample(1, "fit", few)]) == "" && telling_of([sample(1, "fit", std.text.repeat(few, 5))]) == "acc"
+}
+
 priv fn of(file: str, name: str) -> Series { Series { file: file.clone(), name: name.clone(), count: 1 } }
 
 test "a name that a run has in two files says which one, and the most telling come first" {

@@ -30,14 +30,21 @@ pub struct Shown {
 priv fn place(x: f64) -> str { let s = ""; std.text.push_f64_trimmed(mut s, x, 1); s }
 
 fn Html.plots(mut h: Html, p: core.Project, s: Shown) {
-    // Of one run all of them stand in a table, open on its own page.
+    // Of one run all of them stand in a table, open on its own page if they are few.
     let one = s.of == 1 && s.all.len() == 1
     let rest = s.names.filter { name => one || !s.drawn.contains(name) }
-    if s.names.is_empty() { return }
+    let plots: Vec<core.Plot> = []
+    for name in s.drawn {
+        let plot = core.plot(s.all, name)
+        // One number is no plot. The run and its row say it.
+        if plot.lines || plot.traces.len() > 1 { plots.push(plot) }
+    }
+    // On the page of a thread its programs lead to the numbers that nobody drew.
+    if s.names.is_empty() || plots.is_empty() && !one && !h.here.is_empty() { return }
     h.el("section", "", [("id", "plots")]) { h =>
-        for i in 0..s.drawn.len() { h.plot(p, s, i) }
+        for i in 0..plots.len() { h.plot(p, s, plots[i].clone(), i) }
         if rest.is_empty() { return }
-        h.el("details", "", if one && h.here == "${s.all[0].run}" { [("id", "plots-rest"), ("open", "")] } else { [("id", "plots-rest")] }) { h =>
+        h.el("details", "", if one && rest.len() < 9 && h.here == "${s.all[0].run}" { [("id", "plots-rest"), ("open", "")] } else { [("id", "plots-rest")] }) { h =>
             h.put("summary", "", core.some(rest.len(), if one { "number" } else { "more number" }))
             if one { return h.el("table", "", []) { h => for name in rest { if s.all[0].numbers.get_cloned(name) is .Some(n) { h.el("tr", "", []) { h => h.put("td", "m", name); h.put("td", "", n.text()) } } } } }
             for name in rest {
@@ -50,12 +57,9 @@ fn Html.plots(mut h: Html, p: core.Project, s: Shown) {
     }
 }
 
-priv fn Html.plot(mut h: Html, p: core.Project, s: Shown, i: u64) {
-    let plot = core.plot(s.all, s.drawn[i])
+priv fn Html.plot(mut h: Html, p: core.Project, s: Shown, move plot: core.Plot, i: u64) {
     let runs = [s.all[t.at].clone() for t in plot.traces]
     let from = core.sources(runs)
-    // One number is no plot. The run and its row say it.
-    if runs.len() < 2 && !plot.lines { return }
     for t in mut plot.traces { t.group = from.find_index({ id => id == s.all[t.at].of }) ?? 0 }
     plot.groups = ["$id" for id in from]
     let (x, y) = axes(plot)
@@ -64,7 +68,7 @@ priv fn Html.plot(mut h: Html, p: core.Project, s: Shown, i: u64) {
             h.put("b", "m", plot.name)
             h.say(over(plot, x, y))
             let (hollow, silent) = (runs.any({ r => !r.is_sound() }), plot.silent(s.all))
-            if hollow || s.of > 1 || !silent.is_empty() { h.put("small", "", "${core.count_runs(runs, s.of)}${if hollow { ", drawn hollow" } else { "" }}$silent") }
+            if s.of > 1 || !silent.is_empty() { h.put("small", "", "${core.count_runs(runs, s.of)}${if hollow { ", drawn hollow" } else { "" }}$silent") }
             if from.len() > 1 {
                 h.el("p", "", []) { h =>
                     for k in 0..std.num.min(from.len(), COLOURS) {
@@ -176,7 +180,7 @@ priv fn Html.trace(mut h: Html, run: core.Sample, d: Drawing, t: core.Trace, nam
         if !points.is_empty() && (!d.plot.lines || !d.is_full() || !run.is_sound() || points.len() == 1) { h.put("circle", "", "", [("cx", place(end.0)), ("cy", place(end.1)), ("r", "4")]) }
         if t.lost is .Some(at) { h.put("path", "lost", "", [("d", "M${place(x.at(at) - 4.0)} ${place(end.1 - 4.0)}l8 8m0 -8l-8 8")]) }
         let from = x.at(t.end()) + 9.0
-        if d.plot.lines && !name.is_empty() && !named.any({ n => std.f64.abs(n.0 - from) < 110.0 && std.f64.abs(n.1 - end.1) < 13.0 }) {
+        if d.plot.lines && !name.is_empty() && !named.any({ n => std.f64.abs(n.0 - from) < 110.0 && std.f64.abs(n.1 - end.1) < 17.0 }) {
             named.push((from, end.1))
             h.put("text", "", name, [("x", place(from)), ("y", place(end.1 + 4.0))])
         }
@@ -186,10 +190,15 @@ priv fn Html.trace(mut h: Html, run: core.Sample, d: Drawing, t: core.Trace, nam
 /// Too many lines for a dot and a name each.
 priv fn Drawing.is_full(d: Drawing) -> bool { d.plot.traces.len() > 12 }
 
-/// `r3 lr 0.1`: a run, and what makes it different if that is one thing only.
+/// `r3 lr 0.1`: a run, and what makes it different if that is one thing only. A long name is left out, or the value would be cut.
 priv fn Drawing.name(d: Drawing, run: core.Sample, lost: bool) -> str {
-    let what = if d.changed.len() == 1 { " ${std.text.trim_matches(d.changed[0], "-")} ${run.setting(d.changed[0])}" } else { "" }
-    "${core.short("${run.run}$what", 18)}${if lost { " NaN" } else { "" }}"
+    let name = "${run.run}"
+    if d.changed.len() == 1 {
+        let value = run.setting(d.changed[0])
+        let full = "$name ${std.text.trim_matches(d.changed[0], "-")} $value"
+        name = if full.len() <= 18 { full } else if name.len() + value.len() < 18 { "$name $value" } else { name }
+    }
+    "$name${if lost { " NaN" } else { "" }}"
 }
 
 /// Everything about a run that a pointer on its line asks for.
@@ -201,12 +210,12 @@ priv fn Drawing.about(d: Drawing, run: core.Sample) -> str {
 /// Several threads side by side: their curves in one plot, then a row for each run with the settings that differ.
 pub fn compare(p: core.Project, look: Look, ids: Vec<core.Id>, s: Shown) -> str {
     let names = core.listed(ids)
-    frame(p, look, Known.of(p), Frame { title: names.clone(), here: "compare", of: names.replace(" ", ""), side: false }, { h => h.el("div", "scroll", [("id", "room-talk")]) { h => h.sides(p, look, ids, s) } }, { _ => {} })
+    frame(p, look, Known.of(p, look), Frame { title: names.clone(), here: "compare", way: [("Side by side", "")], of: names.replace(" ", "") }) { h => h.el("div", "col wide", [("id", "sides")]) { h => h.sides(p, look, ids, s) } }
 }
 
 priv fn Html.sides(mut h: Html, p: core.Project, look: Look, ids: Vec<core.Id>, s: Shown) {
     h.put("h1", "", "Side by side", [("id", "name")])
-    h.el("ul", "", [("id", "beside")]) { h => for id in ids { h.el("li", "", []) { h => h.link(if id.kind() == .Run { "u m" } else { "u" }, core.short(p.title(id), 120), "$id"); h.id(id) } } }
+    h.el("ul", "sub", [("id", "of")]) { h => for id in ids { h.el("li", "", []) { h => h.link(if id.kind() == .Run { "u m" } else { "u" }, core.short(p.title(id), 120), "$id"); h.id(id) } } }
     h.plots(p, s)
     let same = p.same_pictures(if ids.len() > 1 { [p.inside([id.clone()]) for id in ids] } else { [[r.run.clone()] for r in s.all] })
     if !same.is_empty() {
@@ -221,7 +230,7 @@ priv fn Html.sides(mut h: Html, p: core.Project, look: Look, ids: Vec<core.Id>, 
     let telling = s.names.filter { name => core.weight(name) > 0 }
     let numbers = telling.slice(0, std.num.min(8, telling.len()))
     h.el("section", "", [("id", "table")]) { h =>
-        h.put("p", "", "${core.count_runs(s.all, s.of)}. Only the settings that differ, and the last value of each number")
+        h.put("h2", "", "${core.count_runs(s.all, s.of)}. Only the settings that differ, and the last value of each number")
         h.el("table", "", []) { h =>
             h.el("tr", "", []) { h =>
                 for head in ["run", "for", "ended"] { h.put("th", "", head) }

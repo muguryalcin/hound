@@ -96,6 +96,11 @@ fn Project.chains(p: Project, id: Id) -> Vec<Vec<u64>> {
     all
 }
 
+/// The conversations that began at a place. Of a file the line counts, whatever stood there then.
+pub fn Project.said_about(p: Project, id: Id, on: Place) -> Vec<Vec<u64>> {
+    p.talks(p.experiment_of(id)).filter { chain => p.entry(chain[0]).what.places().any({ at => at == on || at is .File { path, line, .. } && on is .File { path: same, line: there, .. } && path == same && line == there }) }
+}
+
 /// The conversation that a post belongs to, or only the post.
 pub fn Project.chain_of(p: Project, n: u64) -> Vec<u64> { p.chains(p.entry(n).thread).find({ chain => chain.contains(n) }) ?? [n] }
 

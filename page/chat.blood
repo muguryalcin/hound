@@ -14,46 +14,42 @@ pub struct Saved { pub id: core.Id, pub steps: Vec<chat.Step>, pub first: u64, p
 pub fn first_step(at: u64, all: u64) -> u64 { std.num.max(1, std.num.min(std.num.max(at, STEPS / 2 + 1) - STEPS / 2, std.num.max(all, STEPS) - STEPS + 1)) }
 
 pub fn saved(p: core.Project, look: Look, c: Saved) -> str {
-    let (k, by, last): (Known, core.By, u64) = (Known.of(p), .Agent { chat: c.id.clone() }, c.first + STEPS - 1)
-    frame(p, look, k, Frame { title: p.known_as(by), here: "${c.id}", of: "${c.id}", side: false }, { h =>
-        h.el("header", "", [("id", "room-top")]) { h =>
-            h.el("div", "bar", []) { h =>
-                h.el("span", "", []) { h =>
-                    h.say("Chat ${c.id}, ${core.some(c.all, "step")}")
-                    if p.starters(c.id).get_cloned(0) is .Some(up) { h.say(", started by "); h.link("u", "$up", "$up") }
-                }
-                if last < c.all { h.link("newest", "Newest", "${c.id}") }
-            }
+    let (by, last): (core.By, u64) = (.Agent { chat: c.id.clone() }, c.first + STEPS - 1)
+    frame(p, look, Known.of(p, look), Frame { title: p.known_as(by), here: "${c.id}", way: [("Chat ${c.id}", "")], of: "${c.id}" }) { h =>
+        h.el("div", "col", [("id", "chat")]) { h =>
             h.put("h1", "", p.known_as(by))
-        }
-        h.el("div", "scroll", [("id", "room-talk")]) { h =>
+            h.el("p", "sub", []) { h =>
+                h.say(core.some(c.all, "step"))
+                if p.starters(c.id).get_cloned(0) is .Some(up) { h.say(", started by "); h.link("u", "$up", "$up") }
+                if last < c.all { h.say(". "); h.link("u", "Show the newest", "${c.id}") }
+            }
             if c.first > 1 { h.link("rest", "${c.first - 1} earlier steps", "${c.id}?at=${std.num.max(c.first, STEPS / 2 + 1) - STEPS / 2}#${c.first - 1}") }
             for s in c.steps { h.step(p, look, c, s, by) }
             if last < c.all { h.link("rest", "${c.all - last} later steps", "${c.id}?at=${last + STEPS / 2 + 1}#${last + 1}") }
         }
-    }, { _ => {} })
+    }
 }
 
 priv fn Html.step(mut h: Html, p: core.Project, look: Look, c: Saved, s: chat.Step, by: core.By) {
-    let (loud, time) = (s.kind is .Typed | .Said, if s.at is .Some(at) { look.said(at) } else { "" })
-    let v = Voice { here: core.Id.project(), heard: [] }
+    let (loud, time, who) = (s.kind is .Typed | .Said, if s.at is .Some(at) { look.said(at) } else { "" }, if s.kind == .Typed { core.By.Owner } else { by.clone() })
+    let (v, title): (Voice, Vec<(str, str)>) = (Voice { here: core.Id.project(), heard: [] }, [("title", "${c.id}:${s.n}")])
     h.el("div", "${if loud { "msg" } else { "did" }}${if s.n == c.at { " at" } else { "" }}", [("id", "${s.n}")]) { h =>
-        if loud { h.face(p, if s.kind == .Typed { .Owner } else { by }, core.Id.project()) } else { h.open("i"); h.shut("i") }
+        if loud { h.face(p, who, core.Id.project()) }
         h.el("div", "", []) { h =>
             if loud {
-                h.el("div", "who", []) { h => h.name(p, if s.kind == .Typed { .Owner } else { by }, core.Id.project()); h.put("time", "", time, [("title", "${c.id}:${s.n}")]) }
+                h.el("div", "who", []) { h => h.name(p, who, core.Id.project(), false); h.put("time", "", time, title) }
                 let end = s.text.floor_char_boundary(std.num.min(LONG, s.text.len()))
-                h.wrote("", p, v, s.text[0..end].clone(), if s.kind == .Typed { .Owner } else { by })
+                h.wrote("", p, v, s.text[0..end].clone(), who)
                 if end < s.text.len() { h.link("u", "${s.text.len() - end} bytes more, all of it", "${c.id}?out=${s.n}") }
             } else {
                 h.el("details", "", [("id", "step-${s.n}")]) { h =>
-                    h.el("summary", "row", []) { h =>
+                    h.el("summary", "", []) { h =>
                         h.el("span", "", []) { h =>
                             h.say("${if s.kind == .Told { "${core.said(s.who)} told it" } else { core.said(s.kind) }} ")
                             h.put("code", "", core.short(s.text, 120))
                             if s.code is .Some(code) && code != 0 { h.put("span", "bad", " failed with $code") }
                         }
-                        h.put("time", "", time, [("title", "${c.id}:${s.n}")])
+                        h.put("time", "", time, title)
                     }
                     for text in [s.text.clone(), (s.output ?? "").clone()] { if !text.trim().is_empty() { h.put("pre", "", text[0..text.floor_char_boundary(std.num.min(CUT, text.len()))]) } }
                     if s.text.len() > CUT || (s.output ?? "").len() > CUT { h.link("u", "all of it", "${c.id}?out=${s.n}") }

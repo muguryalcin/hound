@@ -91,16 +91,21 @@ test "what the owner saw is kept, and an older page takes nothing back" {
         let _ = s.ask("/h/mail", "/aa", a, ["note", "e1", "look here"])?
         let all = lines("aa") - 1
         let _ = s.visit(0, -1, typed("POST /aa/seen?e1=${all - 1}", []))
-        assert s.text("/aa/e1").contains("New since you were here")
+        assert s.text("/aa/e1").contains("new since you were here")
         for n in ["$all", "2", "99"] { let _ = s.visit(0, -1, typed("POST /aa/seen?e1=$n", [])) }
         let p = Loaded.load("/h", "aa")?
         assert p.seen().get_cloned(core.Id.new(.Experiment, 1)) == .Some(all)
-        assert p.visits().contains(core.Id.new(.Experiment, 1)) && !s.text("/aa/e1").contains("New since you were here")
+        assert !s.text("/aa/e1").contains("new since you were here")
         // An open page still marks what was new when it was opened.
-        assert s.text("/aa/e1?seen=e1%3A${all - 1}%3A0").contains("New since you were here")
+        assert s.text("/aa/e1?seen=e1%3A${all - 1}").contains("new since you were here")
     }
 }
 
+/// The lines that a comment points at, as the page quotes them.
+priv fn quoted(page: str) -> str {
+    let parts = page.split("class=\"source\">")
+    if parts.len() > 1 { parts[1].split("</figure>")[0].clone() } else { "" }
+}
 test "a line that a run is just printing is quoted once the run is over" {
     provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?
@@ -112,13 +117,13 @@ test "a line that a run is just printing is quoted once the run is over" {
         s.projects.insert("aa", p)
         std.sys.Fs.make_dir_all("/h/projects/aa/runs/r1")?
         std.sys.write_text("/h/projects/aa/runs/r1/out", "epoch 1 lo")?
-        assert !s.text("/aa/r1").contains("<code class=\"place\">epoch")
+        assert quoted(s.text("/aa/r1?to=r1.1")).contains("r1:1") && !quoted(s.text("/aa/r1?to=r1.1")).contains("epoch")
         std.sys.write_text("/h/projects/aa/runs/r1/out", "epoch 1 loss 0.3\n")?
         p = s.take("aa")?
         p.tell(core.Time { ms: 2000 }, .Hound, r1, .Ended { how: .Code(0), ms: 1000, files: .All })?
         p.flush()?
         s.projects.insert("aa", p)
-        assert s.text("/aa/r1").contains("<code class=\"place\">epoch 1 loss 0.3</code>")
+        assert quoted(s.text("/aa/r1?to=r1.1")).contains("epoch 1 loss 0.3")
     }
 }
 
@@ -146,7 +151,7 @@ test "a page asks for the numbers it lacks, shows them once they are read, and p
         p.flush()?
         s.projects.insert("aa", p)
         std.sys.Fs.make_dir_all("/h/projects/aa/runs/r1")?
-        std.sys.write_text("/h/projects/aa/runs/r1/out", "loss 0.3\nloss 0.2\n")?
+        std.sys.write_text("/h/projects/aa/runs/r1/out", "epoch 1 loss 0.3\nepoch 2 loss 0.2\n")?
         assert !s.text("/aa/e1").contains("id=\"plots\"")
         assert s.errands.len() == 1
         let _ = s.errands[0].clone().run()
@@ -259,5 +264,24 @@ test "what a killed server left half written goes, and nothing else" {
         }
         sweep(t.path())
         assert [std.sys.Fs.exists(t.join(name)?)? for name in names] == [false, true, true, true]
+    }
+}
+
+test "a program that writes into checkpoints is no check" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        let a: Option<Caller> = .Some(Caller { program: "claude", session: "1" })
+        let _ = s.ask("/h/mail", "/aa", a, ["new", "the split", "--own", "x", "-u", "We want to know whether the old split hides the leak, so we make a new one and measure again."])?
+        std.sys.write_text("/aa/.hound/project.json", "{\"name\":\"aa\",\"check\":[\"./check\"]}")?
+        let p = s.take("aa")?
+        p.tell(core.Time { ms: 1000 }, .Hound, core.Id.new(.Experiment, 1), .Started { id: core.Id.new(.Run, 1), run: core.Start { command: ["fit", "--out", "./checkpoints"], host: "mac", code: "" } })?
+        p.tell(core.Time { ms: 2000 }, .Hound, core.Id.new(.Run, 1), .Ended { how: .Code(0), ms: 1000, files: .All })?
+        p.flush()?
+        s.projects.insert("aa", p)
+        std.sys.Fs.make_dir_all("/h/projects/aa/runs/r1")?
+        std.sys.write_text("/h/projects/aa/runs/r1/out", "epoch 1 loss 0.3\nepoch 2 loss 0.2\n")?
+        let _ = s.text("/aa/r1")
+        let _ = s.errands[0].clone().run()
+        assert s.text("/aa/r1").contains("id=\"plots\"")
     }
 }

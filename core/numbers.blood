@@ -305,10 +305,10 @@ priv const COUNTING: [str; 19] = [
     "epoch", "step", "iter", "seed", "lr", "time", "sec", "id", "idx", "index", "batch", "n", "count", "size", "mem", "eta", "row", "line", "ms"
 ]
 
-/// How much a number says about what came out: one that was measured on held out data most, a counter nothing.
+/// How much a number says about what came out: one that was measured on held out data most, a counter or the third value of a list nothing.
 pub fn weight(name: str) -> u64 {
     let all = words(name)
-    if has(all, COUNTING) { 0 } else { (if has(all, TELLING) { 4u64 } else { 1 }) + (if has(all, ["val", "test", "eval", "held"]) { 1 } else { 0 }) }
+    if has(all, COUNTING) { 0 } else { (if has(all, TELLING) { 4u64 } else if all.any({ w => std.text.is_ascii_digit(w.byte(0)) }) { return 0 } else { 1 }) + (if has(all, ["val", "test", "eval", "held"]) { 1 } else { 0 }) }
 }
 
 fn has(all: Vec<str>, list: [str]) -> bool { all.any { w => list.any({ x => w == x || x.len() > 2 && w.starts_with(x) }) } }
