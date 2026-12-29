@@ -18,6 +18,7 @@ pub struct Saved { pub tree: str, pub big: Vec<core.Kept> = [], pub files: Vec<s
 priv const CONFIG: str = "[core]\n\tquotePath = false\n[gc]\n\tauto = 0\n\tpruneExpire = never\n"
 /// Up to so many changed lines are looked at one by one.
 priv const FEW: u64 = 16
+priv const SECOND: i64 = 1_000_000_000
 /// These win over every .gitattributes in a project, so files are stored byte for byte.
 pub const ATTRIBUTES: str = "* -text -eol -ident -filter -working-tree-encoding\n"
 
@@ -42,7 +43,7 @@ pub fn Code.open(dir: str) -> Code needs { std.sys.Env, std.sys.Fs, std.sys.Proc
 }
 
 /// `more` are files that git ignores and that belong to it anyway: their names, and where they are.
-pub fn Code.save(c: Code, top: str, more: Vec<(str, str)> = []) -> Saved needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { GitError, std.sys.IoError } {
+pub fn Code.save(c: Code, top: str, more: Vec<(str, str)> = []) -> Saved needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { GitError, std.sys.IoError } {
     let index = c.index(top)
     // Two that only read, at the same time.
     let (found, stored) = all { c.found(top)?, c.stored(top, index)? }
@@ -59,7 +60,10 @@ pub fn Code.save(c: Code, top: str, more: Vec<(str, str)> = []) -> Saved needs {
         let _ = c.text(top, ["update-index", "-z", "--add", "--replace", "--index-info"], c.ours(top, index), std.text.join(["100644 ${prints[i]}\t${more[i].0}\0" for i in 0..more.len()], ""))?
         for (name, _) in more { let _ = found.files.insert(name.clone()) }
     }
-    Saved { tree: c.text(top, ["write-tree"], c.ours(top, index), "")?.trim().clone(), big: found.big, files: found.files.items() }
+    let tree = c.text(top, ["write-tree"], c.ours(top, index), "")?.trim().clone()
+    // On most systems git compares times only to the second. It reads a file again that isn't older than its own list.
+    for list in [index.clone(), "$index-big"] { std.sys.Fs.set_times_nofollow(list, .Omit, .At { value: std.time.Timestamp { ns: found.oldest } }) ?? () }
+    Saved { tree, big: found.big, files: found.files.items() }
 }
 
 /// The same state without some of its files.
@@ -70,10 +74,12 @@ pub fn Code.without(c: Code, tree: str, files: Vec<str>) -> str needs { std.sys.
     c.text(c.dir, ["write-tree"], c.ours(c.dir, index), "")?.trim().clone()
 }
 
-priv struct Found { files: Set<str>, large: Set<str>, big: Vec<core.Kept> }
+/// `oldest` is when we began to look, or the time of a file that changed in the same second and is older by its time, as after `cp -p`.
+priv struct Found { files: Set<str>, large: Set<str>, big: Vec<core.Kept>, began: i64, oldest: i64 }
 
-priv fn Code.found(c: Code, top: str) -> Found needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
-    let found = Found { files: Set.new(), large: Set.new(), big: [] }
+priv fn Code.found(c: Code, top: str) -> Found needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { GitError, std.sys.IoError } {
+    let began = std.sys.Clock.wall().ns - SLACK
+    let found = Found { files: Set.new(), large: Set.new(), big: [], began, oldest: began }
     c.find(top, "", mut found)?
     found
 }
@@ -98,6 +104,7 @@ priv fn Code.find(c: Code, top: str, under: str, mut found: Found) needs { std.s
         }
         if !std.sys.Fs.exists("$top/$path")? || is_behind_link(top, path)? { continue }
         let stat = std.sys.Fs.lstat("$top/$path")?
+        if stat.changed.ns / SECOND >= found.began / SECOND { found.oldest = std.num.min(found.oldest, stat.modified.ns) }
         if stat.kind is .Dir {
             if std.sys.Fs.exists("$top/$path/.git")? { c.find(top, "$path/", mut found)? }
         } else if new && stat.len > 1_048_576 { found.large.insert(path) } else if stat.kind is .File | .Symlink { found.files.insert(path) }

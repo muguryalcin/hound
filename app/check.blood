@@ -51,7 +51,8 @@ fn drift(git: code.Code, saw: Option<files.Files>, move changes: Vec<core.Change
     // What git ignores or lies elsewhere has no saved content, only a size and a time.
     out.ignored = out.blind
     for f in did.read {
-        if known.contains(f.path) || made.contains(f.path) { continue }
+        // Files of a thread are no code. Whoever works there meanwhile reads them, not the check.
+        if known.contains(f.path) || made.contains(f.path) || f.path.starts_with(".hound/files/") { continue }
         if !f.path.starts_with("/") { out.ignored = true }
         if !here && !f.path.starts_with("/") { out.unseen.push("${f.path} is not a part of the code"); continue }
         if files.stamp_of(top, f.path) != .Some(f.clone()) { out.others.push(f.path.clone()) }

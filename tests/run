@@ -558,6 +558,9 @@ echo good >code.txt; is "as it was" "exactly this code, r1" "$(line)"
 echo bad >.env; is "what git ignores and the check read" "passed in r1, then 1 file changed: .env" "$(line)"
 chmod -x test.sh; passed e1
 is "a check that can't start any more" "failed on exactly this code, r2. It passed in r1, since then: test.sh changed and .env changed" "$(line)"
+fresh knot; mkdir -p .hound/files/e1; echo one >.hound/files/e1/note.md; echo 'cat .hound/files/e1/note.md' >>test.sh
+passed e1; line >/dev/null; echo two >.hound/files/e1/note.md
+is "a file of a thread is no code" "passed on exactly this code, r1" "$(line)"
 fresh wagtail; touch slow; passed e1; line >/dev/null; rm fix.txt
 is "a file that was there only for the check" "passed in r1, but 1 file changed while it ran: fix.txt" "$(line)"
 fresh linnet; passed e1; line >/dev/null; rm "$HOUND_HOME/projects/linnet/runs/r1/files.json"

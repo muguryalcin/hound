@@ -121,6 +121,7 @@ test "a result stands on the runs that it names, else on all that ended well sin
 
 test "names in a text are links, ranges and statistics are not" {
     assert listed(names("like e41, but e41 and (q9) with r213. e1 to e7, e1-e7 are none")) == "e41, q9, r213"
+    assert listed(names("It holds (e8).\n\nThey help too: e21\n- e27, e1\n  - to e7")) == "e8, e21, e27"
     let d = day()?
     let _ = d.type("new x -u why -u 'like e1, not like e99, r2 = 0.93' -w 'x'")
     assert d.type("note e2 -d 'e1 again'") == "written as e2.5"

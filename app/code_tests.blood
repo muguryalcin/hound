@@ -61,6 +61,19 @@ test "save follows files that go, change their kind or become ignored" {
     }
 }
 
+test "a change in the second of a save is seen, also if the file keeps its old time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        at_desk { d =>
+            sh(d.top, "git init -q .; echo 1 > a; touch -t 202601010000 a; touch -a a")?
+            let was = d.c.save(d.top)?.tree
+            sh(d.top, "echo 2 > a; touch -t 202601010000 a")?
+            let is = d.c.save(d.top)?.tree
+            assert read(d, was, "a")? == "1\n"
+            assert read(d, is, "a")? == "2\n"
+        }?
+    }
+}
+
 test "large untracked files are named, and stored once git knows them" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>
@@ -105,7 +118,7 @@ line'; ln -s nowhere dangling; ln -s ../lib folder; echo 1 > run.sh; chmod +x ru
     }
 }
 
-priv fn failure(d: Desk, top: str) -> str needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+priv fn failure(d: Desk, top: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
     try { "saved ${d.c.save(top)?.tree}" } catch { GitError { text } => text, std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path } }
 }
 

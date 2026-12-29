@@ -112,7 +112,7 @@ priv fn is_typed(words: Vec<str>, i: u64) -> bool {
 }
 
 fn Project.link_names(mut p: Project, call: Call, id: Id, text: str) fails { Refusal } {
-    let words = unquoted(text).split(" ")
+    let words = std.text.split_whitespace(unlisted(unquoted(text)))
     for name in names(std.text.join([words[i].clone() for i in 0..words.len() if !is_typed(words, i)], " ")) {
         // The answer to a question stands on the experiments inside it. An experiment owns its runs anyway.
         let owned = id.kind() != .Question && p.within(id).contains(name)
@@ -131,11 +131,14 @@ fn Project.build_on(mut p: Project, call: Call, id: Id, on: Id) fails { Refusal 
     let _ = p.write(call, call.by, id, .Linked { to, tie: .BuildsOn, source: .Said })?
 }
 
+/// All lines of a text as one, without the dash in front of a point: only "e1 - e7" is a range.
+priv fn unlisted(text: str) -> str { std.text.join([std.text.strip_prefix(l.trim(), "- ") ?? l.trim().clone() for l in text.lines()], " ") }
+
 /// The experiments, questions and runs that a text names. A range such as "e1 to e7" names nothing in
 /// particular. "r2" is mostly a statistic, so it only counts inside the experiment that has this run.
 pub fn names(text: str) -> Vec<Id> {
     let found: Vec<Id> = []
-    let words = text.replace("-", " - ").split(" ")
+    let words = std.text.split_whitespace(unlisted(text).replace("-", " - "))
     for i in 0..words.len() {
         let word = words[i].trim_bytes { b => !(b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z') }
         let range = i > 0 && (words[i - 1] == "to" || words[i - 1] == "-") || i + 1 < words.len() && (words[i + 1] == "to" || words[i + 1] == "-")
