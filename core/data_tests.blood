@@ -15,5 +15,6 @@ test "the runs of a commit are found by its first letters" {
         d.project.write(Call { by: .Owner, now: d.now(), zone: 0, words: [], files: [], heard: 0 }, .Hound, Id.project(), .Started { id: Id.new(.Run, n), run: Start { command: ["x"], host: "", code: "", commit: commit.clone() } })?
     }
     assert listed(d.project.at_commit("ab12cd3")) == "r3, r4" && listed(d.project.at_commit("ab12cd9")) == "r5"
+    assert d.project.may_be_commit("e719815") && d.project.may_be_commit("c359595") && !d.project.may_be_commit("e1") && !d.project.may_be_commit("project")
     assert d.project.at_commit("ab12cd").is_empty() && d.project.at_commit("ab12cd35").is_empty()
 }

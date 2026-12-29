@@ -9,8 +9,14 @@ pub fn Project.shown(p: Project, id: Id) -> Shown {
     Shown { thread: p.rows([id.clone()])[0].clone(), path: p.path(id), inside: p.rows([t.clone() for t in p.thread(id).inside if p.state(t) != .Deleted]), posts: [p.entry(n).to_owned() for n in p.posts(id)] }
 }
 
-/// The runs that started at a commit. Seven letters are enough, as git shows them.
+/// Whether a name can mean a commit. Seven letters are enough, as git shows them. One like e719815 can also be an experiment, and
+/// then the one that is there counts.
+pub fn Project.may_be_commit(p: Project, name: str) -> bool {
+    name.len() >= 7 && std.enc.is_lower_hex(name) && !(Id.parse(name) is .Some(id) && p.there(.Whole { id }))
+}
+
+/// The runs that started at a commit.
 pub fn Project.at_commit(p: Project, name: str) -> Vec<Id> {
-    if name.len() < 7 { return [] }
+    if !p.may_be_commit(name) { return [] }
     p.runs().filter { r => p.state(r) != .Deleted && p.started(r).commit.starts_with(name) }
 }

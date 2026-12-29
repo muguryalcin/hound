@@ -306,6 +306,7 @@ passed() { "$hound" run "$@" -- ./test.sh >/dev/null 2>&1; }
 passed e1
 is "it passed" "check       ./test.sh passed on exactly this code, r1" "$("$hound")"
 is "also for the commit" "check       ./test.sh passed on exactly this code, r1" "$("$hound" show "$(git rev-parse --short=7 HEAD)")"
+is "a commit with the name of an experiment" "e719815" "$("$hound" show e719815 2>&1)"
 echo x >ignored.log
 is "what git ignores is no code" "exactly this code, r1" "$("$hound" show e1)"
 echo new >more.txt; echo better >code.txt

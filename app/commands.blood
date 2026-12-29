@@ -13,7 +13,7 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
     if c is .Note { place, .. } { p.keep_line(call, by, place)? }
     if c is .Answer { place, fixed: .Some(repair), .. } { by.saw = p.saw(call.top, place, repair) }
     match c {
-        .Show { name, full, steps, json } if steps || core.Place.parse(name) is .Step || core.Place.parse(name) is .Whole { id } && id.kind() == .Chat => {
+        .Show { name, full, steps, json } if steps || core.Place.parse(name) is .Step || core.Place.parse(name) is .Whole { id } && id.kind() == .Chat && !p.project.may_be_commit(name) => {
             let say = p.show_steps(by, name, full)?
             .Now(Answer { code: 0, out: if json { "${as_text(say)}\n" } else { p.tell_news(by, c, say) } })
         }
@@ -150,9 +150,10 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
         // News would be no data. The next command tells it.
         .Show { name, full, json, .. } => {
             let checks: Vec<str> = []
-            let is_commit = name.len() >= 7 && std.enc.is_lower_hex(name)
+            let is_commit = p.project.may_be_commit(name)
             if !json && (is_commit || core.Id.parse(name) is .Some(id) && id.kind() == .Experiment && p.project.has(id)) {
-                let .Some(lines) = s.checks(mut p, call, core.Id.parse(name) ?? core.Id.project(), if is_commit { name } else { "" }) else { return .Later }
+                let of = if is_commit { core.Id.project() } else { core.Id.parse(name) ?? core.Id.project() }
+                let .Some(lines) = s.checks(mut p, call, of, if is_commit { name } else { "" }) else { return .Later }
                 checks = lines
                 if is_commit && !checks.is_empty() && p.project.at_commit(name).is_empty() { return .Now(Answer { code: 0, out: p.tell_news(by, c, with_checks("no run started at commit $name", checks)) }) }
             }
