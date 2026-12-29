@@ -172,14 +172,14 @@ test "a later experiment that has runs can be the evidence" {
 test "names in backticks and quotes are examples" {
     let d = day()?
     let _ = d.type("new later -u why -w later")
-    let _ = d.type("note e2 -d 'it says `done e1` and ```r1```'")
+    let _ = d.type("note e2 -u 'it says `done e1` and ```r1```'")
     assert d.project.grounds(Id.new(.Experiment, 2)).is_empty()
-    let _ = d.type("note e2 -d 'type hound read e1, or (hound link e1 q9)'")
+    let _ = d.type("note e2 -u 'type hound read e1, or (hound link e1 q9)'")
     assert d.project.grounds(Id.new(.Experiment, 2)).is_empty()
-    let _ = d.type("note e2 -d 'a line such as \"r1 failed\", or \"as e1 said\"'")
+    let _ = d.type("note e2 -u 'a line such as \"r1 failed\", or \"as e1 said\"'")
     assert d.project.grounds(Id.new(.Experiment, 2)).is_empty()
-    let _ = d.type("note e2 -d 'a lone ` and then e1'")
+    let _ = d.type("note e2 -u 'a lone ` and then e1'")
     assert d.project.grounds(Id.new(.Experiment, 2)) == [Id.new(.Experiment, 1)]
-    let _ = d.type("note e2 -d 'hound run e1 -- ls, but the hound run r1 gave 0.7'")
+    let _ = d.type("note e2 -u 'hound run e1 -- ls, but the hound run r1 gave 0.7'")
     assert d.project.grounds(Id.new(.Experiment, 2)) == [Id.new(.Experiment, 1), Id.new(.Run, 1)]
 }

@@ -8,6 +8,9 @@ priv const ALONE: i64 = 10_000
 
 pub fn Loaded.run_dir(p: Loaded, run: core.Id) -> str { "${p.dir}/runs/$run" }
 
+/// What `core.Start.copy` says for a run in this folder.
+fn Loaded.copy_at(p: Loaded, top: str) -> str { if top == p.options.top { "" } else { top.clone() } }
+
 /// Takes a run into the record and gets everything ready. If hound itself can't do a part of it, it says so
 /// and the program runs anyway.
 fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: str, command: Vec<str>, because: str, on: str) -> Answer
@@ -22,7 +25,7 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     let (saved, trouble, began, commit) = (code.Saved { tree: "", big: [] }, "", std.sys.Clock.wall().ns, ("", false))
     let start = core.Start {
         command: command.clone(), code: "", because: because.clone(), host: if on.is_empty() { std.sys.Env.hostname() ?? "" } else { on.clone() }
-        dir: std.text.strip_prefix(call.dir, "${call.top}/") ?? "", copy: if call.top == p.options.top { "" } else { call.top.clone() }
+        dir: std.text.strip_prefix(call.dir, "${call.top}/") ?? "", copy: p.copy_at(call.top)
     }
     try {
         p.open_code()?
@@ -184,7 +187,7 @@ priv fn Server.is_same(s: Server, p: Loaded, run: core.Id, top: str, now: code.S
     let (.Some(did), .Some(c)) = (saw, p.code.clone()) else { return false }
     // It may have read a file before it changed or after, and nobody can tell which.
     if !did.wrote.is_empty() || !did.gone.is_empty() || did.new.any({ f => core.is_by_hand(f.path) || files.stamp_of(top, f.path) != .Some(f.clone()) }) { return false }
-    let here = start.copy == (if top == p.options.top { "" } else { top })
+    let here = start.copy == p.copy_at(top)
     let later = drift(c, .Some(did.clone()), c.changes(start.code, now.tree, false) ?? return false, p.project.over(run) ?? core.Time { ms: std.i64.MAX }, top, here, now, p.options.data)
     let (read, own) = (set_of(paths(did.read)), set_of(paths(did.new)))
     // Python reads a module once and then its own copy of it.
@@ -325,7 +328,7 @@ fn Loaded.came(p: Loaded, path: str, top: str) -> Option<str> needs { std.sys.Fs
     let by: Vec<core.Id> = []
     if !top.is_empty() && files.stamp_of(top, path) is .Some(f) {
         by = p.writers.get_cloned(f.key()) ?? []
-        if by.is_empty() && !core.is_by_hand(path) { by = p.project.runs().filter { r => p.project.state(r) == .Running && p.project.entry(p.project.thread(r).opened).at.ms <= f.changed / 1_000_000 } }
+        if by.is_empty() && !core.is_by_hand(path) { by = p.project.runs().filter { r => p.project.state(r) == .Running && p.project.started(r).copy == p.copy_at(top) && p.project.entry(p.project.thread(r).opened).at.ms <= f.changed / 1_000_000 } }
     } else { for (key, runs) in p.writers.entries() { if key.starts_with("$path ") { by.append_cloned(runs) } } }
     if by.is_empty() { return .None }
     .Some(if by.all({ r => p.did(r).new.any({ f => f.path == path }) }) { "" } else { "${by[by.len() - 1]}" })

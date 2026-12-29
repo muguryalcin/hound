@@ -909,6 +909,11 @@ echo a >a1.csv; echo b >b1.csv; echo 'print(open(__import__("sys").argv[1]).read
 "$hound" run "$twins" -- python3 ev.py a1.csv >/dev/null 2>&1
 "$hound" run "$twins" -- sh -c 'echo edited >b1.csv' >/dev/null 2>"$box/a"
 is "changed meanwhile" "changed while $(sed -n 's/ started for.*//p' "$box/a") ran: src/b1.csv" "$("$hound" run "$twins" -- python3 ev.py b1.csv 2>&1)"
+# Nor does a run in another folder change anything here.
+(cd "$box/copy" && "$hound" run "$twins" -- sh -c 'touch going; while [ -e going ]; do sleep 0.01; done') >/dev/null 2>&1 & until [ -e "$box/copy/going" ]; do sleep 0.01; done
+echo again >a1.csv
+is "a run elsewhere did nothing here" "1 file, not mentioned: src/a1.csv" "$("$hound" run "$twins" -- python3 ev.py a1.csv 2>&1)"
+rm "$box/copy/going"; wait $!
 
 # Another version of a package, in a Python of our own.
 python3 -m venv --without-pip "$box/env" && site=$(echo "$box"/env/lib/python3.*/site-packages) && mkdir "$site/torch-2.9.dist-info"

@@ -8,6 +8,10 @@ impl std.Show for Time {
     fn show(x: Time, mut s: str) { s.push(std.time.format_rfc3339(std.time.Timestamp { ns: x.ms * 1_000_000 })) }
 }
 
+/// The time of a command that begins now: later than the last entry, so no two commands share a moment. That tells apart what each
+/// of them wrote. A clock that was set back by a second or more counts as it is.
+pub fn Time.after(now: Time, last: Time) -> Time { if last >= now && last.ms < now.ms + 1_000 { Time { ms: last.ms + 1 } } else { now } }
+
 pub fn Time.parse(text: str) -> Time fails { std.Malformed } {
     Time { ms: std.time.parse_rfc3339(text)?.ns / 1_000_000 }
 }

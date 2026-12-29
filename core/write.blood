@@ -88,10 +88,7 @@ fn Project.write_with(mut p: Project, call: Call, id: Id, with: With) fails { Re
         p.write(call, call.by, id, .Understood { text: text.clone() })?
         p.link_names(call, id, text)?
     }
-    for text in with.decided {
-        p.write(call, call.by, id, .Decided { text: text.clone() })?
-        p.link_names(call, id, text)?
-    }
+    for text in with.decided { p.write(call, call.by, id, .Decided { text: text.clone() })? }
     for word in with.tag { p.write(call, call.by, id, .Tagged { word: word.clone() })? }
 }
 

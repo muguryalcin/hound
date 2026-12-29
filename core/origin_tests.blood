@@ -74,3 +74,8 @@ test "hound's answer gives an unsure command its chat and step, and nothing else
     for e in p.entries { again.add(std.json.decode<Entry>(std.json.encode(e))?)? }
     assert p.entries.len() == count + 1 && again.entries == p.entries
 }
+
+test "no two commands share a moment" {
+    assert Time { ms: 50 }.after(Time { ms: 49 }) == Time { ms: 50 }
+    for (last, ms) in [(50i64, 51i64), (51, 52), (1_049, 1_050), (1_050, 50)] { assert Time { ms: 50 }.after(Time { ms: last }) == Time { ms } }
+}

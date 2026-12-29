@@ -78,7 +78,7 @@ fn Server.checks(mut s: Server, mut p: Loaded, call: Call, id: core.Id, commit: 
     let checks = checks_of(top)
     // A question has no code of its own.
     if checks.is_empty() || id.kind() == .Question { return .Some([]) }
-    let copy = if top == p.options.top { "" } else { top.clone() }
+    let copy = p.copy_at(top)
     let all = [(check.clone(), p.project.tried(check, id, copy)) for check in checks]
     // Who only read or measured something has nothing to check. A change is made in a copy, or its check ran.
     if id != core.Id.project() && copy.is_empty() && !all.any({ a => a.1.any { t => t.mine } }) { return .Some([]) }
@@ -104,7 +104,7 @@ fn Server.check_for_page(mut s: Server, mut p: Loaded, id: core.Id, opened: bool
     let (known, at, top) = (p.checked.get_cloned(id) ?? Checked {}, p.project.entries.len(), p.folder_of(id))
     if p.project.result(id) is .None || !opened && known.at == at { return }
     p.checked.insert(id.clone(), Checked { at, ..known })
-    if !checks_of(top).any({ check => !p.project.tried(check, id, if top == p.options.top { "" } else { top }).is_empty() }) { return }
+    if !checks_of(top).any({ check => !p.project.tried(check, id, p.copy_at(top)).is_empty() }) { return }
     let t = core.Time { ms: 0 }
     let _ = s.checks(mut p, Call { at: t, typed: t, caller: .None, dir: top.clone(), top, fenced: false }, id, "", "page ${p.name} $id")
 }

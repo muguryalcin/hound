@@ -103,7 +103,7 @@ which experiment was last worked on in each copy.
   Every limit on the way out counts. Of rules, fences and views with one name the closest counts. An agent can propose
   a limit, rule, fence or a note to the whole project, and it holds once the owner says yes. A note there that calls a chat proposes nothing. A comment there on a line of a file is no such note.
   A note of the owner to the whole project is news for every agent, and nobody has to answer it. Its view holds at once. A rule that an agent wrote needs that yes also when it came with the owner's words.
-- **What it builds on.** `--from`, `hound link`, and names in what somebody understood, decided or found out make a link. A comment,
+- **What it builds on.** `--from`, `hound link`, and names in what somebody understood or found out make a link. A decision, a comment,
   a mark or an answer never does, nor does a name in backticks, in quotes or right behind a command: "type hound read e26". "The hound run r1" does.
 - **Who disagrees.** `hound link e2 e1 --as disagrees` stands at both and at the questions above them, until it is taken back or one is deleted.
 - **Who works on it.** Whoever has a run going there or did something in the last hour, since the last pause of an hour. Nobody, once it is done.

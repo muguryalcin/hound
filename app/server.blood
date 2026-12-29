@@ -338,7 +338,8 @@ fn Server.obey(mut s: Server, name: str, call: Call, c: core.Command) -> Reply n
     s.book(mut p)?
     if call.caller is .Some(agent) { s.catch_up(mut p, agent) catch { core.Misfit { why, .. } => fail Refusal { why } } }
     let before = p.project.entries.len()
-    let now = Call { at: core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }, ..call.clone() }
+    let at = core.Time { ms: std.sys.Clock.wall().ns / 1_000_000 }
+    let now = Call { at: if before == 0 { at } else { at.after(p.project.entry(before).at) }, ..call.clone() }
     let reply = try {
         if s.posted(mut p, now, c)? is .Some((kept, drew)) {
             let reply = s.run(mut p, now, kept)?

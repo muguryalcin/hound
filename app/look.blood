@@ -259,7 +259,7 @@ priv fn Loaded.touched(p: Loaded, path: str) -> Vec<Touch> needs { std.sys.Fs } 
 /// Whether a file is still as it was when hound saw it last with a run in this folder.
 priv fn Loaded.since(p: Loaded, call: Call, path: str, touched: Vec<Touch>, now: str) -> str needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
     let .Some(is) = files.stamp_of(call.top, path) else { return "isn't there now" }
-    let here = if call.top == p.options.top { "" } else { call.top.clone() }
+    let here = p.copy_at(call.top)
     let .Some(i) = touched.find_index { t => p.project.started(t.run).copy == here } else { return "" }
     // Another time can still be the same content, as after a checkout.
     let same = touched[i].stamp == .Some(is) || touched[i].only_read && !now.is_empty() && p.print(touched[i].run, path) == now
