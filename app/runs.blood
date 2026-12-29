@@ -90,6 +90,11 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     } else { files.arm(tops, now, if hold.Sys.quiet(0) == 0 { now } else { began }, mut s.running, mut s.disks) }
     let _ = hold.Sys.quiet(1)
     if rules.contains("\"--ro-bind\",\"/\"") && !p.options.data.is_empty() { before.partly.push("a fence of Linux hides reads of the data folders") }
+    // sh -c 'D=~/birds/.hound/files/e1; cd $D; sh try.sh' in a copy
+    let named = std.text.replace(std.text.replace(std.text.join(command, " "), "${call.top}/", ""), "./.hound", ".hound")
+    if there.is_none() && call.top != p.options.top && (std.text.contains(named, "/.hound/files") || p.scripts(start, call.top).any({ f => !f.1.starts_with("${call.top}/") })) {
+        before.partly.push("what it read in .hound/files of the main folder isn't watched from a copy")
+    }
     before.dir = dir.clone()
     before.big = saved.big
     s.running.push(before)
@@ -122,9 +127,10 @@ priv fn Loaded.heavy(p: Loaded, c: code.Code, on: str, tree: str, files: Vec<str
 fn Loaded.scripts(p: Loaded, start: core.Start, top: str) -> Vec<(str, str)> needs { std.sys.Fs } {
     let found: Vec<(str, str)> = []
     let (dir, last) = (std.path.join(top, start.dir), "")
-    for part in std.text.join(std.text.split_whitespace(std.text.join(start.command, " ").replace(";", " ")), "=").split("=") {
+    let words = std.text.join(start.command, " ").replace(";", " ").replace("\"", "").replace("'", "")
+    for part in std.text.join(std.text.split_whitespace(words), "=").split("=") {
         let path = std.path.normalize(std.path.join(dir, part))
-        // sh -c 'cd .hound/files/e1 && sh try.sh'
+        // sh -c 'cd ".hound/files/e1" && sh try.sh'
         if last == "cd" { dir = path.clone() }
         last = part.clone()
         for home in [top.clone(), p.options.top.clone()] {
@@ -252,8 +258,8 @@ fn Server.book(mut s: Server, mut p: Loaded) needs { Machine } fails { Refusal, 
             if core.Id.parse(std.path.file_name(b.dir) ?? "") is .Some(other) { going.push((other, b.since)) }
         }
         p.end_run(run, end, did, going) catch { core.Misfit { why } => fail Refusal { why } }
-        // uv installs before the program begins, but after hound looked.
-        if p.project.started(run).command[0] == "uv" { let (around, list) = look_again(around_of(p.dir, run)); p.keep_around(run, around, list)? }
+        // uv can install before the program begins, but after hound looked. Nobody can tell that from a change during the run.
+        if p.project.started(run).command[0] == "uv" && look_again(around_of(p.dir, run)).0 != around_of(p.dir, run) { p.keep_around(run, core.Around {}, Map.new())? }
         if !job.left.is_empty() { p.tell(end.at, .Hound, run.clone(), .Note { text: "stayed on ${p.project.started(run).host}: ${core.counted(job.left)}", on: .None }) catch { core.Misfit { why } => fail Refusal { why } } }
         if !job.trouble.is_empty() { p.tell(end.at, .Hound, run.clone(), .Note { text: job.trouble, on: .None }) catch { core.Misfit { why } => fail Refusal { why } } }
         s.ask_at_end(mut p, run, end.at)

@@ -71,7 +71,7 @@ priv fn Loaded.packet(mut p: Loaded, call: Call, asked_by: core.Call, id: core.I
     }
     if w.change is .Some(_) || s.step == .Begin { return p.project.packet(by, id, w) }
     p.know_writers()
-    w.runs = [p.look_at(call, run)? for run in p.project.runs_of(id) if s.step != .Recheck || p.project.thread(run).opened > s.since]
+    w.runs = [p.look_at(call, run)? for run in p.project.runs_of(id) if s.step != .Recheck || p.project.arrived(run) > s.since]
     w.missing = p.project.workers(id).filter { chat => !(std.sys.Fs.exists("${p.dir}/chats/$chat.json") ?? false) }
     w.later = p.changed_later(id)?
     p.project.packet(by, id, w)

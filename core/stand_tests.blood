@@ -66,6 +66,12 @@ test "a reader who began before the repair doesn't check it" {
     d.reads()?
     let _ = d.as("c1", "answer ${d.project.name(note)} 'now right' --fixed r1")
     assert d.stands() == "Recheck repaired, not checked"
+    // Only the last answer to a comment counts.
+    d.runs("e1", "r9", "python train.py", 3)?
+    let _ = d.as("c1", "answer ${d.project.name(note)} 'now really' --fixed r9")
+    assert d.stands() == "Recheck answered, but r9 failed with 3, not checked"
+    let _ = d.as("c1", "answer ${d.project.name(note)} 'and now' --fixed r1")
+    assert d.stands() == "Recheck repaired, not checked"
 }
 
 test "who handed a repair on can wait for it" {
@@ -165,4 +171,61 @@ test "whoever wrote a comment can say that the repair is none" {
     assert d.project.fate(n) == "repaired in r1"
     let _ = (d.as("c2", "note ${d.project.name(n)} 'it is not'"), d.as("c1", "note ${d.project.name(n)} 'it stays as it is'"))
     assert d.project.fate(n) == "answered"
+}
+
+test "whoever checks a repair can say that it is none, like the writer" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    let _ = d.checked("c2", "note train.py:2 'wrong' --on e1")?
+    let n = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].0[0]
+    let _ = (d.as("c1", "answer ${d.project.name(n)} 'now' --fixed r1"), d.checked("c3", "answer ${d.project.name(n)} 'line 2 still has it'")?)
+    assert d.stands() == "Repair 1 comment to repair"
+    let _ = d.as("c1", "answer ${d.project.name(n)} 'it stays as it is'")
+    assert d.project.fate(n) == "answered"
+}
+
+test "a comment that a checker declines during their check is no repair" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    d.chat = "c2"
+    d.reads()?
+    let _ = d.type("note train.py:2 'wrong' --on e1")
+    let note = d.project.name(d.project.entries.len())
+    let _ = (d.type("answer $note 'I misread it' --no"), d.ends())
+    let builder = By.Agent { chat: Id.new(.Chat, 1) }
+    assert d.stands() == "Over checked by you, nothing open" && d.project.turns(builder).is_empty()
+    let _ = d.as("c1", "answer $note 'it is meant so' --no")
+    assert d.stands() == "Recheck repaired, not checked"
+    let _ = d.checked("c3", "answer $note 'right' --no")?
+    assert d.stands() == "Over checked twice, last by you, nothing open" && d.project.turns(builder).is_empty()
+}
+
+test "what somebody declines or repairs who only read before is still to check" {
+    for how in ["--no", "--fixed r1"] {
+        let d = read_day()?
+        d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+        let _ = d.checked("c2", "note train.py:2 'wrong' --on e1")?
+        let note = d.project.name(d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].0[0])
+        d.chat = "c3"
+        d.reads()?
+        let _ = d.type("answer $note 'so it is' $how")
+        assert d.project.stand(Id.new(.Experiment, 1), d.call()).step == .Recheck
+    }
+}
+
+test "a checker's objection in plain words asks for one more check" {
+    let d = read_day()?
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
+    // Two check at once, and one confirms the comment of the other.
+    for chat in ["c3", "c2"] { d.chat = chat.clone(); d.reads()? }
+    let _ = d.type("note train.py:2 'wrong' --on e1")
+    let note = d.project.name(d.project.entries.len())
+    let _ = d.ends()
+    d.chat = "c3"
+    let _ = (d.type("answer $note 'I see it too'"), d.ends())
+    assert d.stands() == "Recheck repaired, not checked"
+    // The writer takes it back, and another checker says that it is wrong after all.
+    let _ = (d.checked("c2", "answer $note 'I misread it' --no")?, d.as("c1", "done e1 'It works better' --runs r1"))
+    let _ = d.checked("c3", "answer $note 'line 2 is really wrong'")?
+    assert d.stands() == "Recheck repaired, not checked"
 }

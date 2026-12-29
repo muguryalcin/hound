@@ -287,8 +287,8 @@ test "a chat is found behind a long first message, and pasted text is named as p
 test "who typed a command is only said when the logs of the family are read" {
     provide { Real } {
         at_birds { box, s =>
-            let (main, ls, other) = (prompt(box, "u1", "hi"), ran("t1", "ls"), std.text.replace(helper_log(box), "agent-b1", "agent-b2"))
-            for (path, text) in [(main_log(box), main.clone()), (helper_log(box), ls.clone()), (other.clone(), ls.clone())] { std.sys.write_text(path, text)? }
+            let ls = "${ran("t1", "ls")}${answered("t1")}"
+            for (path, text) in [(main_log(box), prompt(box, "u1", "hi")), (helper_log(box), ls.clone())] { std.sys.write_text(path, text)? }
             s.read_all()
             s.read_all()
             let call = Call { at: core.Time { ms: 5 }, typed: core.Time { ms: 0 }, caller: .Some(MAIN), dir: "$box/birds", top: "$box/birds", fenced: false, vars: [], made: [], args: ["note", "project", "it is clean"] }
@@ -299,35 +299,77 @@ test "who typed a command is only said when the logs of the family are read" {
             assert s.typist(p, call, MAIN) is .None
             s.took(reading.run())
             assert s.typist(p, call, MAIN) == .Some(("claude agent-b1", false, 2))
-            // Its call still runs and holds only the first word. That proves nothing.
-            assert s.typist(p, Call { args: ["note", "project", "something else"], ..call.clone() }, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
-            // A main chat that wrote a lot since then doesn't hide the call of another helper.
-            std.sys.write_text(other, "$ls${ran("t3", "hound note project 'not yet'")}")?
-            let long = "x"
-            for _i in 0..21 { long.push(long.clone()) }
-            std.sys.write_text(main_log(box), "$main${prompt(box, "u2", long)}")?
+        }?
+    }
+}
+
+/// Who typed `hound run -- ./check`, as far as the logs of the main chat and of two helpers tell it. Each has a first step.
+priv fn Server.checker(mut s: Server, box: str, logs: Vec<str>, is_own: bool = false) -> str needs { Machine } fails { Refusal, core.Misfit, std.sys.IoError } {
+    let ls = "${ran("t1", "ls")}${answered("t1")}"
+    let first: Vec<(str, str)> = [(main_log(box), prompt(box, "u1", "hi")), (helper_log(box), ls.clone()), (helper_log(box).replace("agent-b1", "agent-b2"), ls)]
+    for i in 0..logs.len() { std.sys.write_text(first[i].0, "${first[i].1}${logs[i]}")? }
+    if s.chats.parts.is_empty() { s.read_all() }
+    let p = s.take("birds")?
+    s.catch_up(mut p, MAIN)?
+    let call = Call { at: core.Time { ms: 60_000 }, typed: core.Time { ms: 0 }, caller: .Some(MAIN), dir: "$box/birds", top: "$box/birds", fenced: false, vars: [], made: [], args: ["run", "--", "./check"] }
+    if s.typist(p, call, Caller { is_own, ..MAIN }) is .Some((name, unsure, n)) { "${name[7..]}${if unsure { " or a helper" } else { "" }} $n" } else { "" }
+}
+test "a chat is named only if no script of another one can have typed the command, and its step only if it is the only one" {
+    let check = "hound run -- ./check"
+    let (open, long) = (ran("t2", check), "x")
+    for _i in 0..21 { long.push(long.clone()) }
+    let over = "$open${answered("t2")}".replace("2026-12-28T17:40:28.209Z", "2100-01-01T00:00:00.000Z")
+    // What the main chat and two helpers did after their first step, and who typed it then.
+    let cases: Vec<(str, str, str, str)> = [
+        ("", open.clone(), "", "agent-b1 2"),
+        // A main chat that wrote a lot since then hides nobody.
+        (prompt("", "u2", long), "", open.clone(), "agent-b2 2"),
+        // The script of another one can type the same, and so can two at once.
+        ("", open.clone(), ran("t2", "./slot ./check"), "s1 or a helper 0"),
+        (ran("t2", "sh batch.sh"), "", open.clone(), "s1 or a helper 0"),
+        ("", open.clone(), open.clone(), "s1 or a helper 0"),
+        // Apart, as with a text in a variable, the words prove nothing.
+        ("", ran("t2", "C=./check; hound run -- C"), "", "s1 or a helper 0"),
+        // A call that is over can go on in the background, but any other that wrote something since can have typed it too.
+        ("", "", over.clone(), "agent-b2 2"),
+        ("", "", "$open${answered("t2")}", "s1 or a helper 0"),
+        (ran("t2", "sh batch.sh"), over.clone(), "", "s1 or a helper 0"),
+        (open.clone(), "", "", "s1 2"),
+        ("$open${ran("t3", check)}", "", "", "s1 0"),
+        // What it runs since then can type the words again.
+        ("$over${ran("t3", "./check")}", "", "", "s1 0")]
+    provide { Real } {
+        for c in cases {
+            at_birds { box, s =>
+                let _ = s.checker(box, ["", "", ""])?
+                assert s.checker(box, [c.0.clone(), c.1.clone(), c.2.clone()])? == c.3
+            }?
+        }
+        at_birds { box, s =>
+            assert s.checker(box, [open.clone()])? == "s1 2"
+            // What is too long to be read now can hold the end of the call.
+            assert s.checker(box, ["$open${answered("t2")}${prompt("", "u2", long)}"])? == "s1 0"
+        }?
+        // Who says its own id is known, whatever a helper runs and whoever holds the words.
+        for (main, helper, want) in [(open.clone(), ran("t2", "sh batch.sh"), "s1 2"), (ran("t2", "sh batch.sh"), open.clone(), "s1 0")] {
+            at_birds { box, s =>
+                let _ = s.checker(box, ["", "", ""])?
+                assert s.checker(box, [main.clone(), helper.clone()], true)? == want
+            }?
+        }
+    }
+}
+
+test "a new helper is known at its first command" {
+    provide { Real } {
+        at_birds { box, s =>
+            std.sys.write_text(main_log(box), prompt(box, "u1", "hi"))?
+            s.read_all()
+            std.sys.write_text(helper_log(box), ran("t2", "hound note project fine"))?
+            let p = s.take("birds")?
             s.catch_up(mut p, MAIN)?
-            assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false, 2))
-            // Once that call is over, any other that wrote something since can have typed the same.
-            let (old, late) = ("2026-12-28T17:40:28.209Z", "2100-01-01T00:00:00.000Z")
-            let over = "$ls${ran("t3", "hound note project 'not yet'")}${answered("t1")}${answered("t3")}"
-            std.sys.write_text(other, over.replace(old, late))?
-            std.sys.write_text(helper_log(box), "$ls${ran("t2", "hound note project 'it is clean'")}${answered("t1")}${answered("t2")}")?
-            s.catch_up(mut p, MAIN)?
-            assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false, 2))
-            std.sys.write_text(other, over)?
-            s.catch_up(mut p, MAIN)?
-            let later = Call { args: ["note", "project", "not yet"], at: core.Time { ms: 60_000 }, ..call.clone() }
-            assert s.typist(p, later, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
-            // Two helpers type the same at once.
-            for path in [helper_log(box), other.clone()] { std.sys.write_text(path, "${std.sys.Fs.read_text(path)?}${ran("t7", "hound note project 'nests'")}")? }
-            s.catch_up(mut p, MAIN)?
-            assert s.typist(p, Call { args: ["note", "project", "nests"], ..later.clone() }, MAIN) == .Some(("claude ${MAIN.session}", true, 0))
-            // What still runs can type the words of an older call again: then the name is known and the step isn't.
-            for path in [helper_log(box), other.clone()] { std.sys.write_text(path, "${std.sys.Fs.read_text(path)?}${answered("t7")}")? }
-            std.sys.write_text(main_log(box), "$main${ran("t4", "hound run -- ./check")}${answered("t4")}${ran("t5", "./check")}".replace(old, late))?
-            s.catch_up(mut p, MAIN)?
-            assert s.typist(p, Call { args: ["run", "--", "./check"], ..later }, MAIN) == .Some(("claude ${MAIN.session}", false, 0))
+            let call = Call { at: core.Time { ms: 60_000 }, typed: core.Time { ms: 0 }, caller: .Some(MAIN), dir: "$box/birds", top: "$box/birds", fenced: false, vars: [], made: [], args: ["note", "project", "fine"] }
+            assert s.typist(p, call, MAIN) == .Some(("claude agent-b1", false, 1))
         }?
     }
 }
@@ -351,6 +393,42 @@ test "show says how many steps are damaged, a chat nobody can place is kept, and
             s = birds_again(box)?
             s.read_all()
             assert steps_of(box, "c1") == "1 one, 2 two" && std.sys.Fs.read_text("$file.jsonl.lost")?.contains("one")
+        }?
+    }
+}
+
+test "a cut result or output is said, also once the log goes on" {
+    provide { Real } {
+        for end in ["jsonl", "out"] {
+            at_birds { box, s =>
+                let text = "${prompt(box, "u1", "one")}${ran("t1", "ls")}"
+                for more in ["", answered("t1")] { text.push(more); std.sys.write_text(main_log(box), text)?; s.read_all() }
+                let chats = "$box/h/projects/birds/chats"
+                let whole = std.sys.Fs.read_text("$chats/c1.$end")?
+                assert !s.say(box, MAIN, ["show", "c1"])?.contains("damaged") && damaged(chats).is_empty()
+                std.sys.write_text("$chats/c1.$end", whole[0..whole.len() - 3].clone())?
+                for late in [false, true] {
+                    if late { std.sys.write_text(main_log(box), "$text${prompt(box, "u2", "two")}${ran("t2", "ls")}${answered("t2")}")?; s.read_all() }
+                    for name in ["c1", "c1:2", "c1:9"] { assert s.say(box, MAIN, ["show", name.clone()])?.contains("the files of c1 are damaged") }
+                    assert !damaged(chats).is_empty()
+                }
+            }?
+        }
+    }
+}
+
+test "files that are damaged twice are both kept" {
+    provide { Real } {
+        at_birds { box, s =>
+            let file = "$box/h/projects/birds/chats/c1"
+            for word in ["one", "two", "three"] {
+                std.sys.write_text(main_log(box), prompt(box, "u-$word", word))?
+                s = birds_again(box)?
+                s.read_all()
+                if word != "three" { std.sys.write_text("$file.json", "{")? }
+            }
+            assert std.sys.Fs.read_text("$file.jsonl.lost")?.contains("one") && std.sys.Fs.read_text("$file.jsonl.lost2")?.contains("two")
+            assert damaged("$box/h/projects/birds/chats").contains("c1.jsonl.lost2")
         }?
     }
 }

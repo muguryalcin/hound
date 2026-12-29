@@ -37,7 +37,7 @@ pub fn splits(files: Vec<str>) -> Vec<(u64, u64)> {
     found
 }
 
-/// Whether somebody answered a remark about the rows of two files, or wrote where it stands that they overlap.
+/// Whether somebody answered a remark about the rows of two files, or wrote where it stands that the overlap is on purpose. Single words don't count: who denies an overlap uses them too.
 pub fn Project.is_meant(p: Project, line: str) -> bool {
     for r in p.runs() {
         let said = p.posts(r).find { n => p.entry(n).by == .Hound && p.entry(n).what is .Note && p.text(n).contains(line) }
@@ -46,8 +46,7 @@ pub fn Project.is_meant(p: Project, line: str) -> bool {
         near.append_move(p.posts(p.thread(r).parent))
         for n in near {
             if p.entry(n).by == .Hound || n < p.thread(r).opened { continue }
-            let said = p.text(n).lower()
-            if p.entry(n).what.places().any({ on => p.post_at(on) == .Some(remark) }) || ["overlap", "on purpose", "same rows", "shared rows"].any({ word => said.contains(word) }) { return true }
+            if p.entry(n).what.places().any({ on => p.post_at(on) == .Some(remark) }) || p.text(n).lower().contains("overlap is on purpose") { return true }
         }
     }
     false
@@ -92,15 +91,15 @@ priv const RISES: [str; 13] = ["acc", "auc", "auroc", "f1", "score", "bleu", "ro
 /// Whether a text says itself that a number is from one of so many tries.
 priv fn knows_tries(text: str, tries: u64) -> bool {
     let all = [w.trim_matches(",.;:()").clone() for w in text.lower().replace("-", " ").replace("\n", " ").split(" ")]
-    [i for i in 0..all.len()].any({ i => all[i].contains("seed") || i > 0 && all[i] == "of" && ["best", "highest", "lowest"].any({ w => w == all[i - 1] })
+    [i for i in 0..all.len()].any({ i => all[i].contains("seed") || all[i] == "worst" || i > 0 && all[i] == "of" && ["best", "highest", "lowest"].any({ w => w == all[i - 1] })
         || i > 0 && all[i - 1] == "of" && (all[i] == "$tries" || ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"].any({ w => w == all[i] })) })
 }
 
 /// What to say if a result gives the number of one run that has others with another seed. If it stands on several of
-/// them, only one may have this number, and it has to be the highest or lowest.
+/// them, only one may have this number, and it has to be the best: no other makes a result look better than it is.
 pub fn one_seed(runs: Vec<Id>, all: Vec<(Id, Numbers)>, wanted: Vec<Wanted>, text: str) -> Option<str> {
     if knows_tries(text, all.len()) || runs.any({ r => !all.any({ x => x.0 == r }) }) { return .None }
-    if runs.len() > 1 && words(text).any({ w => ["best", "highest", "lowest", "max", "maximum", "min", "minimum", "peak", "up"].any({ x => x == w }) }) { return .None }
+    if runs.len() > 1 && has(words(text), ["best", "highest", "lowest", "largest", "smallest", "greatest", "most", "least", "max", "min", "peak", "top", "up", "no", "never", "above", "below", "exceed"]) { return .None }
     let ranked = [x.1.ranked() for x in all]
     for s in ranked[0] {
         let series = [x for r in ranked if like(r, s) is .Some(x)]
@@ -110,11 +109,11 @@ pub fn one_seed(runs: Vec<Id>, all: Vec<(Id, Numbers)>, wanted: Vec<Wanted>, tex
         let mine = [i for i in 0..all.len() if runs.contains(all[i].0) && wanted.any({ w => w.fits(series[i].last.value) })]
         if mine.len() != 1 { continue }
         let (run, own) = (all[mine[0]].0.clone(), series[mine[0]].last.value)
-        if runs.len() > 1 && own != low && own != high { continue }
         // Who gives another value of them too has said it, and what is rounded away is no difference.
         if wanted.any({ w => w.fits(low) && w.fits(high) || !w.fits(own) && [low, mid, high].any({ v => w.fits(v) }) }) { return .None }
         let (name, is_low, is_high) = (words(s.name), own == low, own == high)
         let place = if is_low && has(name, FALLS) || is_high && has(name, RISES) { "the best" } else if is_high { "the highest" } else if is_low { "the lowest" } else { "one" }
+        if runs.len() > 1 && place != "the best" { continue }
         return .Some("$run is $place of ${x.len()} seeds: ${s.name} ${brief(low)} to ${brief(high)}, middle ${brief(mid)}")
     }
     .None

@@ -14,8 +14,9 @@ priv fn Desk.turns(d: Desk) -> str {
 
 fn Desk.as(mut d: Desk, chat: str, line: str) -> str { d.chat = chat.clone(); d.type(line) }
 
+/// "c1?" is c1 or a helper of it.
 priv fn Desk.waited(d: Desk, chat: str, name: str, heard: u64) -> str {
-    d.project.waited(Call { by: if Id.parse(chat) is .Some(c) { By.Agent { chat: c } } else { .Owner }, now: d.now(), zone: 0, words: [], files: [], heard }, Id.parse(name), std.i64.MAX) ?? "waits"
+    d.project.waited(Call { by: if Id.parse(chat.replace("?", "")) is .Some(c) { By.Agent { chat: c, unsure: chat.ends_with("?") } } else { .Owner }, now: d.now(), zone: 0, words: [], files: [], heard }, Id.parse(name), std.i64.MAX) ?? "waits"
 }
 
 test "a mistake goes to the agent that works there, and its answer settles it for both" {
@@ -112,8 +113,13 @@ test "what the owner writes is the turn of the next agent there, and stays in fo
     let e1 = Id.new(.Experiment, 1)
     let _ = d.type("answer q1.3 'that is outdated' --no")
     assert d.as("", "show waiting").contains("q1.3  note: always") && d.type("show e1").contains("note        always use the new split")
+    d.runs("e1", "r9", "python train.py", 3)?
+    let _ = d.as("c1", "answer q1.3 'tried it' --fixed r9")
+    assert !d.type("show e1").contains("(done: ")
     let _ = d.as("c1", "answer q1.3 'used it' --fixed r2")
     assert d.type("show e1").contains("note        always use the new split (done: q1.") && d.project.holding(e1).contains(note)
+    let _ = d.as("c2", "answer q1.3 'r2 has the old one'")
+    assert !d.type("show e1").contains("(done: ")
     let _ = d.as("", "undo q1.3")
     assert !d.project.holding(e1).contains(note)
 }
@@ -180,11 +186,16 @@ test "a wait ends when somebody writes, when it is my turn, or when nothing is o
     d.chat = "c2"
     let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
     assert d.waited("c1", "e1", heard) == "it is your turn in e1" && d.waited("c1", "", heard + 2).starts_with("e1.7  mistake on r1:1")
+    // Its own mark is no news to c2, but one of "c2 or a helper" is.
+    let before = d.project.entries.len()
+    for me in ["c2", "c2?"] { assert d.waited(me, "", heard + 2) == "waits" }
+    d.project.add(Entry { n: before + 1, at: d.now(), thread: Id.new(.Experiment, 1), by: .Agent { chat: Id.new(.Chat, 2), unsure: true }, what: .Mark { sign: .Mistake, on: Place.parse("r1:1"), text: "the old split" } })?
+    for me in ["c2", "c2?"] { assert d.waited(me, "", before).starts_with("e1.8  mistake on r1:1") }
 }
 
 test "a wait says once that a step is due, and then waits for whoever does it" {
     let d = read_day()?
-    assert d.waited("c2", "e1", 99).starts_with("e1.5  result: ") && d.waited("c1", "e1", 99) == "waits"
+    assert d.waited("c2", "e1", 99).starts_with("e1.5  result: ") && d.waited("c1", "e1", 99) == "waits" && d.waited("c1?", "e1", 99) == "waits"
     d.project.told_stand(d.call(), Id.new(.Experiment, 1))
     assert d.waited("c2", "e1", 99) == "waits"
     // A check that breaks off is news, also for whoever did the work, and also only once.
@@ -242,9 +253,17 @@ test "whom the owner calls has the turn, and nobody else" {
     let answer = d.project.entries.len()
     assert !d.as("c1", "check").contains("YOUR TURN") && d.project.first_seen(answer) is .None
     assert d.as("c2", "tag project x").contains("YOUR TURN\ne1.6  question: which split?") && d.project.first_seen(answer) is .Some(_)
-    // It stays until they do something about it.
-    assert d.type("check").contains("YOUR TURN\ne1.6") && d.type("show e1").contains("e1.7 waits for you")
+    // It stays until they answer, whatever else they do there.
+    let _ = d.type("note e1 'something else'")
+    d.runs("e1", "r3", "python other.py", 0)?
+    assert d.type("check").contains("YOUR TURN\ne1.6") && d.type("show e1").contains("e1.7 waits for you") && d.waited("c2", "e1", 99) == "it is your turn in e1"
     assert listed(d.project.hearers(Id.new(.Experiment, 1), "nothing")) == "c2, c1" && listed(d.project.hearers(Id.new(.Experiment, 1), "@c1 this")) == "c1, c2"
+    assert d.as("c1", "answer e1.6 'it is the new one'").starts_with("NO only the owner answers this")
+    assert d.as("c2", "answer e1.6 'it is the new one now'").contains("answer on e1.6: it is")
+    assert !d.type("check").contains("YOUR TURN") && !d.type("show e1").contains("waits for you")
+    let _ = d.as("", "note e1 '@c2 and the size?'")
+    let call = d.project.name(d.project.entries.len())
+    assert d.as("c2", "check").contains("YOUR TURN\n$call") && !d.as("", "undo $call").starts_with("NO") && !d.as("c2", "check").contains("YOUR TURN")
 }
 
 test "the owner chooses by number, by a click or in their own words" {
@@ -260,6 +279,25 @@ test "the owner chooses by number, by a click or in their own words" {
         while d.project.choices(n).is_empty() { n -= 1 }
         let _ = d.as("", "answer ${d.project.name(n)} $typed")
         assert d.as("c1", "check").contains("owner: $read")
+    }
+}
+
+test "a called agent can choose, but no way to type a choice says just yes or no for the owner" {
+    for (typed, read) in [("1", "yes"), ("2", "no"), ("Yes", "yes"), ("no", "no")] {
+        let d = read_day()?
+        let _ = d.as("c2", "tag project birds")
+        let _ = d.as("c1", "ask e1 'May I delete the old split?' --or Yes --or No")
+        let _ = d.as("", "note e1.6 '@c2 what do you think?'")
+        for word in ["1", "2", "' 01 '", "yes", "no", "Yes", "NO", "1 --no", "2 --fixed r1"] { assert d.as("c2", "answer e1.6 $word").starts_with("NO only the owner answers this") }
+        assert d.type("answer e1.6 '1, it is quick'").contains("answer on e1.6: 1, it is quick")
+        assert d.as("", "answer e1.6 $typed").contains("answer on e1.6: $read")
+    }
+    for (typed, read) in [("1", "Yes, run it"), ("'No, leave it'", "No, leave it")] {
+        let d = read_day()?
+        let _ = d.as("c2", "tag project birds")
+        let _ = d.as("c1", "ask e1 'Run it again?' --or 'Yes, run it' --or 'No, leave it'")
+        let _ = d.as("", "note e1.6 '@c2 what do you think?'")
+        assert d.as("c2", "answer e1.6 $typed").contains("answer on e1.6: $read")
     }
 }
 

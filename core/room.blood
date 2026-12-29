@@ -133,7 +133,7 @@ pub fn Project.verb(p: Project, n: u64) -> (str, bool) {
     match e.what {
         .Asked => ("asked", false), .Unfound => ("quotes you", false), .Own => ("had an idea", false), .Understood => ("explains", false), .Decided => ("decided", false), .Result => ("answered", false), .Asks => ("asks you", false),
         .Mark { sign, .. } => match sign { .Mistake | .Wrong => ("found a mistake", true), .Decision => ("asks about a decision", false), .Request => ("misses something", false), .Look => ("doubts something", false), .Checked => (if p.is_no_check(n) { "looked at it" } else { "checked it" }, false) },
-        .Answered { fixed: .Some(by), .. } => ("repaired it in $by${if by is .Whole { id } && id.kind() == .Run && !p.fell(id).is_empty() { ", which ${p.fell(id)}" } else { "" }}", false),
+        .Answered { fixed: .Some(by), .. } => ("repaired it in $by${if p.fell_in(by).is_empty() { "" } else { ", which ${p.fell_in(by)}" }}", false),
         .Answered { yes: .Some(false), .. } => (if e.by.is_owner() { "said no" } else { "disagrees" }, false),
         .Answered { yes: .Some(true), .. } => (if e.by.is_owner() { "said yes" } else { "agrees" }, false),
         .Answered => ("answered", false),
@@ -245,27 +245,39 @@ pub fn Project.at_work(p: Project, id: Id, now: Time) -> Vec<(By, Time)> {
 pub fn Project.fate(p: Project, n: u64) -> str {
     let chain = p.chain_of(n)
     match p.waits_for(chain) { .Owner => return "waits for you", .Agent => return "open", _ => {} }
-    // Whoever wrote it can say afterwards that it is not done.
-    let writer = p.entry(chain[0]).by.chat()
-    let closing = chain.filter { n => p.closes(n) && !chain.any({ m => m > n && p.entry(m).by.chat() == writer }) }
-    let m = closing.try_pop() ?? return if chain.len() == 1 { "" } else { "answered" }
+    let m = p.settled(chain) ?? return if chain.len() == 1 { "" } else { "answered" }
     "${if p.entry(m).by.is_owner() { "you " } else { "" }}${p.verb(m).0.replace("repaired it", "repaired")}"
 }
 
-/// What a post of answers to comments did: "repaired 5 of 7, declined 2", and the runs that shall show it.
+/// What a post of answers to comments did: "repaired 5 of 7, declined 2, tried to repair 1, but r3 failed with 1", and the runs that shall show it.
 pub fn Project.repaired(p: Project, room: Room, x: Post) -> (str, Vec<Id>) {
-    let (of, fixed, declined, runs, me): (u64, u64, u64, Vec<Id>, Option<Id>) = (0, 0, 0, [], p.entry(x.n).by.chat())
+    let (of, fixed, declined, tried, bad, runs, me): (u64, u64, u64, u64, Vec<str>, Vec<Id>, Option<Id>) = (0, 0, 0, 0, [], [], p.entry(x.n).by.chat())
     for post in room.posts { for root in post.all {
         if post.weight != .Said || root > x.all[x.all.len() - 1] || !p.is_remark(root) || p.entry(root).by.chat() == me || p.entry(root).what is .Mark { sign: .Checked, .. } { continue }
+        // A try that failed leaves the comment open for a later post.
         let closed = (room.below.get_cloned(root) ?? []).filter { n => p.closes(n) }
-        if closed.any({ n => n < x.n }) { continue }
+        if closed.any({ n => n < x.n && !(p.entry(n).what is .Answered { fixed: .Some(by), .. } && !p.fell_in(by).is_empty()) }) { continue }
         of += 1
-        let n = closed.find({ n => x.all.contains(n) }) ?? continue
-        if p.entry(n).what is .Answered { fixed: .Some(by), .. } { fixed += 1; if by is .Whole { id } && !runs.contains(id) { runs.push(id.clone()) } } else { declined += 1 }
+        closed.retain { n => x.all.contains(n) }
+        let n = closed.try_pop() ?? continue
+        let .Answered { fixed: .Some(by), .. } = p.entry(n).what else { declined += 1; continue }
+        let fell = p.fell_in(by)
+        if fell.is_empty() { fixed += 1 } else { tried += 1; if !bad.contains("$by $fell") { bad.push("$by $fell") } }
+        if by is .Whole { id } && !runs.contains(id) { runs.push(id.clone()) }
     } }
-    let said: Vec<str> = if fixed == 0 { [] } else if fixed == of { ["repaired ${if of == 1 { "it" } else if of == 2 { "both" } else { "all $of" }}"] } else { ["repaired $fixed of $of"] }
-    if declined > 0 { said.push(if declined == of { if of == 1 { "declined it" } else { "declined all $of" } } else { "declined $declined" }) }
+    let said: Vec<str> = []
+    for (did, n) in [("repaired", fixed), ("declined", declined), ("tried to repair", tried)] {
+        if n > 0 { said.push("$did ${if n < of { if said.is_empty() { "$n of $of" } else { "$n" } } else if of == 1 { "it" } else if of == 2 { "both" } else { "all $of" }}") }
+    }
+    if tried > 0 { said.push("but ${either(bad, 3)}") }
     (std.text.join(said, ", "), runs)
+}
+
+/// The answer that a comment is done with. Its writer, or whoever opens it again, can say afterwards that it is not.
+fn Project.settled(p: Project, chain: Vec<u64>) -> Option<u64> {
+    let writer = p.entry(chain[0]).by.chat()
+    let all = chain.filter { n => p.closes(n) && !chain.any({ m => m > n && (p.entry(m).by.chat() == writer || p.waits_for(chain.filter { x => x <= m }) != .Nobody) }) }
+    all.try_pop()
 }
 
 /// Whether an answer says that a comment is done with.
@@ -277,6 +289,9 @@ priv fn Project.fell(p: Project, id: Id) -> str {
     let end = p.row(id, Map.new(), []).end
     if end.is_empty() { "goes on" } else if end.starts_with("ok") && !end.contains("breaks") { "" } else { "${end.split(",")[0]}${if end.contains("breaks") { " and breaks a rule" } else { "" }}" }
 }
+
+/// The same for what repaired something. A result can't fail.
+fn Project.fell_in(p: Project, by: Place) -> str { if by is .Whole { id } && id.kind() == .Run { p.fell(id) } else { "" } }
 
 /// What agents did in a room since the owner was there: the entry that says most of each experiment, and each word in the room itself.
 pub fn Project.since(p: Project, id: Id, seen: Map<Id, u64>) -> Vec<u64> {

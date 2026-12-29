@@ -126,14 +126,14 @@ fn Project.named_in(p: Project, n: u64) -> (Vec<Id>, Vec<Id>) {
 }
 pub fn Project.called(p: Project, n: u64) -> Vec<Id> { p.named_in(n).0 }
 
-/// The calls of a conversation that are still open, each with its post. One ends when that chat answers there, when it does something
-/// in the experiment or its runs after it was shown the call, or when the owner says yes or no.
+/// The calls of a conversation that are still open, each with its post. One ends when that chat answers there or the owner says
+/// yes or no. One by an agent also ends when that chat does something in the experiment or its runs after it was shown the call.
 priv fn Project.open_calls(p: Project, chain: Vec<u64>) -> Vec<(u64, Id)> {
     let all: Vec<(u64, Id)> = []
     for n in chain {
         for c in p.called(n) {
             let is_over = chain.any { m => m > n && (p.entry(m).by.chat() == .Some(c.clone()) || p.entry(m).by.is_owner() && p.entry(m).what is .Answered { yes: .Some(_), .. }) }
-            if !is_over && !p.has_acted(n, c) { all.push((n, c.clone())) }
+            if !is_over && (p.entry(n).by.is_owner() || !p.has_acted(n, c)) { all.push((n, c.clone())) }
         }
     }
     all
@@ -213,7 +213,7 @@ priv fn Project.due(p: Project, chain: Vec<u64>) -> (Turn, Option<Id>) {
         } else if repair { turn = .Nobody; fixed = true; closer = e.by.chat() }
         else if closed { continue }
         else if decides { turn = .Owner }
-        else if mine { if others > 0 || turn == .Agent { turn = .Agent; to = .None; fixed = false } }
+        else if mine { if yes == .Some(false) { turn = .Nobody } else if others > 0 || turn == .Agent { turn = .Agent; to = .None; fixed = false } }
         else if yes is .Some(_) { turn = .Nobody; closer = e.by.chat() }
         else if turn == .Agent { to = root.by.chat() }
     }
@@ -287,12 +287,12 @@ fn Project.next_step(p: Project, n: u64) -> str {
     if turn == .Agent && !to.is_empty() && !to.any({ c => !p.is_handed(n, c) }) { "   waits for ${listed(to)}" } else if turn == .Agent { "   hound answer ${p.name(n)} \"...\" --fixed RUN, or why not: --no" } else if turn == .Owner { "   waits for the owner" } else { "" }
 }
 
-/// Whether somebody may answer here. Only the owner answers questions and proposals, and says yes or no.
+/// Whether somebody may answer here. Only the owner and whom they call answer questions and proposals, and only the owner says yes or no.
 fn Project.check_answer(p: Project, by: By, on: Place, answer: str, fixes: bool) fails { Refusal } {
     let chat = if by.is_owner() { return } else { by.chat() ?? return }
     if !p.there(on) { fail no("there is no $on here") }
     let chain: Vec<u64> = if p.post_at(on) is .Some(n) { p.chain_of(n) } else { [] }
-    if by is .Agent && (chain.is_empty() || !(p.entry(chain[0]).what is .Note | .Mark | .Answered) || is_verdict(answer)) {
+    if by is .Agent && (chain.is_empty() || !(p.entry(chain[0]).what is .Note | .Mark | .Answered) && p.is_handed(chain[0], chat) || is_verdict(p.chosen(on, answer))) {
         fail no("only the owner answers this, or says just yes or no. Pass their words on: hound answer $on $answer -w \"a few words of their message\". To comment: hound note $on \"...\"")
     }
     if answer.trim().is_empty() { fail no("say it in a sentence: hound answer $on \"...\"") }
@@ -398,7 +398,7 @@ pub fn Project.waited(p: Project, call: Call, name: Option<Id>, since: i64) -> O
     let (id, all, said) = (name.clone() ?? Id.project(), name is .None && call.by != .Owner, p.unseen(call, since))
     let is_main = call.by.chat() is .Some(me) && p.starters(me).is_empty()
     for e in p.entries {
-        let is_new = (e.n > call.heard || e.at.ms >= since) && e.by != call.by && !p.is_gone(e.n)
+        let is_new = (e.n > call.heard || e.at.ms >= since) && p.is_news_to(call.by.chat(), e.n) && !p.is_gone(e.n)
         if is_new && is_main && p.is_begun(e.n) { said.push(e.n) }
         if is_new && !e.by.is_owner() && (p.checked_since(e.n) is .Some(_) || all && e.by is .Agent && (p.asks(e.n) || e.what is .Answered)) && !said.contains(e.n) { said.push(e.n) }
     }
@@ -413,13 +413,17 @@ pub fn Project.waited(p: Project, call: Call, name: Option<Id>, since: i64) -> O
     if call.by.chat() is .Some(me) && id.kind() == .Experiment {
         let s = p.stand(id, call)
         // Who was told already has started somebody for it, who may not have typed anything yet.
-        let new = p.unheard(s, me).filter { n => p.entry(n).by != call.by || call.by.is_unsure() }
+        let new = p.unheard(s, me).filter { n => p.is_news_to(.Some(me.clone()), n) }
         if !s.busy && new.get_cloned(0) is .Some(n) { return .Some("${p.tells(n)}   (${p.who(p.entry(n).by, call.by)})") }
         if s.step != .Over { return .None }
     }
     if all || waits.any({ n => p.path(p.entry(n).thread).contains(id) }) { return .None }
     .Some("nothing in $id waits for the owner${if call.by == .Owner { "" } else { " or an agent" }}")
 }
+
+/// What a chat surely wrote itself is no news to it, also while a helper of it could be the one who types. What "c1 or a helper" wrote
+/// is: the output of a helper's script may be in no log, and then no name ever comes.
+priv fn Project.is_news_to(p: Project, me: Option<Id>, n: u64) -> bool { p.entry(n).by.chat() != me || p.entry(n).by.is_unsure() }
 
 /// Where a line of a file is now: nothing if it stands where it was, else ` (now line 44)` or what it was. A line in the changed
 /// part has moved only if there is exactly one like it.

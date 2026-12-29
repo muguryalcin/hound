@@ -66,7 +66,7 @@ priv fn in_python(a: core.Around) -> Map<str, str> needs { std.sys.Fs } {
         names.sort()
         for name in names {
             // torch-2.9.dist-info
-            let whole = name[0..name.len() - 10].clone()
+            let whole = std.text.strip_suffix(name, ".dist-info") ?? std.text.strip_suffix(name, ".egg-info") ?? name
             let words = whole.split("-")
             if !all.contains(words[0]) { all.insert(words[0].clone(), words.get_cloned(1) ?? "") }
         }

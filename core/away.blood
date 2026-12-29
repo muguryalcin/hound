@@ -120,7 +120,7 @@ now() {
     if [ "$queue" ]; then squeue -h -t all -j "$id" -o %T 2>&1 | tr '\n' ' ' | sed 's/ *$//'
     else case $(ps -ww -o args= -p "$id") in *"$PWD/job.sh"*) echo RUNNING ;; esac; fi
 }
-if [ $aim = Stop ] && [ -s end ]; then say over
+if [ $aim = Stop ] && [ -s end ]; then say "over $(cat end)"
 elif [ $aim = Stop ]; then
     if [ "$queue" ]; then scancel "$id" 2>err || no "$(cat err)"
     elif [ "$(now)" ]; then

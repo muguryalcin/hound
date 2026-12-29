@@ -27,7 +27,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | turn | who has to say the next word in a conversation: the owner, an agent or nobody |
 | check | a reading that opened every part and was ended by a known chat that did no work there |
 | stands | where the work on an experiment is, as `core/stand.blood` works it out: nobody has worked on it, in work, done, being checked, comments to repair, repaired, checked. Every command and the page say it in the same words |
-| result | what somebody says came out, with the runs it stands on: those that its text or `--runs` names, else all that ended well since the last result. An experiment can have several, the last one counts |
+| result | what somebody says came out, with the runs it stands on: those that its text or `--runs` names, else all that ended well since the last result, else those of the last result. An experiment can have several, the last one counts |
 | doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted. It ends when the owner or a known chat that did no work there says that it holds |
 | rule | one sentence of the owner about runs or answers, as a small Blood program in `.hound/rules` |
 | fence | keeps the runs of a thread away from the network, from writing outside the project, or from a folder |
@@ -117,8 +117,8 @@ which experiment was last worked on in each copy.
   owner. A note to a thread itself asks for nothing.
   A comment of an agent is open until somebody else than its writer has spoken after it. Then a second check is due. What somebody says about their own work is no comment, but what the lead says is one. `core/talk_tests.blood` has the exact rules.
   - `@c7` in a note, a mark or an answer calls that chat, and nothing else does. It reaches only a chat that wrote an entry here before, by typing a command or starting a run. For any other name hound says so. In backticks or quotes it is an example. What somebody understood,
-    decided or found out calls nobody. A call stays open until c7 answers there, or does anything in that experiment or its runs after it
-    was shown the call, whatever others write meanwhile. Of two chats each has its own. A call by the owner takes the turn from the
+    decided or found out calls nobody. A call stays open until c7 answers there, whatever others write meanwhile. One by an agent also ends when c7
+    does anything in that experiment or its runs after it was shown the call. One by the owner doesn't, so their words don't get lost, and whom they call may answer there also under a question. Of two chats each has its own. A call by the owner takes the turn from the
     others. One by an agent takes it from nobody, is news and holds nobody up. An owner's yes or no ends the calls before it.
   - A question can have two to four choices, none of them only a number. The answer is the text of the choice, however the owner chose it.
   - An agent settles a comment of another agent with `--fixed` or `--no` and a sentence. With `--fixed` hound says what it
@@ -161,7 +161,7 @@ with text only for lines and files. It tells no news, the next command does.
 **Who called.** The agent programs set variables with the id of their chat. If two are set, the closest agent
 among the parent processes counts. No agent anywhere means the owner. Claude Code gives its helpers the id of
 the main chat, and nothing else in their variables tells them apart. If hound reads the chats, the one whose last calls
-hold the command typed it. If no call holds it, or only one that is over while another chat runs something, hound says "claude c1 or a helper".
+hold the command typed it. A script can type the same words. So if no call holds them together, if another chat of the family runs something too, or if it did so since a call that is over, hound says "claude c1 or a helper".
 Such a reading or mark counts for nothing until a log says who it was, and no helper of c1 can check what that command wrote.
 
 ## The parts of `app`

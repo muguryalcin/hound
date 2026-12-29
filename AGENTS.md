@@ -21,15 +21,15 @@ It is Blood. Load the skill `blood` first. Trouble with Blood goes into `docs/bl
 
 1. One task, one branch, one checkout: `cd "$(ovnfs new ~/Development/hound --name hound-NAME --rev origin/dev)"`,
    then `git switch -c NAME`.
-2. Your experiment is the task: `hound read e26`. Start at the places it names, look up the rest when
-   needed. Helpers type hound commands in their own checkout, so hound knows which
-   code they mean.
+2. Your experiment is the task: `hound read e26`. Start at the places it names.
+   Helpers type hound commands in their own checkout, so hound knows which code they mean.
 3. Test what the change promises, by function or command. Try `./prove FILE`.
 4. `./check` passes. `./see` shows what it changes.
 5. Push and open a pull request to `dev`. `.github/pull_request_template.md` says how
    title and text look, also of commits.
-6. Fresh agents check it, repair it and check the repair, each with `hound read`.
-7. The orchestrator merges it and removes the checkout.
+6. Fresh agents check it, repair it and check the repair, each with `hound read`, until one finds
+   nothing.
+7. Only then the orchestrator merges it and removes the checkout.
 
 Nobody pushes to `dev` or `main`, or force-pushes. `main` is what the owner accepted.
 

@@ -45,6 +45,23 @@ test "on Linux out of a sandbox nothing opens what is around the project" {
     assert codex.find("--perms 0111 --tmpfs /h/.codex ")? < codex.find_from("--bind /h/.codex/worktrees/1/birds", codex.find("--tmpfs /h/.codex ")?)?
 }
 
+priv fn off(path: str) -> (Barrier, bool) { (.Folder { path: path.clone() }, false) }
+/// Whether the first of these words come last, so that they count.
+priv fn wins(all: str, first: str, second: str) -> bool { all.contains(second) && (std.text.rfind(all, first) ?? 0) > (std.text.rfind(all, second) ?? 0) }
+
+test "a run from a sandbox can't write what runs outside later, and can't read there what is closed" {
+    assert wins(walls([off("/w/birds/.git")], true), "--tmpfs /w/birds/.git ", "--ro-bind /w/birds/.git ")
+    assert wins(walls([off("/w/birds/.codex/keys")], true), "--tmpfs /w/birds/.codex/keys ", "--ro-bind /w/birds/.codex ")
+    let part = walls([off("/w/birds/.codex/keys"), (.Folder { path: "/w/birds/.codex/keys/a" }, true)], true)
+    assert wins(part, "--ro-bind /w/birds/.codex/keys/a ", "--tmpfs /w/birds/.codex/keys ") && !part.contains("--bind /w/birds/.codex")
+    // Opening what is around the project opens its files to be read, and no more.
+    let around = walls([off("/w/birds/.git"), (.Folder { path: "/w" }, true)], true)
+    assert wins(around, "--ro-bind /w/birds/.git ", "--bind /w/birds ") && wins(around, "--ro-bind /w/birds/.git ", "--tmpfs /w/birds/.git ")
+    // A copy in a closed folder, and a project that is the home folder.
+    assert wins(walls([off("/copies")], true, Ground { tops: ["/w/birds", "/copies/x"], ..land() }), "--tmpfs /copies ", "--ro-bind /copies/x/.git ")
+    assert wins(walls([], true, Ground { tops: ["/h"], ..land() }, "/h"), "--tmpfs /h/.codex ", "--ro-bind /h/.codex ")
+}
+
 test "a run that would begin in a closed folder doesn't start" {
     let off: Vec<(Barrier, bool)> = [(.Folder { path: "/w/birds/data" }, false)]
     assert walls(off, false, land(), "/w/birds/data/x").starts_with("not started: it would begin in /w/birds/data/x, and a fence closes")
@@ -57,7 +74,7 @@ test "a run that would begin in a closed folder doesn't start" {
 
 test "a folder that isn't there can't be closed, so the run doesn't start" {
     let off: (Barrier, bool) = (.Folder { path: "/w/birds/gone" }, false)
-    assert walls([off.clone()]) == "not started: there is no /w/birds/gone, and on Linux a fence can only close what is there. Make it, then try again: mkdir -p '/w/birds/gone'"
+    assert walls([off.clone()]) == "not started: there is no /w/birds/gone, and on Linux a fence can only close what is there. Put it there, then try again"
     // Unless it is closed with the folder around it, or a closer fence opens it.
     assert walls([(.Folder { path: "/w/birds" }, false), off.clone()], false, land(), "/w").contains("--chdir")
     assert walls([off, (.Folder { path: "/w/birds/gone" }, true)]).contains("--chdir")
@@ -89,6 +106,7 @@ test "whoever can't have a fence hears what the administrator types" {
     assert ubuntu.contains("setting up uid map: Permission denied. Ubuntu") && ubuntu.contains("sudo apparmor_parser -r")
     let folder = no_fence(.Some("bwrap: Can't mkdir /mnt/share/data: Permission denied\n"), { _ => "1" })
     assert folder.contains("Look at who may read it") && !folder.contains("apparmor")
+    assert no_fence(.Some("bwrap: Can't mount proc on /newroot/proc: Operation not permitted\n"), { _ => "1" }).contains("container that allows user namespaces")
     assert no_fence(.Some("x"), { name => if name == "user/max_user_namespaces" { "0" } else { "" } }).contains("user.max_user_namespaces=15000")
     assert no_fence(.Some("bwrap: Unknown option --perms"), { _ => "" }).contains("bubblewrap 0.5")
 }

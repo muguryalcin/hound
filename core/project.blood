@@ -233,6 +233,9 @@ pub fn Project.result(p: Project, id: Id, before: u64 = std.u64.MAX) -> Option<u
 /// The entry with which a run ended.
 fn Project.end_of(p: Project, run: Id) -> Option<u64> { p.posts(run).find { n => p.entry(n).what is .Ended } }
 
+/// The entry since which a run counts in its thread for a result: its end, or its move to there after that. Until it ends, its start.
+pub fn Project.arrived(p: Project, run: Id) -> u64 { std.num.max(p.end_of(run) ?? 0, p.thread(run).placed) }
+
 /// A thread is done when its last result came after the last thing that began in it or moved into it.
 pub fn Project.state(p: Project, id: Id) -> State {
     if p.gone.contains(p.thread(id).opened) { return .Deleted }

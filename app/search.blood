@@ -107,6 +107,8 @@ priv fn Search.look(s: Search, p: core.Project, name: str, top: str, own: str, a
         false
     }.len()
     if unread > 0 { missed.push("read ${core.some(unread, "chat")}. hound options shows whether chats are read") }
+    let lost = lost("$dir/chats")
+    if !lost.is_empty() { missed.push("read what is lost of chats: ${std.text.join(lost, ", ")}") }
     let (notes, closed, links) = notes(p, top, own)
     let big: u64 = 0
     for path in notes {

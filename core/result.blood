@@ -50,7 +50,7 @@ pub fn wanted(given: str) -> Vec<Wanted> {
         at = to
         let digits = text[from..to].lower()
         let before = text[0..from]
-        let after = text[to..].trim_start()
+        let after = text[to..std.text.find_byte_from(text, to, { b => b == '\n' }) ?? text.len()].trim_start()
         let unit = after[0..std.text.find_byte_from(after, 0, { b => !std.text.is_ascii_alpha(b) }) ?? after.len()]
         // The second half of 91.0-91.4% is a value.
         let range = from > 1 && text.byte(from - 1) == '-' && (is_digit(text, from - 2) || text.byte(from - 2) == '%')
@@ -75,7 +75,7 @@ pub fn wanted(given: str) -> Vec<Wanted> {
 
 /// Whether a number names a place in a text: "chapter 4.7", or "(4.7)" alone in brackets. "Best version: 0.913" was measured.
 priv fn is_chapter(before: str, digits: str, after: str) -> bool {
-    let words = std.text.split_whitespace(before.lower())
+    let words = std.text.split_whitespace(before[(std.text.rfind(before, "\n") ?? 0)..].lower())
     let last = std.text.trim_matches(words.get_cloned(std.num.max(words.len(), 1) - 1) ?? "", "(")
     digits.byte(0) != '0' && (["chapter", "section", "figure", "fig.", "table", "appendix", "equation", "version", "§"].any({ w => w == last }) || before.ends_with("(") && after.starts_with(")") && digits.len() == 3 && digits.byte(1) == '.')
 }
@@ -259,7 +259,7 @@ priv fn Project.untold(p: Project, result: u64) -> Vec<Id> {
     for n in p.posts(id) { told.append_move(names(p.entry(n).what.words() ?? "")) }
     let all = p.within(id).filter { r => r.kind() == .Run }
     all.filter { r =>
-        p.thread(r).opened > last && !runs.contains(r) && !told.contains(r) && p.state(r) != .Running && !p.ended_well(r)
+        p.arrived(r) > last && !runs.contains(r) && !told.contains(r) && p.state(r) != .Running && !p.ended_well(r)
             && !p.posts(r).any({ n => p.entry(n).what is .Note { text, .. } && text != "stopped" && p.entry(n).by != .Hound })
             && !all.any({ x => x.number() > r.number() && p.ended_well(x) && p.started(x).command == p.started(r).command })
     }

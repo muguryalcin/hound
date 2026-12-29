@@ -151,11 +151,11 @@ test "a line is red only where the mistake itself goes on" {
 test "an agent reads the graph in one line for each question" {
     let s = tale("project q1, project q2, q1 e1, q1 e2, q1 e3, q2 e4", "e2 e1, e4 e2")?
     s.tell("e1", .Mark { sign: .Wrong, on: Place.parse("e1"), text: "64 are double" })?
-    assert s.p.say_graph() == "q2   about q2\n     e4 (check again) on e2\nq1   about q1\n     e2 (check again) on e1; no line: e3"
+    assert s.p.say_graph() == "q2   about q2\n     e4 (check again) on e2 (check again)\nq1   about q1\n     e2 (check again) on e1; no line: e3"
     assert Project.new().say_graph() == "no experiments"
     // What has no place in the graph is named all the same.
     s.tell("e1", .Hidden { why: "a try" })?
-    assert s.p.say_graph() == "q2   about q2\n     e4 (check again) on e2\nq1   about q1\n     e2 (check again) on e1 (hidden); no line: e3"
+    assert s.p.say_graph() == "q2   about q2\n     e4 (check again) on e2 (check again)\nq1   about q1\n     e2 (check again) on e1 (hidden); no line: e3"
 }
 
 test "a folded lane shows the latest dots that fit side by side, and counts the others" {
@@ -164,8 +164,17 @@ test "a folded lane shows the latest dots that fit side by side, and counts the 
     let lane = p.graph(p.ties(), std.Set.new(), std.Set.new()).lanes[0].clone()
     let places: std.Set<u64> = std.Set.new()
     for s in lane.seats { assert places.insert(s.x) && !places.contains(s.x - 9) && !places.contains(s.x + 9) }
-    assert lane.seats.len() == 18 && lane.more == 182 && listed([s.id.clone() for s in lane.seats]).ends_with("e198")
+    assert lane.seats.len() == 18 && lane.more == 182 && listed([s.id.clone() for s in lane.seats]).ends_with("e198, e199, e200")
     assert p.graph(p.ties(), std.Set.new(), all_lanes(p)).lanes[0].seats.len() == 200 && p.say_graph().contains("e42")
+}
+
+test "the latest dots are those opened last, whatever row they have" {
+    let (names, ties) = (std.text.join(["q1 e$i" for i in 1..=20], ", "), std.text.join(["e$i e2" for i in 3..=19], ", "))
+    let p = tale("project q1, $names", "$ties, e20 e1")?.p
+    let lane = p.graph(p.ties(), std.Set.new(), std.Set.new()).lanes[0].clone()
+    let latest = lane.seats.filter { s => s.col == 1 }
+    assert listed([s.id.clone() for s in latest]) == "e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20" && lane.more == 2
+    for i in 1..latest.len() { assert latest[i - 1].x < latest[i].x }
 }
 
 test "a line is not red again after somebody checked, only because of another mistake" {
@@ -186,4 +195,12 @@ test "a result that names a run of another experiment builds on it" {
     s.tell("r1", .Mark { sign: .Wrong, on: Place.parse("r1"), text: "bad data" })?
     assert listed(s.p.grounds(Id.new(.Experiment, 2))) == "r1"
     assert s.p.passed_on().contains("e1-e2") && s.p.say_graph().contains("e2 (check again) on e1")
+}
+
+test "an agent reads check again also at one that builds on nothing" {
+    let s = tale("project q1, q1 e1, q1 e2", "e2 e1")?
+    s.tell("e1", .Started { id: Id.new(.Run, 1), run: Start { command: ["x"], host: "mac", code: "" } })?
+    s.tell("e1", .Result { text: "it holds", runs: [Id.new(.Run, 1)], file: .None })?
+    s.tell("r1", .Mark { sign: .Wrong, on: Place.parse("r1"), text: "bad data" })?
+    assert s.p.say_graph().contains("e2 (check again) on e1 (check again)")
 }

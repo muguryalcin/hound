@@ -16,6 +16,7 @@ fn Server.posted(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> O
     if c is .Note | .Done { for i in 0..args.len() { if args[i] == "-" { args[i] = "\n${call.text}" } } }
     if call.caller is .Some(_) && !(c is .Run | .Find) {
         for i in 0..args.len() {
+            if core.pieces(args[i], true).get_cloned(0) is .Some(x) { fail Refusal { why: "${x.line()} stands in a heading or a table, and the page can't show it there. Put it into a paragraph" } }
             for x in core.pieces(args[i]) {
                 let .Some((y, going)) = s.pinned(mut p, call, x)? else { return .None }
                 if !args[i].contains(x.raw()) && !args[i].contains(y.raw()) { fail Refusal { why: "hound can't find ${x.line()} in the text again. Write ![caption](name) without other signs in the caption, and a chart outside of lists and quotes" } }
@@ -150,7 +151,7 @@ priv fn Loaded.chart(mut p: Loaded, c: core.Chart) -> (core.Drawn, Vec<core.Id>)
     }
     let runs = p.project.inside(ids)
     if runs.is_empty() { fail Refusal { why: "${c.rows} has no runs yet" } }
-    if runs.len() == 1 && p.printed(runs[0]) is .Some(text) && text.len() <= TEXT && (try core.read_rows("${runs[0]}", text)) is .Ok(rows) && rows.columns.contains(c.y) {
+    if runs.len() == 1 && p.printed(runs[0]) is .Some(text) && text.len() <= TEXT && (try core.read_rows("${runs[0]}", text)) is .Ok(rows) && rows.columns.contains(c.x) && rows.columns.contains(c.y) {
         return (c.over_rows(rows, "what ${runs[0]} printed", p.project.samples(runs))?, runs)
     }
     let all = p.measured(runs)

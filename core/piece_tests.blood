@@ -36,6 +36,9 @@ test "pieces are found where Markdown has them, and nothing from the web is one"
     assert in_words("![one](r7:a.png@3fa9c1e0aa3fa9c1e0aa3fa9c1e0aa3fa9c1e0aa) and") == "[picture \"one\": r7:a.png] and"
     assert in_words(chart("title: T\nrows: r1, r2, r3, r4, r5\nx: a\ny: b")) == "[chart \"T\": b over a, rows of 5 runs, r1 to r5]"
     assert short("![one](r7:a.png)\nmore", 80) == "[picture \"one\": r7:a.png] ..."
+    // The page draws none in a heading or a table.
+    let strays = "# ![a](a.png)\n\n| ![b](b.csv) | n |\n|---|---|\n| `![no](no.png)` | ![c](c.png) |\n\n![d](d.png) ![](https://a.b/c.png)\n\n${chart("x: lr")}"
+    assert [x.key.trim().clone() for x in pieces(strays)] == ["d.png", "x: lr"] && [x.key.clone() for x in pieces(strays, true)] == ["a.png", "b.csv", "c.png"]
 }
 
 priv fn in_one(r: Rows) -> str { "${std.text.join(r.columns, " ")} ${std.text.join([std.text.join(row, " ") for row in r.rows], "/")}" }
@@ -104,6 +107,12 @@ test "the line under a piece says what ran since, and never that it is the newes
     let at = Time { ms: 2000 }
     assert p.origin([Id.new(.Run, 1)], at, 0).ends_with("1 run more since, the last is r2") && p.origin([Id.new(.Run, 3)], at, 0).ends_with("No newer run of this program")
     assert p.origin([], at, 0) == "As it was when this was written. hound saw no run write it"
+    // r4 was still going when r5 was over, and r6 still goes.
+    for i in 4..7 { p.add(Entry { n: p.entries.len() + 1, at, thread: Id.new(.Experiment, 1), by: .Owner, what: .Started { id: Id.new(.Run, i), run: Start { command: ["python", "c.py"], host: "", code: "" } } })? }
+    p.add(Entry { n: p.entries.len() + 1, at, thread: Id.new(.Run, 5), by: .Hound, what: .Ended { how: .Code(0), ms: 1, files: .No } })?
+    p.add(Entry { n: p.entries.len() + 1, at: Time { ms: 3000 }, thread: Id.new(.Run, 4), by: .Hound, what: .Ended { how: .Code(0), ms: 1, files: .No } })?
+    assert p.origin([Id.new(.Run, 5)], at, 0).ends_with("2 runs more since, the last is r6") && p.origin([Id.new(.Run, 6)], at, 0).ends_with("No newer run of this program")
+    assert p.origin([Id.new(.Run, 4), Id.new(.Run, 6)], at, 0).ends_with("No newer run of this program")
     p.add(Entry { n: p.entries.len() + 1, at, thread: Id.new(.Run, 2), by: .Owner, what: .Mark { sign: .Wrong, on: .Whole { id: Id.new(.Run, 2) }, text: "bad seed" } })?
     assert p.origin([Id.new(.Run, 2)], at, 0).contains("r2 marked wrong")
 }

@@ -207,8 +207,8 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, file: Opti
     let stands = if behind.is_empty() { p.fresh(id, before + 1) } else { [] }
     let what = "all ${stands.len()} that ended well${if last == 0 { "" } else { " since the last result" }}${if stands.len() > 4 { "" } else { ": ${listed(stands)}" }}"
     if !stands.is_empty() { behind = stands.clone() }
-    // Who only corrects the text means the same runs.
-    else if behind.is_empty() && last > 0 && !inside.any({ r => p.thread(r).opened > last }) { if p.entry(last).what is .Result { runs: old, .. } { behind = old.clone() } }
+    // Nothing new to stand on. The answer to a question stands on what it names now.
+    else if behind.is_empty() && last > 0 && id.kind() != .Question { if p.entry(last).what is .Result { runs: old, .. } { behind = old.clone() } }
     p.write_with(call, id, with)?
     let kept: Option<Kept> = if file is .Some(_) { .Some(Kept { path: call.files[0].path.clone(), print: call.files[0].print.clone() }) } else { .None }
     let result = p.write(call, call.by, id, .Result { text: text.trim(), runs: behind.clone(), file: kept })?
@@ -241,14 +241,12 @@ priv fn Project.begins_short(p: Project, n: u64) -> bool {
     e.by is .Agent && e.what is .Result { text, .. } && first_sentence(text, 0).split(" ").len() <= 8
 }
 
-/// The runs of a thread that began after its last result and ended well, as it was before an entry. The answer
+/// The runs of a thread that ended well since its last result, as it was before an entry. The answer
 /// to a question stands on experiments, not on their runs.
 fn Project.fresh(p: Project, id: Id, before: u64) -> Vec<Id> {
     if id.kind() == .Question { return [] }
     let last = p.result(id, before) ?? 0
-    p.within(id).filter { r =>
-        r.kind() == .Run && p.thread(r).opened > last && p.posts(r).any { n => n < before && p.entry(n).what is .Ended { how: .Code(0), .. } }
-    }
+    p.within(id).filter { r => r.kind() == .Run && p.ended_well(r) && p.arrived(r) > last && p.arrived(r) < before }
 }
 
 /// The runs that a result leaves out, though they ended well since the one before.
@@ -277,7 +275,7 @@ pub fn Project.ask(mut p: Project, call: Call, name: str, question: Option<str>,
 pub fn Project.choices(p: Project, n: u64) -> Vec<str> { if p.entry(n).what is .Asks { choices, .. } { choices.clone() } else { [] } }
 
 /// What an answer means: the text of a choice for its number, else what was typed.
-priv fn Project.chosen(p: Project, on: Place, answer: str) -> str {
+fn Project.chosen(p: Project, on: Place, answer: str) -> str {
     let choices = if p.post_at(on) is .Some(n) { p.choices(n) } else { [] }
     let i = std.num.parse_u64(answer.trim()) ?? 0
     if i == 0 { answer.clone() } else { choices.get_cloned(i - 1) ?? answer.clone() }

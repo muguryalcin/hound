@@ -410,7 +410,9 @@ fn Server.catch_up(mut s: Server, mut p: Loaded, caller: Caller) needs { Machine
     let .Some(l) = s.chats.logs.get_view(key) else { return }
     if !l.projects.contains(p.name) { return }
     let ids = p.met()
-    s.follow_one(mut p, key, mut ids)?
+    // A helper can type before the loop has seen its log.
+    let logs = [l.key() for l in s.chats.logs.values_view() if l.projects.contains(p.name)]
+    for one in logs { if s.chats.line(one).contains(key) { s.follow_one(mut p, one, mut ids)? } }
     let family: Vec<(i64, str)> = []
     for name in s.family(p.name, key) {
         let .Some(part) = s.chats.parts.get_view(name) else { continue }
@@ -447,31 +449,28 @@ priv fn Server.is_behind(s: Server, project: str, key: str) -> bool {
     if s.chats.fresh("$project $key") is .Some(part) { part.is_behind(part.log) } else { true }
 }
 
-/// Who of a family typed a command. Claude Code gives its helpers the id of the main chat, but a call is in the log
-/// before it runs. So it is the chat whose call holds the command, the latest if there are several. If no call holds
-/// all of it, or only one that is over and another chat wrote something since, it can be any of them: then this names the main chat and says that it isn't sure. Nobody, if one of their
-/// logs is being read beside the loop: then the command has to come again. Also the number of the step, or 0 if hound can't
-/// tell which one it was.
+/// Who of a family typed a command. Other programs say it themselves, but Claude Code gives its helpers the id of the main chat.
+/// A call is in the log before it runs, so it is the chat whose call holds the words of the command together. But a script can type
+/// the same, and a log tells that only once the script is over. So while another chat runs something, or if it wrote since a call
+/// that is over, it can be any of them: then this names the main chat and says that it isn't sure, and the log names the right one
+/// later. Nobody, if one of their logs is being read beside the loop: then the command has to come again. Also the number of the
+/// step, or 0 if hound can't tell which one it was.
 fn Server.typist(s: Server, p: Loaded, call: Call, caller: Caller) -> Option<(str, bool, u64)> {
     let key = "${caller.program} ${caller.session}"
-    let (best, fits, several) = (key.clone(), (0u64, core.Time { ms: 0 }, 0u64), false)
+    let (best, fits) = (key.clone(), (0u64, core.Time { ms: 0 }, 0u64))
     if !p.options.chats { return .Some((key, false, 0)) }
-    let family = s.family(p.name, key)
+    let family: Vec<str> = if caller.is_own { ["${p.name} $key"] } else { s.family(p.name, key) }
+    if family.contains(s.chats.busy) && call.at.ms - call.typed.ms < MOMENT { return .None }
     for name in family {
         let .Some(part) = s.chats.parts.get_view(name) else { continue }
         let now = part.done.reader.typed(call.args)
-        several = several || now.0 == 3 && fits.0 == 3
         if now > fits { best = part.log.key(); fits = now }
     }
-    if several { return .Some((key, true, 0)) }
-    let others = family.any { name => s.chats.parts.get_view(name) is .Some(part) && part.log.key() != best && s.chats.logs.get_view(part.log.key()) is .Some(l) && l.changed / 1_000_000 > fits.1.ms }
-    if fits.0 == 3 || fits.0 == 2 && !others {
-        // In a log that isn't read to its end a later call can hold the same words.
-        let sure = fits.0 == 3 || !s.is_behind(p.name, best)
-        return .Some((best, false, if sure { fits.2 } else { 0 }))
-    }
-    if family.contains(s.chats.busy) && call.at.ms - call.typed.ms < MOMENT { return .None }
-    .Some((key, family.len() > 1, 0))
+    let others = family.any { name => s.chats.parts.get_view(name) is .Some(part) && part.log.key() != best && (part.done.reader.is_running()
+        || fits.0 == 1 && s.chats.logs.get_view(part.log.key()) is .Some(l) && l.changed / 1_000_000 > fits.1.ms) }
+    if fits.0 == 0 || others { return .Some((key, family.len() > 1, 0)) }
+    // What isn't read of a log can hold the end of the call, or a later one with the same words.
+    .Some((best, false, if s.is_behind(p.name, best) { 0 } else { fits.2 }))
 }
 
 // Reading them
@@ -510,7 +509,12 @@ priv fn Part.load(mut p: Part) needs { std.sys.Fs } {
     if old is .Some(done) && done.session == p.log.session && is is .Some(k) { p.done = Progress { words: k.words.lengths.clone(), outs: k.outs.lengths.clone(), ..done.clone() } }
     else {
         // Whatever stands there under this name isn't ours to write over.
-        if (std.sys.Fs.exists("${p.file}.json") ?? true) || (std.sys.Fs.exists("${p.file}.jsonl.zst") ?? true) { for end in ["json", "jsonl", "jsonl.zst", "out", "out.zst"] { if !(std.sys.Fs.exists("${p.file}.$end.lost") ?? true) { std.sys.Fs.rename("${p.file}.$end", "${p.file}.$end.lost") ?? () } } }
+        if (std.sys.Fs.exists("${p.file}.json") ?? true) || (std.sys.Fs.exists("${p.file}.jsonl.zst") ?? true) {
+            let (ends, to, n) = (["json", "jsonl", "jsonl.zst", "out", "out.zst"], "lost", 1u64)
+            // One name for all of them, so that it shows which belong together.
+            while ends.any({ end => std.sys.Fs.exists("${p.file}.$end.$to") ?? false }) { n += 1; to = "lost$n" }
+            for end in ends { std.sys.Fs.rename("${p.file}.$end", "${p.file}.$end.$to") ?? () }
+        }
         p.done = Progress { session: p.log.session.clone(), reader: chat.Reader.new(p.log.program, !p.log.parent.is_empty()) }
     }
 }
@@ -675,18 +679,19 @@ priv fn said_in(id: core.Id, said: str, hit: chat.Quote) -> Option<core.Words> f
 fn Loaded.show_steps(p: Loaded, by: core.Call, name: str, full: bool) -> str needs { std.sys.Fs } fails { Refusal, core.Refusal, std.sys.IoError } {
     if core.Place.parse(name) is .Step { chat: id, n } {
         let found = steps_in(p.steps_of(id)?, "{\"n\":$n,")
-        if found.is_empty() { fail Refusal { why: "there is no $name. hound show $id lists the steps" } }
+        let damage = std.text.join(["\n$line" for line in p.damage(id, 0)], "")
+        if found.is_empty() { fail Refusal { why: "there is no $name. hound show $id lists the steps$damage" } }
         let say = p.with_outputs(id, [found[found.len() - 1].clone()], { _ => true })?[0].full(id, by.now, by.zone)
         let (end, out) = (say.find("\n") ?? say.len(), core.Lines.new(""))
         p.project.say_wrote(.Step { chat: id, n }, mut out)
-        return "${say[..end]}${out.text}${say[end..]}"
+        return "${say[..end]}${out.text}${say[end..]}$damage"
     }
     if core.Place.parse(name) is .Whole { id } && id.kind() == .Chat {
         let (file, done) = (p.steps_of(id)?, p.progress(id)?)
         let steps = chat.latest(steps_in(file, ""))
         let .Met { program, parent, .. } = p.project.entry(p.project.chats[id.number() - 1]).what else { return "" }
         let lines: Vec<str> = ["$id  $program, ${core.some(steps.len(), "step")}${if parent is .Some(other) { ", started by $other" } else { "" }}"]
-        if steps.len() < done.reader.steps { lines.push("${core.some(done.reader.steps - steps.len(), "step")} can't be read: the files of $id are damaged") }
+        lines.append_move(p.damage(id, done.reader.steps - std.num.min(done.reader.steps, steps.len())))
         for kind in done.reader.odd.keys_view() { lines.push("${core.some(done.reader.odd.get_cloned(kind) ?? 0, "line")} that hound doesn't understand: $kind") }
         lines.append_move(chat.listed(steps, id, by.now, by.zone, full, "hound show $name --full"))
         return std.text.join(lines, "\n")
@@ -703,9 +708,17 @@ fn Loaded.show_steps(p: Loaded, by: core.Call, name: str, full: bool) -> str nee
         // What a command of hound said tells which thread it opened.
         let steps = chat.work(p.with_outputs(c, chat.latest(steps_in(p.steps_of(c)?, "")), { s => s.kind == .Ran && s.text.contains("hound") })?, id, since, until)
         lines.append_move(chat.listed(steps, c, by.now, by.zone, full, "hound show $name --steps --full"))
+        lines.append_move(p.damage(c, 0))
     }
     if lines.is_empty() { fail Refusal { why: "hound has read no chat that worked on $name" } }
     std.text.join(lines, "\n")
+}
+
+/// What to say if the files of a chat are damaged. So many of its steps are missing.
+priv fn Loaded.damage(p: Loaded, id: core.Id, missing: u64) -> Vec<str> needs { std.sys.Fs } {
+    let bad = damaged("${p.dir}/chats", "$id.")
+    if bad.is_empty() && missing == 0 { return [] }
+    ["${if missing > 0 { "${core.some(missing, "step")} can't be read: " } else { "" }}the files of $id are damaged${if bad.is_empty() { "" } else { " (${std.text.join(bad, ", ")})" }}"]
 }
 
 fn Loaded.progress(p: Loaded, id: core.Id) -> Progress needs { std.sys.Fs } fails { Refusal } {

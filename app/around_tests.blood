@@ -18,6 +18,13 @@ test "packages are only named for a Python that hound knows" {
         for name in ["conda", "poetry", "pytest"] { std.sys.write_text("$box/base/bin/$name", "#!$box/base/bin/python\n")? }
         assert look("python train.py", box) == "python 3.12 and 1 package, torch 2.9"
         assert look("uv run python train.py", box) == "python 3.12 and 1 package, torch 2.10"
+        // As Debian has them, without a version of Python in the name.
+        for (name, said) in [("torch-1.2", "1.2"), ("torch", "")] {
+            std.sys.Fs.make_dir_all("$box/$name/bin")?
+            std.sys.Fs.make_dir_all("$box/$name/lib/python3.12/site-packages/$name.egg-info")?
+            std.sys.write_text("$box/$name/bin/python", "a program")?
+            assert look("$box/$name/bin/python a.py", box) == "python 3.12 and 1 package, torch $said"
+        }
         for line in ["conda run -n torch python train.py", "poetry run python train.py", "pytest", "env PATH=/other python a.py", "make", "uv run --with torch a.py", "node a.js"] {
             assert look(line, box) == ""
         }

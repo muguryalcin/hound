@@ -22,7 +22,7 @@ pub struct Drift {
 }
 
 /// A run of a check that came to its end. `code` is empty if nothing was saved, `copy` for the project's own folder.
-/// `mine` says that it belongs to the thread, `near` that it does or ran in the same folder.
+/// `mine` says that it belongs to the thread and is no look from another folder, `near` that it does or ran in the same folder.
 pub struct Tried {
     pub run: Id, pub passed: bool, pub code: str, pub commit: str = "", pub copy: str = "", pub end: Time = Time { ms: 0 }
     pub mine: bool = false, pub near: bool = false, pub drift: Drift = Drift {}
@@ -30,7 +30,7 @@ pub struct Tried {
 
 /// All runs of a check, the latest first. Only the exact command counts, from the top of the folder.
 pub fn Project.tried(p: Project, check: str, id: Id, copy: str) -> Vec<Tried> {
-    let (words, found): (Vec<str>, Vec<Tried>) = (std.text.split_whitespace(check), [])
+    let (words, found, looks): (Vec<str>, Vec<Tried>, Vec<Id>) = (std.text.split_whitespace(check), [], if id == Id.project() { [] } else { p.looks(id) })
     for k in 1..=p.threads.len() {
         let t = p.threads[p.threads.len() - k]
         if t.id.kind() != .Run || p.is_gone(t.opened) { continue }
@@ -39,7 +39,7 @@ pub fn Project.tried(p: Project, check: str, id: Id, copy: str) -> Vec<Tried> {
         let .Some(n) = p.end_of(t.id) else { continue }
         // If somebody stopped it or nobody saw its end, it says nothing.
         let .Ended { how: .Code(_) | .Signal(_), .. } = p.entry(n).what else { continue }
-        let mine = id != Id.project() && p.path(t.id).contains(id)
+        let mine = id != Id.project() && p.path(t.id).contains(id) && (run.copy == copy || !looks.contains(t.id))
         found.push(Tried { run: t.id.clone(), passed: p.entry(n).what is .Ended { how: .Code(0), .. }, code: run.code.clone(), commit: run.commit.clone(), copy: run.copy.clone(), end: p.entry(n).at, mine, near: mine || run.copy == copy })
     }
     found

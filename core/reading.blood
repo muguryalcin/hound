@@ -367,6 +367,13 @@ pub fn Project.workers(p: Project, id: Id) -> Vec<Id> {
     chats
 }
 
+/// The runs with which others only looked at a thread after its result. Who began to read it before that can be its builder.
+pub fn Project.looks(p: Project, id: Id) -> Vec<Id> {
+    let .Some(done) = p.posts(id).find { n => p.entry(n).what is .Result } else { return [] }
+    let workers = p.workers(id)
+    p.within(id).filter { r => r.kind() == .Run && p.thread(r).opened > done && p.entry(p.thread(r).opened).by.chat() is .Some(chat) && !workers.contains(chat) }
+}
+
 /// Every piece of work on a thread and who did it.
 fn Project.worked(p: Project, id: Id) -> Vec<(u64, Id)> {
     let done: Vec<(u64, Id)> = []

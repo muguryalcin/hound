@@ -21,9 +21,13 @@ typed counts as their words.
   stays a quote if the chat isn't read or its program doesn't tell who typed. In a helper only what the owner typed
   straight into it counts, and only Claude Code tells that.
 
-- **Which step.** A call is in the log before its command runs. If one call holds all words of the command, the entries that
-  the command writes get `"from":"c5:120"`. If the call is over and the chat still runs something, the step isn't said. If two
-  chats of a family hold the words at once, or none does, hound says "or a helper". The time alone never counts. Claude Code logs what a script typed only when the script is over.
+- **Which step.** A call is in the log before its command runs. If one call holds the words of the command together, the entries that
+  the command writes get `"from":"c5:120"`. A call that has its answer can go on in the background, so it keeps its step, but only if no
+  command began after it and no other is open. Otherwise, or if its log isn't read to the end, the step isn't said.
+- **Which helper.** Only Claude Code gives its helpers the id of the main chat. A script can type the same words, and a log holds what a
+  script typed only once it is over. So while another chat of the family runs something, hound says "or a helper". It also does if no call holds the words together, as with a text in a variable. The
+  time alone never counts. One case isn't noticed: a script types the words that another call holds at that moment. In the same chat the
+  step is wrong then. In another one the name is, but only if the script goes on in the background after its call had an answer.
 - **Who typed it, later.** An answer to "c1 or a helper" always names what was written: `written as e4.7`, `e4 opened in q1`,
   `r5 started for e4`. Once the log of a script holds that line, its step typed the command. One new entry of the kind `typed`
   then gives all that the command wrote its chat and its step, and whose turn it is, news and pages follow. It counts only for an entry
@@ -103,7 +107,8 @@ write cuts it off. A file with a line over
 
 Of a damaged file only what can't be read is left out. `show` counts the missing steps, `find` the missing parts, and `hound tidy`
 names the chats and whatever it couldn't pack. Nothing is written over them. If `c5.json` itself can't be read, the files get the
-ending `.lost` and the log is read again. What was cut off a plain file is filled with lines `[lost]`.
+ending `.lost`, the next time `.lost2`, and the log is read again. What was cut off a plain file is filled with lines `[lost]`,
+and `c5.jsonl.lost` or `c5.out.lost` keeps where that was. `show`, `find` and `hound tidy` name all of these.
 
 Without hound: unpack the first `words.packed[last]` bytes of `c5.jsonl.zst` with `zstd -dc` and add the first `words.plain` bytes
 of `c5.jsonl`. The same with `outs` gives the outputs, and `out.at` and `out.len` of a step are bytes in that text. The last line

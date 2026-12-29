@@ -45,15 +45,16 @@ pub fn Ref.form(r: Ref) -> Form {
 
 priv fn utf8(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
 
-/// The pieces of a text, in order. A picture from the web is none: the page loads nothing from there.
-pub fn pieces(text: str) -> Vec<Piece> {
+/// The pieces of a text, in order. A picture from the web is none: the page loads nothing from there. The `stray` ones stand in
+/// a heading or a table, where the page draws none.
+pub fn pieces(text: str, stray: bool = false) -> Vec<Piece> {
     let all: Vec<Piece> = []
     if !["![", "```", "~~~"].any({ sign => text.contains(sign) }) { return all }
     md.parse_events(text, .Gfm) { batch, inlines =>
         for event in batch.events {
             match event {
-                .Code { info, text: at } => if piece_in(utf8(info.slice(batch.text)), utf8(at.slice(batch.text))) is .Some(x) { all.push(x) },
-                .Para { text: at, .. } => {
+                .Code { info, text: at } if !stray => if piece_in(utf8(info.slice(batch.text)), utf8(at.slice(batch.text))) is .Some(x) { all.push(x) },
+                .Para { text: at, .. } | .Heading { text: at, .. } | .Table { text: at, .. } if stray != (event is .Para) => {
                     let inside = false
                     inlines.parse(at.slice(batch.text)) { x =>
                         match x {
@@ -161,7 +162,9 @@ pub fn Project.origin(p: Project, all: Vec<Id>, now: Time, zone: i64) -> str {
     if !bad.is_empty() { parts.push("${listed(bad)} marked wrong") }
     if !shaken.is_empty() { parts.push("${listed(shaken)} to check again") }
     let scripts = [script(p.started(r).command) for r in runs]
-    let newer = p.runs().filter { r => r.number() > last.number() && !p.is_hidden(r) && scripts.contains(script(p.started(r).command)) }
+    // One that began earlier can end later, and then nobody could draw it here. While one of these goes on, none has.
+    let end: i64 = runs.fold(0) { ms, r => if p.over(r) is .Some(at) { std.num.max(ms, at.ms) } else { std.i64.MAX } }
+    let newer = p.runs().filter { r => (r.number() > last.number() || (p.over(r) ?? Time { ms: 0 }).ms > end) && !runs.contains(r) && !p.is_hidden(r) && scripts.contains(script(p.started(r).command)) }
     parts.push(if newer.is_empty() { "No newer run of this program" } else { "${some(newer.len(), "run")} more since, the last is ${newer[newer.len() - 1]}" })
     std.text.join(parts, ". ")
 }

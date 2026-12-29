@@ -19,7 +19,7 @@ pub struct Ties { pub on: Map<Id, Vec<Id>>, pub next: Map<Id, Vec<Id>>, priv lan
 
 /// Where an experiment is: as a card its upper left corner, as a dot its middle.
 pub struct Seat { pub id: Id, pub col: u64, pub row: u64, pub x: u64, pub y: u64, priv lane: u64 }
-/// The experiments of a question, or those without one. `seats` go row by row. For `more` a folded lane has no place.
+/// The experiments of a question, or those without one. `seats` go row by row, in a folded lane by time. For `more` it has no place.
 pub struct Lane { pub id: Id, pub top: u64, pub height: u64, pub folded: bool, pub more: u64, pub seats: Vec<Seat> }
 /// The line from an experiment to one that builds on it, corner by corner.
 pub struct Way { pub from: Id, pub to: Id, pub corners: Vec<(u64, u64)> }
@@ -109,14 +109,14 @@ pub fn Project.graph(p: Project, t: Ties, early: std.Set<Id>, open: std.Set<Id>)
         let lane = Lane { id: q.clone(), top: g.height, height: if open.contains(q) { TOP + CARD.1 + GAP.1 } else { FOLDED }, folded: !open.contains(q), more: 0, seats: [] }
         let (all, taken): (Vec<Seat>, std.Set<(u64, u64)>) = ([], std.Set.new())
         for (id, of) in t.lane.entries() { if of == q && t.trunk(id) is .None { let _ = t.settle(id, 0, g.lanes.len(), mut taken, mut all) } }
-        all.sort_by { a, b => std.Ord.cmp((a.row, a.col), (b.row, b.col)) }
-        for seat in all {
-            let s = seat.clone()
+        if lane.folded { all.sort_by { a, b => std.Ord.cmp(p.thread(a.id).opened, p.thread(b.id).opened) } } else { all.sort_by { a, b => std.Ord.cmp((a.row, a.col), (b.row, b.col)) } }
+        for i in 0..all.len() {
+            let s = all[i].clone()
             s.x = LEFT + s.col * (CARD.0 + GAP.0)
             s.y = lane.top + TOP + s.row * (CARD.1 + GAP.1)
             if lane.folded {
                 // The latest have a place.
-                let (many, later) = (all.count({ o => o.col == s.col }), all.count({ o => o.col == s.col && o.row > s.row }))
+                let (many, later) = (all.count({ o => o.col == s.col }), [o.col for o in all[i + 1..] if o.col == s.col].len())
                 if later >= DOTS { lane.more += 1; continue }
                 let most = std.num.min(many, DOTS)
                 s.x += 8 + (most - 1 - later) * std.num.min(18, (CARD.0 - 16) / most)
@@ -195,6 +195,8 @@ priv fn Graph.draw(mut g: Graph, t: Ties, seats: Map<Id, Seat>) {
     }
 }
 
+priv fn say(doubts: Map<str, u64>, id: str) -> str { "$id${if doubts.contains(id) { " (check again)" } else { "" }}" }
+
 /// The same for an agent: one line for each question, with what builds on what, also on what has no place in the graph.
 pub fn Project.say_graph(p: Project) -> str {
     let (t, doubts, lines, open): (Ties, Map<str, u64>, Vec<str>, std.Set<Id>) = (p.ties(), p.doubts(), [], std.Set.new())
@@ -202,9 +204,9 @@ pub fn Project.say_graph(p: Project) -> str {
     for lane in p.graph(t, std.Set.new(), open).lanes {
         let (tied, alone): (Vec<str>, Vec<str>) = ([], [])
         for s in lane.seats {
-            let (on, say) = (["$g" for g in t.on.get_cloned(s.id) ?? []], "${s.id}${if doubts.contains("${s.id}") { " (check again)" } else { "" }}")
-            for g in p.grounds(s.id) { if !t.on.contains(p.maker("$g")) { on.push("$g${if p.state(g) == .Deleted { " (deleted)" } else if p.is_hidden(g) { " (hidden)" } else { "" }}") } }
-            if !on.is_empty() { tied.push("$say on ${std.text.join(on, ", ")}") } else if !t.next.contains(s.id) { alone.push(say) }
+            let on = [say(doubts, "$g") for g in t.on.get_cloned(s.id) ?? []]
+            for g in p.grounds(s.id) { if !t.on.contains(p.maker("$g")) { on.push("${say(doubts, "$g")}${if p.state(g) == .Deleted { " (deleted)" } else if p.is_hidden(g) { " (hidden)" } else { "" }}") } }
+            if !on.is_empty() { tied.push("${say(doubts, "${s.id}")} on ${std.text.join(on, ", ")}") } else if !t.next.contains(s.id) { alone.push(say(doubts, "${s.id}")) }
         }
         if !alone.is_empty() { tied.push("no line: ${std.text.join(alone, ", ")}") }
         if !tied.is_empty() { lines.push("${if lane.id == Id.project() { "     without a question" } else { "${wide("${lane.id}", 5)}${short(p.title(lane.id), 90)}" }}\n     ${std.text.join(tied, "; ")}") }

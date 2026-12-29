@@ -14,7 +14,7 @@ OUT = TOP / "tmp/see"
 CACHE = pathlib.Path.home() / ".cache/hound-dev/see"
 BOX = CACHE / "box"
 CHROME = next(filter(None, map(shutil.which, ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"])), None)
-START, END, LOOKS = "<!-- ./see wrote this -->", "<!-- until here -->", "the same words, another look"
+START, END, LOOKS, AGAIN = "<!-- ./see wrote this -->", "<!-- until here -->", "the same words, another look", "... (differs again further on)"
 # Each server gets its own, and none that the system gives to somebody else meanwhile.
 PORTS = itertools.count(random.randrange(20000, 40000), 7)
 # On a Mac the usual git is one that looks for the real one, and that takes 70 ms in every new home.
@@ -103,12 +103,13 @@ class Chrome:
         path, _, form = state.what.partition(" ")
         width, tab, here = int((re.findall(r"\d+", form) or [1280])[0]), self.tabs.get(), f"http://hound.localhost:{door['port']}"
         try:
-            self.loads[tab], self.errors[tab] = queue.Queue(), []
+            self.loads[tab] = queue.Queue()
             self.ask("Emulation.setDeviceMetricsOverride", tab, width=width, height=800, deviceScaleFactor=1, mobile=False)
             self.ask("Emulation.setEmulatedMedia", tab, features=[{"name": "prefers-color-scheme", "value": "dark" if "dark" in form else "light"}])
             self.ask("Network.setCookie", tab, name=f"hound-{door['port']}", value=door["key"], url=here)
             # The server reads the numbers of runs beside its loop, so a plot can come a moment later.
             for until in itertools.repeat(time.monotonic() + 2):
+                self.errors[tab] = []
                 self.ask("Page.navigate", tab, url=here + path)
                 self.loads[tab].get(timeout=5)
                 if state.plant: self.run(tab, "{ const s = new CSSStyleSheet(); s.replaceSync('body { padding-top: 1px }'); document.adoptedStyleSheets = [s] }")
@@ -116,7 +117,6 @@ class Chrome:
                 if time.monotonic() > until or seen["status"] == 200 and "not read yet" not in seen["words"] and all(w in seen["words"] for w in state.words): break
                 time.sleep(.1) # else a word that never comes means 200 loads and twice the memory
             if seen["status"] != 200: raise OSError(f"the server says {seen['status']} to {path}")
-            words = seen["words"] + "".join(f"\nerror in the script: {e.get('exception', {}).get('description', e['text'])}" for e in self.errors[tab])
             # A picture takes most of the time, and the same page, style and script give the same one.
             made = json.dumps([form, state.plant, seen["from"]])
             if made not in self.known:
@@ -125,7 +125,8 @@ class Chrome:
                 self.known[made] = self.ask("Page.captureScreenshot", tab, captureBeyondViewport=True, optimizeForSpeed=True, clip={"x": 0, "y": 0, "width": width, "height": seen["tall"], "scale": 1})["data"]
             # Else the pages of before stay in memory until the end.
             self.ask("HeapProfiler.collectGarbage", tab)
-            return words, base64.b64decode(self.known[made]), self.run(tab, FAULTS)
+            faults = self.run(tab, FAULTS) + [f"error in the script: {e.get('exception', {}).get('description', e['text'])}".replace(here, "") for e in self.errors[tab]]
+            return seen["words"], base64.b64decode(self.known[made]), faults
         finally: self.tabs.put(tab)
 
     def join(self, a, b):
@@ -177,17 +178,25 @@ def look(state, program, box, chrome):
     try:
         with server(state, program, box) as (door, sh):
             done = None if state.is_page else sh(state.what)
-            words, picture, faults = (done.stdout.decode(errors="replace") + f"exit {done.returncode}\n" * (done.returncode != 0), b"", []) if done else chrome.look(state, door)
+            # Who expects a bad end names it among the words.
+            end = [f"exit {done.returncode}"] if done and done.returncode else []
+            words, picture, faults = (done.stdout.decode(errors="replace") + "".join(end), b"", [e for e in end if e not in state.words]) if done else chrome.look(state, door)
         # What nobody can repeat: the folder, the minute, and how long a short run took.
         words = words.replace(str(box), "~")
         for ago in range(3): words = re.sub(r"(?<!\w\w )" + time.strftime("%H:%M", time.gmtime(time.time() - 60 * ago)), "NOW", words)
         return Seen(re.sub(r"\b0\.\ds\b", "0.0s", words), [f"doesn't say: {w}" for w in state.words if w not in words] + faults, picture)
     except (OSError, queue.Empty, subprocess.TimeoutExpired) as e: return Seen("", [f"{type(e).__name__} {e}"], b"")
 
+def alike(a, b):
+    """How many letters are the same before the first that differs."""
+    return next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+
 def cut(row, other):
-    """A long row from shortly before the place where it differs."""
-    at = max(0, next((i for i, (a, b) in enumerate(zip(row, other)) if a != b), min(len(row), len(other))) - 60) if len(row) > 300 else 0
-    return "..." * (at > 0) + row[at:at + 300] + "..." * (len(row) > at + 300)
+    """A long row from shortly before the place where it differs, and whether it does so again behind what is shown."""
+    first = alike(row, other)
+    last = len(row) - alike(row[first:][::-1], other[first:][::-1])
+    at = max(0, first - 60) if len(row) > 300 else 0
+    return "..." * (at > 0) + row[at:at + 300] + (AGAIN if last > at + 300 else "..." * (len(row) > at + 300))
 
 def differences(states, old, new):
     """Every change once, with the names of the states it is in: first those of words, then the pages that say the same and look different."""
@@ -195,10 +204,10 @@ def differences(states, old, new):
     for s in states:
         before, after = old[s.name].words.splitlines(), new[s.name].words.splitlines()
         for kind, i, j, k, l in difflib.SequenceMatcher(lambda x: not x.strip(), before, after, False).get_opcodes():
-            pairs = list(itertools.zip_longest(before[i:j], after[k:l], fillvalue=""))
-            text = "\n".join(["- " + cut(a, b) for a, b in pairs[:j - i]] + ["+ " + cut(b, a) for a, b in pairs[:l - k]])
-            if kind != "equal": changes.setdefault(text, {})[s.name] = True
-    for text, where in changes.items(): together.setdefault(tuple(where), []).append(text)
+            if kind != "equal": changes.setdefault((tuple(before[i:j]), tuple(after[k:l])), {})[s.name] = True
+    for (gone, came), where in changes.items():
+        pairs = list(itertools.zip_longest(gone, came, fillvalue=""))
+        together.setdefault(tuple(where), []).append("\n".join(["- " + cut(a, b) for a, b in pairs[:len(gone)]] + ["+ " + cut(b, a) for a, b in pairs[:len(came)]]))
     looks = [s.name for s in states if old[s.name].words == new[s.name].words and old[s.name].picture != new[s.name].picture]
     return [("\n...\n".join(texts), where) for where, texts in together.items()] + ([(LOOKS, looks)] if looks else [])
 

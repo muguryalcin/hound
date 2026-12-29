@@ -34,7 +34,9 @@ priv fn write_at_end(path: str, at: u64, bytes: [u8], for_good: bool) needs { st
     defer std.sys.Fs.close_quiet(move fd)
     let there = std.sys.Fs.size(fd)?
     if there < at {
-        // The end is gone, as after a power cut. Lines in its place keep all others where they belong.
+        // The end is gone, as after a power cut. Lines in its place keep all others where they belong. After that only
+        // the mark tells it, so it comes first.
+        if !std.sys.Fs.exists("$path.lost")? { std.sys.write_text("$path.lost", "${at - there} bytes from byte $there on\n")? }
         let hole = std.text.repeat("[lost]\n", (at - there) / 7 + 1)
         std.sys.Fs.write_all(fd, hole[hole.len() - (at - there)..])?
     }

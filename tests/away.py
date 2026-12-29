@@ -1,7 +1,7 @@
 """Runs on another machine, with the real program and a stand-in for ssh: it runs the command in a made-up home, and
 breaks the line at a random place as often as the file "breaks" says. With --slurm nothing is made up: the machine is
 this one, over its own ssh server and its real queue. That is only for the machine of .github/workflows/away.yml."""
-import contextlib, hashlib, json, os, pathlib, random, re, shutil, signal, subprocess, sys, tempfile, time
+import concurrent.futures, contextlib, hashlib, json, os, pathlib, random, re, shutil, signal, subprocess, sys, tempfile, time
 
 HOUND = pathlib.Path(__file__).resolve().parent.parent / "build/hound"
 SSH = r'''#!/usr/bin/env python3
@@ -224,14 +224,15 @@ def troubles():
             has(f"-- {words[0]}", "[127]", f"[{(done := hound('run', 'e1', '--on', 'lab', '--', *words)).returncode}] {text(done)}")
 
         # It ended while the line was away, and then somebody stops it.
-        begin("echo begun; while [ ! -e ~/enough ]; do sleep 0.05; done")
+        begin("echo begun; while [ ! -e ~/enough ]; do sleep 0.05; done; echo more; exit 3")
         until("r8 runs", lambda: "1  begun" in text(hound("show", "r8")))
         (far / "off").write_text("only a stop")
         cut()
         (far / "enough").touch()
         until("r8 ends there", lambda: read(folder("r8") / "end"))
-        has("a stop after the end", "r8 had ended with 0 already", text(hound("stop", "r8")))
-        has("it isn't stopped", "ok, ", text(hound("show", "r8")))
+        (folder("r8") / "out").write_text("begun\n") # as a network disk that shows the rest later
+        has("a stop after the end", "r8 had ended with 3 already", text(hound("stop", "r8")))
+        has("it isn't stopped", "failed with 3, ", text(hound("show", "r8")))
         (far / "off").unlink()
 
         # What stays here, and what is big.
@@ -255,6 +256,24 @@ def troubles():
         has("a job that nobody follows", f"its job may still run on lab. To look: ssh lab ps -p {job}", text(hound("show", "r11")))
         until("nothing of it stays here", lambda: subprocess.run(["pgrep", "-f", f"hound away {runs}/r11"], capture_output=True).returncode)
         os.killpg(int(job), signal.SIGKILL)
+
+        # e23.50: the stop gets through, but the line breaks again and again while the rest is copied.
+        lines = []
+        for run, last in ("r12", "exit 3"), ("r13", f"touch ~/full; sleep {LONG}"):
+            begin(f"echo begun; while [ ! -e ~/more ]; do sleep 0.05; done; head -c 5000000 /dev/zero | tr '\\0' x; {last}")
+            until(f"{run} runs", lambda: "1  begun" in text(hound("show", run)))
+            lines.append(int((far / "line").read_text()))
+        (far / "off").write_text("only a stop")
+        for pid in lines: os.kill(pid, signal.SIGKILL)
+        (far / "more").touch()
+        until("r12 ends and r13 has printed", lambda: read(folder("r12") / "end") and (far / "full").exists())
+        (far / "breaks").write_text("100000")
+        with concurrent.futures.ThreadPoolExecutor() as both: ended, stopped = both.map(lambda run: text(hound("stop", run)), ("r12", "r13"))
+        has("its own end", "r12 had ended with 3 already", ended)
+        has("it is stopped there", "r13 is stopped", stopped)
+        for run, end in ("r12", "failed with 3, "), ("r13", "stopped, "):
+            has(f"the end of {run}", end, shown := text(hound("show", run)))
+            has(f"{run} doesn't go on there", "nothing", "said" if "couldn't be reached" in shown else "nothing")
 
 if __name__ == "__main__":
     tries("--slurm" in sys.argv, 20)

@@ -55,7 +55,7 @@ and commented the checker, who began after the first comment and repaired someth
 colour. The chat stands behind it as a link.
 
 **Words of trust.** The head of an experiment, its card, the graph and the first page have the line of `core/stand.blood`, the same as `hound read`. "Check again" stands before it if the answer rests on a mistake. "Checked" stands only at an answer that somebody began to
-read after it was written. A comment says which run it was repaired in and how that ended, and the post of the repair says so if nobody has checked it again.
+read after it was written. A comment says which run it was repaired in and how that ended, and the post of the repair counts one whose run failed as a try, and says so if nobody has checked it again.
 
 **Graph.** A lane for each question, its experiments beside it, and a line from each to what builds on it, also to one that its opening sentence (`--own`) names. Lines between two questions are faint until somebody points at one of their ends. The column is one more
 than that of the deepest one it builds on. What builds on nothing is in the first. In its lane an experiment hangs on one ground: from the same question,
@@ -78,10 +78,10 @@ read again every 5 s, or less often if reading takes over half a second.
 
 **Pieces.** What an agent writes can show more than words: `![caption](r7:loss.png)` a picture, `rows.csv` a table, `split.py#40-52`
 lines of code, `page.html` a page of its own, and the blocks `mermaid` and `chart`. All of it is in the text of the post, so there
-is nothing else to keep. When the post is written, hound adds the print of each file, `r7:loss.png@3fa9...`, and keeps its content.
+is nothing else to keep. In a heading or a table a file is refused, because the page shows none there. When the post is written, hound adds the print of each file, `r7:loss.png@3fa9...`, and keeps its content.
 Of what a run wrote hound only knows size and time, so a file that changed since is refused. Code is as the run found it.
 A chart takes rows that a run printed (`rows: r6`), a file (`r6:rows.csv`), or one row for each run (`rows: e4`). For the last
-kind hound writes the runs that are over into the text, so the chart never changes, and the line below counts those that came since.
+kind hound writes the runs that are over into the text, so the chart never changes, and the line below counts those that began or ended since.
 It becomes lines if `x` counts steps or time, else dots. The answer says in words what was drawn and what was left out, and a
 wrong name refuses the command and says which there are. This holds for every text that an agent gives a command, `-u` and `-d`
 too, and happens before the command runs. Limits: 1 MB for a file, 10 MB for a picture, 60 boxes, 2,000 dots, 24 pieces on a

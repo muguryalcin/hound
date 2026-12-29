@@ -75,6 +75,8 @@ test "what tools printed in chats is only searched when somebody asks, packed or
             assert all.contains("c2:7      a smew") && !all.contains("--outputs") && !all.contains("c2:6")
             assert pack_one("/h/projects/aa", "chats/c2").is_empty()
         }
+        std.sys.write_text("/h/projects/aa/chats/c2.out.lost", "")?
+        assert finds("smew", true, false, true)?.contains("could not read what is lost of chats: c2.out.lost")
     }
 }
 

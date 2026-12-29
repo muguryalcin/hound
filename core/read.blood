@@ -368,8 +368,7 @@ pub fn Project.say_holding(p: Project, call: Call, id: Id, mut out: Lines) {
 
 /// A note of the owner holds until they take it back. What an agent has done already is only recalled.
 priv fn Project.held_text(p: Project, n: u64) -> str {
-    let done = p.chain_of(n).fold("") { last, m => if p.entry(m).by.is_owner() { "" } else if p.entry(m).what is .Answered { fixed: .Some(_), .. } { " (done: ${p.name(m)})" } else { last.clone() } }
-    if done.is_empty() { p.in_whole(n) } else { "${short(p.text(n), 60)}$done" }
+    if p.settled(p.chain_of(n)) is .Some(m) && p.entry(m).what is .Answered { fixed: .Some(by), .. } && p.fell_in(by).is_empty() { "${short(p.text(n), 60)} (done: ${p.name(m)})" } else { p.in_whole(n) }
 }
 
 pub fn Project.show(p: Project, call: Call, name: str, full: bool) -> str fails { Refusal } {

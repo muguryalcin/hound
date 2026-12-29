@@ -22,6 +22,8 @@ pub fn Compare.run(e: Compare) -> str needs { std.sys.Fs, std.sys.Process, std.s
             let t = was.clone()
             if t.code.is_empty() { return t }
             let did: Option<files.Files> = try { read_json<files.Files>("${e.dir}/runs/${t.run}/files.json")? }
+            // Files of a thread are no code. Whoever works there meanwhile reads them, not the check.
+            did = did.map { move d => files.Files { read: d.read.filter { f => !f.path.starts_with(".hound/files/") }, ..d } }
             let here = e.commit.is_empty() && t.copy == e.copy
             t.drift = try { drift(e.git, did, e.git.changes(t.code, now.tree, false)?, t.end, e.top, here, now, e.data) } catch { code.GitError { .. } | std.sys.IoError { .. } => { t.code = ""; core.Drift {} } }
             t.drift.packages = ["${l.name} ${l.before} -> ${l.after}" for l in core.other_packages(packages_of(e.dir, t.run), look_again(around_of(e.dir, t.run)).1)]
@@ -51,8 +53,7 @@ fn drift(git: code.Code, saw: Option<files.Files>, move changes: Vec<core.Change
     // What git ignores or lies elsewhere has no saved content, only a size and a time.
     out.ignored = out.blind
     for f in did.read {
-        // Files of a thread are no code. Whoever works there meanwhile reads them, not the check.
-        if known.contains(f.path) || made.contains(f.path) || f.path.starts_with(".hound/files/") { continue }
+        if known.contains(f.path) || made.contains(f.path) { continue }
         if !f.path.starts_with("/") { out.ignored = true }
         if !here && !f.path.starts_with("/") { out.unseen.push("${f.path} is not a part of the code"); continue }
         if files.stamp_of(top, f.path) != .Some(f.clone()) { out.others.push(f.path.clone()) }
@@ -125,8 +126,9 @@ fn Server.checked(mut s: Server, key: str, said: std.Result<str, Refusal>) {
 /// Where somebody works on an experiment: where it ran last, or in its copy.
 fn Loaded.folder_of(p: Loaded, id: core.Id) -> str needs { std.sys.Fs } {
     let copies: Vec<str> = [std.sys.Fs.resolve("${p.dir}/copies/hound-$id") ?? ""]
+    let looks = p.project.looks(id)
     for r in p.project.within(id) {
-        if r.kind() != .Run { continue }
+        if r.kind() != .Run || looks.contains(r) { continue }
         let copy = p.project.started(r).copy
         if copy.is_empty() { copies = copies.slice(0, 1) } else { copies.push(copy.clone()) }
     }

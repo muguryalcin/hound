@@ -101,6 +101,27 @@ test "what the owner saw is kept, and an older page takes nothing back" {
     }
 }
 
+test "a line that a run is just printing is quoted once the run is over" {
+    provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
+        let s = two_projects()?
+        let r1 = core.Id.new(.Run, 1)
+        let p = s.take("aa")?
+        p.tell(core.Time { ms: 1000 }, .Hound, core.Id.project(), .Started { id: r1.clone(), run: core.Start { command: ["fit"], host: "mac", code: "" } })?
+        p.tell(core.Time { ms: 1000 }, .Owner, r1.clone(), .Note { text: "right?", on: .Some(core.Place.parse("r1:1")) })?
+        p.flush()?
+        s.projects.insert("aa", p)
+        std.sys.Fs.make_dir_all("/h/projects/aa/runs/r1")?
+        std.sys.write_text("/h/projects/aa/runs/r1/out", "epoch 1 lo")?
+        assert !s.text("/aa/r1").contains("<code class=\"place\">epoch")
+        std.sys.write_text("/h/projects/aa/runs/r1/out", "epoch 1 loss 0.3\n")?
+        p = s.take("aa")?
+        p.tell(core.Time { ms: 2000 }, .Hound, r1, .Ended { how: .Code(0), ms: 1000, files: .All })?
+        p.flush()?
+        s.projects.insert("aa", p)
+        assert s.text("/aa/r1").contains("<code class=\"place\">epoch 1 loss 0.3</code>")
+    }
+}
+
 test "a page waits for news, and the fifth is told to come again" {
     provide { Quiet, std.os.Libc, std.sys.ProcSys, hold.Sys, Processes } {
         let s = two_projects()?

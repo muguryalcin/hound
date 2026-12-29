@@ -38,6 +38,8 @@ fn Loaded.read_lines(mut p: Loaded, id: core.Id) needs { Machine } {
         for n in p.project.posts(t) {
             let on = match p.project.entry(n).what { .Note { on: .Some(on), .. } | .Mark { on, .. } => on.clone(), _ => continue }
             if !(on is .File | .Line) || p.lines.contains("$on") { continue }
+            // Half a line would be kept.
+            if on is .Line { run, .. } && p.project.state(run) == .Running { continue }
             if on is .File { print, .. } && !print.is_empty() && !prints.contains(print) { prints.push(print.clone()) }
             places.push(on)
         }

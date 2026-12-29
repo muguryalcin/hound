@@ -11,19 +11,25 @@ pub struct Stand { pub step: Step, pub say: str, pub busy: bool = false, pub at:
 pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     let (posts, result) = (p.posts(id), p.result(id) ?? 0)
     let ends = posts.filter { n => p.checked_since(n) is .Some(_) }
-    let (times, end) = (ends.len(), ends.try_pop() ?? 0)
+    let (times, end) = (ends.len(), ends.fold(0) { _, n => n })
     let s = Stand { step: .GoOn, say: "", since: if end > 0 { p.checked_since(end) ?? 0 } else { 0 } }
     let threads = p.within(id)
     threads.push(id.clone())
     let (open, answered, asked, fixed) = (0u64, 0u64, 0u64, 0u64)
-    let owners: Vec<str> = []
+    let (owners, bad): (Vec<str>, Vec<str>) = ([], [])
     for t in threads {
         for (chain, turn) in p.comments(t) {
             let by = p.entry(chain[0]).by
             if turn == .Owner { owners.push("${p.name(chain[0])}") }
             if turn == .Agent { open += 1; asked = std.num.max(asked, chain[0]) }
-            for n in chain { if n > s.since && p.entry(n).by is .Agent && (p.closes(n) || turn == .Nobody && by is .Agent && p.entry(n).by.chat() != by.chat() && p.waits_for([chain[0]]) == .Agent) { answered = std.num.max(answered, n) } }
+            // What a checker closes during a check that they ended is a part of it. An objection asks for one more.
+            for n in chain { if n > s.since && p.entry(n).by is .Agent && (if p.closes(n) { !ends.any({ m => n < m && p.entry(m).by == p.entry(n).by && (p.checked_since(m) ?? m) < n }) } else { turn == .Nobody && by is .Agent && p.entry(n).by.chat() != by.chat() && p.waits_for([chain[0]]) == .Agent }) { answered = std.num.max(answered, n) } }
             for n in chain { if p.entry(n).what is .Answered { fixed: .Some(_), .. } { fixed = std.num.max(fixed, n) } }
+            let closing = chain.filter { n => n > s.since && p.closes(n) }
+            if closing.try_pop() is .Some(n) && p.entry(n).what is .Answered { fixed: .Some(by), .. } && !p.fell_in(by).is_empty() {
+                let fell = "$by ${p.fell_in(by)}"
+                if !bad.contains(fell) { bad.push(fell) }
+            }
             s.comments.push((chain.clone(), turn == .Agent))
         }
     }
@@ -42,7 +48,7 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     } else {
         s.at = std.num.max(end, if open > 0 { asked } else { std.num.max(result, answered) })
         if open > 0 { s.step = .Repair; s.say = "${some(open, "comment")} to repair" }
-        else if answered > 0 { s.step = next; s.say = "repaired, not checked" }
+        else if answered > 0 { s.step = next; s.say = if bad.is_empty() { "repaired, not checked" } else { "answered, but ${either(bad, 3)}, not checked" } }
         else if end == 0 { s.step = next; s.say = "done, not checked" }
         else if result > s.since { s.step = next; s.say = "done again, not checked" }
         else { s.step = .Over; s.say = "checked ${if times == 1 { "" } else if times == 2 { "twice, last " } else { "$times times, last " }}by ${p.who(p.entry(end).by, call.by)}${if owners.is_empty() { ", nothing open" } else { "" }}" }

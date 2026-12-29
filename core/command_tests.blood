@@ -119,6 +119,33 @@ test "a result stands on the runs that it names, else on all that ended well sin
     d.runs("e1", "r5", "python train.py --seed 3", 0)?
     assert d.type("done e1 'r5 gives 0.13'").starts_with("e1 done\nruns        r5\nnot named   r4 ended well")
     assert d.type("done r5 '0.13'").starts_with("NO a result belongs to an experiment: hound done e1")
+    // A run that failed since changes nothing about that.
+    d.runs("e1", "r6", "python train.py --seed 4", 1)?
+    assert d.type("done e1 'still 0.13, the last try crashed'").starts_with("e1 done\nruns        r5\n")
+    assert d.type("wrong r5 'wrong split'").contains("check again e1")
+    // A question stands on what its answer names now.
+    let _ = d.type("done q1 'r1 says so'")
+    assert d.type("done q1 'nobody knows'").contains("stands on   nothing yet")
+}
+
+test "a run belongs to the first result after it ended or was moved there" {
+    for code in [0u8, 1] {
+        let d = day()?
+        let start = Start { command: ["x"], host: "mac", code: "" }
+        d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: Id.new(.Experiment, 1), by: .Hound, what: .Started { id: Id.new(.Run, 3), run: start } })?
+        let _ = d.type("done e1 'half way 0.5'")
+        d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: Id.new(.Run, 3), by: .Hound, what: .Ended { how: .Code(code), ms: 1, files: .All } })?
+        d.runs("project", "r4", "python other.py", code)?
+        let _ = d.type("done e1 'half way 0.6' --runs r1")
+        let (first, before) = (d.project.result(Id.new(.Experiment, 1)) ?? 0, Lines.new(""))
+        d.project.say_checked(first, Checked {}, mut before)
+        let _ = d.type("move r4 e1")
+        let said = d.type("done e1 'at the end 0.5'")
+        let after = Lines.new("")
+        d.project.say_checked(d.project.result(Id.new(.Experiment, 1)) ?? 0, Checked {}, mut after)
+        if code == 0 { assert said.contains("all 1 that ended well since the last result: r4") && listed(d.project.unused(first)) == "r3" }
+        else { assert before.text.contains("no word on  r3, which") && after.text.contains("no word on  r4, which") }
+    }
 }
 
 test "names in a text are links, ranges and statistics are not" {

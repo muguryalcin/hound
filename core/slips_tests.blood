@@ -36,7 +36,11 @@ test "one of several seeds is named with what the others reached" {
 test "who says that it is the best of several isn't told so" {
     for text in ["r5 is the best of five seeds, acc 0.917", "Highest of all seeds: acc 0.917", "acc 0.917 with seed 4, the luckiest one", "acc 0.917, mean over seeds 0.9112", "The best of our tries: 0.917", "One of five gives 0.917", "0.917 in one of 5 runs", "best-of-5: 0.917", "0.917, the others from 0.906", "0.911 in the middle, r5 has 0.917"] { assert one("acc", ACC.to_vec(), text) == "" }
     // On all runs the middle can be a mean. A run outside of the group makes it no choice among seeds.
-    for text in ["acc 0.911", "acc 0.917 at best", "acc up to 0.917"] { assert one("acc", ACC.to_vec(), text, [1, 2, 3, 4, 5]) == "" }
+    for text in ["acc 0.911", "acc 0.917 at best", "acc up to 0.917", "acc is 0.917 at most", "The largest acc is 0.917", "No run gets more than 0.917", "acc never exceeds 0.917", "acc doesn't rise above 0.917",
+        // The lowest makes nothing look better than it is, however it is said.
+        "Even the worst run reaches acc 0.906", "acc is at least 0.906 in every run", "No run is under acc 0.906", "Each run gets 0.906 or more"] { assert one("acc", ACC.to_vec(), text, [1, 2, 3, 4, 5]) == "" }
+    for text in ["The loss is at least 0.906", "The loss never falls below 0.906", "The smallest loss is 0.906"] { assert one("loss", ACC.to_vec(), text, [1, 2, 3, 4, 5]) == "" }
+    assert one("acc", ACC.to_vec(), "The worst run has acc 0.906", [2]) == ""
     assert one("acc", ACC.to_vec(), "acc 0.917", [1, 9]) == ""
 }
 
@@ -54,7 +58,8 @@ test "runs are a group only if nothing but the seed differs" {
 
 test "a remark about the same rows is over once somebody answered it or wrote that it is meant" {
     let line = "64 of 200 rows of test.csv also stand in train.csv"
-    for (i, said) in [(0u64, "note r1.3 'the same birds a year later'"), (1, "done e1 'The overlap is on purpose'"), (2, "note r1 'It has the same rows, we know'"), (3, "note e1 'it works'")] {
+    for (i, said) in [(0u64, "note r1.3 'the same birds a year later'"), (1, "done e1 'The overlap is on purpose'"), (2, "note r1 'We know: the overlap is on purpose'"), (3, "note e1 'it works'"),
+        (4, "done e1 'Train and test do not overlap'"), (5, "note e1 'No overlap, and none of the same rows'"), (6, "done e1 'The windows overlap by half'"), (7, "note r1 'We fixed the seed on purpose'"), (8, "note e1 'The overlap is not on purpose'")] {
         let d = day()?
         let n = d.project.entries.len() + 1
         d.project.add(Entry { n, at: d.now(), thread: Id.new(.Run, 1), by: .Hound, what: .Note { text: "$line, 1 of 9 rows of b also stands in a", on: .None } })?

@@ -547,12 +547,18 @@ fresh() {
     "$hound" init >/dev/null 2>&1; "$hound" options --check ./test.sh >/dev/null; "$hound" new "a change" --own "to see it" -u "$why" >/dev/null
 }
 line() { "$hound" show e1 | grep '^check '; }
-"$hound" run e1 -- sh -c 'cd .hound/files/e1 && sh try.sh' >/dev/null 2>&1
-echo 'echo three' >.hound/files/e1/try.sh
-is "also behind a cd" "one -> three" "$("$hound" run e1 -- sh -c 'cd .hound/files/e1 && sh try.sh' 2>&1 | sed 's/echo two/one/')"
+for there in .hound/files/e1 '".hound/files/e1"' "'.hound/files/e1'"; do
+    echo 'echo one' >.hound/files/e1/try.sh; "$hound" run e1 -- sh -c "cd $there && sh try.sh" >/dev/null 2>&1
+    echo 'echo three' >.hound/files/e1/try.sh
+    is "also behind cd $there" "echo one -> three" "$("$hound" run e1 -- sh -c "cd $there && sh try.sh" 2>&1)"
+done
 fresh pipit; passed e1; as add -A; as commit -qm one; git worktree add -q "$box/review"
 (cd "$box/review" && echo other >code.txt && "$hound" note e1 "I looked at it" >/dev/null)
 is "a reviewer's folder is not the code" "check       ./test.sh passed on exactly this code, r1" "$(line)"
+"$hound" done e1 "It is better (r1)" >/dev/null 2>&1
+(cd "$box/review" && echo bad >code.txt && helper p1 "read e1" && helper p1 "run e1 -- ./test.sh") >/dev/null
+is "also when they ran the check there" "check       ./test.sh passed on exactly this code, r1" "$(line)"
+echo more >more.txt; is "and their run is not the last check" "check       ./test.sh passed in r1, then 1 file changed: more.txt" "$(line)"
 fresh robin; passed e1
 is "it passed there" "exactly this code, r1" "$(line)"
 touch -r code.txt "$box/time"; echo evil >code.txt; touch -r "$box/time" code.txt
@@ -587,6 +593,25 @@ is "the same files" "ran already" "$(again 'cat *.txt')"
 is "the same data" "ran already" "$(again 'cat data/*.log')"
 echo 2 >c.txt; is "a new file" "[]" "[$(again 'cat *.txt')]"
 echo 2 >data/b.log; is "new data that git ignores" "[]" "[$(again 'cat data/*.log')]"
+# A program reads what lies in .hound/files without naming it.
+mkdir -p .hound/files/e2; echo 'cat .hound/files/e2/set.txt' >go.sh; echo 'cat "$(dirname "$0")/set.txt"' >.hound/files/e2/try.sh
+for there in "sh go.sh" "(cd .hound/files/e2 && cat set.txt)" "cd -- .hound/files/e2&&cat *.txt"; do
+    echo one >.hound/files/e2/set.txt; again "$there"
+    is "the same there: $there" "ran already" "$(again "$there")"
+    echo three >.hound/files/e2/set.txt
+    is "no change is hidden" "since then  .hound/files/e2/set.txt has another time" "$("$hound" show "$(ls -t "$HOUND_HOME/projects/wren/runs" | head -1)")"
+    is "another file there: $there" "[]" "[$(again "$there")]"
+done
+again "$there" >/dev/null; echo 2 >.hound/files/e2/b.txt; is "a new file there" "[]" "[$(again "$there")]"
+as add go.sh; as commit -qm go; git worktree add -q "$box/wren2"
+main=$box/wren/.hound/files/e2
+for there in "sh '$main/try.sh'" "(cd $main && sh try.sh)" "cd -- $main; sh try.sh" "cd $main&&sh try.sh" "D=$main; cd \$D; sh try.sh" "cd ../wren/.hound/files/e2; sh try.sh"; do
+    for n in one three; do echo $n >.hound/files/e2/set.txt; out=$(cd "$box/wren2" && again "$there"); done
+    is "from a copy hound can't see what it read there: $there" "[]" "[$out]"
+done
+mkdir -p "$box/wren2/.hound/files/e2"; echo 'echo own' >"$box/wren2/.hound/files/e2/own.sh"
+(cd "$box/wren2" && again "sh ./.hound/files/e2/own.sh") >/dev/null
+is "but its own folder it sees" "ran already" "$(cd "$box/wren2" && again "sh ./.hound/files/e2/own.sh")"
 "$hound" run --bg -- sh -c 'cat code.txt; while ! test -e over.log; do sleep 0.05; done; cat code.txt' 2>/dev/null
 echo odd >code.txt; echo good >code.txt; echo >over.log; "$hound" wait "$(ls -t "$HOUND_HOME/projects/wren/runs" | head -1)" >/dev/null
 is "a file that changed and came back" "[]" "[$(again 'cat code.txt; while ! test -e over.log; do sleep 0.05; done; cat code.txt')]"
@@ -702,6 +727,7 @@ at=$(grep -o 'r[0-9]*:src/own.html@[0-9a-f]*' "$record" | tail -1)
 is "it stays as it was" "<b>one</b>" "$(get "${page}own?at=$at")"
 is "a changed file" "has changed since" "$(reader "note e4 '![a](${at%@*})'")"
 is "also in a decision" "none.csv in birds" "$(reader "note e4 -d 'see ![x](none.csv)'")"
+is "not in a heading or a table" "stands in a heading or a table" "$(reader "note e4 '## See ![a](own.html)'")"
 is "a way out of the project" "outside of the project" "$(ln -s /etc/hosts out.csv; reader "note e4 '![a](out.csv)'"; rm out.csv)"
 is "a file in the folder of the experiment" "1 row" "$(printf 'a,b\n1,2\n' >../.hound/files/e4/own.csv; reader "note e4 '![a](own.csv)'")"
 
@@ -935,6 +961,7 @@ is "its own number, by the name of the file" "score 0.611 (going by the name src
 is "one that can be of two" "total 0.555 (r" "$(cat "$box/out")"
 is "the files of others don't count as too many" "[0]" "[$(grep -c "more files" "$box/out")]"
 is "a result with it" "0.555 can be of r" "$("$hound" done "$twins" "The total is 0.555." --runs "$a")"
+is "a name is only a guess" "0.612 can be of $b or $a: they were going when src/seed-2.csv changed" "$("$hound" done "$twins" "The score is 0.612." --runs "$a")"
 
 # A file that somebody edits while a run goes is no output.
 echo a >a1.csv; echo b >b1.csv; echo 'print(open(__import__("sys").argv[1]).read())' >ev.py
@@ -957,11 +984,26 @@ author "note $long -d 'later'" >/dev/null
 is "part 1 belongs to it" "[]" "[$(reader "read $long" | grep '^| later')]"
 is "every part was opened" "read by codex" "$(reader "read $long --end")"
 
+# A second check gets the run that was still going at the first.
+slow=$(author "new 'the slow run' --own 'to see it' -u '$why'" | sed -n 's/^\(e[0-9]*\) opened.*/\1/p')
+going=$(author "run $slow --bg -- sh -c \"while ! test -e enough; do sleep 0.02; done; echo came late\"" | sed -n 's/ started for.*//p')
+author "done $slow 'it is slow'" >/dev/null
+reader "read $slow" >/dev/null; reader "read $slow --end" >/dev/null
+touch enough; "$hound" wait "$going" >/dev/null
+author "done $slow 'it came late'" >/dev/null
+is "a run that ended since the last check" "|came late" "$(reader "read $slow")"
+
 # Another version of a package, in a Python of our own.
 python3 -m venv --without-pip "$box/env" && site=$(echo "$box"/env/lib/python3.*/site-packages) && mkdir "$site/torch-2.9.dist-info"
 "$hound" run "$twins" -- "$box/env/bin/python" -c 'print("loss 1")' >/dev/null 2>&1
 mv "$site/torch-2.9.dist-info" "$site/torch-2.10.dist-info"
 is "another version of a package" "torch 2.9 -> 2.10" "$("$hound" run "$twins" -- "$box/env/bin/python" -c 'print("loss 1")' 2>&1)"
+# With uv nobody can tell whether it came before the program began or after.
+mkdir "$box/uv"; printf '#!/bin/sh\nshift; exec "$@"\n' >"$box/uv/uv"; chmod +x "$box/uv/uv"; ln -s "$box/env" .venv
+newer() { PATH="$box/uv:$PATH" "$hound" run "$twins" -- uv run sh -c 'mv "$1/torch-2.10.dist-info" "$1/torch-2.11.dist-info" 2>/dev/null; echo loss 1' - "$site" 2>&1; }
+newer >/dev/null
+is "packages that changed during uv run" "hound can't know the packages" "$(newer)"
+rm .venv
 
 # A picture stays as its run made it, and what is none isn't kept.
 printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\010\002\000\000\000' >"$box/one.png"
@@ -995,6 +1037,9 @@ end_server
 is "and in the record" "settings    optim.lr                  0.1 -> 0.2" "$("$hound" diff "$before" "$now")"
 printf 'It is flat.\n\n```chart\ntitle: Loss per rate\nrows: %s\nx: optim.lr\ny: loss\n```' "$set_to" >"$box/flat"
 is "a chart over it" "2 dots over optim.lr, 0.1 to 0.2" "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' note $set_to -" <"$box/flat" 2>&1)"
+"$hound" run "$set_to" -- sh -c 'printf "step,loss\n1,3\n2,2\n3,1\n" >curve.csv; echo loss 1' >/dev/null 2>"$box/err"
+printf '```chart\ntitle: Loss\nrows: %s\nx: step\ny: loss\n```' "$(sed -n 's/ started for.*//p' "$box/err")" >"$box/one"
+is "a course that is only in a file" "1 line over step" "$(CODEX_SESSION_ID=b2 "$box/codex" "'$hound' note $set_to -" <"$box/one" 2>&1)"
 LOSE=conf/base.yaml "$hound" run "$set_to" -- sh fit.sh 0.5 --seed 1 >/dev/null 2>"$box/err"
 now=$(sed -n 's/ started for.*//p' "$box/err")
 "$hound" wait "$now" >/dev/null

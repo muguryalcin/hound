@@ -82,15 +82,19 @@ fn Away.listen(mut a: Away) -> str needs { Machine } fails { std.sys.IoError } {
                 a.at += part
                 bytes.consume(part)
             }
-            "over" => { a.known.over = .Some(0); a.known.trouble = "" }
-            "end" => { a.code = size.to_u8(); if a.known.over.is_some() { a.known.over = .Some(a.code) } }
+            // Told at once, because the rest may not come through. Only the first counts: after a stop the job has an end too.
+            "over" | "stopped" if !a.known.trouble.is_empty() => {
+                if word == "over" { a.code = size.to_u8(); a.known.over = .Some(a.code) }
+                a.known.trouble = ""
+                a.tell("")
+            }
+            "end" => a.code = size.to_u8()
             "file" if part == size && core.is_within(path) => {
                 let to = "${a.t.files}/$path"
                 try { std.sys.Fs.make_dir_all(std.path.parent(to) ?? a.t.files)?; std.sys.Fs.write_atomic(to, bytes.view_of()[0..size])? } catch { std.sys.IoError { kind, .. } => a.known.left.push("$path, because here: ${kind.message()}") }
                 bytes.consume(size)
             }
             "left" => a.known.left.push("$path, ${size_of(size / 1000)}")
-            "stopped" => a.known.trouble = ""
             "no" | "done" => last = text
             _ => {}
         }
@@ -102,14 +106,15 @@ fn Away.listen(mut a: Away) -> str needs { Machine } fails { std.sys.IoError } {
 /// The role away: sends the code, starts the job and copies what it prints until its end. Returns the job's exit code.
 pub fn away(dir: str) -> u8 needs { Machine } fails { Refusal, std.sys.IoError, std.os.Errno } {
     let a = Away { dir: dir.clone(), t: read_json<core.Trip>("$dir/away.json")?, heard: hold.Sys.hear([hold.INT, hold.TERM])? }
-    let (name, pause) = (a.t.name.clone(), 0i32)
+    let (name, pause, asked) = (a.t.name.clone(), 0i32, false)
     a.tell("sends its code to $name")
     let trouble = a.push()?
     if a.stops(0) { return 130 }
     if !trouble.is_empty() { std.sys.Stdio.eprintln("hound: nothing was started on $name. $trouble"); return 125 }
     loop {
         if a.stops(pause) { a.aim = .Stop }
-        if a.aim == .Stop && a.known.trouble.is_empty() {
+        if a.aim == .Stop && !asked {
+            asked = true
             // Said before it is tried, because the holder waits only ten seconds.
             a.known.trouble = a.t.unstopped(a.known.id)
             a.tell("")
@@ -130,7 +135,7 @@ pub fn away(dir: str) -> u8 needs { Machine } fails { Refusal, std.sys.IoError, 
             }
             _ => {}
         }
-        if a.aim == .Stop && pause > 2 * FIRST { std.sys.Stdio.eprintln("hound: ${a.known.trouble}"); return 130 }
+        if a.aim == .Stop && !a.known.trouble.is_empty() && pause > 2 * FIRST { std.sys.Stdio.eprintln("hound: ${a.known.trouble}"); return 130 }
         if a.aim == .Follow { a.tell("has no line to $name${if a.known.id.is_empty() { "" } else { ", job ${a.known.id}" }}") }
         pause = if a.at > before || pause == 0 { FIRST } else { std.num.min(pause * 2, 60_000) }
     }

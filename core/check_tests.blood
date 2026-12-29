@@ -111,3 +111,19 @@ test "a pull request gets decisions with their authors, the runs and the result 
         It works. Nothing is left untested.
         """.trim_end()
 }
+
+test "what a reader ran after the result is only a look, and what a builder ran who read first is work" {
+    let (d, e1) = (day()?, Id.new(.Experiment, 1))
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "claude", session: "s3", parent: .None })?
+    for chat in ["c2", "c3"] {
+        d.chat = chat.clone()
+        d.project.read_part(Call { by: .Agent { chat: Id.parse(chat) ?? Id.project() }, ..d.call() }, e1, 1, Packet { parts: ["x"] })?
+        let _ = d.start("e1", "./check", "a")
+        d.chat = "c1"
+        let _ = d.type("done e1 'It drops'")
+    }
+    assert d.project.looks(e1) == [Id.new(.Run, 4)]
+    d.chat = "c3"
+    let _ = d.type("note e1 -d 'I repaired it'")
+    assert d.project.looks(e1).is_empty()
+}

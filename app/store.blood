@@ -103,15 +103,23 @@ fn pack_one(dir: str, name: str) -> str needs { std.sys.Fs } {
     }
 }
 
-/// The chats that can't be read as a whole.
-fn damaged(dir: str) -> Vec<str> needs { std.sys.Fs } {
-    [e.name.clone() for e in std.sys.Fs.list(dir) ?? [] if e.name.ends_with(".lost") || e.name.ends_with(".json") && !e.name.starts_with(".") && is_damaged("$dir/${e.name[0..e.name.len() - 5]}")]
+/// The chats that can't be read as a whole, and what is lost of them. Only those whose names begin so.
+fn damaged(dir: str, start: str = "c") -> Vec<str> needs { std.sys.Fs } {
+    let all = lost(dir)
+    all.append_move([e.name.clone() for e in std.sys.Fs.list(dir) ?? [] if e.name.ends_with(".json") && e.name.starts_with(start) && is_damaged("$dir/${e.name[0..e.name.len() - 5]}")])
+    all.filter { name => name.starts_with(start) }
 }
+/// The files that were put aside, and the marks of ends that were gone.
+fn lost(dir: str) -> Vec<str> needs { std.sys.Fs } { [e.name.clone() for e in std.sys.Fs.list(dir) ?? [] if e.name.contains(".lost")] }
 priv fn is_damaged(file: str) -> bool needs { std.sys.Fs } {
-    let whole: Option<()> = try {
-        let k = kept(file)?
-        let _ = k.words.lines<std.sys.IoError>(0, std.u64.MAX, { _ => true })?
-        let _ = k.outs.lines<std.sys.IoError>(0, std.u64.MAX, { _ => true })?
+    // As in `steps_in`: if it is packed in this moment, the next look finds the new lengths.
+    for _ in 0..3 {
+        let whole: Option<()> = try {
+            let k = kept(file)?
+            let _ = k.words.lines<std.json.Bad>(0, std.u64.MAX, { line => let _ = std.json.decode_bytes<chat.Step>(line)?; true })?
+            let _ = k.outs.lines<std.sys.IoError>(0, std.u64.MAX, { _ => true })?
+        }
+        if whole is .Some(_) { return false }
     }
-    whole is .None
+    true
 }

@@ -382,6 +382,29 @@ test "own commits are never what a merge brought" {
     }
 }
 
+test "after a rebase only the own commits are own changes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        at_desk { d =>
+            sh(d.top, "git init -q -b main .; echo 1 > test; echo 1 > a; echo 1 > b; echo 1 > c; git add .; git commit -qm 1; git switch -qc mine; echo 2 > a; git commit -qam 2")?
+            let (old, was) = (sh(d.top, "git rev-parse HEAD")?.trim().clone(), d.c.save(d.top)?.tree)
+            sh(d.top, "git switch -q main; echo 2 > test; git commit -qam 3; git switch -q mine; echo 2 > b; git commit -qam 4; git rebase -q main")?
+            let now = at(sh(d.top, "git rev-parse HEAD")?.trim(), d.c.save(d.top)?.tree)
+            assert [x.path.clone() for x in d.c.own_changes(d.top, old, now, d.c.changes(was, now.code)?)] == ["b"]
+            // Squashed into the main branch, and the next work stands on that.
+            sh(d.top, "echo 3 > test; git commit -qam 5; git switch -q main; git merge -q --squash mine; git commit -qm 6; echo 3 > c; git commit -qam 7; git switch -q mine; git reset -q --hard main; echo 3 > a; git commit -qam 8")?
+            let after = at(sh(d.top, "git rev-parse HEAD")?.trim(), d.c.save(d.top)?.tree)
+            let weaker = sh(d.top, "git rev-parse 'HEAD@{2}'")?.trim().clone()
+            assert sh(d.top, "git log -1 --format=%s $weaker")?.trim() == "5"
+            assert d.c.merged(d.top, weaker, after, ["a", "b", "c", "test"]) == ["c"]
+            // On the main branch itself a commit was written again.
+            sh(d.top, "git switch -q main; echo 4 > b; git commit -qam 9")?
+            let before = sh(d.top, "git rev-parse HEAD")?.trim().clone()
+            sh(d.top, "echo 4 > test; git commit -qa --amend -m 10")?
+            assert d.c.merged(d.top, before, at(sh(d.top, "git rev-parse HEAD")?.trim(), d.c.save(d.top)?.tree), ["test"]).is_empty()
+        }?
+    }
+}
+
 test "scripts that git ignores belong to the saved code of their run" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         at_desk { d =>

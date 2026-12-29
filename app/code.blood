@@ -232,16 +232,18 @@ pub fn Code.merged(c: Code, top: str, old: str, now: core.Start, files: Vec<str>
     let found: Option<Vec<str>> = try {
         let main = "refs/remotes/origin/HEAD"
         // For A...B git says A, B and then ^ with each commit where they parted. The first one counts.
-        let said = (c.theirs(top, ["rev-parse", "$old...$main", "$new...$main"]) ?? { main = c.main_branch(top); c.theirs(top, ["rev-parse", "$old...$main", "$new...$main"])? }).lines()
+        let said = (c.theirs(top, ["rev-parse", "$old...$main", "$new...$main", "$old...$new"]) ?? { main = c.main_branch(top); c.theirs(top, ["rev-parse", "$old...$main", "$new...$main", "$old...$new"])? }).lines()
         let parted = [said[i][1..].clone() for i in 1..said.len() if said[i].starts_with("^") && !said[i - 1].starts_with("^")]
-        if parted.len() != 2 || parted[0] == parted[1] { return [] }
+        if parted.len() != 3 || parted[0] == parted[1] { return [] }
         // What came into the main branch in between: ":MODES PRINTS HOW", PATH.
         let args: Vec<str> = ["--literal-pathspecs", "diff-tree", "-r", "-z", "--no-renames", "--relative", parted[0].clone(), parted[1].clone(), "--"]
         args.append_cloned(files.slice(0, std.num.min(files.len(), 1_000)))
         let (rows, came): (Vec<str>, Map<str, str>) = (c.theirs(top, args)?.split("\0"), Map.new())
         for i in 0..rows.len() / 2 { came.insert(rows[2 * i + 1].clone(), if rows[2 * i].ends_with("D") { "" } else { rows[2 * i].split(" ")[3].clone() }) }
         if came.is_empty() { return [] }
-        let own = c.theirs(top, ["-c", "core.quotePath=false", "log", "--first-parent", "--no-merges", "--no-renames", "--relative", "--format=", "--name-only", "$old..$new"])?.lines()
+        // After a rebase the commits of the main branch lie in between too. On that branch itself nobody can tell them from own ones.
+        let known = if parted[2] == old || parted[1] == new { old.clone() } else { main.clone() }
+        let own = c.theirs(top, ["-c", "core.quotePath=false", "log", "--first-parent", "--no-merges", "--no-renames", "--relative", "--format=", "--name-only", "$old...$new", "^$known"])?.lines()
         let ours = c.prints(tree, came.keys_view().to_vec())?
         files.filter { path => !own.contains(path) && came.get_cloned(path) is .Some(print) && print == (if ours.find({ k => k.path == path }) is .Some(k) { k.print.clone() } else { "" }) }
     }

@@ -107,7 +107,8 @@ fn Server.read_numbers(mut s: Server, p: Loaded, run: core.Id) needs { Machine }
     if s.found.contains(key) { return }
     let left = s.left(p, run)
     // Those of others don't count for the limit. What a run that still goes has left isn't known here yet.
-    p.share(mut left, [run.clone()])
+    let beside = p.project.beside(run)
+    if !beside.is_empty() { left.files.retain { f => p.project.owners(run, beside, f.path, f.changed / 1_000_000).0.contains(run) } }
     s.begin(key, .Look { key: key.clone(), look: Look { left: [left], wanted: [] } })
 }
 
@@ -137,14 +138,15 @@ fn Loaded.sort_out(p: Loaded, run: core.Id, move n: core.Numbers) -> core.Number
     n
 }
 
-/// Takes out of what a run left the files of others, and notes which can be of one that isn't among `runs`.
+/// Notes which files of a run can be of one that isn't among `runs`. A name is a guess, so what it gives to another run
+/// can still be of this one. It is left out only if that other run is searched too.
 priv fn Loaded.share(p: Loaded, mut l: Left, runs: Vec<core.Id>) {
     let (beside, all) = (p.project.beside(l.run), l.files.clone())
     if beside.is_empty() { return }
     l.files = []
     for f in all {
         let who = p.project.owners(l.run, beside, f.path, f.changed / 1_000_000).0
-        if !who.contains(l.run) { continue }
+        if !who.contains(l.run) { if runs.contains(who[0]) { continue }; who.push(l.run.clone()) }
         if !who.all({ r => runs.contains(r) }) { l.shared.insert(f.path.clone(), "${core.either_of(who)}: they were going when ${f.path} changed") }
         l.files.push(f.clone())
     }

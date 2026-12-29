@@ -22,6 +22,8 @@ pub struct Reader {
     priv start: u64 = 0
     /// The last commands that speak of hound, to know who typed one.
     priv calls: Vec<Step> = []
+    /// The number of the last command of any kind.
+    priv last: u64 = 0
     /// Calls that wait for their result.
     priv open: Map<str, Step> = Map.new()
     /// For databases, where a row can still change after it was read, and for a file that was written anew.
@@ -38,24 +40,23 @@ pub fn Reader.again(r: Reader, steps: Vec<Step>) -> Reader {
     for s in steps { new.given.insert(s.key.clone(), Given { n: s.n, print: 0, done: false }) }
     new
 }
-/// Whether one of the last calls typed this command, and when: 3 if it still runs and holds all of the words, 2 if it is
-/// over, because a script can go on after its call has an answer, 1 if it runs and holds the first one, as with a variable.
-/// Then the number of its step, or 0 if that isn't sure: two that still run can hold the same words, and what a script types
-/// isn't in the log yet.
+/// Whether one of the last calls holds the words of this command together: 2 if it still runs, 1 if it is over, because a
+/// script can go on after its call has an answer. Then when it began and the number of its step, or 0 if that isn't sure: two
+/// that still run can hold the same words, and a script that began later, or is still open, can type those of a call that is over.
 pub fn Reader.typed(r: Reader, args: Vec<str>) -> (u64, core.Time, u64) {
-    let (best, several) = ((0u64, core.Time { ms: 0 }, 0u64), false)
-    let words = [bare(a) for a in args]
+    let (best, several, words) = ((0u64, core.Time { ms: 0 }, 0u64), false, bare(std.text.join(args, "")))
     for step in r.calls {
-        let text = bare(step.text)
-        let fits: u64 = if words.all({ w => std.text.contains(text, w) }) { if r.open.contains(step.key) { 3 } else { 2 } }
-            else if r.open.contains(step.key) && std.text.contains(text, words[0]) { 1 } else { continue }
-        several = several || fits == 3 && best.0 == 3
+        if !std.text.contains(bare(step.text), words) { continue }
+        // Codex keeps a call that has its answer, but without its text.
+        let fits: u64 = if r.open.get_view(step.key) is .Some(open) && !open.text.is_empty() { 2 } else { 1 }
+        several = several || fits == 2 && best.0 == 2
         best = std.num.max(best, (fits, step.at ?? core.Time { ms: 0 }, step.n))
     }
-    (best.0, best.1, if best.0 < 2 || several || best.0 == 2 && r.is_running() { 0 } else { best.2 })
+    let alone = r.last == best.2 && !r.open.entries().any { e => e.1.kind == .Ran && e.1.n != best.2 }
+    (best.0, best.1, if best.0 == 2 && !several || best.0 == 1 && alone { best.2 } else { 0 })
 }
 /// Whether a command of this chat is still going.
-priv fn Reader.is_running(r: Reader) -> bool { r.open.entries().any { e => e.1.kind == .Ran } }
+pub fn Reader.is_running(r: Reader) -> bool { r.open.entries().any { e => e.1.kind == .Ran && !e.1.text.is_empty() } }
 /// Without what a shell or a script puts around words.
 priv fn bare(text: str) -> str { std.text.from_utf8_lossy([b for b in std.bytes.of_str(text) if std.text.is_ascii_alnum(b) || b >= 0x80]) }
 /// Takes the next full line of a file, without its newline.
@@ -88,6 +89,7 @@ priv fn add(mut r: Reader, move step: Step, mut out: Vec<Step>) {
 priv fn call(mut r: Reader, key: str, tool: str, input: std.json.DocNode, at: Option<core.Time>, mut out: Vec<Step>) {
     add(mut r, blank(r, key, kind_of(tool), .Agent, call_text(tool, input), at), mut out)
     let step = out[out.len() - 1].clone()
+    if step.kind == .Ran { r.last = step.n }
     if step.kind == .Ran && std.text.contains(step.text, "hound") {
         r.calls.push(step.clone())
         if r.calls.len() > 5 { r.calls = r.calls.slice(1, 6) }

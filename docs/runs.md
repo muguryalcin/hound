@@ -40,7 +40,7 @@ couldn't see all the files, it says nothing. If it can't know the packages, it s
 **What it runs with.** At the start hound reads which Python the command starts, its version, and the names of the
 `*.dist-info` and `*.egg-info` folders beside it, in PYTHONPATH and in the owner's own folder. Nothing is started for that. A
 difference is one like that of a setting: in `diff`, "changed", rules and the check. hound knows them only if the command itself is a Python,
-or for `uv run`, which takes the `.venv` of the project. Whatever else starts one can choose any: `conda run`, `poetry run`, `env`, `make`, a script,
+or for `uv run`, which takes the `.venv` of the project. If that is another one at the end of the run, hound can't know what it ran with. Whatever else starts one can choose any: `conda run`, `poetry run`, `env`, `make`, a script,
 `pytest`, the `python` of pyenv, `uv run` with options. Then hound says nothing about packages. It doesn't see
 what another machine has, a package without such a folder, one from conda that isn't for Python, and one that was changed by hand.
 
@@ -134,7 +134,7 @@ for a file of another one isn't tied to it: `hound link` says it.
 
 **Code.** `code.git` is a git repository of our own. The owner's index, branches and commits stay untouched.
 What git ignores is left out, except files in `.hound/files` that the command of a run names, and the scripts next to them, up to 1 MB each.
-What a merge from the main branch brought is counted, but nobody is asked about it. An untracked file over 1 MB is named with its content but not kept.
+What a merge from the main branch or a rebase on it brought is counted, but nobody is asked about it. An untracked file over 1 MB is named with its content but not kept.
 
 **The end.** What `hound stop` or an agent that gave its command up ended is "stopped", whatever its exit code was.
 The start of a run keeps the commit it stands on, and whether something wasn't committed. `hound show 3f2a9c1`
@@ -161,10 +161,10 @@ exponent, each with its own rounding: in the numbers of its runs, the results th
 their commands, then in everything that the runs printed and the files that changed. Differences and factors
 are left out: "by 0.15", "± 0.01", "2.3x". The mean of the last values of runs that differ in one setting
 only, such as the seed, is fine too if the text has a word of their name. A number out of a file that can be of a run
-which the result doesn't name isn't enough, and hound says whose it can be. If one is nowhere, a line says so,
+which the result doesn't name isn't enough, and hound says whose it can be, also if the name of the file speaks for another run. If one is nowhere, a line says so,
 with what the runs reached. Then it asks about runs that failed and experiments that the chat looked
 at, if nobody mentioned them. That a number is the result of another experiment is only said if it has three digits or more. A short number can match by chance, so this proves nothing. A number right behind a word such as
-"chapter" or "version", or "(4.7)" alone in brackets, isn't looked for. This check never refuses a result, and waits 20 seconds at most. A result that comes right after another one, with no new run, stands on the same runs.
+"chapter" or "version" on the same line, or "(4.7)" alone in brackets, isn't looked for. This check never refuses a result, and waits 20 seconds at most. A result that names no run, with none that ended well since the last one, stands on the same runs as that. The answer to a question never does.
 
 **What looks better than it is.** Each is one line, stops nothing, and is only said if hound saw it. In doubt it says nothing.
 
@@ -172,12 +172,12 @@ at, if nobody mentioned them. That a number is the result of another experiment 
   such as train and test, val or holdout. It counts in .csv, .tsv and .jsonl up to 64 MB beside the loop, for 20 pairs of a run at most. Files with a word
   such as class, label, user, item, vocab, log, metric or result in their path are lists and logs, so they are left out. A first line that both have is a head, and rows
   that the training file has several times can be labels, so neither counts. The first run that read a pair gets a post, `hound done` and `hound show` say it for every
-  run, until somebody answers that post, or writes in the run or its experiment that the overlap is meant ("overlap", "on purpose", "same rows").
+  run, until somebody answers that post, or writes "the overlap is on purpose" in the run or its experiment.
   It misses compressed files, and rows that are quoted in one file only or have another index in front. Rows under 20 bytes don't count, because
   a few small numbers are often the same by chance.
 - `seeds`: "r5 is the best of 5 seeds: acc 0.906 to 0.917, middle 0.911". The result gives a number of one run, and others of its
-  experiment differ from it in nothing but a setting called seed or random_state. If the result stands on all of them, only the highest or lowest gets the line, because
-  the middle can be a mean. It is silent if the text speaks of seeds or of the best of several, if it gives the others too, if the code changed in between, or with
+  experiment differ from it in nothing but a setting called seed or random_state. If the result stands on several of them, only the best gets the line, because
+  the middle can be a mean and the worst makes nothing look better. Then it is also silent if the text gives a limit, such as "at most" or "never above". It is silent if the text speaks of seeds or of the best of several, if it gives the others too, if the code changed in between, or with
   more than 40 such runs. "Best" is only said of numbers where hound knows which way is good, else "highest" or "lowest". hound doesn't see it if data that git ignores changed between the seeds.
 
 `hound new --under q5` shows the titles of what is in the question already, eight at most, the closest words first.
@@ -194,7 +194,7 @@ check   ./check failed on exactly this code, r33. It passed in r31, since then: 
 ```
 
 - Nobody writes this down, and no agent's word counts for it. It follows from the runs and the files when somebody asks.
-- Compared is the content of all files that git would see, in the folder where the experiment ran last, or in its copy if that was the project's own. A run on the same content counts wherever it was, so a squashed commit keeps its check.
+- Compared is the content of all files that git would see, in the folder where the experiment ran last, or in its copy if that was the project's own. What somebody who didn't work on it ran after its result doesn't count there. A run on the same content counts wherever it was, so a squashed commit keeps its check.
 - A file that git ignores or that lies in a data folder counts if the check read it and it has another size or time now. So
   does the folder of such a file if something came or went there. What the check wrote itself doesn't.
 - An experiment has the line only if the check ran for it or it is worked on in a copy. Plain `hound` always has it. If the

@@ -217,6 +217,34 @@ test "Codex: when a script goes on with a chat, the owner doesn't type any more"
     assert short(read(.Codex, [head.replace("ID", "s").replace("WHO", "codex_exec"), head.replace("ID", "p").replace("WHO", "codex-tui"), say])?) == ["1 Told Unsure go"]
 }
 
+test "a call that is over is the step of a command only if no other command can have typed it" {
+    let note: Vec<str> = ["note", "project", "nests"]
+    let claude = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"ID","name":"Bash","input":{"command":"WHAT"}}]}}"#
+    let codex = r#"{"type":"response_item","payload":{"type":"function_call","call_id":"ID","name":"exec_command","arguments":"{\"cmd\":\"WHAT\"}"}}"#
+    for (program, call, answer) in [(Program.Claude, claude, r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"ID","content":"ok"}]}}"#),
+        (.Codex, codex, r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"ID","output":"Process exited with code 0"}}"#)] {
+        // A call can have its answer at once and go on: then it types later. But so can any other that began after it, or that
+        // Codex still waits for.
+        for ids in [["script", "note"], ["note", "script"]] {
+            let r = Reader.new(program, false)
+            for id in ids {
+                let _ = r.feed(call.replace("ID", id).replace("WHAT", if id == "note" { "hound note project nests" } else { "sh hound.sh" }))
+                if id == "note" { assert r.typed(note).2 == r.steps }
+                let _ = r.feed(answer.replace("ID", id))
+            }
+            assert r.typed(note).0 == 1 && r.typed(note).2 == if ids[0] == "script" && program == .Claude { 2 } else { 0 }
+            // The same words again are a step of their own.
+            let _ = r.feed(call.replace("ID", "again").replace("WHAT", "hound note project nests"))
+            assert r.typed(note).2 == 3
+        }
+        let r = Reader.new(program, false)
+        for line in [call.replace("ID", "note").replace("WHAT", "hound note project nests"), answer.replace("ID", "note")] { let _ = r.feed(line) }
+        assert r.typed(note).2 == 1
+        let _ = r.feed(call.replace("ID", "script").replace("WHAT", "sh hound.sh"))
+        assert r.typed(note).2 == 0
+    }
+}
+
 test "a call without words keeps its place" {
     let codex = read(.Codex, [
         r#"{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"c","name":"exec","input":""}}"#,

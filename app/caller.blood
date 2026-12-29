@@ -10,12 +10,14 @@ pub struct Caller {
     pub session: str
     /// The process of the agent, 0 if nobody can tell.
     pub pid: u32 = 0
+    /// Whether a helper would have said another id.
+    pub is_own: bool = false
 }
 
 /// The name of the program and the variables with the id of its chat, the best first: a helper's own id, then
-/// that of the chat around it.
+/// that of the chat around it, which is all that a helper of Claude Code gets.
 priv const AGENTS: [(str, [str; 2]); 5] = [
-    ("claude", ["CLAUDE_CODE_SESSION_ID", ""]),
+    ("claude", ["", "CLAUDE_CODE_SESSION_ID"]),
     ("codex", ["CODEX_THREAD_ID", "CODEX_SESSION_ID"]),
     ("opencode", ["OPENCODE_SESSION_ID", ""]),
     ("pi", ["PI_SESSION_ID", ""]),
@@ -28,7 +30,7 @@ pub fn find_caller(vars: Map<str, str>, parents: Vec<str>) -> Option<Caller> {
     for agent in AGENTS {
         for name in agent.1 {
             if vars.get_view(name) is .Some(session) {
-                said.push(Caller { program: agent.0.clone(), session: session.to_owned() })
+                said.push(Caller { program: agent.0.clone(), session: session.to_owned(), is_own: name == agent.1[0] })
                 break
             }
         }
