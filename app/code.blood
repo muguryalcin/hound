@@ -237,6 +237,9 @@ pub fn Code.own_changes(c: Code, top: str, old: str, now: core.Start, all: Vec<c
     all.filter { f => !merged.contains(f.path) }
 }
 
+/// So many names fit into the first part of a reading.
+priv const MOST_NAMES: u64 = 200
+
 /// What a folder has that the main branch hasn't, as git says it: commits, files with their numbers and what isn't committed. Also how
 /// many files that are. Empty if there is nothing.
 pub fn Code.branch(c: Code, top: str) -> (str, u64) needs { std.sys.Process } {
@@ -244,10 +247,10 @@ pub fn Code.branch(c: Code, top: str) -> (str, u64) needs { std.sys.Process } {
         let main = c.main_branch(top)
         let more = c.theirs(top, ["log", "--oneline", "--no-decorate", "-10", "$main..HEAD"])?
         let rows = [line.split("\t") for line in c.theirs(top, ["diff", "--no-ext-diff", "--numstat", "--merge-base", main.clone(), "--", "."])?.lines()]
-        for r in rows.slice(0, std.num.min(rows.len(), 30)) { more.push("  ${r[2]} +${r[0]} -${r[1]}\n") }
-        if rows.len() > 30 { more.push("  ${rows.len() - 30} more files\n") }
+        for r in rows.slice(0, std.num.min(rows.len(), MOST_NAMES)) { more.push("  ${r[2]} +${r[0]} -${r[1]}\n") }
+        if rows.len() > MOST_NAMES { more.push("  ${rows.len() - MOST_NAMES} more files\n") }
         let now = c.theirs(top, ["status", "--short", "--branch", "--", "."])?.lines()
-        if now.len() > 12 { let left = now.len() - 10; now.truncate(10); now.push("${left} more that aren't committed") }
+        if now.len() > MOST_NAMES { let left = now.len() - MOST_NAMES; now.truncate(MOST_NAMES); now.push("${left} more that aren't committed") }
         if more.is_empty() && now.len() < 2 { ("", 0) } else { ("All of it: git -C '$top' diff --merge-base $main\n$more${std.text.join(now, "\n")}", rows.len()) }
     }
     said ?? ("", 0)

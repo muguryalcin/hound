@@ -341,6 +341,9 @@ test "what a merge brought is told apart from own changes, and a branch says wha
             let (text, files) = d.c.branch(d.top)
             assert files == 2 && text.starts_with("All of it: git -C '${d.top}' diff --merge-base main\n") && text.contains(" change c\n") && text.contains("\n  c +1 -1\n")
             assert !text.contains("\n  a +") && text.contains("\n## mine\n M b\n?? fresh")
+            sh(d.top, "for i in $$(seq 41); do echo 1 > n$$i; done; git add n*")?
+            let (all, _) = d.c.branch(d.top)
+            for i in 1..=41 { assert all.contains("\n  n$i +1 -0\n") }
             sh(d.top, "git reset -q --hard; git switch -q main; rm fresh")?
             assert d.c.branch(d.top).0 == ""
         }?

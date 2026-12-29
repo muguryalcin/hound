@@ -44,7 +44,7 @@ pub fn Project.signs(p: Project, before: u64, say: str, beside: str) -> str {
     let (lines, named) = (say.split("\n"), beside.lines().any({ l => p.names_new(l, before) }))
     for i in 0..lines.len() { if p.names_new(lines[i], before) { named = true } else if i > 0 && written_in(lines[i]) is .Some(_) { lines[i] = "| ${lines[i]}" } }
     let text = std.text.join(lines, "\n")
-    let .Some(e) = p.entries.slice(before, p.entries.len()).find { e => e.by is .Agent { unsure: true, .. } && !(e.what is .Heard | .Read) } else { return text }
+    let .Some(e) = p.entries.slice(before, p.entries.len()).find { e => e.by.is_unsure() && !(e.what is .Heard) } else { return text }
     if named { text } else { "written as ${p.name(e.n)}: $text" }
 }
 

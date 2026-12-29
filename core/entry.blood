@@ -35,6 +35,9 @@ pub enum By {
 /// Whether the owner stands behind it. A quote doesn't count, or an agent could loosen a limit for itself.
 pub fn By.is_owner(by: By) -> bool { by is .Owner | .Passed { .. } }
 
+/// Whether it can have been any of a family, until a log says who.
+pub fn By.is_unsure(by: By) -> bool { by is .Agent { unsure: true, .. } }
+
 /// The message of the owner that hound found: its chat, its step and the words that were quoted.
 pub fn By.message(by: By) -> Option<(Id, u64, str)> {
     match by {

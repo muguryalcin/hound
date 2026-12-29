@@ -27,7 +27,8 @@ fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, e
     let file = "${p.dir}/reads/${if by.by.chat() is .Some(chat) { "$chat" } else { "owner" }}-$id.json"
     if end {
         let say = p.project.end_reading(by, id)?
-        std.sys.Fs.remove(file) ?? ()
+        // Other helpers of the same chat may still read it.
+        if !by.by.is_unsure() { std.sys.Fs.remove(file) ?? () }
         return say
     }
     let k = if part == 1 { p.packet(call, by, id, checks) catch { code.GitError { text } => fail Refusal { why: text }, e => fail e } } else {

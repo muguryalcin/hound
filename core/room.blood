@@ -118,7 +118,7 @@ pub fn Project.verb(p: Project, n: u64) -> (str, bool) {
     let e = p.entry(n)
     match e.what {
         .Asked => ("asked", false), .Own => ("had an idea", false), .Understood => ("explains", false), .Decided => ("decided", false), .Result => ("answered", false), .Asks => ("asks you", false),
-        .Mark { sign, .. } => match sign { .Mistake | .Wrong => ("found a mistake", true), .Decision => ("asks about a decision", false), .Request => ("misses something", false), .Look => ("doubts something", false), .Checked => ("checked it", false) },
+        .Mark { sign, .. } => match sign { .Mistake | .Wrong => ("found a mistake", true), .Decision => ("asks about a decision", false), .Request => ("misses something", false), .Look => ("doubts something", false), .Checked => (if p.is_no_check(n) { "looked at it" } else { "checked it" }, false) },
         .Answered { fixed: .Some(by), .. } => ("says it is fixed in $by${if by is .Whole { id } && id.kind() == .Run && !p.fell(id).is_empty() { ", which ${p.fell(id)}" } else { "" }}", false),
         .Answered { yes: .Some(false), .. } => ("disagrees", false),
         .Answered { yes: .Some(true), .. } => ("agrees", false),
@@ -218,7 +218,7 @@ pub fn Project.people(p: Project, id: Id, now: Time, zone: i64) -> Vec<(str, str
         let .Some(chat) = by.chat() else { continue }
         if result > 0 && p.entry(result).by.chat() == .Some(chat.clone()) { continue }
         if workers.contains(chat) { if result > 0 { helped.push(p.known_as(by)) } else if now_at_it.contains(by.chat()) { busy.push(p.known_as(by)) } else { left.push(p.known_as(by)) }; continue }
-        let ends = p.readings(id, by).filter { r => r.end > 0 }
+        let ends = p.readings(id, by).filter { r => r.end > 0 && p.checked_since(r.end) is .Some(_) }
         if ends.try_pop() is .Some(r) { all.push((p.known_as(by), "checked it ${p.entry(r.end).at.said(now, zone)}${if r.first < result { ", before the last answer" } else { "" }}")); continue }
         let marks = p.posts(id).count { n => p.entry(n).by.chat() == by.chat() && p.is_remark(n) }
         if marks > 0 { all.push((p.known_as(by), "left ${some(marks, "remark")}")) }

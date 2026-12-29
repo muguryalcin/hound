@@ -114,10 +114,32 @@ call t1 REPL "await work()" >"$claude/s9.jsonl"
 call t2 REPL "await work()" >"$claude/s9/subagents/agent-b1.jsonl"
 written() { tries=0; until grep "$1" "$HOUND_HOME/projects/chatty/record.jsonl" || [ $tries -gt 100 ]; do sleep 0.1; tries=$((tries + 1)); done; }
 helper=$(written '"session":"agent-b1"' | sed -n 's/.*"id":"\(c[0-9]*\)".*/\1/p')
-said=$(cd "$box/chatty" && CLAUDE_CODE_SESSION_ID=s9 "$box/claude" "'$hound' note project 'from a script'")
+scripted() { said=$(cd "$box/chatty" && CLAUDE_CODE_SESSION_ID=s9 "$box/claude" "$1" 2>&1); }
+# The script of this helper is over, so its log has what hound said.
+logged() { { call "repl_$2" Bash hound; printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"repl_%s","content":%s}]}}\n' "$2" "$(echo "$said" | python3 -I -c 'import json, sys; print(json.dumps(sys.stdin.read()))')"; } >>"$claude/s9/subagents/agent-$1.jsonl"; }
+scripted "'$hound' note project 'from a script'"
 is "nobody knows yet who typed it" '"unsure":true' "$(grep 'from a script' "$HOUND_HOME/projects/chatty/record.jsonl")"
-{ call repl_1 Bash "hound note"; printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"repl_1","content":"%s"}]}}\n' "$said"; } >>"$claude/s9/subagents/agent-b1.jsonl"
+logged b1 1
 is "the helper did" "\"chat\":\"$helper\"" "$(written '"kind":"typed"')"
+
+# One helper works, another one checks that, and then the first reads its own work. Nothing counts before the logs say who it was.
+call t3 REPL "await work()" >"$claude/s9/subagents/agent-b2.jsonl"
+reader=$(written '"session":"agent-b2"' | sed -n 's/.*"id":"\(c[0-9]*\)".*/\1/p')
+scripted "'$hound' new 'do birds sing' --own 'to hear it' -u '$why'; '$hound' done e2 'They do'"
+logged b1 2
+written "\"kind\":\"typed\".*\"step\":3" >/dev/null
+scripted "'$hound' read e2; '$hound' mark e2 'I heard them' --as checked; '$hound' read e2 --end"
+is "a reader without a name may mark" "It counts once hound knows who you are" "$said"
+is "and is told what counts" "if that chat opened the only part and did no work on e2" "$said"
+sings() { (cd "$box/chatty" && "$hound" show e2 --full); }
+is "no check yet" "or a helper: no check yet" "$(sings)"
+logged b2 3
+tries=0; until sings | grep -q "claude $reader, a helper of c[0-9]*: " || [ $tries -gt 100 ]; do sleep 0.1; tries=$((tries + 1)); done
+is "the log makes it a check" "claude $reader, a helper of" "$(sings)"
+scripted "'$hound' read e2; '$hound' read e2 --end"
+logged b1 4
+tries=0; until sings | grep -q "because $helper works here" || [ $tries -gt 100 ]; do sleep 0.1; tries=$((tries + 1)); done
+is "nobody checks the own work" "claude $helper, a helper of" "$(sings | grep 'no check, because')"
 
 # An answer can come later, and a command that was killed while it waited does no harm.
 question=$("$hound" ask project "which split?" | sed -nE 's/^asked as (project\.[0-9]+).*/\1/p')

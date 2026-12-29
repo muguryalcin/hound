@@ -25,7 +25,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | turn | who has to say the next word in a conversation: the owner, an agent or nobody |
 | check | somebody asked for a reader. It is over when one has ended a reading that began after that |
 | result | what somebody says came out, with the runs it stands on: those that its text or `--runs` names, else all that ended well since the last result. An experiment can have several, the last one counts |
-| doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted. It ends when the owner or another chat than its author says that it holds |
+| doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted. It ends when the owner or a known chat that did no work there says that it holds |
 | rule | one sentence of the owner about runs or answers, as a small Blood program in `.hound/rules` |
 | fence | keeps the runs of a thread away from the network, from writing outside the project, or from a folder |
 | machine | another computer that ssh reaches, `~/.hound/machines/lab.json`. Its job is what runs there |
@@ -161,7 +161,7 @@ with text only for lines and files. It tells no news, the next command does.
 among the parent processes counts. No agent anywhere means the owner. Claude Code gives its helpers the id of
 the main chat, and nothing else in their variables tells them apart. If hound reads the chats, the one whose last calls
 hold the command typed it. If no call holds it, or only one that is over while another chat runs something, hound says "claude c1 or a helper".
-Such a command can't leave a mark, and no helper of c1 can check what it wrote.
+Such a reading or mark counts for nothing until a log says who it was, and no helper of c1 can check what that command wrote.
 
 ## A run
 
@@ -589,8 +589,12 @@ that Claude Code keeps in files of their own are only named, and it deletes them
 hound starts no readers. `hound ask e48 --check` prints a line for a fresh agent, always the same one, because what the
 author says about the work would change what a reader finds. The reader types `hound read e48`. What it shows is put together once,
 at part 1, so that no part moves while somebody reads. If the work was done in a copy and git has a change there, that is one page: what was asked, understood, decided and claimed, the open comments,
-the files and the command of git that shows the change. Everybody can read. If hound can't tell a helper from its main agent, that is no check, and it can comment but not mark. Every other opened part is an entry, so the thread can say how
+the files and the command of git that shows the change. Everybody can read and mark. Every opened part is an entry, so the thread can say how
 much was opened and what was cut. It never says that something is fine.
+A reading is a check, and a mark `checked` takes a doubt away, only by one rule: hound knows which chat it was, and that chat did no work there before.
+A reading also needs every part opened. "c1 or a helper" is no check yet, and `--end` says so. Once a log names the chat, the same entries count, or the thread says why not.
+hound can't count how many marks each of several unsure helpers left, so the limit of five doesn't hold for them. If they read at the same time, they share the parts that hound keeps for them.
+The first part says how to mark or why not, and names up to 200 changed files.
 Until `--end` the reader isn't told the open marks of others, only that there are some. What was declined or repaired it sees, with the reason.
 
 A mark is refused if its quote isn't at its place. A file is taken as the runs of the experiment had it, the

@@ -19,19 +19,18 @@ pub fn Project.mark(mut p: Project, call: Call, place: str, text: str, on: Optio
     let count = std.text.split_whitespace(text).len()
     let most = if Place.parse(place) is .File { line, .. } && line > 0 { MOST_ON_CODE } else { MOST_WORDS }
     if count > most && call.by != .Owner { fail no("a mark has at most $most words, and this one has $count") }
-    call.sure()?
     if sign == .Checked {
         // Of a file that hound didn't keep, or of a thread, only the whole can be checked.
         let whole = match Place.parse(place) { .Whole { id: t } => t.kind() != .Run || held.is_empty(), .File { line: 0, .. } => held.is_empty(), _ => false }
         let to = if whole { p.place(call, place)? } else { p.proven(id, place, .None, held)?.0 }
         let n = p.write(call, call.by, id, .Mark { sign, on: to.clone(), text: text.trim() })?
-        let own = if p.is_own_check(n) { ". It is your own work, so a doubt stays until the owner or another chat says that it holds: hound ask $id --check" } else { "" }
+        let own = if call.by.is_unsure() { ". It counts once hound knows who typed this, if that chat did no work there" } else if p.is_no_check(n) { ". It is your own work, so a doubt stays until the owner or another chat says that it holds: hound ask $id --check" } else { "" }
         return "${p.name(n)}  checked ${to.brief()}$own"
     }
     if p.has_worked(call.by, id) { fail no("your own chat worked on $id, or hound can't tell whether it did, so somebody else has to check it, also a helper of yours: hound ask $id --check. What you looked at yourself: --as checked") }
     let mine = p.posts(id).filter { n => p.entry(n).by == call.by && p.asks(n) }
-    // The owner knows what is worth their time. Everybody else has to prove it.
-    if call.by != .Owner {
+    // The owner knows what is worth their time. Everybody else has to prove it. Of several helpers nobody knows yet who left how many.
+    if call.by != .Owner && !call.by.is_unsure() {
         if mine.len() >= MOST_MARKS { fail no("you have left $MOST_MARKS marks on $id, and that is the most. hound undo ${p.name(mine[MOST_MARKS - 1])} takes the last one back") }
         if sign == .Look && mine.any({ n => p.entry(n).what is .Mark { sign: .Look, .. } }) { fail no("there is only one look for each reader. Is this one a mistake, a decision or a request?") }
     }

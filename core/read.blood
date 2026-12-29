@@ -83,7 +83,7 @@ fn Project.row(p: Project, id: Id, doubts: Map<str, u64>, waiting: Vec<u64>) -> 
         state: p.state(id),
         line: if result is .Some(n) { "${short(title, 60)}${if title.ends_with("?") { "" } else { ":" }} ${short(p.text(n), 90)}" } else { short(title, 90) }, end,
         doubt: if doubts.get_cloned("$id") is .Some(n) {
-            let again = p.posts(id).any { m => m > n && p.is_own_check(m) }
+            let again = p.posts(id).any { m => m > n && p.is_no_check(m) && !p.entry(m).by.is_unsure() }
             "${p.tells(n)}${if again { ", looked at again by its author" } else { "" }}"
         } else { "" },
         open: waiting.filter { n => p.entry(n).thread == id }.len(),
@@ -161,6 +161,7 @@ pub fn Project.kin(p: Project, by: By, id: Id) -> str {
 /// Who wrote an entry. Comments say it in full.
 fn Project.signed(p: Project, n: u64, asks: By) -> str {
     let (e, who) = (p.entry(n), p.who(p.entry(n).by, asks))
+    if e.what is .Mark && e.by is .Agent && p.has_worked(e.by, e.thread, n) { return "$who, who works here" }
     if e.by is .Agent && who != "you" && e.what is .Mark | .Note { on: .Some(_), .. } { "$who${p.kin(e.by, e.thread)}" } else { who }
 }
 
