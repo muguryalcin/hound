@@ -227,6 +227,7 @@ priv fn Loaded.end_run(mut p: Loaded, run: core.Id, end: hold.End, did: files.Fi
         if why_stopped(p.run_dir(run)) is .Some(why) { p.tell(end.at, .Hound, run.clone(), .Note { text: why, on: .None })? }
     }
     p.link_files(run, end.at, did, going)?
+    p.keep_pictures(run, end.at)?
 }
 
 /// Ties a run to earlier ones by the files that changed while those were going and that were read in its first
@@ -348,7 +349,7 @@ pub fn Loaded.ran(mut p: Loaded, run: core.Id, line: u64) -> page.Ran needs { st
     if line > 0 && !there { screen = p.lines(run, 0) ?? screen }
     let (middle, half) = if there { (line, KEPT / 5) } else { (screen.last(), KEPT) }
     let from = std.num.max(std.num.max(middle, half + 1) - half, screen.first)
-    page.Ran { read, late: did.late, changed: [f.path.clone() for f in did.wrote], new: [f.path.clone() for f in did.new], gone: did.gone, partly: did.partly, printed: screen.text(from, middle + half), first: from, line }
+    page.Ran { read, pictures: did.pictures().len(), late: did.late, changed: [f.path.clone() for f in did.wrote], new: [f.path.clone() for f in did.new], gone: did.gone, partly: did.partly, printed: screen.text(from, middle + half), first: from, line }
 }
 
 /// What a run did with files. Empty if nobody could see it, and only with the big ones while it is going.

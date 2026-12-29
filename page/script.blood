@@ -31,11 +31,12 @@ function patch(live, was, now) {
 }
 // Nobody loses what they are writing. The browser keeps it by the name of what it answers.
 const folder = () => location.pathname.slice(0, location.pathname.lastIndexOf('/') + 1)
+const dock = () => $('.panel .write textarea') ?? $('.room .write textarea')
 const fields = () => all('form[data-do] textarea'), draft = f => 'draft ' + folder() + f.form.dataset.do
 const keep = f => f.value ? sessionStorage.setItem(draft(f), f.value) : sessionStorage.removeItem(draft(f))
 const fill = () => { for (const f of fields()) f.value ||= sessionStorage.getItem(draft(f)) ?? '' }
 function put(held, live) {
-  const same = fields().find(f => f.form.dataset.do === held.key), room = fields().at(-1)
+  const same = fields().find(f => f.form.dataset.do === held.key), room = dock()
   if (same && same !== document.activeElement) {
     same.focus()
     same.setSelectionRange(held.at, held.at)
@@ -144,7 +145,7 @@ document.addEventListener('submit', e => {
   if (!e.target.dataset.do) return
   e.preventDefault()
   const field = $('textarea', e.target), text = field.value.trim()
-  if (text) { sent = true; send(e.target, [...JSON.parse(e.target.dataset.do), text], field) }
+  if (text) { sent = !e.target.closest('.fresh'); send(e.target, [...JSON.parse(e.target.dataset.do), text], field) }
 })
 document.addEventListener('input', e => {
   const f = e.target.closest('form[data-do] textarea')
@@ -187,7 +188,7 @@ const there = () => { // a link can lead into something that is folded
   for (let d = e?.closest('details'); d; d = d.parentNode.closest('details')) d.open = true
   e?.scrollIntoView({ block: 'center' })
   if (!e && /^#\d+$/.test(location.hash) && !location.search.includes('at=')) location.search = '?at=' + location.hash.slice(1) // a step of a chat that isn't on the page
-  if (/[?&]to=/.test(location.search)) ($('.panel .write textarea') ?? $('.room .write textarea'))?.focus()
+  if (/[?&]to=/.test(location.search)) dock()?.focus()
 }
 addEventListener('hashchange', there)
 addEventListener('popstate', () => url() !== here && go(location, true))

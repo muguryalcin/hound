@@ -109,7 +109,7 @@ priv fn is_whole(text: str, quote: str) -> bool {
 /// What agents wrote into a thread after an entry. That a program started or ended is no news.
 pub fn Project.told_since(p: Project, id: Id, seen: u64) -> Vec<u64> {
     p.posts(id).filter { n =>
-        n > seen && !p.entry(n).by.is_owner() && p.entry(n).what
+        n > seen && !p.entry(n).by.is_owner() && !p.is_kept(n) && p.entry(n).what
             is .Own | .Understood | .Decided | .Note | .Result | .File | .Asks | .Answered | .Mark | .Limit | .Rule | .Fence
     }
 }

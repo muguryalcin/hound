@@ -264,6 +264,11 @@ pub fn Code.keep(c: Code, path: str) -> core.Kept needs { std.sys.Fs, std.sys.Pr
     core.Kept { path: path.clone(), print: c.text(c.dir, args, c.ours(c.dir, ""), "")?.trim().clone() }
 }
 
+/// Stores this text and returns its print.
+pub fn Code.keep_text(c: Code, text: str) -> str needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    c.text(c.dir, ["hash-object", "-w", "--stdin"], c.ours(c.dir, ""), text)?.trim().clone()
+}
+
 /// Writes a saved state into a folder that is new or empty.
 pub fn Code.restore(c: Code, tree: str, folder: str) needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
     std.sys.Fs.make_dir_all(folder)?

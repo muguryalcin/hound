@@ -10,6 +10,8 @@ pub struct Ran {
     pub changed: Vec<str> = []
     pub new: Vec<str> = []
     pub gone: Vec<str> = []
+    /// How many pictures it made. hound keeps only some.
+    pub pictures: u64 = 0
     /// What of that couldn't be seen.
     pub partly: str = ""
     /// The end of what it printed, or the lines around `line`. `first` is the number of the first one here.
@@ -42,13 +44,22 @@ fn Html.ran(mut h: Html, p: core.Project, look: Look, id: core.Id, r: Ran, shown
         }
         h.plots(p, s)
     }
+    let pictures = p.pictures(id)
+    if !pictures.is_empty() {
+        h.el("section", "", [("id", "pictures")]) { h =>
+            h.put("h2", "", if r.pictures > pictures.len() { "The newest ${pictures.len()} of ${r.pictures} pictures that were made while it was going" } else { "Pictures that were made while it was going" })
+            let few = std.num.min(3, pictures.len())
+            h.el("div", "pics", []) { h => for x in pictures.slice(0, few) { h.el("figure", "", []) { h => h.picture(x, x.path); h.put("figcaption", "", x.path) } } }
+            if few < pictures.len() { h.el("p", "s", []) { h => for x in pictures.slice(few, pictures.len()) { h.link("u", x.path, kept_at(x)); h.say(" ") } } }
+        }
+    }
     h.el("section", "", [("id", "printed")]) { h =>
         h.el("h2", "", []) { h =>
             h.say(r.head())
             if r.line > 0 { h.link("u", "the end", "$id"); h.say(" ") }
             if !r.printed.is_empty() { h.link("u", "all of it", "$id?out") }
         }
-        if !r.printed.is_empty() { h.numbered("out", r.printed, r.first, r.line) }
+        if !r.printed.is_empty() { h.numbered("out", r.printed, r.first, r.line, { n => .Line { run: id.clone(), line: n } }) }
     }
     let files: Vec<(str, Vec<str>, str)> = [
         ("It read", r.read.clone(), "file?of=$id&at="), ("It read later", r.late.clone(), "file?of=$id&at="), ("New since then", r.new.clone(), "file?at=")
@@ -77,19 +88,25 @@ priv fn Ran.head(r: Ran) -> str {
     if r.first > 1 { "The last lines it printed " } else { "What it printed " }
 }
 
-/// Lines with their numbers, and one of them marked.
-priv fn Html.numbered(mut h: Html, id: str, lines: Vec<str>, first: u64, line: u64) {
-    h.el("ol", "m", [("id", id.clone()), ("start", "$first")]) { h =>
-        for i in 0..lines.len() { h.put("li", if first + i == line { "at" } else { "" }, lines[i]) }
+fn kept_at(x: core.Kept) -> str { address(.File { path: x.path.clone(), line: 0, print: x.print.clone() }) ?? "" }
+
+fn Html.picture(mut h: Html, x: core.Kept, say: str) { h.el("a", "", [("href", kept_at(x))]) { h => h.open("img", "", [("src", kept_at(x)), ("alt", say.clone()), ("loading", "lazy")]) } }
+
+/// Lines with their numbers, and one of them marked. `place` names a line.
+priv fn Html.numbered(mut h: Html, id: str, lines: Vec<str>, first: u64, line: u64, place: u64 -> core.Place) {
+    h.el("ol", "m", [("id", id.clone())]) { h =>
+        for n in first..first + lines.len() { h.el("li", if n == line { "at" } else { "" }, []) { h => h.number(n, place(n)); h.say(lines[n - first]) } }
     }
 }
 
-/// A text file of the project. `line` is marked, 0 marks none, and `when` says from when the content is.
-pub fn file(p: core.Project, look: Look, path: str, line: u64, text: str, when: str) -> str {
+/// A text file of the project. `line` is marked, 0 marks none, `when` says from when the content is, and words about it go to `id`.
+pub fn file(p: core.Project, look: Look, path: str, line: u64, text: str, when: str, id: core.Id, print: str) -> str {
     frame(p, look, Known.of(p), Frame { title: path.clone(), here: "file", of: "file", side: false }, { h =>
+        // Without its content nobody could tell later which line was meant.
+        if !print.is_empty() { h.here = "$id" }
         h.el("div", "scroll", [("id", "room-talk")]) { h =>
             h.el("h1", "cmd", []) { h => h.say("$path "); h.put("span", "id", when) }
-            h.numbered("text", text.lines(), 1, line)
+            h.numbered("text", text.lines(), 1, line, { n => .File { path: path.clone(), line: n, print: print.clone() } })
         }
     }, { _ => {} })
 }

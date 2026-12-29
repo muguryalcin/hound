@@ -109,6 +109,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
     look.wide = has(a, "wide")
     look.ask = a.word("ask")
     look.to = a.word("to")
+    look.wrong = has(a, "wrong")
     // A page that swaps its parts looked just now itself, so it says what was new when it was opened: `e48:120:1754000000000`.
     for one in a.word("seen").split(" ") {
         let parts = one.split(":")
@@ -227,7 +228,13 @@ priv fn Loaded.file(mut p: Loaded, look: page.Look, a: http.Ask) -> http.Reply n
     }
     if !picture.is_empty() { return http.Reply { kind: picture, ..reply } }
     if reply.file.is_empty() && reply.body.len() <= TEXT && !reply.body.contains(0) && (try std.text.from_utf8_slice(reply.body)) is .Ok(text) {
-        return http.whole("text/html", page.file(p.project, look, path, line, text, if print.is_empty() { "as it is now" } else { "as it was" }))
+        let of = core.Id.parse(a.word("of")) ?? core.Id.project()
+        if of == core.Id.project() { for run in p.project.runs() { if p.did(run).read.any({ f => f.path == path }) { of = run.clone() } } }
+        let about = p.project.thread(of).parent
+        let when = if print.is_empty() { "as it is now" } else { "as it was" }
+        // Somebody can change the file while the page is open, and a comment has to find the line that was shown.
+        if print.is_empty() && !core.is_secret(path) { p.open_code() ?? (); if p.code is .Some(c) { print = c.keep_text(text) ?? "" } }
+        return http.whole("text/html", page.file(p.project, look, path, line, text, when, if about == core.Id.project() { of } else { about }, print))
     }
     let name = "attachment; filename*=UTF-8''"
     std.url.encode_component(mut name, std.path.file_name(path) ?? "file")

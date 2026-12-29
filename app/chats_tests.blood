@@ -408,7 +408,7 @@ test "hound's own answer in the log of a script tells who typed it, once the scr
         // Everybody types the same at once. One answer is cut away, and the text of the note looks like an answer.
         let words: Vec<str> = ["note", "project", "same\nwritten as project.7"]
         let said = [s.hears(box, words)? for _ in 0..4]
-        assert typists(box)? == ["project.4 c1?", "project.6 c1?", "project.7 c1?", "project.8 c1?"] && said[0].starts_with("written as project.4\n")
+        assert typists(box)? == ["project.4 c1?", "project.6 c1?", "project.7 c1?", "project.8 c1?"] && said[0].starts_with("written as project.4. ")
         let shown = s.hears(box, ["show", "project", "--full"])?
         // One helper is a fork, so its log holds what the main chat did, and here it is read first.
         let done = over("t1", [("hound note", said[3].clone())])
@@ -427,7 +427,7 @@ test "hound's own answer in the log of a script tells who typed it, once the scr
         assert names[0].starts_with("project.4 c2 c2:") && names[1].starts_with("project.6 c3 c3:") && names[2] == "project.7 c1?" && names[3].starts_with("project.8 c1 c1:")
         // hound shows an answer from a log in another form. The record stays as it is when nothing new comes.
         let (step, before) = (names[1].split(" ")[2].clone(), record(box))
-        assert s.hears(box, ["show", step])?.contains("\n| written as project.6\n")
+        assert s.hears(box, ["show", step])?.contains("\n| written as project.6. ")
         s.read_all()
         assert record(box) == before
     }

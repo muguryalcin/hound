@@ -89,16 +89,20 @@ which experiment was last worked on in each copy.
 `core` works these out when somebody asks. The tests in `core/project_tests.blood` are the exact rules.
 
 - **State.** An experiment is an idea until somebody writes what they understood or runs something. A
-  thread is done when its last result came after the last thing that began in it.
+  thread is done when its last result came after the last thing that began in it. The owner's yes or no to an idea is news for the chat
+  that had it, with the command that begins it. Until somebody does, `hound` names three of those with a yes or from the owner.
 - **What it is about.** The first understood text tells somebody who comes in cold what we want to find out,
   why, and how. An agent can't open a question or an experiment without it. After a new title the next one
   counts. The last result of a question is its answer so far. It stands on the experiments that it names, so
   doubt reaches it too.
 - **What holds.** Notes, limits, rules, fences and views of the owner hold for everything inside a thread.
   Every limit on the way out counts. Of rules, fences and views with one name the closest counts. An agent can propose
-  a limit, rule or fence, and it holds once the owner says yes. Its view holds at once. A rule that an agent wrote needs that yes also when it came with the owner's words.
+  a limit, rule, fence or a note to the whole project, and it holds once the owner says yes. A note there that calls a chat proposes nothing. A comment there on a line of a file is no such note.
+  A note of the owner to the whole project is news for every agent, and nobody has to answer it. Its view holds at once. A rule that an agent wrote needs that yes also when it came with the owner's words.
 - **What it builds on.** `--from`, `hound link`, and names in what somebody understood, decided or found out make a link. A comment,
   a mark or an answer never does.
+- **Who disagrees.** `hound link e2 e1 --as disagrees` stands at both and at the questions above them, until it is taken back or one is deleted.
+- **Who works on it.** Whoever has a run going there or did something in the last hour, since the last pause of an hour. Nobody, once it is done.
 - **Whose words.** The owner's own, or passed on by an agent from a message that hound found. Where hound
   can't look, it is a quote, and a quote is only a proposal.
 - **Doubt.** It starts at a wrong run, result or content of a file, goes to every result that stands on it,
@@ -143,7 +147,7 @@ Commands travel as files, because files also work from inside a sandbox, where s
    `hound show r213 --full` the answer only names the file, and the command reads it itself.
 
 Under an answer an agent finds `YOUR TURN`, two comments at most with the command that answers each, and then `NEWS`, first the calls by other agents.
-News are calls, answers to the chat, words of the owner, a doubt about its results, and what others wrote in the experiment it works on.
+News are calls, answers to the chat, words of the owner, a question or an idea that they open (for every main chat, no helper), a doubt about its results, and what others wrote in the experiment it works on.
 That is the last one where it did more than comment. All else is one line with a count and a command. A chat's own words are no news to it. If hound
 wasn't sure who wrote an entry in a copy, it is no news to that chat's helpers in that copy, unless it calls them.
 `hound done` lists what is open in its experiment and refuses nothing.
@@ -283,6 +287,9 @@ server, line by line. `numbers.json` has a series for every column: count, first
 value. `points.json` is only for plots: at most 258 points of the 100 most telling columns, among them every
 spike. A run that still goes is read again whenever somebody asks. What wasn't read is said: a file that
 changed since, over 2 GB, with a line over 64 MB, broken, or with more than 200 columns.
+
+**Pictures.** When a run is over, hound keeps the newest six pictures that were made while it was going, together at most 10 MB, because
+the next run writes over them. The page of the run shows three, links to the others and says how many there were. Runs from before hound did that have none.
 
 **A result.** `hound done` looks for the numbers of the text that have a point, a percent sign or an
 exponent, each with its own rounding: in the numbers of its runs, the results that the experiment builds on,
@@ -428,10 +435,10 @@ requests can make the page wait, but not the commands.
 | `/P/c5?at=120#120` | a chat, with the 200 steps around this one. `?out=120` is all of one step as plain text |
 | `/P/find?q=leak` | the threads, runs and posts that have these words. Outputs, files and chats only `hound find` reads |
 | `/P/r213?line=41#out` | a run with what it printed around line 41. Lines count as a terminal shows them, everywhere |
-| `/P/compare?of=e2,e3,r9` | their curves in one plot, and a row for each run |
+| `/P/compare?of=e2,e3,r9` | their curves in one plot, the pictures with the same name, of each thread the newest, and a row for each run |
 | `/P/e48?plot=val.loss` | the same page with the plot of this number first |
 | `/P/own?at=r7:view.html@3fa9...` | the page of an agent in a post, for its frame |
-| `/P/e48?to=e48.7#e48.7`, `?ask=e48.9` | the field answers this post, the dock shows this one of the things that wait |
+| `/P/e48?to=e48.7#e48.7`, `?ask=e48.9` | the field answers this post, the dock shows this one of the things that wait. `?to=r213:41` or `?to=train.py:41` writes to a line, and `&wrong` asks why it is wrong |
 | `/P/view?name=loss`, `/P/rows?view=loss&of=e48` | a view of the owner for the frame, and its runs as JSON |
 | `/P/file?at=train.py:41` | a file of the project now, with `&of=r213` as this run found it |
 | `/P/changes?since=N&of=e48` | waits until the page of `e48` would look different, 25 s at most |
@@ -447,7 +454,8 @@ question. A thread is new as long as an agent wrote something in it
 after its page was open. Under the owner's words stands who saw them first, or that nobody has yet. Under an answer stands what the
 checks say about the code, if one ever ran. That is compared beside the loop when the page opens and after every new entry, so
 on a page that stays open it can be older than the files. The three dots hide or delete a thread and take
-back or delete a post. They open without a script, but every click that changes something needs it, and so do the
+back or delete a post. Behind them "This is wrong" opens the field for the reason. A click on the number of a line opens it for that line. For a file that goes to the experiment that
+last read it. hound keeps the content that the page shows, so the comment finds its line when the file has changed. On a phone there is no "New question". The dots open without a script, but every click that changes something needs it, and so do the
 live updates. The page of all projects only shows.
 
 **Rooms and threads.** The page has the areas `#rail`, `#room` and then `#side` or `#panel`. Every link works without the

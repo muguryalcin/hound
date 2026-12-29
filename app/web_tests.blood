@@ -154,7 +154,7 @@ test "a file is shown, never run, and only from inside the project" {
         std.sys.write_text("/aa/a.bin", "\0")?
         std.sys.write_text("/aab", "other")?
         std.sys.Fs.symlink("/aab", "/aa/link")?
-        assert s.text("/aa/file?at=a.html%3A1").contains("<li class=\"at\">&lt;script&gt;")
+        assert s.text("/aa/file?at=a.html%3A1").contains("<li class=\"at\"><span class=\"no\">1 </span>&lt;script&gt;")
         for (name, kind) in [("a.svg", "image/svg+xml"), ("a.bin", "application/octet-stream")] {
             assert s.get("/aa/file?at=$name") is .Some(r) && r.kind == kind && r.policy == http.THEIRS
         }

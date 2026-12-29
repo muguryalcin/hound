@@ -4,7 +4,7 @@ namespace core
 
 /// What holds for a thread, its own and that of everything around it. Every limit on the way out holds.
 /// Of the rules and fences with one name the closest holds, and what the owner said or agreed to later replaces what
-/// they said before. Their notes on the threads around it hold too.
+/// they said before. Their notes on the threads around it hold too, but not a comment on a line or a post.
 pub fn Project.holding(p: Project, id: Id) -> Vec<u64> {
     let held: Vec<u64> = []
     let seen: std.Set<str> = std.Set.new()
@@ -20,7 +20,7 @@ pub fn Project.holding(p: Project, id: Id) -> Vec<u64> {
                 .Rule { name, .. } => "rule $name",
                 .Fence { off, .. } => "fence ${std.json.encode(off)}",
                 .View { name } => "view $name",
-                .Note { .. } if around != id => "note $n",
+                .Note { on: .None, .. } if around != id => "note $n",
                 _ => continue,
             }
             if seen.insert(key) { held.push(n) }

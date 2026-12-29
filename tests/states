@@ -27,6 +27,9 @@ graph-dark | concepts | /concepts/graph 1800 dark | disputed
 long | long | /long/e1 | asks you
 long-phone | long | /long/ 390 | Needs you
 
+idea | concepts | /concepts/e45 | Yes
+why-wrong | concepts | /concepts/e48?to=e48.3&wrong | Write to everybody instead
+
 # Commands
 overview | concepts | hound | OPEN QUESTIONS
 overview-empty | empty | hound

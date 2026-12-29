@@ -6,6 +6,8 @@ struct Html {
     priv text: str
     /// Where links lead that begin in another folder than the page.
     at: str = ""
+    /// The thread that is being written, where words about a line of code go.
+    here: str = ""
     /// What the texts of this page show, how many pages of agents this text has so far, and how many charts there are.
     pieces: Map<str, Piece> = Map.new()
     owns: u64 = 0

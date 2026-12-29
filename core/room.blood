@@ -74,6 +74,8 @@ priv fn Project.weight(p: Project, n: u64) -> Option<Weight> {
         .Met | .Typed | .Heard | .Ended | .TakenBack | .Deleted | .Tagged | .Opened | .Linked { source: .Guessed, .. } => .None,
         .Started { id, .. } => if p.state(id) == .Deleted || p.is_hidden(id) { .None } else { .Some(.Happened) },
         .Read if p.is_step(n) => .None,
+        // The page of the run shows its pictures.
+        .File if p.is_kept(n) => .None,
         .Read | .ReadEnd | .File | .Linked | .Titled | .Moved | .Hidden | .View | .Check | .Judged => .Some(.Happened),
         .Note { text, .. } if text == "stopped" || p.entry(n).by == .Hound => .Some(.Happened),
         _ => .Some(.Said),
@@ -183,6 +185,24 @@ priv fn Project.last_ones(p: Project, id: Id) -> Vec<u64> {
     all
 }
 
+/// Who works on a thread now, and since when. A pause of an hour begins that anew.
+pub fn Project.at_work(p: Project, id: Id, now: Time) -> Vec<(By, Time)> {
+    let (all, work): (Vec<(By, Time)>, Vec<(u64, Id)>) = ([], if p.state(id) == .Done { [] } else { p.worked(id) })
+    if work.is_empty() { return all }
+    let going = [p.thread(r).opened for r in p.within(id) if r.kind() == .Run && p.state(r) == .Running]
+    for n in p.last_ones(id) {
+        let (by, since) = (p.entry(n).by.clone(), p.entry(n).at)
+        let own = [m for (m, chat) in work if by.chat() == .Some(chat.clone())]
+        let runs = going.filter { m => own.contains(m) }
+        if own.is_empty() || runs.is_empty() && now.ms - since.ms >= AN_HOUR { continue }
+        if !runs.is_empty() && p.entry(runs[0]).at.ms < since.ms { since = p.entry(runs[0]).at }
+        own.sort_by { a, b => std.Ord.cmp(b, a) }
+        for m in own { if since.ms - p.entry(m).at.ms >= AN_HOUR { break }; if p.entry(m).at.ms < since.ms { since = p.entry(m).at } }
+        all.push((by, since))
+    }
+    all
+}
+
 /// Who had what to do with an experiment, whoever answered first: a name and what they did.
 pub fn Project.people(p: Project, id: Id, now: Time, zone: i64) -> Vec<(str, str)> {
     let (all, helped, busy, left): (Vec<(str, str)>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
@@ -192,12 +212,12 @@ pub fn Project.people(p: Project, id: Id, now: Time, zone: i64) -> Vec<(str, str
         let on = if id.kind() == .Question { p.grounds(id) } else { [] }
         all.push((p.known_as(p.entry(result).by), "answered, ${p.entry(result).at.said(now, zone)}${if runs > 0 { ", ${some(runs, "run")} behind it" } else if on.is_empty() { "" } else { ", from ${either(["$t" for t in on], 4)}" }}"))
     }
-    let going = p.within(id).filter { r => r.kind() == .Run && p.state(r) == .Running }
+    let now_at_it = [by.chat() for (by, _) in p.at_work(id, now)]
     for n in p.last_ones(id) {
         let by = p.entry(n).by.clone()
         let .Some(chat) = by.chat() else { continue }
         if result > 0 && p.entry(result).by.chat() == .Some(chat.clone()) { continue }
-        if workers.contains(chat) { if result > 0 { helped.push(p.known_as(by)) } else if now.ms - p.entry(n).at.ms < AN_HOUR || going.any({ r => p.entry(p.thread(r).opened).by.chat() == by.chat() }) { busy.push(p.known_as(by)) } else { left.push(p.known_as(by)) }; continue }
+        if workers.contains(chat) { if result > 0 { helped.push(p.known_as(by)) } else if now_at_it.contains(by.chat()) { busy.push(p.known_as(by)) } else { left.push(p.known_as(by)) }; continue }
         let ends = p.readings(id, by).filter { r => r.end > 0 }
         if ends.try_pop() is .Some(r) { all.push((p.known_as(by), "checked it ${p.entry(r.end).at.said(now, zone)}${if r.first < result { ", before the last answer" } else { "" }}")); continue }
         let marks = p.posts(id).count { n => p.entry(n).by.chat() == by.chat() && p.is_remark(n) }

@@ -387,13 +387,15 @@ test "the page of a run says what is different, which files changed and what it 
     s.runs("e1", "r1", 1)?
     let ran = Ran { read: ["a b.csv"], changed: ["out.csv"], printed: ["epoch 1", "loss <3"], first: 41, line: 42 }
     let html = thread(s.p, look(), Open { id: id("r1"), ran: .Some(ran) })
-    for part in ["Failed with 1", "4.0s", " on mac", "href=\"file?of=r1&amp;at=a%20b.csv\">a b.csv", "href=\"file?at=out.csv\"", "around line 42", "start=\"41\"><li>epoch 1</li><li class=\"at\">loss &lt;3</li>", "href=\"r1?out\""] { assert html.contains(part) }
+    for part in ["Failed with 1", "4.0s", " on mac", "href=\"file?of=r1&amp;at=a%20b.csv\">a b.csv", "href=\"file?at=out.csv\"", "around line 42", "href=\"r1?to=r1%3A41\">41 </a>epoch 1</li><li class=\"at\"><a class=\"no\" href=\"r1?to=r1%3A42\">42 </a>loss &lt;3</li>", "href=\"r1?out\""] { assert html.contains(part) }
     for part in ["New since then", "nobody mentioned"] { assert !html.contains(part) }
 }
 
 test "a page of a file marks the line and shows markup as text" {
-    let html = file(plain()?, look(), "a.html", 2, "one\n<script>x</script>", "as it is now")
-    assert html.contains("<li>one</li><li class=\"at\">&lt;script&gt;x&lt;/script&gt;</li>")
+    let html = file(plain()?, look(), "a.html", 2, "one\n<script>x</script>", "as it is now", core.Id.new(.Experiment, 48), "")
+    assert html.contains("</span>one</li><li class=\"at\"><span class=\"no\">2 </span>&lt;script&gt;x&lt;/script&gt;</li>")
+    let kept = file(plain()?, look(), "a.html", 2, "one", "as it is now", core.Id.new(.Experiment, 48), "3fa9")
+    assert kept.contains("href=\"e48?to=a.html%3A1%403fa9\"")
 }
 
 test "a page follows today's rules and breaks long words" {

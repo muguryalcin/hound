@@ -33,6 +33,8 @@ pub struct Look {
     /// Which of the things that wait for the owner is shown, and the post that they want to answer, both by name.
     pub ask: str = ""
     pub to: str = ""
+    /// They want to say why that is wrong.
+    pub wrong: bool = false
     /// Whether the open thread takes the place of its room too, and which one that is.
     pub wide: bool = false
     pub open: str = ""
@@ -112,6 +114,7 @@ priv fn Html.rail(mut h: Html, p: core.Project, look: Look, k: Known, here: str)
         h.el("div", "qs", [("id", "nav")]) { h =>
             if !questions.is_empty() { h.put("h6", "", "Questions", [("id", "nav-questions")]) }
             for q in questions { h.way("nav-$q", "$q", p.title(q), k.waits_in(p, q), look.is_fresh(p, q) || own(p, q).any({ t => look.is_fresh(p, t) }), here) }
+            h.fresh("question", ["new", "--question"], "What do you want to find out?")
             h.way("nav-project", "project", if questions.is_empty() { "All experiments" } else { "Outside of a question" }, 0, own(p, core.Id.project()).any({ t => look.is_fresh(p, t) }), here)
         }
         let agents = p.agents(5)

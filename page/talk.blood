@@ -239,13 +239,14 @@ fn Html.card(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
     let n = p.result(id) ?? p.thread(id).opened
     let (by, words) = (hand(p.entry(n).by), p.words(id))
     let last = if words.is_empty() { n } else { words[words.len() - 1] }
+    let said = k.row(id).verdict
     h.el("a", if core.Id.parse(look.open) is .Some(open) && p.path(open).contains(id) { "msg exp on" } else { "msg exp" }, [("id", "${h.at}at-$id"), ("href", "${h.at}$id")]) { h =>
         h.face(p, by)
         h.el("div", "", []) { h =>
             h.el("div", "who", []) { h =>
                 h.name(p, by)
                 h.say(" ")
-                h.put("span", "dim", if p.result(id) is .Some(_) { "answered" } else if idea { "has an idea" } else if id.kind() == .Question { "asks" } else { "works on" })
+                h.put("span", "dim", if p.result(id) is .Some(_) { "answered" } else if idea { "${if by.is_owner() { "have" } else { "has" }} an idea${if said is .Some(yes) { if yes { ", you said yes" } else { ", you said no" } } else { "" }}" } else if id.kind() == .Question { "asks" } else { "works on" })
                 if look.is_fresh(p, id) { h.say(" "); h.put("span", "need new", "new") }
                 h.put("time", "", look.said(p.entry(n).at))
             }
@@ -266,6 +267,21 @@ fn Html.card(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
             }
         }
     }
+    h.verdict(p, k, id)
+}
+
+/// The word of the owner on an idea of an agent, once. Not in the card: all of that is a link.
+fn Html.verdict(mut h: Html, p: core.Project, k: Known, id: core.Id) {
+    if p.state(id) != .Idea || !h.at.is_empty() || k.row(id).verdict is .Some(_) || p.entry(p.thread(id).opened).by.is_owner() { return }
+    h.el("div", "act", [("id", "want-$id")]) { h => for (word, say) in [("yes", "Yes"), ("no", "No")] { h.button("", say, ["answer", "$id", word.clone()]); h.say(" ") } }
+}
+
+/// What the owner begins themself: a word that opens to a field.
+fn Html.fresh(mut h: Html, what: str, command: Vec<str>, hint: str) {
+    h.el("details", "fresh", [("id", "new-$what")]) { h =>
+        h.put("summary", "", "New $what")
+        h.el("form", "row", [("data-do", words(command))]) { h => h.field(hint) }
+    }
 }
 
 /// What an entry says, in words that stand alone. A limit says how much of the one that it would replace is used.
@@ -280,7 +296,26 @@ fn wish(p: core.Project, look: Look, n: u64) -> str {
         }
         .Answered { fixed: .Some(_), text, .. } => "$claim$text",
         .Answered { yes: .Some(false), text, .. } if !e.by.is_owner() => "$claim$text",
+        .Note if p.is_proposal(n) => "${claim}For the whole project from now on: ${p.text(n)}",
         _ => "$claim${p.text(n)}",
+    }
+}
+
+/// What the owner clicked on to write about it: the command, and what the field says.
+priv fn aim(p: core.Project, look: Look, id: core.Id) -> Option<(Vec<str>, str)> {
+    let to = look.to.clone()
+    if look.open != "$id" { return .None }
+    match core.Place.parse(to) {
+        .Post { id: t, n } if t == id || p.has(t) && p.thread(t).parent == id => {
+            let m = p.post_at(.Post { id: t.clone(), n }) ?? 0
+            if m == 0 || p.is_gone(m) { return .None }
+            if !look.wrong { return .Some((["note", to], "Answer ${p.known_as(p.entry(m).by)}: ${core.short(p.text(m), 60)}")) }
+            .Some((if p.entry(m).what is .Result { ["wrong", to] } else { ["mark", to, "--as", "mistake"] }, "Why is this wrong? ${core.short(p.text(m), 60)}"))
+        }
+        .Whole { id: t } if t == id && t.kind() == .Run && look.wrong => .Some((["wrong", to], "Why is $t wrong?")),
+        .Line { run, line } if run == id => .Some((["note", to], "What about line $line?")),
+        .File { path, line, .. } if line > 0 => .Some((["note", to, "--on", "$id"], "What about line $line of $path?")),
+        _ => .None,
     }
 }
 
@@ -293,13 +328,13 @@ fn Html.dock(mut h: Html, p: core.Project, look: Look, k: Known, key: str, id: c
             let at = waits.find_index({ n => "${p.name(n)}" == look.ask }) ?? 0
             h.ask(p, look, waits[at], if waits.len() > 1 { .Some(("${at + 1} of ${waits.len()}${if at + 1 < waits.len() { ", next" } else { "" }}", "$id?ask=${p.name(waits[(at + 1) % waits.len()])}")) } else { .None })
         }
-        let to = if core.Place.parse(look.to) is .Post { id: t, n } && p.post_at(.Post { id: t.clone(), n }) is .Some(m) && !p.is_gone(m) && (t == id || p.thread(t).parent == id) { m } else { 0 }
-        h.el("form", "write", [("id", "write-$id${if to > 0 { "-to" } else { "" }}"), ("data-do", words(["note", if to > 0 { "${p.name(to)}" } else { "$id" }]))]) { h =>
+        let to = aim(p, look, id)
+        h.el("form", "write", [("id", "write-$id${if to is .Some(_) { "-to" } else { "" }}"), ("data-do", words(if to is .Some(x) { x.0.clone() } else { ["note", "$id"] }))]) { h =>
             // Typing @ shows them, and a click calls one.
             let near = p.hearers(id, "")
             h.el("span", "calls", []) { h => for c in near.slice(0, std.num.min(6, near.len())) { h.put("button", "", p.known_as(.Agent { chat: c.clone() }), [("type", "button"), ("data-call", "@$c ")]) } }
-            h.field(if to > 0 { "Answer ${p.known_as(p.entry(to).by)}: ${core.short(p.text(to), 60)}" } else { "Write to everybody here${if near.is_empty() { "" } else { ", or call one: @${near[0]}" }}" })
-            h.el("span", "s", []) { h => h.say(readers(p, near)); if to > 0 { h.say(". "); h.put("a", "u", "Write to everybody instead", [("href", "$id")]) } }
+            h.field(if to is .Some(x) { x.1.clone() } else { "Write to everybody here${if near.is_empty() { "" } else { ", or call one: @${near[0]}" }}" })
+            h.el("span", "s", []) { h => h.say(readers(p, near)); if to is .Some(_) { h.say(". "); h.put("a", "u", "Write to everybody instead", [("href", "$id")]) } }
         }
     }
 }
@@ -351,7 +386,10 @@ priv fn Html.field(mut h: Html, hint: str) {
 /// What somebody rarely wants to do with a post: behind three dots, and open without a script.
 fn Html.more(mut h: Html, p: core.Project, n: u64, key: str = "") {
     let .Post { id, n: at } = p.name(n) else { return }
-    if p.can_go(id, at) { h.dots("$id.$at", [("Take back", ["undo", "$id.$at"]), ("Delete", ["delete", "$id.$at"])], p.entry(n).what is .Note | .Mark | .Answered | .Decided | .Result | .Understood, key) }
+    if !p.can_go(id, at) { return }
+    let links: Vec<(str, str)> = if p.entry(n).what is .Note | .Mark | .Answered | .Decided | .Result | .Understood { [("Answer", "$id?to=$id.$at")] } else { [] }
+    if !links.is_empty() && !p.entry(n).by.is_owner() { links.push(("This is wrong", "$id?to=$id.$at&wrong")) }
+    h.dots("$id.$at", [("Take back", ["undo", "$id.$at"]), ("Delete", ["delete", "$id.$at"])], links, key)
 }
 
 /// The same for small things that have no text of their own.
@@ -368,15 +406,15 @@ fn Html.more_of(mut h: Html, p: core.Project, id: core.Id) {
     if p.posts(id).find({ n => p.entry(n).what is .Hidden { .. } }) is .Some(n) { acts.push(("Show in lists again", ["undo", "${p.name(n)}"])) }
     else if !p.is_hidden(id) { acts.push(("Hide", ["hide", "$id", "on the page"])) }
     acts.push(("Delete", ["delete", "$id"]))
-    h.dots("$id", acts)
+    h.dots("$id", acts, if id.kind() == .Run { [("This is wrong", "$id?to=$id&wrong")] } else { [] })
 }
 
 /// The first click on delete only tells what goes. The script puts the second button under that.
-fn Html.dots(mut h: Html, name: str, acts: Vec<(str, Vec<str>)>, answer: bool = false, key: str = "") {
+fn Html.dots(mut h: Html, name: str, acts: Vec<(str, Vec<str>)>, links: Vec<(str, str)> = [], key: str = "") {
     h.el("details", "more", [("id", "more-$key$name")]) { h =>
         h.put("summary", "", "...", [("aria-label", "more for $name"), ("title", "$name")])
         h.el("div", "", []) { h =>
-            if answer { h.put("a", "", "Answer", [("href", "${name.split(".")[0]}?to=$name")]) }
+            for (say, to) in links { h.link("", say, to) }
             for (say, words) in acts { h.button("", say, words) }
         }
     }

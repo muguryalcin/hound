@@ -29,9 +29,9 @@ fn Html.kinds(mut h: Html, words: str) { if !words.is_empty() { h.say(" "); h.pu
 priv fn Html.shape(mut h: Html, p: core.Project, x: core.Piece) {
     let .Some(y) = h.pieces.get_cloned(x.key) else { return h.put("p", "by", x.line()) }
     let r = x.file()
-    let kept = address(.File { path: r.path, line: 0, print: r.print }) ?? ""
+    let kept = address(.File { path: r.path.clone(), line: 0, print: r.print.clone() }) ?? ""
     match y.shape {
-        .Picture => h.el("a", "", [("href", kept.clone())]) { h => h.open("img", "", [("src", kept.clone()), ("alt", x.caption.clone()), ("loading", "lazy")]) },
+        .Picture => h.picture(core.Kept { path: r.path.clone(), print: r.print.clone() }, x.caption),
         .Own => {
             h.owns += 1
             let at = "own?at="
@@ -46,12 +46,20 @@ priv fn Html.shape(mut h: Html, p: core.Project, x: core.Piece) {
             h.rows(rows)
             if rows.rows.len() > FEW { h.link("rest", "all ${rows.rows.len()} rows", kept) }
         }
-        .Code { from, lines } => h.el("pre", "", []) { h => for i in 0..lines.len() { h.put("span", "no", "${from + i} "); h.say("${lines[i]}\n") } },
+        .Code { from, lines } => h.el("pre", "", []) { h => for i in 0..lines.len() { h.number(from + i, .File { path: r.path.clone(), line: from + i, print: r.print.clone() }); h.say("${lines[i]}\n") } },
         .Chart { title, drawn } => { h.charts += 1; h.chart(title, drawn, 100 + h.charts) }
         .Drawing(svg) => h.el("div", "drawn", []) { h => h.raw(svg) },
         .Gone { why } => h.put("p", "by", "This can't be shown: $why"),
     }
     h.el("figcaption", "", []) { h => if !x.caption.is_empty() { h.put("b", "", x.caption) }; if !y.from.is_empty() { h.el("small", "", []) { h => h.names(p, core.Id.project(), y.from) } } }
+}
+
+/// The number of a line leads to the field for it, where the page has one.
+fn Html.number(mut h: Html, line: u64, place: core.Place) {
+    if h.here.is_empty() { return h.put("span", "no", "$line ") }
+    let to = "${h.here}?to="
+    std.url.encode_component(mut to, "$place")
+    h.put("a", "no", "$line ", [("href", to)])
 }
 
 priv fn Html.rows(mut h: Html, r: core.Rows) {
@@ -87,7 +95,7 @@ pub const PIECES: str = r##"
 .piece { overflow-x: auto; font-family: var(--sans); font-size: 13.5px; }
 .piece img { display: block; max-width: 100%; max-height: 520px; } .piece .drawn svg { width: auto; max-width: 100%; height: auto; }
 .piece iframe { display: block; width: 100%; height: 320px; border: 0; }
-.piece table { width: auto; } .piece pre { margin: 0; } .piece .no { display: inline-block; min-width: 4ch; text-align: right; color: var(--dot); user-select: none; }
+.piece table { width: auto; } .piece pre { margin: 0; } .no.no { text-decoration: none; } .no { display: inline-block; min-width: 4ch; text-align: right; color: var(--dot); user-select: none; }
 .piece figcaption { margin-top: 8px; } .piece figcaption b { color: var(--ink); font-weight: 600; } .piece figcaption small { display: block; font-size: 12px; margin: 0; }
 .kinds { font-family: var(--sans); font-size: 11.5px; font-weight: 400; color: var(--soft); }
 .piece svg a { text-decoration: none; } .new .piece b::after { content: none; }

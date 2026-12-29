@@ -120,6 +120,25 @@ pub fn Piece.line(x: Piece) -> str {
     }
 }
 
+/// The pictures that a run left, as hound kept them when it ended.
+pub fn Project.pictures(p: Project, run: Id) -> Vec<Kept> { [file.clone() for n in p.posts(run) if p.is_kept(n) && p.entry(n).what is .File { file }] }
+
+/// Whether hound kept a picture with it. Nobody said that, so it is no news.
+fn Project.is_kept(p: Project, n: u64) -> bool { p.entry(n).by == .Hound && p.entry(n).what is .File }
+
+/// Pictures with the same name from different sides, each side with its newest one.
+pub fn Project.same_pictures(p: Project, sides: Vec<Vec<Id>>) -> Vec<(str, Vec<(Id, Kept)>)> {
+    let all: Map<str, Vec<(Id, Kept)>> = Map.new()
+    for side in sides {
+        let had: Set<str> = Set.new()
+        for i in 1..=side.len() {
+            let run = side[side.len() - i]
+            for file in p.pictures(run) { let name = std.path.file_name(file.path) ?? ""; if had.insert(name.clone()) { all.push_entry(name, (run.clone(), file.clone())) } }
+        }
+    }
+    [(name.clone(), of.clone()) for (name, of) in all.entries() if of.len() > 1]
+}
+
 /// What hound can say of a picture without seeing it. Refuses one that no browser could show.
 pub fn picture(path: str, bytes: [u8]) -> str fails { Refusal } {
     let head = std.text.from_utf8_lossy(bytes[0..std.num.min(bytes.len(), 1000)])

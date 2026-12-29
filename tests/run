@@ -60,8 +60,11 @@ kill -STOP "$(server "$box/stuck")"
 HOUND_PATIENCE=1 HOUND_HOME=$box/stuck "$hound" note project "stuck" >/dev/null 2>"$box/stuck.err" & stuck=$!
 
 # The first command finds no server and starts one.
-is "first command" "project." "$("$hound" note project "64 birds" 2>&1)"
+first=$("$hound" note project "64 birds" 2>&1)
+is "first command" "project." "$first"
 is "show" "64 birds" "$("$hound" show project 2>&1)"
+# If an agent runs this test, that is a wish that waits for the owner, and nothing may wait below.
+"$hound" undo "$(echo "$first" | sed -nE 's/^written as (project\.[0-9]+).*/\1/p')" >/dev/null
 is "one server" "[1]" "$(count)"
 is "it is nobody's child" "[1]" "[$(ps -o ppid= -p "$(server)" | tr -d ' ')]"
 is "private mail" drwx------ "$(ls -ld "$HOUND_HOME/mail")"
@@ -75,7 +78,7 @@ is "unknown project" "hound init" "$(cd "$box/new" && "$hound" show project 2>&1
 
 # An agent is known by the program around the command. Whatever runs this test is further away.
 echo 'int system(const char *); int main(int c, char **v) { return system(v[1]) != 0; }' | cc -x c - -o "$box/codex"
-CODEX_SESSION_ID=b2 "$box/codex" "'$hound' note project hi" >/dev/null
+CODEX_SESSION_ID=b2 "$box/codex" "'$hound' tag project hi" >/dev/null
 is "agent" '"program":"codex","session":"b2"' "$(grep '"met"' "$record")"
 
 # The owner's words come out of the log of the chat, also if they get there a moment after the command.
@@ -458,6 +461,9 @@ is "a click on a choice" "answer on $question: No, leave it" "$(get -H "Origin: 
 # Deleting. The code of the run is only gone if nothing else has it.
 kept() { git --git-dir "$HOUND_HOME/projects/birds/code.git" cat-file -e "$1" 2>/dev/null && echo yes; }
 click() { get -H "Origin: ${page%/birds/}" -d "$1" "${page}do"; }
+printf 'a=1\nb=2\n' >now.txt; print=$(git hash-object now.txt)
+is "a line of a file as it is now" "now.txt%3A2%40$print" "$(get "${page}file?at=src%2Fnow.txt")"
+is "is still known when the file changed" "[yes]" "[$(rm now.txt; kept "$print")]"
 is "an agent can't delete" "only the owner deletes" "$(reader "delete e1 --yes")"
 mkfifo "$box/hold"
 "$hound" new "a leak" --own "to see it" -u "$why" >/dev/null
@@ -614,7 +620,7 @@ end_server
 wait $loop
 is "each has an answer or is reported" "[60]" "[$(($(wc -l <"$box/said") + $(grep -c 'maybe not' "$box/lost")))]"
 "$hound" show project --full >"$box/shown"
-is "no answered note is missing" "[]" "[$(while read -r _ _ name; do grep -q "^$name  *note  *kill" "$box/shown" || echo "$name"; done <"$box/said")]"
+is "no answered note is missing" "[]" "[$(while read -r _ _ name _; do name=${name%.}; grep -q "^$name  *note  *kill" "$box/shown" || echo "$name"; done <"$box/said")]"
 
 end_server
 printf '{"n":99' >>"$record"
@@ -752,6 +758,18 @@ end_server
 is "no server from a sandbox" "outside the sandbox once" "$(fenced "$box/birds")"
 is "nothing stays behind" "[]" "[$(ls "$box/birds/.hound/mail" | grep json)]"
 is "and none was started" "[0]" "$(count)"
+
+# A picture stays as its run made it, and what is none isn't kept.
+"$hound" run -- sh -c 'printf "\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\010\002\000\000\000" >a.png; echo text >b.png' >/dev/null 2>&1
+"$hound" show project >/dev/null
+kept=$(sed -nE 's/.*"kind":"file".*"path":"src\/([ab].png)","print":"([0-9a-f]*)".*/\1 \2/p' "$record")
+echo later >a.png
+is "a picture of a run is kept" "[a.png $(printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\010\002\000\000\000' | git hash-object --stdin)]" "[$kept]"
+printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\010\002\000\000\000' >"$box/one.png"
+# Of many the newest are kept, and one that is no picture counts as tried, or 500 of them would hold up the next command.
+"$hound" run -- sh -c 'for n in 1 2 3 4 5 6 7 8; do cp "$1" "m$n.png"; touch -t "20260101000$n" "m$n.png"; done; echo text >m9.png' - "$box/one.png" >/dev/null 2>&1
+"$hound" show project >/dev/null
+is "of many pictures the newest" "m8 m7 m6 m5 m4 " "$(sed -nE 's/.*"kind":"file".*"path":"src\/(m[0-9]).png".*/\1/p' "$record" | tr '\n' ' ')"
 
 # A rule of the owner is tried on all runs, waits for a yes, and then holds runs back.
 rule() { mkdir -p "$box/birds/.hound/rules"; printf 'namespace rules\npub fn rule(r: hound.Run) -> hound.Verdict { %s }\n' "$2" >"$box/birds/.hound/rules/$1.blood"; }

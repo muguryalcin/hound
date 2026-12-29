@@ -58,6 +58,28 @@ fn Project.replies_to(p: Project, n: u64, chat: Id) -> bool {
     before.any { m => p.entry(m).by.chat() == .Some(chat.clone()) }
 }
 
+/// What the owner says to something that was only an idea. That is news for whoever had it, and nobody has to answer.
+fn Project.on_idea(p: Project, n: u64) -> Option<bool> {
+    let e = p.entry(n)
+    let .Answered { on: .Whole { id }, yes: .Some(yes), .. } = e.what else { return .None }
+    if id.kind() != .Experiment || !e.by.is_owner() || p.posts(id).any({ m => m < n && p.entry(m).what is .Understood | .Started }) { .None } else { .Some(yes) }
+}
+
+/// What holds only with a yes of the owner. A note of an agent to the whole project is one too, unless it calls somebody.
+pub fn Project.is_proposal(p: Project, n: u64) -> bool {
+    let e = p.entry(n)
+    e.what is .Limit | .Rule | .Fence || e.what is .Note { on: .None, .. } && e.thread == Id.project() && e.by is .Agent && p.called(n).is_empty()
+}
+
+/// Words of the owner that nobody has to answer: their yes or no to an idea or a proposal, and a note to everybody.
+priv fn Project.is_told(p: Project, n: u64) -> bool {
+    match p.entry(n).what {
+        .Note { on: .None, .. } => p.entry(n).thread == Id.project() && p.called(n).is_empty(),
+        .Answered { on, yes: .Some(_), .. } => p.on_idea(n) is .Some(_) || p.post_at(on) is .Some(m) && p.is_proposal(m),
+        _ => false,
+    }
+}
+
 /// The comments on places and posts of a thread with their answers, and whether each is still open. One that nobody answered is.
 fn Project.comments(p: Project, id: Id) -> Vec<(Vec<u64>, bool)> {
     let (all, began): (Vec<(Vec<u64>, bool)>, u64) = ([], p.began())
@@ -193,6 +215,7 @@ priv fn Project.is_handed(p: Project, n: u64, chat: Id) -> bool {
 priv fn Project.due(p: Project, chain: Vec<u64>, began: u64) -> (Turn, Option<Id>) {
     let (root, answers, last) = (p.entry(chain[0]), chain.slice(1, chain.len()), p.last_word(chain))
     let owners = root.by.is_owner()
+    if p.on_idea(root.n) is .Some(_) || p.is_proposal(root.n) && p.entry(last).what is .Answered { yes: .Some(_), .. } { return (.Nobody, .None) }
     if root.what is .Asks { return (if last > root.n { .Nobody } else { .Owner }, .None) }
     let decides = owners || root.what is .Mark { sign: .Decision, .. }
     if (owners || !decides) && chain[chain.len() - 1] < began && p.is_past(last, began) { return (.Nobody, .None) }
@@ -249,11 +272,11 @@ fn Project.all_open(p: Project) -> Vec<(u64, Turn, Vec<Id>)> {
     all
 }
 
-/// What the owner wrote where this chat works and no agent was shown yet, then what it has to answer, by the first posts.
+/// What the owner wrote where this chat works and no agent was shown yet, but not their notes to everybody, then what it has to answer, by the first posts.
 pub fn Project.turns(p: Project, by: By) -> Vec<u64> {
     let .Some(chat) = by.chat() else { return [] }
     let (mine, shown, began) = (p.places_of(chat), p.shown_to(.None), p.began())
-    let new = [e.n for e in p.entries if e.by == .Owner && e.what is .Note | .Mark | .Answered && p.is_word(e.n) && !shown.contains(e.n) && p.is_for(e.n, chat, mine) && !p.is_past(e.n, began)]
+    let new = [e.n for e in p.entries if e.by == .Owner && e.what is .Note | .Mark | .Answered && p.is_word(e.n) && !shown.contains(e.n) && !p.is_told(e.n) && p.is_for(e.n, chat, mine) && !p.is_past(e.n, began)]
     new.reverse()
     let open = [root for (root, turn, to) in p.all_open() if (if to.is_empty() { turn == .Agent && p.is_near(p.entry(root).thread, mine) } else { to.contains(chat) && !p.is_handed(root, chat) })]
     open.sort_by { a, b => std.Ord.cmp((p.entry(b).by.is_owner(), b), (p.entry(a).by.is_owner(), a)) }
@@ -319,6 +342,11 @@ pub fn Project.unseen(p: Project, call: Call, since: i64) -> Vec<u64> {
 fn Project.is_word(p: Project, n: u64) -> bool {
     let e = p.entry(n)
     e.by.is_owner() && e.what is .Note | .Mark | .Answered | .Limit | .Rule | .Fence && !(e.what is .Note { text: "stopped", on: .None }) && !p.is_gone(n)
+}
+
+/// Whether the owner opened a question or an idea with it. Every main chat hears of that, because nobody was named.
+fn Project.is_begun(p: Project, n: u64) -> bool {
+    p.entry(n).by.is_owner() && p.entry(n).what is .Opened { id, .. } && !p.is_gone(n) && (id.kind() == .Question || p.state(id) == .Idea)
 }
 
 /// The words of the owner that this chat got to see, or any chat.
@@ -409,9 +437,11 @@ fn Project.kept_from(p: Project, by: By, id: Id) -> std.Set<u64> {
 /// What ends `hound wait`, or None as long as it goes on. Without a name the whole project counts. `since` is when it was typed.
 pub fn Project.waited(p: Project, call: Call, name: Option<Id>, since: i64) -> Option<str> {
     let (id, all, said) = (name.clone() ?? Id.project(), name is .None && call.by != .Owner, p.unseen(call, since))
+    let is_main = call.by.chat() is .Some(me) && p.starters(me).is_empty()
     for e in p.entries {
-        let is_new = (e.n > call.heard || e.at.ms >= since) && e.by != call.by && !e.by.is_owner() && !p.is_gone(e.n)
-        if is_new && (p.is_end_of_check(e.n) || all && e.by is .Agent && (p.asks(e.n) || e.what is .Answered)) && !said.contains(e.n) { said.push(e.n) }
+        let is_new = (e.n > call.heard || e.at.ms >= since) && e.by != call.by && !p.is_gone(e.n)
+        if is_new && is_main && p.is_begun(e.n) { said.push(e.n) }
+        if is_new && !e.by.is_owner() && (p.is_end_of_check(e.n) || all && e.by is .Agent && (p.asks(e.n) || e.what is .Answered)) && !said.contains(e.n) { said.push(e.n) }
     }
     said.sort()
     let lines = ["${p.tells(n)}   (${p.who(p.entry(n).by, call.by)})" for n in said if p.path(p.entry(n).thread).contains(id)]

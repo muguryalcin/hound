@@ -2,6 +2,8 @@
 namespace app
 
 priv const PICTURE: u64 = 10_000_000
+/// So many pictures of a run are kept, together at most as big as one may be. The next command waits for that.
+priv const PICTURES: u64 = 6
 /// More of them on one page are named and not drawn.
 priv const DRAWN: u64 = 24
 priv const LINES: u64 = 200
@@ -85,6 +87,23 @@ priv fn Loaded.pin(mut p: Loaded, call: Call, r: core.Ref) -> core.Ref needs { M
         code.GitError { text } => fail Refusal { why: text }
         std.sys.IoError { path, kind } => fail Refusal { why: io_text(path, kind) }
         e => fail e
+    }
+}
+
+/// Keeps the newest pictures that were made while a run was going, because the next one writes over them.
+fn Loaded.keep_pictures(mut p: Loaded, run: core.Id, at: core.Time) needs { Machine } fails { core.Misfit } {
+    let call = Call { at, typed: at, caller: .None, dir: p.options.top.clone(), top: p.options.top.clone(), fenced: false }
+    let (tried, left) = (0u64, PICTURE)
+    for f in p.did(run).pictures() {
+        if tried == PICTURES { return }
+        let r = core.Ref { run: .Some(run.clone()), path: f.path.clone() }
+        if f.size > left { continue }
+        // What turns out to be no picture took its time too.
+        tried += 1
+        left -= f.size
+        r = p.pin(call, r) catch { Refusal { .. } | core.Refusal { .. } => continue }
+        let _ = p.piece(core.Piece { form: .Picture, key: "$r" }, true) catch { Refusal { .. } | core.Refusal { .. } => continue }
+        p.tell(at, .Hound, run.clone(), .File { file: core.Kept { path: r.path.clone(), print: r.print.clone() } })?
     }
 }
 

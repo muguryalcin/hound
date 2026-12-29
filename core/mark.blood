@@ -18,7 +18,7 @@ pub fn Project.mark(mut p: Project, call: Call, place: str, text: str, on: Optio
     let id = p.marked_thread(place, on)?
     let count = std.text.split_whitespace(text).len()
     let most = if Place.parse(place) is .File { line, .. } && line > 0 { MOST_ON_CODE } else { MOST_WORDS }
-    if count > most { fail no("a mark has at most $most words, and this one has $count") }
+    if count > most && call.by != .Owner { fail no("a mark has at most $most words, and this one has $count") }
     call.sure()?
     if sign == .Checked {
         // Of a file that hound didn't keep, or of a thread, only the whole can be checked.

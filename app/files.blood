@@ -75,6 +75,13 @@ pub fn Files.made(f: Files) -> Vec<Stamp> {
     all
 }
 
+/// The pictures among the files that a run made, the newest first. Only the names say so.
+pub fn Files.pictures(f: Files) -> Vec<Stamp> {
+    let all = f.made().filter { m => core.Ref { run: .None, path: m.path.clone() }.form() == .Picture }
+    all.sort_by { a, b => std.Ord.cmp(b.changed, a.changed) }
+    all
+}
+
 /// The file at this place now, if there is one.
 pub fn stamp_of(top: str, path: str) -> Option<Stamp> needs { std.os.Libc } {
     if (try now_at(std.path.join(top, path))) is .Ok(.Some(is)) { .Some(is.stamp(path)) } else { .None }

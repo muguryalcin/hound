@@ -23,6 +23,7 @@ pub fn thread(p: core.Project, look: Look, o: Open) -> str {
 fn Html.thread(mut h: Html, p: core.Project, look: Look, k: Known, o: Open, close: str, letters: u64) {
     let (id, v, key) = (o.id.clone(), Voice.of(p, o.id), if close.is_empty() { "room" } else { "panel" })
     let room = p.room(id, look.seen.get_cloned(id) ?? 0)
+    h.here = "$id"
     h.top(p, look, k, id, v, room, close)
     if close.is_empty() {
         let (own, fresh) = (own(p, id).len(), p.since(id, look.seen).len())
@@ -97,6 +98,8 @@ priv fn Html.top(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id
         }
         for line in look.checks { if look.open == "$id" && p.result(id) is .Some(_) { h.el("p", "meta", []) { h => h.names(p, id, line) } } }
         for (_, head, text) in p.doubts_in(id, k.doubts) { h.el("p", "s bad", []) { h => h.names(p, id, "$head$text") } }
+        for (a, b) in p.disputes(id) { h.el("p", "meta", []) { h => h.names(p, id, "$a and $b disagree. "); h.link("u", "Side by side", "compare?of=$a,$b") } }
+        h.verdict(p, k, id)
         if k.doubts.contains("$id") { h.el("div", "act", []) { h => h.button("", "Still right", ["mark", "$id", "still right", "--as", "checked"]) } }
     }
 }
@@ -170,7 +173,7 @@ priv fn Html.side(mut h: Html, p: core.Project, look: Look, k: Known, id: core.I
     h.group(p, look, k, "fell", "To be checked again", fell)
     h.group(p, look, k, "open", "No answer yet", open.filter { t => p.state(t) != .Idea })
     h.group(p, look, k, "ideas", "Ideas", open.filter { t => p.state(t) == .Idea })
-    if id != core.Id.project() { return }
+    if id != core.Id.project() { return h.fresh("idea", ["new", "--under", "$id", "--idea"], "What should somebody try?") }
     h.group(p, look, k, "alone", "Runs without an experiment", p.list("loose") ?? [])
     h.group(p, look, k, "hidden", "Hidden", p.list("hidden") ?? [])
 }

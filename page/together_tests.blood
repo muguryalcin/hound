@@ -1,0 +1,48 @@
+namespace page
+
+priv fn page_of(s: Story, name: str, to: str = "", wrong: bool = false) -> str { thread(s.p, Look { to: to.clone(), wrong, ..look() }, Open { id: id(name), ran: if name.starts_with("r") { .Some(Ran { printed: ["a", "b"] }) } else { .None } }) }
+
+test "an idea has a yes and a no until the owner said one, in its question and on its own page" {
+    let s = Story.new()?
+    s.open("project", "q1", "which layer?")?
+    s.tell(agent(), "q1", .Opened { id: id("e1"), title: "the last one" })?
+    s.open("q1", "e2", "the owner's own")?
+    for name in ["q1", "e1"] {
+        let html = page_of(s, name)
+        assert html.contains("[&quot;answer&quot;,&quot;e1&quot;,&quot;yes&quot;]") && !html.contains("[&quot;answer&quot;,&quot;e2&quot;")
+    }
+    assert page_of(s, "q1").contains("[&quot;new&quot;,&quot;--under&quot;,&quot;q1&quot;,&quot;--idea&quot;,&quot;--&quot;]")
+    s.tell(.Owner, "e1", .Answered { on: .Whole { id: id("e1") }, yes: .Some(true), text: "" })?
+    let html = page_of(s, "q1")
+    assert html.contains("has an idea, you said yes") && !html.contains("&quot;yes&quot;]")
+}
+
+test "the field asks why something is wrong, or about a line, and sends the command for it" {
+    let s = Story.new()?
+    s.open("project", "e1", "the split")?
+    s.runs("e1", "r1", 0)?
+    s.result("e1", "It is clean.", ["r1"])?
+    s.tell(agent(), "e1", .Decided { text: "one seed" })?
+    let (result, decided) = ("${s.p.name(s.p.entries.len() - 1)}", "${s.p.name(s.p.entries.len())}")
+    assert page_of(s, "e1").contains("href=\"e1?to=$decided&amp;wrong\"") && page_of(s, "r1").contains("href=\"r1?to=r1&amp;wrong\"")
+    assert page_of(s, "e1", result, true).contains("[&quot;wrong&quot;,&quot;$result&quot;,&quot;--&quot;]")
+    assert page_of(s, "e1", decided, true).contains("[&quot;mark&quot;,&quot;$decided&quot;,&quot;--as&quot;,&quot;mistake&quot;,&quot;--&quot;]")
+    assert page_of(s, "r1", "r1", true).contains("[&quot;wrong&quot;,&quot;r1&quot;,&quot;--&quot;]")
+    assert page_of(s, "r1").contains("href=\"r1?to=r1%3A2\"") && page_of(s, "r1", "r1:2").contains("[&quot;note&quot;,&quot;r1:2&quot;,&quot;--&quot;]")
+    assert page_of(s, "e1", "a.py:4").contains("[&quot;note&quot;,&quot;a.py:4&quot;,&quot;--on&quot;,&quot;e1&quot;,&quot;--&quot;]")
+    assert page_of(s, "e1", "e9.4").contains("[&quot;note&quot;,&quot;e1&quot;,&quot;--&quot;]")
+}
+
+test "two that disagree lead to both side by side, and a run shows three pictures and links to more" {
+    let s = Story.new()?
+    s.open("project", "q1", "which layer?")?
+    for n in ["1", "2"] { s.open("q1", "e$n", "try $n")?; s.runs("e$n", "r$n", 0)?; s.result("e$n", "It is $n.", ["r$n"])? }
+    s.tell(agent(), "e2", .Linked { to: .Whole { id: id("e1") }, tie: .Disagrees, source: .Said })?
+    for name in ["q1", "e1", "e2"] { assert page_of(s, name).contains("href=\"compare?of=e1,e2\"") }
+    for (run, path) in [("r1", "a.png"), ("r1", "b.png"), ("r1", "c.png"), ("r1", "<d>.png"), ("r2", "x/a.png")] { s.tell(.Hound, run, .File { file: core.Kept { path: path.clone(), print: std.text.repeat("ab", 20) } })? }
+    assert thread(s.p, look(), Open { id: id("r1"), ran: .Some(Ran { pictures: 500 }) }).contains("The newest 4 of 500 pictures that")
+    let html = page_of(s, "r1")
+    assert std.text.count(html, "<img ") == 3 && html.contains("&lt;d&gt;.png</a>")
+    let both = compare(s.p, look(), [id("e1"), id("e2")], Shown { all: [], of: 0, names: [], drawn: [], at: "" })
+    assert std.text.count(both, "<img ") == 2 && both.contains("a.png of r2")
+}

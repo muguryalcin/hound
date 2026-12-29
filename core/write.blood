@@ -50,7 +50,8 @@ pub fn Project.open(mut p: Project, call: Call, c: New) -> str fails { Refusal }
         if (c.with.understood.get_cloned(0) ?? "").trim().len() < 60 {
             fail no("the owner reads this weeks later and knows nothing of it. Say in two or three sentences what you want to find out, why, and what you do: -u \"...\". Then a line each for what you change or keep: -u \"...\"")
         }
-        if !later && call.words.is_empty() && c.own is .None {
+        // Of an idea the record says that already.
+        if !later && idea is .None && call.words.is_empty() && c.own is .None {
             fail no("whose idea is it? -w \"a few words of the owner's message\", or --own \"why you want to try it\"")
         }
     }
@@ -156,8 +157,10 @@ pub fn Project.note(mut p: Project, call: Call, place: str, text: str, thread: O
     if !text.trim().is_empty() {
         p.write(call, call.by, id, .Note { text: text.trim(), on: if on is .Whole { .. } { .None } else { .Some(on) } })?
     }
-    if p.entries.len() == before { fail no("there is nothing to write: hound note $place \"...\"") }
+    let last = p.entries.len()
+    if last == before { fail no("there is nothing to write: hound note $place \"...\"") }
     let out = Lines.new("written as ${p.name(before + 1)}")
+    if p.is_proposal(last) { out.text.push(p.waits(last)) }
     if title is .Some(_) { p.say_title(id, mut out) }
     p.say_grounds(id, before, mut out)
     for n in before + 1..=p.entries.len() {
@@ -274,6 +277,7 @@ pub fn Project.answer(mut p: Project, call: Call, place: str, answer: str, fixed
     }
     let said = p.chosen(on, answer)
     let yes: Option<bool> = if declines { .Some(false) } else if is_verdict(said) { .Some(said.trim().lower() == "yes") } else { .None }
+    if yes == .Some(true) && on is .Whole { .. } && p.state(id) == .Idea && p.is_hidden(id) { fail no("$id is hidden, so nobody would see the work on it. hound show $id says why") }
     if yes is .None && p.post_at(on) is .Some(n) {
         // Limits, rules and fences hold once the owner says yes.
         if p.entry(n).what is .Limit | .Rule | .Fence { fail no("$on is a proposal: answer it with yes or no") }
