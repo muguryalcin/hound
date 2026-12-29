@@ -27,6 +27,14 @@ pub fn Time.said(t: Time, now: Time, zone: i64) -> str {
     std.time.format_civil(there, if ago == 0 { "%H:%M" } else if ago > 0 && ago < 7 { "%a %H:%M" } else { "%e %b" }).trim()
 }
 
+pub fn Time.day(t: Time, zone: i64) -> str { std.time.format_civil(t.at(zone), "%e %b").trim() }
+
+/// The eighth of a day by the time it begins: `15:00` until 18 o'clock.
+pub fn Time.part(t: Time, zone: i64) -> str {
+    let there = t.ms + zone * 60_000
+    std.time.format_civil(Time { ms: there - there % 10_800_000 }.at(0), "%H:%M")
+}
+
 impl std.Json for Time {
     fn to_json(x: Time, mut out: [u8], mut at: u64) { std.Json.to_json("$x", mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Time fails { std.json.Bad } { Time.from_json_at(bytes, mut at, 0)? }

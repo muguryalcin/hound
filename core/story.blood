@@ -38,8 +38,8 @@ pub fn Project.unanswered(p: Project, id: Id) -> str {
     if id.kind() == .Question {
         let tried = p.listed_in(id, .Experiment).filter { t => p.state(t) != .Idea }
         let have = tried.count { t => p.result(t) is .Some(_) }
-        if have == tried.len() && have > 0 { return "No answer yet, but ${if have == 1 { "its experiment has one" } else { "all $have experiments have one" }}" }
-        if have > 0 { return "No answer yet, $have of ${tried.len()} experiments ${if have == 1 { "has" } else { "have" }} one" }
+        if have == tried.len() && have > 0 { return if have == 1 { "Its experiment has an answer" } else { "All $have experiments have an answer" } }
+        if have > 0 { return "$have of ${tried.len()} experiments ${if have == 1 { "has" } else { "have" }} an answer" }
     }
     if going > 0 { return "${some(going, "run")} going${if runs.len() > going { ", ${runs.len() - going} done" } else { "" }}" }
     if id.kind() == .Question { return if p.listed_in(id, .Experiment).any({ t => p.state(t) != .Idea }) { "No answer yet" } else { "Nobody has tried it yet" } }

@@ -140,19 +140,18 @@ test "the first page says what needs the owner, what fell, what is new and what 
     let order = [html.find("id=\"need-$name") ?? 0 for name in ["e49", "q9"]]
     assert html.contains(">2 things need you</h1>") && order[0] > 0 && order[0] < order[1]
     assert html.contains("A mistake was found") && html.contains("Stands on that") && html.contains("href=\"e44\"")
-    // One row for each question, with its newest answer.
-    assert names_in(html, "answers") == "e50 e48 q5 e33 q3" && html.contains("2 more new answers. For: in which layer does it start?")
-    assert html.contains("id=\"work-e51\"") && html.contains("Codex runs r294 and r295, for 6h45m")
+    assert names_in(html, "answers").starts_with("e50 e48 ") && html.contains(">Mark all ")
+    assert html.contains("id=\"work-e51\"") && html.contains(", for 6h45m")
     assert html.len() < 100_000
 }
 
-test "an old answer goes once the owner has read it" {
+test "an answer that came since the last visit stays, and only turns grey once the owner has read it" {
     let s = Story.new()?
     s.open("project", "e1", "without it")?
     s.result("e1", "the leak drops", [])?
     assert names_in(now(s.p, look()), "answers") == "e1"
     assert now(s.p, Look { looked: .Some(core.Time { ms: s.start }), ..look() }).contains("1 new answer since ")
-    assert names_in(now(s.p, read_until(s.p, 99)), "answers") == ""
+    assert names_in(now(s.p, read_until(s.p, 99)), "answers") == "e1" && now(s.p, read_until(s.p, 99)).contains("class=\"row read\"")
 }
 
 test "an answer is sent as the words that somebody would type" {
@@ -168,10 +167,10 @@ test "an answer is sent as the words that somebody would type" {
     assert thread(s.p, Look { to: "e1.2", ..look() }, Open { id: id("e1") }).contains("data-do=\"[&quot;note&quot;,&quot;e1.2&quot;,&quot;--&quot;]\"") && !thread(s.p, Look { to: "e9.2", ..look() }, Open { id: id("e1") }).contains("e9.2")
     s.tell(agent(), "e1", .Asks { text: "run it?", choices: ["Yes, run it", "No"] })?
     assert thread(s.p, look(), Open { id: id("e1") }).contains("data-do=\"[&quot;answer&quot;,&quot;e1.3&quot;,&quot;--&quot;,&quot;Yes, run it&quot;]\">Yes, run it</button>")
-    // What is answered goes, and the others stay.
+    // What is answered is only a line, and the others stay.
     s.tell(.Owner, "e1", .Answered { on: core.Place.parse("e1.1"), yes: .None, text: "the new one" })?
     html = thread(s.p, look(), Open { id: id("e1") })
-    assert html.contains("id=\"need-e1.3\"") && !html.contains("id=\"need-e1.1\"")
+    assert html.contains("id=\"need-e1.3\"") && html.contains("class=\"said\" id=\"need-e1.1\"")
 }
 
 test "words that the owner never typed are shown as not found, under the agent's name" {
@@ -188,8 +187,10 @@ test "a talk says whose turn it is, what became of a comment and who has seen th
     s.tell(agent(), "e1", .Heard { of: .Whole { id: core.Id.project() } })?
     s.result("e1", "the leak drops", [])?
     s.tell(.Owner, "e1", .Note { on: .Some(core.Place.parse("e1.2")), text: "one seed is not enough" })?
-    let html = thread(s.p, look(), Open { id: id("e1") })
-    assert html.contains("Claude c1 sees it with the next command") && html.contains("Take it back")
+    let html = thread(s.p, soon(s), Open { id: id("e1") })
+    assert html.contains("Claude sees it with the next command") && html.contains("Take it back")
+    // Who did nothing for an hour has perhaps ended.
+    assert thread(s.p, look(), Open { id: id("e1") }).contains("The next agent that works here sees it")
     s.tell(agent(), "e1", .Heard { of: core.Place.parse("e1.3") })?
     s.tell(agent(), "e1", .Answered { on: core.Place.parse("e1.3"), yes: .Some(false), text: "the spread is small" })?
     html = thread(s.p, look(), Open { id: id("e1") })
@@ -385,6 +386,62 @@ test "an experiment says what it builds on, what goes on from it and what is dif
     assert other.contains("<span>Goes on in</span>") && other.contains("href=\"e2\" title=\"e2 train on it\"")
 }
 
+test "many files are one line, and what a setting was stays in sight" {
+    let rows: Vec<(str, str, bool)> = [("train.py:41", "batch 64 -> 32", true)]
+    for i in 1..=6 { rows.push(("src/f$i.py", "+$i -0", i > 2)) }
+    let html = changes(rows)?
+    let fold = html.find("<details id=\"changed-files\">") ?? 0
+    assert html[0..fold].contains("<ins>32</ins>") && !html[0..fold].contains("src/f") && html[fold..].contains("6 files changed since e1, 2 that nobody mentioned</h2>")
+    assert html[fold..].contains(">Nobody mentioned 2</h6><p><code>src/f1.py</code> +1 -0</p>") && html[fold..].contains(">Mentioned 4</h6>")
+    // Five of them stand open, and alone six need no heading above their line.
+    assert !changes(rows.slice(0, 6))?.contains("changed-files") && !changes(rows.slice(1, 7))?.contains("Different from")
+}
+
+test "of many settings eight are in sight" {
+    let html = changes([("--lr", "$i -> ${i + 1}", true) for i in 0..11])?
+    let fold = html.find("id=\"changed-all\"><summary>3 more<") ?? 0
+    assert std.text.count(html[0..fold], "<code>--lr<") == 8 && std.text.count(html, "<code>--lr<") == 11
+}
+
+priv fn changes(rows: Vec<(str, str, bool)>) -> str fails { core.Misfit } {
+    let s = Story.new()?
+    for n in 1..=2 { s.open("project", "e$n", "split $n")?; s.runs("e$n", "r$n", 0)? }
+    thread(s.p, look(), Open { id: id("e2"), changed: .Some(Changed { since: id("r1"), run: id("r2"), rows: rows.clone() }) })
+}
+
+test "whose idea it was is one line above an answer, and open without one" {
+    let s = Story.new()?
+    s.open("project", "e1", "without it")?
+    s.tell(.Owner, "e1", .Asked { text: "drop the *side* channel" })?
+    s.tell(agent(), "e1", .Started { id: id("r1"), run: core.Start { command: ["python", "train.py"], host: "mac", code: "" } })?
+    s.tell(.Owner, "r1", .Asked { text: "try it once" })?
+    for name in ["e1", "r1"] { assert thread(s.p, look(), Open { id: id(name) }).contains("<section class=\"why\" id=\"why\">") }
+    s.tell(.Hound, "r1", .Ended { how: .Code(0), ms: 4000, files: .No })?
+    s.result("e1", "the leak drops", ["r1"])?
+    for name in ["e1", "r1"] { assert thread(s.p, look(), Open { id: id(name) }).contains("<details class=\"why long\" id=\"why\"><summary>") }
+}
+
+test "a question of an agent leads to its card as long as it waits" {
+    let s = Story.new()?
+    s.open("project", "e1", "without it")?
+    s.tell(agent(), "e1", .Asks { text: "which split?" })?
+    let html = thread(s.p, look(), Open { id: id("e1") })
+    assert html.contains("asks you: which split?") && html.contains("href=\"e1#need-e1.1\">Answer it above</a>") && html.contains("id=\"need-e1.1\"")
+    s.tell(.Owner, "e1", .Answered { on: core.Place.parse("e1.1"), yes: .None, text: "the new one" })?
+    let over = thread(s.p, look(), Open { id: id("e1") })
+    assert !over.contains("Answer it above") && over.contains("the new one")
+}
+
+test "a call in a text has the name of the agent" {
+    let p = plain()?
+    assert prose(p, "@c1, look. me@c1 and @c9 are none") == "<p><span class=\"call\" title=\"Claude c1\">@Claude</span>, look. me@c1 and @c9 are none</p>"
+}
+
+test "the programs of a whole project lead to no comparison" {
+    let p = plain()?
+    assert !thread(p, look(), Open { id: core.Id.project() }).contains("compare?of=project") && thread(p, look(), Open { id: id("q1") }).contains("compare?of=q1")
+}
+
 test "a limit that an agent proposes is only compared with the one it replaces" {
     let s = Story.new()?
     s.open("project", "q1", "which layer?")?
@@ -449,7 +506,7 @@ test "page of an interrupted check" {
     s.tell(agent(), "e1", .Answered { on: core.Place.parse("e1.3"), yes: .Some(false), text: "it is right" })?
     s.tell(.Agent { chat: id("c2") }, "e1", .ReadEnd)?
     let html = thread(s.p, look(), Open { id: id("e1") })
-    assert !html.contains("nothing to repair") && html.contains("left 1 comment")
+    assert !html.contains("nothing to repair") && html.contains("left a comment: wrong seed")
 }
 
 test "the project's answer is whole up to 900 characters" {

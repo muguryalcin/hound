@@ -1,58 +1,57 @@
-/// The graph: a lane for each question, its experiments as cards or dots, and a line where one builds on another.
-/// `core` has worked out every place, and the style below has the same sizes.
+/// The graph: a map with a row for each question, a sign for each experiment in the order of time, and a line where one builds on another.
+/// `core` has worked out every place.
 namespace page
 
-/// `open` are the lanes that somebody opened by hand. Those with an open mistake, with work, or with something new that hangs together
-/// with others are open anyway. `at` is the thread that somebody looks at beside the graph.
-pub fn graph(p: core.Project, look: Look, open: Vec<core.Id>, at: Option<core.Id> = .None) -> str {
-    let (k, early): (Known, std.Set<core.Id>) = (Known.of(p, look), std.Set.new())
+/// `at` is the thread that somebody looks at beside the map.
+pub fn graph(p: core.Project, look: Look, at: Option<core.Id> = .None) -> str {
+    let (k, red, keep, signs): (Known, std.Set<str>, std.Set<core.Id>, Map<core.Id, (str, str)>) = (Known.of(p, look), p.passed_on(), std.Set.new(), Map.new())
+    for line in red.items_view() { for end in line.split("-") { if core.Id.parse(end) is .Some(id) { let _ = keep.insert(id) } } }
+    if at is .Some(id) { let _ = keep.insert(id.clone()) }
     for id in k.ties.on.keys() {
-        let sign = trust(p, look, k, id).0
-        if look.is_news(p, id) && k.ties.is_tied(id) || sign == "ask" || sign == "bad" || sign == "work" { let _ = early.insert(k.ties.question(id)) }
+        let sign = trust(p, look, k, id)
+        // Whoever looks at the map must not miss these. While somebody works on it, a mistake has the sign for that.
+        if sign.0 == "bad" || sign.0 == "ask" || sign.0 == "work" { let _ = keep.insert(id.clone()) }
+        signs.insert(id.clone(), sign)
     }
-    let shown = early.clone()
-    for q in open { let _ = shown.insert(q.clone()) }
-    let (g, red) = (p.graph(k.ties, early, shown), p.passed_on())
-    let lanes = if open.is_empty() { "graph?" } else { "graph?open=${core.listed(open).replace(" ", "")}&" }
+    let g = p.graph(k.ties, keep)
     frame(p, look, k, Frame { title: "How it hangs together", here: "graph", way: [("Graph", "")], of: "project" }) { h =>
         h.el("div", if at is .Some(_) { "two" } else { "" }, [("id", "two")]) { h =>
             h.el("section", "", [("id", "graph")]) { h =>
                 h.put("h1", "", "How it hangs together", [("id", "name")])
-                if k.ties.on.is_empty() { return h.put("p", "sub", "No experiments yet.", [("id", "legend")]) }
-                h.signs("legend", true)
-                h.el("div", "", [("id", "canvas")]) { h =>
-                    for lane in g.lanes { h.lane(p, look, k, lane, open, early.contains(lane.id), lanes, at) }
-                    h.el("svg", "", [("id", "lines"), ("width", "${g.width}"), ("height", "${g.height}")]) { h =>
-                        for w in g.ways { let name = "${w.from}-${w.to}"; h.put("path", if red.contains(name) { "fell" } else if at is .Some(it) && (w.from == it || w.to == it) { "its" } else if k.ties.question(w.from) != k.ties.question(w.to) { "far" } else { "" }, "", [("id", name), ("d", rounded(w.corners))]) }
-                        for lane in g.lanes {
-                            if lane.folded { for s in lane.seats {
-                                h.el("a", look_of(p, look, k, s.id), [("href", "${lanes}at=${s.id}")]) { h => h.put("title", "", "${s.id} ${core.short(p.title(s.id), 56)} ${plain_words(gist(p, s.id).0, 56)}"); h.put("circle", "", "", [("cx", "${s.x}"), ("cy", "${s.y}"), ("r", "5")]) }
-                            } }
-                            if lane.more > 0 { h.put("text", "", "and ${lane.more} more", [("x", "209"), ("y", "${lane.top + 52}")]) }
-                        }
-                    }
-                }
+                if g.seats.len() == 0 { return h.put("p", "sub", "No experiments yet.", [("id", "none")]) }
+                h.put("p", "sub", "Each sign is an experiment, the newest on the right. A line leads to what was built on it.", [("id", "sub")])
+                let lines: Vec<(str, str)> = if red.is_empty() { [] } else { [("way fell", "a mistake is passed on")] }
+                if g.seats.entries().any({ s => (k.ties.on.get_cloned(s.0) ?? []).any({ on => g.is_back(on, s.0) }) }) { lines.push(("way back", "builds on a later one")) }
+                h.signs(lines)
+                h.el("div", "", [("id", "canvas")]) { h => h.el("div", "", [("id", "map")]) { h =>
+                    h.raw(drawn_signs())
+                    h.days(p, look, g)
+                    h.lines(k.ties, g, red, at)
+                    for i in 0..g.lanes.len() { h.lane(p, look, k, g, signs, i, at) }
+                    // The script fills it with what the sign under the mouse says.
+                    h.el("div", "", [("id", "card"), ("hidden", "")]) { h => for part in ["q", "a", "s"] { h.put("p", part, "") } }
+                } }
             }
-            if at is .Some(id) { h.near(p, look, k, id, lanes) }
+            if at is .Some(id) { h.near(p, look, k, id) }
         }
     }
 }
 
-/// What the signs mean, and the lines.
-fn Html.signs(mut h: Html, id: str, lines: bool = false) {
-    h.el("p", "signs", [("id", id.clone())]) { h =>
-        for (sign, what) in [("good", "checked"), ("mend", "changed after the check"), ("said", "nobody checked it"), ("work", "at work"), ("open", "no answer"), ("bad", "a mistake")] { h.el("span", "", []) { h => h.icon(sign); h.say(what) } }
-        if lines { h.el("span", "", []) { h => h.put("i", "way", ""); h.say("the right one builds on the left one") } }
+/// What the signs mean, and the lines that need a word.
+fn Html.signs(mut h: Html, lines: Vec<(str, str)> = []) {
+    h.el("p", "signs", [("id", "legend")]) { h =>
+        for (sign, what) in [("good", "checked"), ("mend", "changed after the check"), ("said", "nobody checked it"), ("work", "at work"), ("open", "no answer"), ("bad", "a mistake"), ("ask", "waits for you")] { h.el("span", "", []) { h => h.icon(sign); h.say(what) } }
+        for (line, what) in lines { h.el("span", "", []) { h => h.put("i", line, ""); h.say(what) } }
     }
 }
 
 /// One experiment beside the graph: enough to see whether it is worth opening. Its ties lead along the graph.
-priv fn Html.near(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, lanes: str) {
+priv fn Html.near(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
     h.el("aside", "facts beside", [("id", "beside")]) { h =>
         h.el("div", "sec", []) { h =>
             h.put("h2", "", if id.kind() == .Question { "Question" } else { "Experiment" })
             h.put("span", "", "$id")
-            h.el("a", "icon close", [("href", lanes[0..lanes.len() - 1].clone()), ("title", "Close")]) { h => h.icon("close") }
+            h.el("a", "icon close", [("href", "graph"), ("title", "Close")]) { h => h.icon("close") }
         }
         h.put("h3", "", p.title(id))
         if p.result(id) is .Some(n) { h.wrote("", p, Voice.of(p, id), core.apart(p.text(n), 700).0, p.entry(n).by) } else { h.put("p", "none", "${p.unanswered(id)}.") }
@@ -60,120 +59,170 @@ priv fn Html.near(mut h: Html, p: core.Project, look: Look, k: Known, id: core.I
         h.el("section", "", []) { h =>
             let t = trust(p, look, k, id)
             if !t.1.is_empty() { h.fact("State") { h => h.sign(t); h.el("span", "", []) { h => h.names(p, id, t.1) } } }
-            h.ties(p, look, k, id, "${lanes}at=")
+            h.ties(p, look, k, id, "graph?at=")
         }
     }
 }
 
-/// How an experiment looks, as a card and as a dot.
-priv fn look_of(p: core.Project, look: Look, k: Known, id: core.Id) -> str {
-    std.text.join([name.clone() for (name, is) in [("fresh", look.is_news(p, id)), ("fell", k.doubts.contains("$id")), ("idea", p.state(id) == .Idea)] if is], " ")
-}
+/// A place from left to right, for an attribute.
+priv fn share(x: u64) -> str { "${x / 10}.${x % 10}%" }
 
-priv fn plain_words(text: str, most: u64) -> str { core.short(text.replace("**", "").replace("`", ""), most) }
-
-priv fn Html.lane(mut h: Html, p: core.Project, look: Look, k: Known, lane: core.Lane, open: Vec<core.Id>, early: bool, lanes: str, beside: Option<core.Id>) {
-    let id = lane.id
-    let whole = id == core.Id.project()
-    let (title, sign) = (if whole { "Without a question" } else { p.title(id) }, trust(p, look, k, id))
-    let others = core.listed(open.filter { q => q != id }).replace(" ", "")
-    h.el("div", if lane.folded { "lane folded" } else { "lane" }, [("id", "lane-$id")]) { h =>
-        h.el("hgroup", "", []) { h =>
-            // A click anywhere in a folded lane opens it. The dots lie above that.
-            h.link("", title, if lane.folded { "graph?open=${if others.is_empty() { "" } else { "$others," }}$id#lane-$id" } else if whole { "project" } else { "$id" })
-            if !whole { h.sign(sign) }
-            if !lane.folded && !early { h.link("u", "Fold", "graph${if others.is_empty() { "" } else { "?open=$others" }}") }
+/// Each day above the first sign of it, where there is room, and in a map of few days every three hours. In a narrow window fewer have it.
+priv fn Html.days(mut h: Html, p: core.Project, look: Look, g: core.Graph) {
+    h.el("svg", "", [("id", "days"), ("height", "24")]) { h =>
+        let (last, wide, narrow): ((str, str), u64, u64) = (("", ""), 0, 0)
+        let times = [p.entry(p.thread(id).opened).at for id in g.seats.keys()]
+        let is_short = times[times.len() - 1].ms - times[0].ms < 259_200_000
+        let seats = g.seats.values()
+        for i in 0..seats.len() {
+            let s = seats[i]
+            let now = (times[i].day(look.zone), if is_short { times[i].part(look.zone) } else { "" })
+            if now == last || i > 0 && s.x < wide { continue }
+            let tight = i > 0 && s.x < narrow
+            h.put("text", if tight { "tight" } else { "" }, if now.0 == last.0 { now.1.clone() } else { now.0.clone() }, [("x", share(s.x)), ("dx", "-7"), ("y", "12")])
+            last = now
+            wide = s.x + 84
+            if !tight { narrow = s.x + 150 }
         }
-        if lane.folded { return }
-        let at: (u64, u64) = (0, 0)
-        h.open("div")
-        for s in lane.seats {
-            while at.0 < s.row { h.shut("div"); h.open("div"); at = (at.0 + 1, 0) }
-            while at.1 < s.col { h.open("hr"); at.1 += 1 } // An empty place, as short as it can be written.
-            at.1 += 1
-            h.spot(p, look, k, s.id, "${lanes}at=${s.id}", beside is .Some(it) && it == s.id)
-        }
-        h.shut("div")
     }
 }
 
-priv fn Html.spot(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, to: str, on: bool) {
-    // Short tags: 500 cards make half of the page. What came out stands beside the graph after a click.
-    h.el("a", std.text.trim("${look_of(p, look, k, id)}${if on { " on" } else { "" }}"), [("href", to.clone())]) { h => h.icon(trust(p, look, k, id).0); h.put("span", "", core.short(p.title(id), 96)) }
-}
-
-/// A path with round corners. Where two corners are close together the curve is smaller. Steps are shorter to write than places.
-priv fn rounded(corners: Vec<(u64, u64)>) -> str {
-    let (path, last) = ("M${corners[0].0} ${corners[0].1}", 0i64)
-    for i in 1..corners.len() {
-        let (long, x, y) = step(corners[i - 1], corners[i])
-        let (next, to_x, to_y): (i64, i64, i64) = if i + 1 < corners.len() { step(corners[i], corners[i + 1]) } else { (0, 0, 0) }
-        let r = std.num.min(7, std.num.min(long, next) / 2)
-        path.push(if y == 0 { "h${x * (long - last - r)}" } else { "v${y * (long - last - r)}" })
-        if r > 0 { path.push("q${x * r} ${y * r} ${(x + to_x) * r} ${(y + to_y) * r}") }
-        last = r
+/// All lines in one drawing that is as wide as the map, so only its heights are pixels.
+priv fn Html.lines(mut h: Html, t: core.Ties, g: core.Graph, red: std.Set<str>, at: Option<core.Id>) {
+    h.el("svg", "", [("id", "lines"), ("height", "${g.height}"), ("viewBox", "0 0 1000 ${g.height}"), ("preserveAspectRatio", "none")]) { h =>
+        for (id, on) in t.on.entries() {
+            for from in on {
+                if !g.seats.contains(id) || !g.seats.contains(from) { continue }
+                let name = "$from-$id"
+                let is_near = at is .Some(it) && (from == it || id == it)
+                let class = if red.contains(name) { "fell" } else if is_near { "its" } else if g.seat(from).lane != g.seat(id).lane { "far" } else { "" }
+                h.put("path", "$class${if g.is_back(from, id) { " back" } else { "" }}".trim(), "", [("id", name), ("d", g.curve(g.seat(from), g.seat(id)))])
+            }
+        }
     }
-    path
 }
 
-/// How far it is from one corner to the next, and in which direction. Lines only go straight, so one of the two is 0.
-priv fn step(a: (u64, u64), b: (u64, u64)) -> (i64, i64, i64) {
-    let (x, y) = (b.0.to_i64() - a.0.to_i64(), b.1.to_i64() - a.1.to_i64())
-    let long = std.i64.abs(x + y)
-    (long, x / long, y / long)
+/// Whether an experiment stands right of one that builds on it. Then the line looks different, or it would say the opposite.
+priv fn core.Graph.is_back(g: core.Graph, on: core.Id, id: core.Id) -> bool { g.seats.contains(on) && g.seat(on).x > g.seat(id).x }
+
+priv fn core.Graph.is_free(g: core.Graph, y: u64, a: core.Seat, b: core.Seat) -> bool { !g.seats.values().any({ s => s.y == y && s.x > a.x && s.x < b.x }) }
+
+/// The line between two signs. In a row it changes its track where no other sign stands in its way.
+priv fn core.Graph.curve(g: core.Graph, one: core.Seat, other: core.Seat) -> str {
+    // Now and then somebody names a later one as the ground of an earlier one.
+    let (a, b) = if one.x <= other.x { (one, other) } else { (other, one) }
+    let long = b.x - a.x
+    if a.y == b.y { return if g.is_free(a.y, a, b) { "M${a.x} ${a.y}H${b.x}" } else { "M${a.x} ${a.y}C${a.x + 14} ${a.y - 13} ${b.x - 14} ${a.y - 13} ${b.x} ${a.y}" } }
+    let bend = if a.lane == b.lane { std.num.min(29, long) } else { long }
+    let (from, to) = if g.is_free(b.y, a, b) || !g.is_free(a.y, a, b) { (a.x, a.x + bend) } else { (b.x - bend, b.x) }
+    let soft = if a.lane == b.lane { bend * 7 / 10 } else { std.num.clamp(long / 2, 23, 87) }
+    "M${a.x} ${a.y}H${from}C${from + soft} ${a.y} ${if to > soft { to - soft } else { 0 }} ${b.y} $to ${b.y}H${b.x}"
+}
+
+/// A question with what came out, and beside it the signs of its experiments.
+priv fn Html.lane(mut h: Html, p: core.Project, look: Look, k: Known, g: core.Graph, signs: Map<core.Id, (str, str)>, i: u64, at: Option<core.Id>) {
+    let lane = g.lanes[i].clone()
+    let whole = lane.id == core.Id.project()
+    let to = if whole { "project" } else { "${lane.id}" }
+    h.el("div", "lane", [("id", "lane-${lane.id}")]) { h =>
+        h.el("a", "row", [("id", "at-${lane.id}"), ("href", to.clone())]) { h =>
+            if whole { h.put("i", "", "") } else { h.sign(trust(p, look, k, lane.id)) }
+            h.el("div", "", []) { h =>
+                h.put("div", "q", if whole { "Without a question" } else { core.short(p.title(lane.id), 200) })
+                if !whole { h.put("div", if p.result(lane.id) is .None { "a none" } else if k.doubts.contains("${lane.id}") { "a off" } else { "a" }, core.unmarked(gist(p, lane.id).0)) }
+            }
+        }
+        h.el("svg", "", [("id", "signs-${lane.id}"), ("height", "${lane.height}")]) { h =>
+            let seats = g.seats.entries().filter { s => s.1.lane == i }
+            // They cut the lines around each sign, also around one that steps back.
+            h.el("g", "", [("id", "gaps-${lane.id}")]) { h => for (_, s) in seats { h.put("circle", "", "", [("cx", share(s.x)), ("cy", "${s.y - lane.top}"), ("r", "10")]) } }
+            if lane.earlier > 0 { h.el("a", "", [("id", "earlier-${lane.id}"), ("href", to.clone()), ("aria-label", "${lane.earlier} earlier")]) { h => h.el("text", "", [("x", "-7"), ("y", "${lane.height / 2 + 4}")]) { h => h.say("+${lane.earlier}"); h.put("tspan", "tight", " earlier") } } }
+            for (id, s) in seats {
+                let (sign, state) = signs.get_cloned(id) ?? ("open", "")
+                h.el("a", if at == .Some(id.clone()) { "sign on" } else { "sign" }, [("id", "$id"), ("href", "graph?at=$id"), ("aria-label", "${core.short(p.title(id), 200)}\n${core.unmarked(gist(p, id).0)}\n$state")]) { h =>
+                    h.el("svg", "", [("x", share(s.x)), ("y", "${s.y - lane.top}")]) { h => h.put("circle", "", "", [("r", "11.5")]); h.put("use", "i-$sign", "", [("href", "#i-$sign")]) }
+                }
+            }
+        }
+    }
 }
 
 pub const GRAPH_CSS: str = r##"
-/* The graph. Its sizes are those of core/graph.blood. */
-#graph { min-width: 0; padding: 36px 32px 48px; overflow-x: auto; }
+/* The graph. The rows and the lines have their heights from core/graph.blood. */
+#graph { position: relative; min-width: 0; padding: 20px 32px 40px; container-type: inline-size; }
+#graph .signs { position: absolute; right: 32px; top: 30px; justify-content: flex-end; gap: 4px 16px; max-width: calc(100% - 360px); margin: 0; }
 .signs { display: flex; flex-wrap: wrap; gap: 4px 21px; margin: 12px 0 26px; font-size: 13px; line-height: 20px; color: var(--soft); }
 article > .signs { margin-top: 28px; }
 .signs span { display: flex; align-items: center; gap: 7px; }
-.signs .way { width: 22px; border-top: 1px solid var(--dot); }
-#canvas { position: relative; width: max-content; min-width: 100%; }
-.lane { position: relative; min-height: 102px; padding: 16px 0 0 206px; box-shadow: inset 0 1px var(--rule); }
-.lane.folded { height: 56px; min-height: 0; padding-top: 10px; }
-.lane hgroup { position: absolute; left: 0; top: 18px; width: 186px; padding-left: 24px; font-size: 13px; line-height: 18px; }
-.lane hgroup > a:first-child, .lane > div > a > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
-.lane hgroup > a:first-child { font-weight: 500; color: var(--ink); }
-.lane hgroup > i { position: absolute; left: 0; top: 1px; }
-.lane hgroup > .u { margin-top: 3px; font-size: 12.5px; color: var(--soft); }
-.folded hgroup > a:first-child { -webkit-line-clamp: 2; }
-.folded hgroup { position: relative; top: 0; margin-left: -206px; }
-.folded hgroup > a::after { content: ''; position: absolute; inset: -10px -2000px -10px 0; }
-.folded:hover hgroup > a::after { background: var(--hover); }
-.lane > div { display: flex; gap: 34px; height: 72px; margin-bottom: 14px; }
-.lane > div > * { flex: none; width: 212px; }
-.lane > div > hr { visibility: hidden; }
-.lane > div > a { display: flex; align-items: center; gap: 10px; border-radius: 11px; padding: 0 12px; font-size: 12.5px; line-height: 16px; color: var(--ink); background: var(--card); box-shadow: 0 0 0 1px var(--edge), 0 2px 8px #0000000f; }
-.lane > div > a:hover { background: var(--fill); }
-.lane > div > a.idea { background: none; box-shadow: none; border: 1px dashed var(--dot); }
-.lane > div > a.fell { box-shadow: 0 0 0 1px var(--bad); }
-.lane > div > a.on { box-shadow: 0 0 0 2px var(--need); }
-#lines { position: absolute; left: 0; top: 0; pointer-events: none; }
-#lines path { fill: none; stroke: var(--dot); stroke-width: 1.25; }
-#lines path.fell { stroke: var(--bad); stroke-width: 1.5; }
-#lines .far { opacity: 0; }
-#lines :is(.near, .its) { opacity: 1; stroke-width: 1.75; }
-#lines a { pointer-events: all; }
-#lines text { font-size: 12px; fill: var(--soft); }
-#lines circle { fill: var(--dot); stroke: var(--paper); stroke-width: 2; }
-#lines .fell circle { fill: var(--bad); }
-#lines .fresh circle { fill: var(--need); }
-#lines .idea circle { fill: var(--paper); stroke: var(--dot); stroke-width: 1; stroke-dasharray: 2 2; }
-#lines .pale, .lane .pale { opacity: .22; }
+.signs .way { width: 16px; border-top: 1.5px solid var(--dot); }
+.signs .fell { border-color: var(--bad); }
+.signs .back { border-top-style: dotted; }
+#map { --left: clamp(250px, 36%, 404px); position: relative; margin: 4px -12px 0; }
+#map svg { display: block; overflow: visible; }
+/* It covers what scrolls away under it. */
+#days { position: sticky; z-index: 1; top: 0; width: 100%; padding: 0 28px 0 calc(var(--left) + 28px); background: var(--paper); }
+#map text { font-size: 12px; fill: var(--dot); }
+#lines { position: absolute; left: calc(var(--left) + 28px); top: 24px; width: calc(100% - var(--left) - 56px); }
+#lines path { fill: none; stroke: light-dark(#a9adb5, #5d626b); stroke-width: 1.25; vector-effect: non-scaling-stroke; }
+#lines .far { stroke: light-dark(#d0d3d8, #383b41); }
+#lines :is(.near, .its) { stroke: var(--need); stroke-width: 1.75; }
+#lines .fell { stroke: var(--bad); stroke-width: 1.5; }
+#lines .back { stroke-dasharray: 1.5 4; }
+.lane { position: relative; display: grid; grid-template-columns: var(--left) minmax(0, 1fr); box-shadow: inset 0 1px var(--rule); }
+.lane > svg { width: calc(100% - 56px); margin-left: 28px; }
+.lane > .row { gap: 0 8px; margin: 1px 0 0; padding: 5px 0 5px 12px; }
+.lane .row > div > div { margin: 0; overflow: hidden; font-size: 13px; line-height: 20px; white-space: nowrap; text-overflow: ellipsis; }
+.lane .row .q { font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: inherit; color: var(--soft); }
+.lane .row .a { font-size: 14px; }
+.lane > svg > g circle { fill: var(--paper); }
+.sign { outline: none; }
+.sign circle { fill: transparent; stroke-width: 1.5; }
+.sign:is(:hover, :focus-visible, .on) circle { stroke: var(--need); }
+.sign .i-good { color: var(--good); }
+.aimed .sign:not(.near), .aimed #lines path:not(.near, .fell) { opacity: .32; }
+#card { position: absolute; z-index: 2; width: 340px; padding: 12px 14px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--edge), 0 12px 32px #0005; pointer-events: none; }
+#card .a { font-size: 14px; line-height: 21px; }
+#card .s { margin-top: 6px; color: var(--dot); }
+@container (max-width: 1040px) {
+  #map .tight { display: none; }
+  #graph .signs { position: static; justify-content: flex-start; max-width: none; margin-top: 10px; }
+}
+/* Where the panel leaves little room, the signs keep it, and the questions only show their own sign. */
+@container (max-width: 600px) {
+  #graph:has(+ .beside) #map { --left: 36px; }
+  #graph:has(+ .beside) .lane .row > div { display: none; }
+}
+@media (max-width: 1120px) { #graph:has(+ .beside) { padding-right: 460px; } }
+@media (max-width: 699px) {
+  #graph, #graph:has(+ .beside) { padding: 20px 18px 40px; }
+  #canvas { margin: 0 -18px; padding: 0 18px; overflow-x: auto; }
+  #map { width: 664px; }
+}
 "##
 
-/// Pointing at an experiment pales everything that it doesn't hang together with. Lines between two questions only show then.
+/// What somebody points at gets the one card of the page. Its lines come out, and the rest steps back.
 pub const GRAPH_JS: str = r##"
-const point = e => {
-  if (!$('#graph')) return
-  const its = a => a?.getAttribute('href').split('at=')[1]
-  const ways = all('#lines path').map(w => [w, ...w.id.split('-')]), name = its(e.target.closest?.('#canvas .lane > div > a, #lines a'))
-  const reach = (from, to) => { const all = new Set([name]); for (const n of all) for (const w of ways) if (w[from] === n) all.add(w[to]); return all }
-  const near = [reach(2, 1), reach(1, 2)], pale = (e, ...ends) => e.classList.toggle('pale', !!name && !near.some(set => ends.every(n => set.has(n))))
-  for (const c of all('#canvas .lane > div > a, #lines a')) pale(c, its(c))
-  for (const [w, a, b] of ways) w.classList.toggle('near', !pale(w, a, b) && !!name)
+let aimed // the sign, by its id, because the page swaps its parts
+const aim = id => {
+  aimed = id
+  const map = $('#map'), card = $('#card'), sign = map && id && $('#' + id, map)
+  if (!map || !sign && card.hidden) return
+  const near = new Set([id])
+  for (const l of all('#lines path', map)) {
+    const ends = l.id.split('-'), its = !!sign && ends.includes(id)
+    l.classList.toggle('near', its)
+    if (its) for (const e of ends) near.add(e)
+  }
+  for (const s of all('.sign', map)) s.classList.toggle('near', near.has(s.id))
+  map.classList.toggle('aimed', !!sign)
+  card.hidden = !sign
+  if (!sign) return
+  sign.getAttribute('aria-label').split('\n').forEach((say, i) => { card.children[i].textContent = say })
+  const at = box(sign), room = box(map), high = card.offsetHeight, below = at.bottom + 8 + high < box($('#scroll')).bottom
+  card.style.left = Math.max(0, Math.min(at.x + at.width / 2 - room.x - 170, room.width - 340)) + 'px'
+  card.style.top = (below ? at.bottom + 8 : at.top - 8 - high) - room.y + 'px'
 }
-for (const kind of ['mouseover', 'focusin']) document.addEventListener(kind, point)
+// The page can move under the mouse while the keyboard is on a sign.
+for (const kind of ['mouseover', 'focusin']) document.addEventListener(kind, e => aim((e.target.closest?.('.sign') ?? $('.sign:focus-visible'))?.id))
+for (const kind of ['mouseout', 'focusout']) document.addEventListener(kind, e => e.relatedTarget || aim())
 "##

@@ -494,7 +494,8 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
 
 /// What a chat hasn't heard of yet: whatever others wrote into the threads it works on or around them, and
 /// anything wrong under its own work. One line for every entry, with its number and whether it is for this chat: a call, an answer
-/// to it, a word of the owner, a doubt about its work, or something in the experiment that it works on.
+/// to it, a word of the owner, a doubt about its work, or something in the experiment that it works on. What was taken back is none, but
+/// whoever was shown words of the owner hears that they don't hold any more.
 pub fn Project.news(p: Project, call: Call) -> Vec<(u64, str, bool)> {
     let .Some(chat) = call.by.chat() else { return [] }
     let me = By.Agent { chat: chat.clone() }
@@ -506,7 +507,13 @@ pub fn Project.news(p: Project, call: Call) -> Vec<(u64, str, bool)> {
     let news: Vec<(u64, str, bool)> = []
     for e in p.entries {
         let is_called = p.called(e.n).contains(chat)
-        if e.n <= call.heard && !is_called { continue }
+        if e.n <= call.heard && !is_called || p.is_gone(e.n) { continue }
+        if e.what is .TakenBack { post, .. } && e.by.is_owner() {
+            // A long word is shown cut, and one with a call can have reached a helper: neither is written down as seen.
+            let n = p.thread(e.thread).posts[post - 1]
+            let called = calls(p.text(n))
+            if seen.contains(n) || (p.is_near(e.thread, mine) || called.contains(chat)) && (p.text(n).len() > 100 || !called.is_empty()) { news.push((e.n, "the owner took back ${e.thread}.$post, do not act on it", true)); continue }
+        }
         let near = match e.what {
             .Answered { .. } | .Note { .. } | .Asked { .. } | .Mark { .. } | .Result { .. } | .Judged { broken: true, .. } if mine.contains(e.thread) => true,
             .ReadEnd => mine.contains(e.thread) && p.checked_since(e.n) is .Some(_),

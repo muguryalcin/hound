@@ -21,10 +21,10 @@ fn Html.rounds(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, 
     let late = if look.most != std.u64.MAX && all.len() > 6 { std.num.max(from, all.len() - 3) } else { from }
     h.el("section", "", [("id", "went")]) { h =>
         h.put("h2", "", if id.kind() is .Experiment | .Run { "How it went" } else { "Talk" })
-        h.lanes(p, id, all, sums)
         if late > from {
             h.el("details", "long", [("id", "earlier")]) { h =>
                 h.el("summary", "", []) { h => h.say("${core.some(late, "earlier step")}"); if is_fresh.slice(from, late).contains(true) { h.put("i", "dot", "", [("title", "new since you were here")]) } }
+                h.lanes(p, id, all, sums)
                 h.older(id, from)
                 for i in from..late { h.round(p, look, k, id, v, room, shown, all[i], sums[i].say, is_fresh[i], false) }
             }
@@ -119,8 +119,10 @@ priv fn Html.happened(mut h: Html, p: core.Project, look: Look, k: Known, id: co
     h.el("div", "one s", [("id", "${p.name(small[0])}")]) { h =>
         // Others may point at each of them.
         for n in small.slice(1, small.len()) { h.put("a", "", "", [("id", "${p.name(n)}")]) }
-        let say = p.did(core.Post { n: small[0], weight: x.weight, id: id.clone(), all: small.clone() })
-        h.names(p, id, core.capital(say))
+        // Its card has the words, and stands on the page of its own thread.
+        for n in small { if k.waiting.contains(n) { h.link("u", "Answer it above", "${p.entry(n).thread}#need-${p.name(n)}") } }
+        let rest = small.filter { n => !k.waiting.contains(n) }
+        if !rest.is_empty() { h.names(p, id, core.capital(p.did(core.Post { n: rest[0], weight: x.weight, id: id.clone(), all: rest }))) }
         h.undo(p, small.filter { n => p.result(id) != .Some(n) && !(p.entry(n).what is .View) })
     }
     for n in small { h.replies(p, look, id, v, room, n) }
@@ -201,7 +203,7 @@ fn Html.entry(mut h: Html, p: core.Project, look: Look, id: core.Id, v: Voice, n
     if e.what is .Result { runs, file, .. } && (!runs.is_empty() || file is .Some(_)) { h.el("div", "s dim", []) { h => if !runs.is_empty() { h.names(p, id, "from ${core.listed(runs)}") }; h.kept(p, n) } }
     if e.by != .Owner || !(e.what is .Note | .Mark | .Answered) { return }
     if p.seen_by(n, look.now, look.zone) is .Some(seen) { h.el("div", "saw", []) { h => h.names(p, id, seen) } }
-    else { h.el("div", "s dim", []) { h => h.say("${readers(p, e.thread, p.hearers(e.thread, p.text(n)))} · "); h.button("bare", "Take it back", ["undo", "${p.name(n)}"]) } }
+    else { h.el("div", "s dim", []) { h => h.say("${readers(p, e.thread, p.hearers(e.thread, p.text(n), .Some(look.now)))} · "); h.button("bare", "Take it back", ["undo", "${p.name(n)}"]) } }
 }
 
 /// The file that an answer goes with.
@@ -210,9 +212,10 @@ fn Html.kept(mut h: Html, p: core.Project, n: u64) {
 }
 
 /// Who gets to see what is written, and when.
-priv fn readers(p: core.Project, id: core.Id, chats: Vec<core.Id>) -> str {
-    let all = [p.known_as(.Agent { chat: c.clone() }, id) for c in chats]
-    if all.is_empty() { "The next agent that works here sees it" } else { "${core.either(all, 2)} ${if all.len() == 1 { "sees" } else { "see" }} it with the next command" }
+priv fn readers(p: core.Project, id: core.Id, all: Vec<core.Id>) -> str {
+    if all.is_empty() { return "The next agent that works here sees it" }
+    let name = p.known_as(.Agent { chat: all[0].clone() }, id).split(" ")[0].clone()
+    if all.len() == 1 { "$name sees it with the next command" } else { "$name and ${core.some(all.len() - 1, "other")} see it with their next command" }
 }
 
 /// A text with its first lines, and the rest behind "show all".
@@ -294,13 +297,50 @@ fn Html.beside(mut h: Html, p: core.Project, look: Look, id: core.Id, v: Voice, 
 
 /// Where the owner writes, to everybody who works here, or about what is open beside the text.
 fn Html.write(mut h: Html, p: core.Project, look: Look, id: core.Id, to: Option<Aim>) {
-    // Typing @ shows them, and a click calls one.
-    let near = p.hearers(id, "")
     let (command, hint): (Vec<str>, str) = if to is .Some(a) { (a.command.clone(), a.hint.clone()) } else { (["note", "$id"], if id == core.Id.project() { "Write to every agent of this project" } else { "Write to the agents that work here" }) }
     h.el("form", "write", [("id", "write${if to is .Some(_) { "-to" } else { "" }}"), ("data-do", words(command))]) { h =>
-        h.el("span", "calls", []) { h => for c in near.slice(0, std.num.min(6, near.len())) { h.put("button", "", p.known_as(.Agent { chat: c.clone() }, id), [("type", "button"), ("data-call", "@$c ")]) } }
+        // Typing @ shows them, and a click calls one.
+        h.el("span", "calls", []) { h => for c in p.hearers(id, "") { h.put("button", "", p.known_as(.Agent { chat: c.clone() }, id), [("type", "button"), ("data-call", "@$c ")]) } }
         h.field(hint)
-        h.put("small", "", if id == core.Id.project() { "Agents at work see it with their next command, later ones when they begin an experiment. It holds until you take it back." } else { readers(p, id, near) })
+        h.put("small", "", if id == core.Id.project() { "Agents at work see it with their next command, later ones when they begin an experiment. It holds until you take it back." } else { readers(p, id, p.hearers(id, "", .Some(look.now))) })
+    }
+}
+
+/// A question to the owner, by its first post, and what they said to it.
+@derive(Copy)
+struct Card { n: u64, answer: Option<u64> = .None }
+
+/// What waits for the owner, and what they answered since their last visit as long as no agent has seen that. So a card that was
+/// answered turns into a line in its place. What stops an agent comes first, then the latest.
+fn cards(p: core.Project, look: Look, k: Known) -> Vec<Card> {
+    let all = [Card { n } for n in k.waiting]
+    for e in p.entries {
+        let .Answered { on, .. } = e.what else { continue }
+        if e.by != .Owner || p.is_gone(e.n) || !look.is_since(e.at) || p.first_seen(e.n) is .Some(_) { continue }
+        let m = p.post_at(on) ?? continue
+        // A yes to an answer or an idea had no card.
+        let n = p.chain_of(m)[0]
+        if p.is_gone(n) || p.entry(m).what is .Result || k.waiting.contains(n) { continue }
+        all.retain { c => c.n != n }
+        all.push(Card { n, answer: .Some(e.n) })
+    }
+    all.sort_by { a, b => std.Ord.cmp((p.entry(b.n).what is .Asks, b.n), (p.entry(a.n).what is .Asks, a.n)) }
+    all
+}
+
+fn Html.card(mut h: Html, p: core.Project, look: Look, c: Card, away: bool = false) {
+    let .Some(m) = c.answer else { return h.ask(p, look, c.n, away) }
+    let (e, said) = (p.entry(m), core.capital(core.short(p.text(m), 200)))
+    // Whoever asked waits for it. Others may see it first.
+    let near = p.hearers(e.thread, p.text(m), .Some(look.now))
+    let asked = near.filter { chat => p.entry(p.wants(c.n)).by.chat() == .Some(chat.clone()) }
+    let end = if [".", "?", "!"].any({ x => said.ends_with(x) }) { "" } else { "." }
+    h.el("div", "said", [("id", "need-${p.name(c.n)}"), ("title", core.short(p.text(p.wants(c.n)), 200))]) { h =>
+        h.face(p, e.by, e.thread)
+        h.el("div", "", []) { h =>
+            h.say("You said: $said$end ${readers(p, e.thread, if asked.is_empty() { near } else { asked })}. ")
+            h.button("bare", "Take it back", ["undo", "${p.name(m)}"])
+        }
     }
 }
 

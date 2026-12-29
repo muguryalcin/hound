@@ -128,7 +128,7 @@ which experiment was last worked on in each copy.
     `--fixed last` is the last run of the experiment in this folder since the last word there. It has to have ended well, and if somebody
     else can have run something there since, hound names the runs and refuses. In a copy "c1 or a helper" counts as one.
   - After two answers from each side it is the owner's turn, whatever was said last. `--fixed` is always possible.
-  - A note of the owner stays until they take it back. What an agent answered with `--fixed` is only shown short, with `(done: q1.19)`.
+  - A note of the owner stays until they take it back. Then no agent hears of it any more, and one that was shown it hears that it doesn't hold. What an agent answered with `--fixed` is only shown short, with `(done: q1.19)`.
 - **What somebody saw.** When an answer shows an agent the owner's words for the first time, hound writes that down as an
   entry. It means shown, not understood. The words are shown whole up to 1,000 characters. Longer ones are cut, with the command that
   shows the rest, and count as shown only after that. Words that no agent was shown yet are the turn of the next one that works there.

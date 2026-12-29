@@ -257,7 +257,7 @@ test "whom the owner calls has the turn, and nobody else" {
     d.did("note e1 'something else'")?
     d.runs("e1", "r3", "python other.py", 0)?
     assert d.type("check").contains("YOUR TURN\ne1.6") && d.type("show e1").contains("e1.7 waits for you") && d.waited("c2", "e1", 99) == "it is your turn in e1"
-    assert listed(d.project.hearers(Id.new(.Experiment, 1), "nothing")) == "c2, c1" && listed(d.project.hearers(Id.new(.Experiment, 1), "@c1 this")) == "c1, c2"
+    assert listed(d.project.hearers(Id.new(.Experiment, 1), "nothing")) == "c2, c1" && listed(d.project.hearers(Id.new(.Experiment, 1), "@c1 this")) == "c1"
     assert d.as("c1", "answer e1.6 'it is the new one'").starts_with("NO only the owner answers this")
     assert d.as("c2", "answer e1.6 'it is the new one now'").contains("answer on e1.6: it is")
     assert !d.type("check").contains("YOUR TURN") && !d.type("show e1").contains("waits for you")
@@ -449,4 +449,57 @@ test "--fixed last never takes the run of somebody else, or of somebody who can 
     assert d.last("", [first, first + 2, named], "c1?") == "r12" && d.last("", [first, first + 2], "c1?").starts_with("NO ") && d.last("", [first, first + 2, named]).starts_with("NO ")
     d.tried_by(13, "c2")?
     for who in ["c1", "c1?", "c2"] { assert d.last("", [first, first + 2, named, named + 2], who).contains(", r13 (") }
+}
+
+test "what the owner took back reaches no agent, and who has read it hears that it doesn't hold" {
+    let d = read_day()?
+    worked(d.as("c1", "check"))?
+    worked(d.as("", "note e1 'please delete the old folder, now'"))?
+    let note = d.project.name(d.project.entries.len())
+    worked(d.as("", "undo $note"))?
+    assert d.as("c1", "check") == "nothing new"
+    worked(d.as("", "note e1 'please delete the new folder, now'"))?
+    let second = d.project.name(d.project.entries.len())
+    assert d.as("c1", "check").contains("please delete the new folder, now")
+    worked(d.as("", "undo $second"))?
+    assert d.as("c1", "check") == "NEWS\nthe owner took back $second, do not act on it"
+    assert d.as("c1", "check") == "nothing new" && !d.as("c2", "check").contains("took back")
+    // Of long words an agent is shown only the beginning, and that isn't written down as seen.
+    worked(d.as("", "note e1 'please delete the new folder, ${"and all that is in it, ".repeat(60)}now'"))?
+    let (n, long) = (d.project.entries.len(), d.project.name(d.project.entries.len()))
+    assert d.as("c1", "tag e1 two").contains("please delete the new folder, and") && !d.project.shown_to(.Some(Id.new(.Chat, 1))).contains(n)
+    worked(d.as("", "undo $long"))?
+    assert d.as("c1", "check") == "NEWS\nthe owner took back $long, do not act on it"
+    // Who was called hears it wherever they work, and words on the project hold for everybody.
+    worked(d.as("c2", "new 'another one' --own 'to see it' -u 'We want to know whether it works, so we try it once more and look.'"))?
+    for begin in ["note e1 '@c2", "note project '"] {
+        worked(d.as("", "$begin please delete it, ${"and all that is in it, ".repeat(60)}'"))?
+        let word = d.project.name(d.project.entries.len())
+        assert d.as("c2", "check").contains("please delete it")
+        worked(d.as("", "undo $word"))?
+        assert d.as("c2", "check").contains("the owner took back $word, do not act on it")
+    }
+    // A short call can have reached a helper without a word about it.
+    worked(d.as("", "note e1 '@c1 please delete it'"))?
+    let call = d.project.name(d.project.entries.len())
+    worked(d.as("", "undo $call"))?
+    assert d.as("c1", "check").contains("the owner took back $call, do not act on it")
+}
+
+test "a mistake that can wait is kept as look" {
+    let d = read_day()?
+    assert !d.mark("r1:1", "It can wait: \"0.71\" is old", "mistake", "0.71").contains("kept as look")
+    for text in ["Can wait, only looks wrong", "Can wait: the title is short"] {
+        let said = d.mark("r1:1", text, "mistake", "0.71")
+        assert said.contains("  look on r1:1") && said.ends_with("\nkept as look: what can wait is no mistake")
+    }
+    assert !d.mark("r1:1", "Can waiting birds be counted twice? They are", "mistake", "0.71").contains("kept as look")
+}
+
+test "the first answer reminds the agent to ask the owner, unless a question of it waits already" {
+    let d = day()?
+    assert d.type("done e1 'The leak drops to 0.12 bits' --runs r1").contains("\nfor owner   does something wait for their yes?") && !d.type("done e1 'The leak drops to 0.13 bits' --runs r1").contains("for owner")
+    let t = day()?
+    t.did("ask e1 'which split?'")?
+    assert !t.type("done e1 'The leak drops to 0.12 bits' --runs r1").contains("for owner")
 }

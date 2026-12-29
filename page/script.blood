@@ -5,7 +5,9 @@ pub const JS: str = r##"'use strict'
 const all = (q, at = document) => [...at.querySelectorAll(q)], $ = (q, at = document) => at.querySelector(q), url = () => location.pathname + location.search
 let shown = document.cloneNode(true) // the page as the server last wrote it
 let turn = new AbortController() // ends what still waits for the page before
-let sent = false, here = url(), part = location.hash // the step of the browser's history that is shown
+let sent = '', here = url(), part = location.hash // the step of the browser's history that is shown
+let opened = false // whether the step before is this page without what stands beside it
+let typing // what somebody looks for, a moment after the last letter
 const busy = new Set() // what is on its way
 const MENUS = ':is(.more, .menu)[open]'
 // What lies over the page: menus, and in a narrow window the details.
@@ -58,14 +60,15 @@ function hold(room) {
     }
   }
 }
-// Where somebody is on a page, and what they unfolded there, goes into this step of the browser's history. Back, forward and loading the
+// Where somebody is on a page, which row they were on, and what they unfolded there, goes into this step of the browser's history. Back, forward and loading the
 // page again lead to the same place. A view says late how high it is, so that is kept too.
-const place = () => { if (url() === here && location.hash === part) history.replaceState({ top: $('#scroll')?.scrollTop, high: all('#views iframe').map(f => f.style.height), open: all('#scroll details[open][id]:not(.more)').map(d => d.id) }, '') }
-const resume = () => {
-  const was = history.state
+const place = () => { if (url() === here && location.hash === part) history.replaceState({ top: $('#scroll')?.scrollTop, row: document.activeElement.closest('#scroll .row')?.id, high: all('#views iframe').map(f => f.style.height), open: all('#scroll details[open][id]:not(.more)').map(d => d.id) }, '') }
+const resume = stay => {
+  const was = !stay && history.state
   if (was) {
     for (const id of was.open) document.getElementById(id)?.setAttribute('open', '')
     all('#views iframe').forEach((f, i) => { f.style.height ||= was.high?.[i] })
+    if (was.row) document.getElementById(was.row)?.focus({ preventScroll: true })
     $('#scroll')?.scrollTo(0, was.top)
   }
   part = location.hash
@@ -82,9 +85,19 @@ function put(held, live) {
   if (same && same !== document.activeElement) {
     same.focus({ preventScroll: true })
     same.setSelectionRange(held.at, held.at)
+    offer(same)
   // What it answered is over. The words stay in sight, but Enter must not send them to everybody.
   } else if (!same && live && held.text && !busy.size && room && !room.value) { room.value = held.text; keep(room) }
 }
+
+// The names that go on with what somebody typed behind an @, the first of them chosen.
+function offer(f) {
+  const typed = f.value.slice(0, f.selectionStart).match(/(?:^|\s)@(\w*)$/)?.[1].toLowerCase(), names = all('.calls button', f.form)
+  f.form.classList.toggle('calling', typed !== undefined)
+  for (const b of names) b.hidden = !b.textContent.toLowerCase().split(' ').some(w => w.startsWith(typed))
+  choose(names, names.find(b => !b.hidden))
+}
+const choose = (names, one) => { for (const b of names) b.classList.toggle('on', b === one) }
 
 function swap(next, live) {
   const at = $('#main').dataset.at, top = $('#scroll').scrollTop, f = document.activeElement, out = $('#out'), picked = all('.pick:checked').map(b => b.value)
@@ -101,9 +114,11 @@ function swap(next, live) {
   for (const b of all('.pick')) b.checked = picked.includes(b.value)
   if ($('#out')) $('#out').scrollTop = out && up !== false ? up : 1e9
   all('#views iframe').forEach(feed)
-  if (sent) $('#write')?.scrollIntoView({ block: 'nearest' })
+  if (sent === 'write-to') $('#beside')?.scrollTo(0, 1e9)
+  else if (sent) $('#write')?.scrollIntoView({ block: 'nearest' })
   else if (settle) settle()
-  sent = false
+  aim(aimed)
+  sent = ''
 }
 // `held`: what stays new on this page, as when it was opened.
 async function get(to, held, signal) {
@@ -111,19 +126,26 @@ async function get(to, held, signal) {
   if (!page.ok || !page.headers.get('Content-Type').startsWith('text/html')) throw page
   return new DOMParser().parseFromString(await page.text(), 'text/html')
 }
+const TO = /[?&]to=/
 async function go(to, back) {
+  clearTimeout(typing)
   if (!back) place()
   here = '' // so a step back or forward before it is there loads the right page
   turn.abort()
   const mine = turn = new AbortController(), { seen } = document.body.dataset, held = seen.startsWith(to.pathname.split('/').at(-1) + ':') ? seen : ''
   try {
     const next = await get(to.pathname + to.search, held, mine.signal)
-    if (!back) history.pushState(null, '', to)
+    // The next words of a search and another comment beside the text take the place of the one before.
+    const same = to.pathname === location.pathname, again = same && (to.pathname.endsWith('/find') || TO.test(location.search)), closed = back && opened
+    if (!back) history[again ? 'replaceState' : 'pushState'](null, '', to)
+    opened = !back && TO.test(to.search) && (again ? opened : same)
     here = url()
     for (const card of over()) card.open = false
     swap(next)
-    there()
-    resume()
+    if (!$('#found')) $('#find input').value = ''
+    else if (again) $('#scroll').scrollTop = 0
+    if (!closed) there()
+    resume(closed)
     follow(mine.signal)
   } catch { if (!mine.signal.aborted) location = to }
 }
@@ -173,15 +195,24 @@ document.addEventListener('submit', e => {
   if (!e.target.dataset.do) return
   e.preventDefault()
   const field = $('textarea', e.target), text = field.value.trim()
-  if (text) { sent = e.target.id === 'write'; send(e.target, [...JSON.parse(e.target.dataset.do), text], field) }
+  if (text) { sent = e.target.id; send(e.target, [...JSON.parse(e.target.dataset.do), text], field) }
 })
 document.addEventListener('input', e => {
+  if (e.target.matches('#find input')) {
+    clearTimeout(typing)
+    const words = e.target.value.trim()
+    // A name such as e54 waits for Enter, because it leads straight to its page.
+    if (words.length > 2 && !/^[a-z]\d+([.:]\d+)?$/i.test(words)) typing = setTimeout(() => go(new URL('find?q=' + encodeURIComponent(words), location)), 150)
+    return
+  }
   const f = e.target.closest('form[data-do] textarea')
   if (!f) return
   keep(f)
   $('output', f.form)?.remove()
-  f.form.classList.toggle('calling', /(^|\s)@\w*$/.test(f.value.slice(0, f.selectionStart)))
+  offer(f)
 })
+// The names go when the cursor leaves the @, or a click on one would replace all the words between.
+document.addEventListener('selectionchange', () => document.activeElement.form?.matches('.calling') && offer(document.activeElement))
 document.addEventListener('pointermove', e => { hand = [e.clientX, e.clientY] }, { passive: true })
 document.addEventListener('click', e => {
   const button = e.target.closest('button'), menu = e.target.closest('.more, .menu'), a = e.target.closest('a[href]')
@@ -195,31 +226,53 @@ document.addEventListener('click', e => {
     return f.focus()
   }
   if (button?.dataset.read) return fetch('seen?' + button.dataset.read, { method: 'POST' }).then(() => { document.body.dataset.seen = ''; go(location, true) })
+  // It has its field only once this click has opened it.
+  const start = e.target.closest('.start > summary')
+  if (start) setTimeout(() => $('textarea', start.parentNode).focus())
   if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
   const to = new URL(a.getAttribute('href'), location), its = to.pathname.slice(0, to.pathname.lastIndexOf('/') + 1)
   if (to.origin !== location.origin || its === '/' || !location.pathname.startsWith(its)) return
   if (to.pathname + to.search === url() && to.hash) return to.hash === location.hash && there()
   e.preventDefault()
+  if (opened && a.matches('.close')) {
+    if (here) history.back()
+    here = '' // so a second click goes no further
+    return
+  }
   go(to)
 })
 document.addEventListener('keydown', e => {
-  const plain = !e.metaKey && !e.ctrlKey && !e.altKey, field = e.target.closest('textarea'), input = e.target.closest('textarea, input:not(.pick)')
+  const plain = !e.metaKey && !e.ctrlKey && !e.altKey, field = e.target.closest('textarea'), input = e.target.closest('textarea, input:not(.pick)'), rows = all('#scroll .row').filter(r => r.checkVisibility())
+  const names = field?.form.matches('.calling') ? all('.calls button:not([hidden])', field.form) : [], one = names.findIndex(b => b.matches('.on'))
+  if (names.length && plain && !e.shiftKey && !e.isComposing && ['Enter', 'Tab', 'ArrowDown', 'ArrowUp', 'Escape'].includes(e.key)) {
+    e.preventDefault()
+    if (e.key === 'Escape') field.form.classList.remove('calling')
+    else if (e.key.startsWith('Arrow')) choose(names, names.at((one + (e.key === 'ArrowDown' ? 1 : -1)) % names.length))
+    else names[one].click()
+    return
+  }
+  if (plain && !e.isComposing && e.target.matches('#find input') && rows.length && (e.key === 'ArrowDown' || e.key === 'Enter' && new URLSearchParams(location.search).get('q') === input.value.trim())) {
+    e.preventDefault()
+    rows[0].focus()
+    if (e.key === 'Enter') rows[0].click()
+    return
+  }
   if (field && plain && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); field.form.requestSubmit() }
   if (e.key === 'Escape') {
     const card = over()[0]
     return card ? card.open = false : input?.value ? input.blur() : $('.close')?.click()
   }
-  if (e.key === 'k' && (e.metaKey || e.ctrlKey) || e.key === '/' && plain && !input) { e.preventDefault(); return $('#find input').focus() }
+  if (e.key === 'k' && (e.metaKey || e.ctrlKey) || e.key === '/' && plain && !input) { e.preventDefault(); return $('#find input').select() }
   if (!plain || input) return
-  const rows = all('#scroll .row'), at = rows.indexOf(document.activeElement)
-  if (e.key === 'j') rows[at + 1]?.focus()
-  else if (e.key === 'k') rows[at - 1]?.focus()
+  const at = rows.indexOf(document.activeElement), step = { j: 1, k: -1, ...at >= 0 && { ArrowDown: 1, ArrowUp: -1 } }[e.key]
+  if (step) { e.preventDefault(); rows[at + step]?.focus() }
 })
 const there = () => { // a link can lead into something that is folded, or to one line of a long text
   const e = document.getElementById(decodeURIComponent(location.hash.slice(1))), line = $(':is(#out, #text) .at')
   for (let d = e?.closest('details'); d; d = d.parentNode.closest('details')) d.open = true
   ;(line && (!e || e.contains(line)) ? line : e)?.scrollIntoView({ block: 'center' })
   if (!e && /^#\d+$/.test(location.hash) && !location.search.includes('at=')) location.search = '?at=' + location.hash.slice(1) // a step of a chat that isn't on the page
+  if (!e) $('#map .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   beside()?.focus({ preventScroll: true })
 }
 for (const what of ['scrollend', 'toggle']) addEventListener(what, place, true)

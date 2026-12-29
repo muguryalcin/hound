@@ -38,8 +38,8 @@ class Page:
         self.mouse("mouseMoved", at := self.middle(of))
         self.click(at)
     def type(self, text): self.chrome.ask("Input.insertText", self.tab, text=text)
-    def key(self, key, code, text=""):
-        for kind in "keyDown", "keyUp": self.chrome.ask("Input.dispatchKeyEvent", self.tab, type=kind, key=key, code=key, windowsVirtualKeyCode=code, text=text if kind == "keyDown" else "")
+    def key(self, key, code, text="", modifiers=0):
+        for kind in "keyDown", "keyUp": self.chrome.ask("Input.dispatchKeyEvent", self.tab, type=kind, key=key, code=key, windowsVirtualKeyCode=code, modifiers=modifiers, text=text if kind == "keyDown" else "")
     def answered(self):
         """The posts that got an answer from the owner."""
         return [e["what"]["on"] for e in map(json.loads, self.record.read_text().splitlines()[1:]) if e["what"]["kind"] == "answered" and e["by"]["who"] == "owner"]
@@ -92,9 +92,60 @@ def words_in_find(p, agent):
     p.open("/roles/e2")
     p.press("document.querySelector('#find input')")
     p.type("birds at ni")
+    if not p.until("!!document.querySelector('#found .row')"): return "words in Find show nothing before Enter"
     ask(agent, "owls")
-    p.until(f"{CARDS}.length")
+    p.until("!!document.querySelector('#nav-now small')")
     if (now := p.run("[document.querySelector('#find input').value, document.activeElement.tagName]")) != ["birds at ni", "INPUT"]: return f"after an entry of an agent Find has {now[0]!r}, and the cursor is in {now[1]}"
+    p.type("ght")
+    if not p.until("document.querySelector('#found h1').innerText === 'birds at night'"): return "more letters don't change the results"
+    p.run("history.back()")
+    if not p.until("location.pathname === '/roles/e2' && !document.querySelector('#found') && !document.querySelector('#find input').value"): return "one step back doesn't leave the search"
+    for words in "rain", "light":
+        p.key("k", 75, modifiers=4)
+        p.type(words)
+        if not p.until(f"document.querySelector('#found h1')?.innerText === '{words}' && !!document.querySelector('#found .row')"): return f"after Cmd+K and {words!r} Find has {p.run('document.querySelector(\"#find input\").value')!r}"
+    first = p.run("document.querySelector('#found .row').getAttribute('href').split('#')[0]")
+    p.key("Enter", 13, "\r")
+    if not p.until(f"location.pathname === '/roles/{first}' && !document.querySelector('#find input').value"): return "Enter doesn't open the first result"
+
+def half_a_name(p, agent):
+    said = lambda: [e["what"].get("text") for e in map(json.loads, p.record.read_text().splitlines()[1:]) if e["by"]["who"] == "owner"]
+    field = "document.querySelector('#write textarea')"
+    p.open("/roles/e2")
+    p.run(f"{field}.focus()")
+    p.type("@")
+    if (now := p.run("document.querySelectorAll('#write .calls button:not([hidden])').length")) != 4: return f"@ shows {now} names instead of 4"
+    p.type("le")
+    p.key("Enter", 13, "\r")
+    if (now := p.run(f"{field}.value")) != "@c1 " or said(): return f"Enter behind half a name leaves {now!r} in the field, and the record has {said()}"
+    p.type("look at the owls @zz")
+    p.key("Enter", 13, "\r")
+    if not until(said): return "Enter doesn't send once no name fits"
+    if not p.until("document.querySelector('#went').innerText.includes('@Lead look at the owls')"): return "the call doesn't have the name of the agent"
+    p.type("@c1 the second point is wrong, ask @che")
+    if not p.until("!!document.querySelector('#write.calling')"): return "the names don't open behind the second @"
+    for _ in range(28): p.key("ArrowLeft", 37, "")
+    if not p.until("!document.querySelector('#write.calling')"): return "the names stay open when the cursor leaves the @, and Enter would eat words"
+
+def closed_is_closed(p, agent):
+    top = "document.querySelector('#scroll').scrollTop"
+    p.open("/roles/project")
+    p.press("document.querySelector('a[href=\"q1\"]')")
+    p.until("location.pathname === '/roles/q1'")
+    p.press("document.querySelector('#at-e2')")
+    # The numbers of the runs come a moment later and move what stands below them.
+    p.until("location.pathname === '/roles/e2' && !!document.querySelector('#plots')")
+    p.press("document.querySelector('#comments-over summary')")
+    p.press("document.querySelector('#comments-over .mark')")
+    if not p.until("!!document.querySelector('.beside')"): return "a click on a comment doesn't open it"
+    p.press("document.querySelector('.beside [title=\"the next one\"]')")
+    p.until("location.search.endsWith('e2.12')")
+    p.run(f"{top} = 300")
+    p.key("Escape", 27)
+    if not p.until("!document.querySelector('.beside') && !location.search"): return "Escape doesn't close the comment"
+    if (now := p.run(top)) != 300: return f"closing a comment moves the page from 300 to {now} px"
+    p.run("history.back()")
+    if not p.until("location.pathname === '/roles/q1'"): return f"back from a closed comment leads to {p.run('location.href')}"
 
 def what_is_read_stays(p, agent):
     # Half a message is in the field at the end, and the owner has scrolled up to read the answer again.
@@ -125,6 +176,41 @@ def two_ask_at_once(p, agent):
     time.sleep(.3)
     if p.answered(): return f"a click right after the second move answered {p.answered()}"
 
+def answered_in_its_place(p, agent):
+    for bird in "owls", "ducks": ask(agent, bird)
+    p.open("/roles/")
+    first, second = p.run(f"{CARDS}.map(c => c.id)")
+    line = f"document.getElementById('{first}')"
+    p.press(f"{line}.querySelector('button')")
+    if not p.until(f"{line}?.className === 'said' && {line}.innerText.includes('You said: Yes.')"): return "after a click on Yes no line says so where the card was"
+    if not p.run(f"{line}.nextElementSibling.id === '{second}' && document.getElementById('{second}').className === 'ask'"): return "the second card isn't below the line"
+    p.until("!document.querySelector('.late')")
+    p.press(f"{line}.querySelector('button')")
+    if not p.until(f"{line}?.className === 'ask'"): return "Take it back doesn't bring the card back"
+    p.until("!document.querySelector('.late')")
+    p.press(f"{line}.querySelector('button')")
+    p.until(f"{line}?.className === 'said'")
+    agent("hound check")
+    if not p.until(f"!{line}"): return "the line stays although an agent has seen the answer"
+
+def read_answers_stay(p, agent):
+    p.open("/roles/")
+    rows, focus = "[...document.querySelectorAll('#answers .row')].map(r => r.id)", "document.activeElement"
+    places = "[document.querySelector('#scroll').scrollTop, ...[...document.querySelectorAll('#answers .row')].map(r => r.getBoundingClientRect().top)]"
+    for _ in range(2): p.key("j", 74, "j")
+    row, all, before = p.run(f"{focus}.id"), p.run(rows), p.run(places)
+    if row != all[1]: return f"j twice leads to {row}, not to the second answer"
+    p.key("Enter", 13, "\r")
+    if not p.until("!!document.querySelector('#thread')"): return "Enter doesn't open the answer"
+    p.until("performance.getEntriesByType('resource').some(e => /seen\\?e\\d+=/.test(e.name) && e.responseEnd)")
+    p.run("history.back()")
+    if not p.until(f"document.getElementById('{row}')?.classList.contains('read')"): return "the answer that was read isn't there in grey"
+    if not p.until(f"{focus}.id === '{row}'"): return f"the row that was open has no focus, but {p.run(f'{focus}.id')!r}"
+    if (now := [p.run(rows), p.run(places)]) != [all, before]: return f"the list moved: {before} became {now[1]}"
+    p.press("document.querySelector('button[data-read]')")
+    if not p.until("!document.querySelector('button[data-read]')"): return "the button doesn't mark them as read"
+    if p.run(rows) != all: return "answers vanish with the button"
+
 def details_in_a_narrow_window(p, agent):
     p.chrome.ask("Emulation.setDeviceMetricsOverride", p.tab, width=900, height=800, deviceScaleFactor=1, mobile=False)
     for leave in (lambda: p.key("Escape", 27), lambda: p.press("document.querySelector('#nav-graph')")):
@@ -133,6 +219,29 @@ def details_in_a_narrow_window(p, agent):
         if not p.run("document.querySelector('.facts').offsetHeight"): return "a click on Details shows none"
         leave()
         if not p.until("!document.querySelector('#side[open]')"): return "the details stay over the page"
+
+def the_map_answers_the_mouse(p, agent):
+    card, sign = "document.querySelector('#card')", "document.querySelector('#e3')"
+    in_sight = f"(e => {{ const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) }})({sign})"
+    for width in 1280, 1024:
+        p.chrome.ask("Emulation.setDeviceMetricsOverride", p.tab, width=width, height=800, deviceScaleFactor=1, mobile=False)
+        p.open("/roles/graph")
+        p.mouse("mouseMoved", p.middle(sign))
+        says = f"!{card}.hidden && {sign}.getAttribute('aria-label') === [...{card}.children].map(c => c.textContent).join('\\n')"
+        if not p.until(says): return f"the mouse on a sign shows no card at {width}"
+        last = p.run("document.body.dataset.last")
+        said = agent("hound new --idea 'Do owls count as birds too?'")
+        if not p.until(f"document.body.dataset.last !== '{last}'"): return f"the map doesn't show what is new: {said}"
+        p.mouse("mouseMoved", p.middle(sign))
+        if not p.until(says): return "the card is gone after the page changed by itself"
+        p.mouse("mouseMoved", (1, 1))
+        if not p.until(f"{card}.hidden && !document.querySelector('.aimed')"): return "the card stays when the mouse has left"
+        p.click(p.middle(sign))
+        if not p.until(f"!!document.querySelector('.beside') && {sign}.matches('.on')"): return f"a click on a sign opens nothing at {width}"
+        if not p.until(in_sight): return f"the sign that stands beside the map is out of sight at {width}"
+        if p.run("(s => s.scrollWidth > s.clientWidth)(document.querySelector('#scroll'))"): return f"the map is wider than its place at {width}"
+        p.run("history.back()")
+        if not p.until("!document.querySelector('.beside') && !location.search"): return "back doesn't close what stands beside the map"
 
 def said_beside(p, agent):
     p.open("/roles/e2")
@@ -183,7 +292,7 @@ def main():
     chrome = see.Chrome(box)
     try:
         chrome.open()
-        for f in moved_under_the_mouse, two_ask_at_once, what_is_read_stays, words_that_nobody_sent, words_go_to_no_other_page, words_in_find, said_beside, menus, details_in_a_narrow_window, back_to_the_same_place:
+        for f in moved_under_the_mouse, two_ask_at_once, answered_in_its_place, read_answers_stay, what_is_read_stays, words_that_nobody_sent, words_go_to_no_other_page, words_in_find, half_a_name, closed_is_closed, said_beside, the_map_answers_the_mouse, menus, details_in_a_narrow_window, back_to_the_same_place:
             home = box / f.__name__
             with see.server(see.State("clicks | roles | /roles/"), TOP / "build/hound", home) as (door, sh):
                 p = Page(chrome, door, home / "home/projects/roles/record.jsonl")

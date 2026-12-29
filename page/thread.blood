@@ -32,7 +32,7 @@ pub fn thread(p: core.Project, look: Look, o: Open) -> str {
                 if id.kind() == .Run { h.ended(p, look, k, id) } else { h.result(p, look, k, id, v) }
                 h.needs_here(p, look, k, id)
                 if id.kind() == .Experiment || p.result(id) is .Some(_) { h.comments(p, look, k, id) }
-                if o.changed is .Some(c) && !c.rows.is_empty() { h.el("section", "", [("id", "changed")]) { h => h.el("h2", "", []) { h => h.names(p, id, "Different from ${if id.kind() == .Run { "${c.since}" } else { "${p.thread(c.since).parent}" }}") }; h.differs(c) } }
+                if o.changed is .Some(c) && !c.rows.is_empty() { h.differs(p, look, id, c) }
                 h.inside(p, look, k, id)
                 if o.ran is .Some(r) { h.ran(p, look, k, id, r, o.shown) } else if o.shown is .Some(s) { h.plots(p, s) }
                 h.views(p, id, o.views)
@@ -58,12 +58,19 @@ priv fn Html.meta(mut h: Html, p: core.Project, look: Look, k: Known, id: core.I
             for n in p.last_ones(id) { let word = p.known_as(p.entry(n).by, id).split(" ")[0].clone(); if !seen.contains(word) { seen.push(word); faces.push(n) } }
             if !faces.is_empty() { h.el("span", "faces", []) { h => for n in faces { h.face(p, p.entry(n).by, id) } } }
         }
-        for (kind, what) in [(core.Kind.Question, "question"), (core.Kind.Experiment, "experiment")] { let n = inside.count { t => t.kind() == kind }; if n > 0 { h.put("span", "", core.some(n, what)) } }
+        for (kind, what) in [(core.Kind.Question, "question"), (core.Kind.Experiment, "experiment")] {
+            let n = inside.count { t => t.kind() == kind }
+            // The sign of a question or the line below it counts its experiments.
+            if n > 0 && !(kind == .Experiment && id.kind() == .Question) { h.put("span", "", core.some(n, what)) }
+        }
         let runs = inside.count { t => t.kind() == .Run }
-        if runs > 0 { h.link("u", core.some(runs, "program"), "compare?of=$id") }
+        if runs > 0 { h.programs(id, core.some(runs, "program")) }
         if k.last.get_cloned(id) is .Some(n) { h.put("span", "", "${if whole { "last work" } else { "last work here" }} ${look.said(p.entry(n).at)}") }
     }
 }
+
+/// How many programs there are, and the way to all of them side by side. Those of a whole project have nothing to compare.
+priv fn Html.programs(mut h: Html, id: core.Id, say: str) { if id == core.Id.project() { h.put("span", "", say) } else { h.link("u", say, "compare?of=$id") } }
 
 /// What others found, in their words: first what is still open, then the rest behind a click.
 priv fn Html.comments(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
@@ -92,11 +99,13 @@ priv fn Html.comments(mut h: Html, p: core.Project, look: Look, k: Known, id: co
     }
 }
 
-/// Whose idea it was, in their words, and what the agent understood.
+/// Whose idea it was, in their words, and what the agent understood. Once something came out, that is one line above it.
 priv fn Html.context(mut h: Html, p: core.Project, look: Look, id: core.Id, v: Voice) {
     let all = [n for n in [began(p, id), p.about(id) ?? 0] if n > 0]
     if all.is_empty() { return }
-    h.el("section", "why", [("id", "why")]) { h =>
+    let is_over = if id.kind() == .Run { p.state(id) != .Running } else { p.result(id) is .Some(_) }
+    h.el(if is_over { "details" } else { "section" }, if is_over { "why long" } else { "why" }, [("id", "why")]) { h =>
+        if is_over { h.el("summary", "", []) { h => h.face(p, p.entry(all[0]).by, id); h.el("span", "", []) { h => h.line(p, v, core.unpieced(wish(p, look, all[0])).0) }; h.icon("right") } }
         for n in all {
             h.el("div", "one", [("id", "${p.name(n)}")]) { h =>
                 h.face(p, p.entry(n).by, id)
@@ -119,7 +128,7 @@ priv fn Html.result(mut h: Html, p: core.Project, look: Look, k: Known, id: core
     let (e, (said, gap)) = (p.entry(n), core.untested(p.text(n)))
     let (first, rest) = core.headline(said)
     h.el("section", if k.doubts.contains("$id") { "ans off" } else { "ans" }, [("id", "answer")]) { h =>
-        h.el("div", "who", []) { h => h.face(p, e.by, id); h.el("span", "", []) { h => h.put("b", "", if id == core.Id.project() { "Where it stands" } else { "Answer" }); h.say(" by "); h.name(p, e.by, id); h.say(", ${look.said(e.at)}"); h.kept(p, n) }; h.more(p, n) }
+        h.el("div", "who", []) { h => h.face(p, e.by, id); h.el("span", "", []) { h => h.put("b", "", if id == core.Id.project() { "Where it stands" } else { "Answer" }); h.say(" by "); h.name(p, e.by, id); h.say(", ${look.said(e.at)}"); h.kept(p, n); h.newer(p, id, n) }; h.more(p, n) }
         if !first.is_empty() { h.wrote("first", p, v, first, e.by) }
         if !rest.is_empty() { h.long(p, look, v, rest, e.by, "answer-$id", 900) }
         if !gap.is_empty() { h.wrote("note", p, v, gap, e.by) }
@@ -128,10 +137,18 @@ priv fn Html.result(mut h: Html, p: core.Project, look: Look, k: Known, id: core
     }
 }
 
+/// Says that experiments of a question have answers which came after its own.
+priv fn Html.newer(mut h: Html, p: core.Project, id: core.Id, n: u64) {
+    let late = if id.kind() == .Question { own(p, id).filter { t => (p.result(t) ?? 0) > n } } else { [] }
+    if late.is_empty() { return }
+    h.say(". ")
+    if late.len() == 1 { h.link("u", "1 newer result is not in it", "#at-${late[0]}") } else { h.link("u", "${late.len()} newer results are not in it", "#list-done") }
+}
+
 /// What waits for the owner here, and why the answer may not hold.
 priv fn Html.needs_here(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
     h.el("section", "", [("id", "needs")]) { h =>
-        for n in k.waiting { let t = p.entry(n).thread; if t == id || t.kind() == .Run && p.thread(t).parent == id && id.kind() == .Experiment { h.ask(p, look, n) } }
+        for c in cards(p, look, k) { let t = p.entry(c.n).thread; if t == id || t.kind() == .Run && p.thread(t).parent == id && id.kind() == .Experiment { h.card(p, look, c) } }
         // With a name of its own, so a card above in which somebody writes stays as it is when this changes.
         h.el("div", "", [("id", "doubts")]) { h =>
             for (head, text) in p.doubts_in(id, k.doubts) { h.el("p", "note bad", []) { h => h.names(p, id, "$head$text") } }
@@ -148,15 +165,22 @@ priv fn Html.inside(mut h: Html, p: core.Project, look: Look, k: Known, id: core
     let (whole, tried) = (id == core.Id.project(), own(p, id))
     let ideas = tried.filter { t => p.state(t) == .Idea }
     let rest = (if whole { p.listed_in(id, .Question) } else { tried.clone() }).filter { t => !ideas.contains(t) }
-    h.list(p, look, k, "open", "No answer yet", rest.filter { t => p.result(t) is .None })
-    h.list(p, look, k, "done", "Answered", rest.filter { t => p.result(t) is .Some(_) })
+    let (open, done) = (rest.filter { t => p.result(t) is .None }, rest.filter { t => p.result(t) is .Some(_) })
+    // As long as a question has no answer, those of its experiments are all that is known.
+    if !whole && p.result(id) is .None {
+        h.list(p, look, k, "done", "Known so far", done)
+        h.list(p, look, k, "open", "Still open", open)
+    } else {
+        h.list(p, look, k, "open", "No answer yet", open)
+        h.list(p, look, k, "done", "Answered", done)
+    }
     if whole { h.list(p, look, k, "alone", "Without a question", tried.filter { t => !ideas.contains(t) }) } else { h.list(p, look, k, "from", "The answer also names", p.grounds(id).filter { t => t.kind() != .Run && !tried.contains(t) }) }
     h.list(p, look, k, "ideas", "Ideas", ideas)
     if !whole { return h.fresh("idea", ["new", "--under", "$id", "--idea"], "What should somebody try?") }
     h.fresh("question", ["new", "--question"], "What do you want to find out?")
     h.list(p, look, k, "loose", "Programs without an experiment", p.list("loose") ?? [], true)
     h.list(p, look, k, "hidden", "Hidden", p.list("hidden") ?? [], true)
-    h.signs("legend")
+    h.signs()
 }
 
 /// The latest first.
@@ -212,7 +236,7 @@ priv fn Html.facts(mut h: Html, p: core.Project, look: Look, k: Known, o: Open) 
             if id != core.Id.project() && p.result(id) is .Some(n) && p.entry(n).what is .Result { runs, .. } && !runs.is_empty() { h.fact("Rests on") { h => for r in runs.slice(0, std.num.min(3, runs.len())) { h.link("u", "$r", "$r") }; if runs.len() > 3 { h.put("small", "", "and ${runs.len() - 3} more") } } }
             let runs = p.within(id).filter { r => r.kind() == .Run && p.state(r) != .Deleted }
             let failed = runs.count { r => outcome(p.row(r, k.doubts, k.waiting).end).1 == "bad" }
-            if !runs.is_empty() { h.fact("Programs") { h => h.link("u", "${runs.len()}", "compare?of=$id"); if failed > 0 { h.put("small", "", "$failed failed") } } }
+            if !runs.is_empty() { h.fact("Programs") { h => h.programs(id, "${runs.len()}"); if failed > 0 { h.put("small", "", "$failed failed") } } }
             for (name, line) in o.files {
                 h.fact(if name == o.files[0].0 { "Files" } else { "" }) { h =>
                     if name.ends_with("/") { h.say(name) } else { h.put("a", "u", name, [("href", address(.File { path: ".hound/files/$id/$name", line: 0, print: "" }) ?? ""), ("title", line.clone())]) }
@@ -237,7 +261,7 @@ fn Html.ties(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, to
     for (say, ids) in k.hangs(p, id) {
         let most = std.num.min(4, ids.len())
         for i in 0..most { h.fact(if i == 0 { say } else { "" }) { h => h.sign(trust(p, look, k, ids[i])); h.put("a", "cut", p.title(ids[i]), [("href", "$to${ids[i]}"), ("title", "${ids[i]} ${p.title(ids[i])}")]) } }
-        if ids.len() > most { h.fact("") { h => h.link("u", "${ids.len() - most} more", "graph?open=${k.ties.question(id)}&at=$id") } }
+        if ids.len() > most { h.fact("") { h => h.link("u", "${ids.len() - most} more", "graph?at=$id") } }
     }
 }
 
@@ -266,15 +290,36 @@ priv fn Html.held(mut h: Html, p: core.Project, look: Look, id: core.Id, n: u64)
     }
 }
 
-/// What is different, each with what it is now in bold.
-fn Html.differs(mut h: Html, c: Changed) {
-    for (name, change, known) in c.rows {
-        let at = change.find(" -> ") ?? change.len()
-        h.el("p", "", []) { h =>
-            h.put("code", "", name)
-            h.say(" ${change[0..at]}")
-            if at < change.len() { h.say(" \u{2192} "); h.put("ins", "", change[at + 4..]) }
-            if !known { h.put("small", "", " nobody mentioned it") }
+/// What is different. Settings and lines stay in sight, because in research they are the point. Many files are one line.
+fn Html.differs(mut h: Html, p: core.Project, look: Look, id: core.Id, c: Changed) {
+    let (set, files) = (c.rows.filter { r => r.1.contains(" -> ") }, c.rows.filter { r => !r.1.contains(" -> ") })
+    let from = if id.kind() == .Run { "${c.since}" } else { "${p.thread(c.since).parent}" }
+    if files.len() <= 5 { set.append_move(std.mem.take(mut files)) }
+    let few = if set.len() > 8 && look.most != std.u64.MAX { 8 } else { set.len() }
+    h.el("section", "", [("id", "changed")]) { h =>
+        if !set.is_empty() { h.el("h2", "", []) { h => h.names(p, id, "Different from $from") } }
+        for (name, change, known) in set.slice(0, few) { h.change(name, change, known) }
+        if few < set.len() { h.el("details", "long", [("id", "changed-all")]) { h => h.put("summary", "", "${set.len() - few} more"); for (name, change, known) in set.slice(few, set.len()) { h.change(name, change, known) } } }
+        if files.is_empty() { return }
+        let quiet = files.filter { r => !r.2 }
+        h.el("details", "", [("id", "changed-files")]) { h =>
+            h.el("summary", "sec", []) { h => h.icon("right"); h.put("h2", "", "${files.len()} files changed since $from${if quiet.is_empty() { "" } else { ", ${quiet.len()} that nobody mentioned" }}") }
+            for (say, part) in [("Nobody mentioned", quiet.clone()), ("Mentioned", files.filter { r => r.2 })] {
+                if part.is_empty() { continue }
+                h.put("h6", "", "$say ${part.len()}")
+                for (name, change, _) in part { h.change(name, change, true) }
+            }
         }
+    }
+}
+
+/// One of them, with what it is now in bold.
+priv fn Html.change(mut h: Html, name: str, change: str, known: bool) {
+    let at = change.find(" -> ") ?? change.len()
+    h.el("p", "", []) { h =>
+        h.put("code", "", name)
+        h.say(" ${change[0..at]}")
+        if at < change.len() { h.say(" \u{2192} "); h.put("ins", "", change[at + 4..]) }
+        if !known { h.put("small", "", " nobody mentioned it") }
     }
 }

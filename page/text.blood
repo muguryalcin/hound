@@ -63,6 +63,11 @@ fn Html.names(mut h: Html, p: core.Project, here: core.Id, text: str) {
             h.say(text[said..at])
             h.link(if core.Place.parse(name) is .File | .Line { "m" } else { "" }, name, link)
             said = to
+        } else if name.starts_with("@") && core.Id.parse(name[1..].clone()) is .Some(chat) && p.first.contains(chat) {
+            let known = p.known_as(.Agent { chat }, here)
+            h.say(text[said..at])
+            h.put("span", "call", "@${known.split(" ")[0]}", [("title", known.clone())])
+            said = to
         }
         at = end
     }

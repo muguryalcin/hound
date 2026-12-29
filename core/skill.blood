@@ -38,7 +38,8 @@ Write down each choice that the owner could notice, pay for or want otherwise. T
 
 Close it, also when it failed. First the number that decides, details after an empty line:
    hound done e48 "Yes, the model reads the file names: with random names it gets 61 of 100 birds right instead of 83 (3 seeds). Not tested: the large model." --runs r213,r214,r215
-   Leading others? Keep hound done project "where it stands, what is next" true. The owner sees it first.
+   Something waits for the owner's yes? Ask it too, or the page says that nothing is open.
+   Leading others? Keep hound done project "where it stands, what is next" true.
 
 HOW TO TALK
 YOUR TURN is a comment for you: hound answer e48.7 "No bird is in both training and test any more" --fixed r214, or why not: --no. NEWS comes from the owner or another agent. Read both first. A standing wish ("always use the new split") is never settled.
@@ -55,7 +56,7 @@ Long texts, pictures and texts that begin with a dash go in through -
    hound note e48 - <<'END'
    ![What one sees](r213:loss.png)
    END
-   Also rows.csv, train.py#40-52, your own page.html, ```mermaid and ```chart. hound says what a chart needs.
+   Also rows.csv, train.py#40-52, your own page.html, ```mermaid and ```chart.
 """
 
 pub fn skill(about: Option<str>) -> str { match about ?? "" { "rules" => rules_skill(), "views" => VIEWS, _ => SKILL } }

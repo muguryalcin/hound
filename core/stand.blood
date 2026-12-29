@@ -51,7 +51,7 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     } else {
         s.at = std.num.max(end, if open > 0 { asked } else { std.num.max(result, answered) })
         if open > 0 { s.step = .Repair; s.say = "${some(open, "comment")} to repair" }
-        else if answered > 0 { s.step = next; s.say = if bad.is_empty() { "repaired, not checked" } else { "answered, but ${either(bad, 3)}, not checked" } }
+        else if answered > 0 { s.step = next; s.say = if !bad.is_empty() { "answered, but ${either(bad, 3)}, not checked" } else if next == .Recheck { "repaired after the check" } else { "repaired, not checked" } }
         else if end == 0 { s.step = next; s.say = "done, not checked" }
         else if result > s.since { s.step = next; s.say = "done again, not checked" }
         else {

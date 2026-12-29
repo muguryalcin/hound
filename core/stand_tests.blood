@@ -37,7 +37,7 @@ test "where an experiment stands follows from the record, the whole way round" {
     worked(d.as("c3", "answer ${d.project.name(d.project.entries.len() - 1)} 'as meant' --no"))?
     let other = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[1].0[0]
     worked(d.as("c3", "answer ${d.project.name(other)} 'as meant' --no"))?
-    assert d.stands() == "Recheck repaired, not checked" && !d.project.needs_work(d.call().by, Id.new(.Experiment, 1), d.project.stand(Id.new(.Experiment, 1), d.call()))
+    assert d.stands() == "Recheck repaired after the check" && !d.project.needs_work(d.call().by, Id.new(.Experiment, 1), d.project.stand(Id.new(.Experiment, 1), d.call()))
     // Somebody else than the first one says that it is still wrong.
     assert d.checked("c4", "answer ${d.project.name(note)} 'line 2 still has it'")?.starts_with("read by pi c4") && d.stands() == "Repair 1 comment to repair"
     worked(d.as("c3", "answer ${d.project.name(note)} 'now it is' --fixed r1"))?
@@ -66,13 +66,13 @@ test "a reader who began before the repair doesn't check it" {
     d.chat = "c3"
     d.reads()?
     worked(d.as("c1", "answer ${d.project.name(note)} 'now right' --fixed r1"))?
-    assert d.stands() == "Recheck repaired, not checked"
+    assert d.stands() == "Recheck repaired after the check"
     // Only the last answer to a comment counts.
     d.runs("e1", "r9", "python train.py", 3)?
     worked(d.as("c1", "answer ${d.project.name(note)} 'now really' --fixed r9"))?
     assert d.stands() == "Recheck answered, but r9 failed with 3, not checked"
     worked(d.as("c1", "answer ${d.project.name(note)} 'and now' --fixed r1"))?
-    assert d.stands() == "Recheck repaired, not checked"
+    assert d.stands() == "Recheck repaired after the check"
 }
 
 test "who handed a repair on can wait for it" {
@@ -141,13 +141,13 @@ test "a comment is over once somebody else than its writer has spoken, and the l
     let note = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].0[0]
     // In words, without --fixed, as people answer.
     worked(d.as("c1", "note ${d.project.name(note)} 'Fixed. The split is new'"))?
-    assert d.stands() == "Recheck repaired, not checked" && d.project.fate(note) == "answered"
+    assert d.stands() == "Recheck repaired after the check" && d.project.fate(note) == "answered"
     worked(d.as("c2", "note ${d.project.name(note)} 'it is not'"))?
     assert d.stands() == "Repair 1 comment to repair"
     worked(d.as("c1", "answer ${d.project.name(note)} 'now it is' --fixed r1"))?
     // What somebody says about their own work is no comment.
     worked(d.as("c1", "note train.py:3 'slow' --on e1"))?
-    assert d.stands() == "Recheck repaired, not checked"
+    assert d.stands() == "Recheck repaired after the check"
     // An experiment that c1 opened and decided, and c3 worked out.
     worked(d.as("c1", "new 'does it last?' --under q1 -u why --own x"))?
     worked(d.as("c1", "note e2 -d 'one seed'"))?
@@ -208,7 +208,7 @@ test "a comment that a checker declines during their check is no repair" {
     let builder = By.Agent { chat: Id.new(.Chat, 1) }
     assert d.stands() == "Over checked by you, nothing open" && d.project.turns(builder).is_empty()
     worked(d.as("c1", "answer $note 'it is meant so' --no"))?
-    assert d.stands() == "Recheck repaired, not checked"
+    assert d.stands() == "Recheck repaired after the check"
     worked(d.checked("c3", "answer $note 'right' --no")?)?
     assert d.stands() == "Over checked twice, nothing open, last by you" && d.project.turns(builder).is_empty()
 }
@@ -237,12 +237,12 @@ test "a checker's objection in plain words asks for one more check" {
     d.chat = "c3"
     d.did("answer $note 'I see it too'")?
     worked(d.ends())?
-    assert d.stands() == "Recheck repaired, not checked"
+    assert d.stands() == "Recheck repaired after the check"
     // The writer takes it back, and another checker says that it is wrong after all.
     worked(d.checked("c2", "answer $note 'I misread it' --no")?)?
     worked(d.as("c1", "done e1 'It works better' --runs r1"))?
     worked(d.checked("c3", "answer $note 'line 2 is really wrong'")?)?
-    assert d.stands() == "Recheck repaired, not checked"
+    assert d.stands() == "Recheck repaired after the check"
 }
 
 test "an answer ends with where the experiment stands, and the last one hands the work on" {

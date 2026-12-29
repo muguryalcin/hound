@@ -105,7 +105,7 @@ pub fn Project.said_about(p: Project, id: Id, on: Place) -> Vec<Vec<u64>> {
 pub fn Project.chain_of(p: Project, n: u64) -> Vec<u64> { p.chains(p.entry(n).thread).find({ chain => chain.contains(n) }) ?? [n] }
 
 /// The chats that a text names as in a call: `@c7`. `@c7:120` is a place, and `me@c7` an address.
-priv fn calls(text: str) -> Vec<Id> {
+fn calls(text: str) -> Vec<Id> {
     // Every command asks this of every post.
     if !text.contains("@c") { return [] }
     let (all, parts): (Vec<Id>, Vec<str>) = ([], unquoted(text).split("@"))
@@ -160,11 +160,14 @@ pub fn Project.calls_in(p: Project, id: Id) -> Vec<(u64, Id)> {
     all
 }
 
-/// The chats that see what the owner writes there now with their next command: who is called, then who worked there last.
-pub fn Project.hearers(p: Project, id: Id, text: str) -> Vec<Id> {
+/// The chats that see what the owner writes there now with their next command: who is called, else who worked there, the latest first.
+/// Without `now` that is up to six of them, else all that were at work within the last hour.
+pub fn Project.hearers(p: Project, id: Id, text: str, now: Option<Time> = .None) -> Vec<Id> {
     let all = calls(text).filter { c => p.first.contains(c) }
+    if !all.is_empty() { return all }
     for n in p.last_ones(Id.project()) {
-        if p.entry(n).by.chat() is .Some(chat) && !all.contains(chat) && p.is_near(id, p.places_of(chat)) { all.push(chat) }
+        if (if now is .Some(t) { t.ms - p.entry(n).at.ms >= AN_HOUR } else { all.len() == 6 }) { break }
+        if p.entry(n).by.chat() is .Some(chat) && p.is_near(id, p.places_of(chat)) { all.push(chat) }
     }
     all
 }

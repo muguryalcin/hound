@@ -46,8 +46,8 @@ button, .btn { display: inline-flex; align-items: center; justify-content: cente
 .bare, .long > summary { height: auto; padding: 0; background: none; box-shadow: none; font-size: 13px; line-height: 20px; font-weight: 400; color: var(--soft); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 :is(.bare, .long > summary):hover { background: none; color: var(--ink); text-decoration-color: currentColor; }
 /* What shows more, or begins something, looks like a button wherever it stands. */
-.rest, .sec > .bare, .start > summary, #earlier > summary, #open-all > summary, #decided-all > summary, #holds-all > summary { display: flex; align-items: center; gap: 7px; width: max-content; height: 28px; margin-top: 10px; padding: 0 11px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--edge); font-size: 12.5px; line-height: 20px; font-weight: 500; color: var(--text); text-decoration: none; }
-:is(.rest, .sec > .bare, .start > summary, #earlier > summary, #open-all > summary, #decided-all > summary, #holds-all > summary):hover { background: var(--hover); color: var(--ink); }
+.rest, .sec > .bare, .start > summary, #earlier > summary, [id$=news-more] > summary, #open-all > summary, #changed-all > summary, #decided-all > summary, #holds-all > summary { display: flex; align-items: center; gap: 7px; width: max-content; height: 28px; margin-top: 10px; padding: 0 11px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--edge); font-size: 12.5px; line-height: 20px; font-weight: 500; color: var(--text); text-decoration: none; }
+:is(.rest, .sec > .bare, .start > summary, #earlier > summary, [id$=news-more] > summary, #open-all > summary, #changed-all > summary, #decided-all > summary, #holds-all > summary):hover { background: var(--hover); color: var(--ink); }
 .sec > .bare { margin: 0; }
 .long[open] > summary { display: none; }
 button.late { pointer-events: none; opacity: .45; }
@@ -59,7 +59,7 @@ textarea { width: 100%; min-width: 0; resize: none; field-sizing: content; max-h
 /* How far somebody can trust it, right under the title, with what there is behind it. */
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 14px; font-size: 13px; line-height: 20px; color: var(--dot); }
 .pill { display: inline-flex; align-items: center; gap: 7px; min-height: 26px; padding: 3px 12px 3px 8px; border-radius: 13px; font-weight: 500; background: var(--fill); color: var(--text); }
-.pill:is(.p-good, .p-mend) { background: light-dark(#e6f4ec, #13291f); color: var(--good); }
+.pill.p-good { background: light-dark(#e6f4ec, #13291f); color: var(--good); }
 .pill.p-bad { background: light-dark(#fdeceb, #2f1a1b); color: var(--bad); }
 .pill.p-work { background: light-dark(#fbf1dc, #2b2110); color: var(--work); }
 .pill.p-ask { background: var(--needbg); color: var(--need); }
@@ -70,7 +70,7 @@ textarea { width: 100%; min-width: 0; resize: none; field-sizing: content; max-h
 
 /* Signs and faces. The picture is a mask, so it has the colour of the text. */
 i[class^=i-], :is(.face, .logo, .tile)::before { content: ''; flex: none; display: inline-block; width: 16px; height: 16px; background: currentColor; mask: var(--i) center / contain no-repeat; }
-.i-ask { color: var(--need); } .i-bad { color: var(--bad); } .i-work { color: var(--work); } i.i-good, .i-mend { color: var(--good); } .i-said, .i-open { color: var(--dot); }
+.i-ask { color: var(--need); } .i-bad { color: var(--bad); } .i-work { color: var(--work); } i.i-good { color: var(--good); } .i-said, .i-mend, .i-open { color: var(--dot); }
 .face, .logo, .tile { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 30%; color: #fff; }
 .i-you { border-radius: 50%; background: linear-gradient(160deg, #ec8f55, #cd5a2e); } .i-lead { background: linear-gradient(160deg, #8f7ff5, #6350d8); } .i-builder { background: linear-gradient(160deg, #4d9cf5, #2a69cf); } .i-checker { background: linear-gradient(160deg, #35b48b, #1a8261); } .i-repairer { background: linear-gradient(160deg, #e0913a, #b3611a); } .face.i-hound { background: var(--dot); }
 .logo { width: 22px; height: 22px; background: linear-gradient(160deg, #9aa3ff, #5b63d6); }
@@ -140,11 +140,15 @@ summary.sec:hover > h2 { color: var(--ink); }
 .q:only-child, .q:has(+ .none) { font-size: 15px; line-height: 23px; font-weight: 500; letter-spacing: -.011em; color: var(--ink); }
 mark { background: none; color: var(--ink); font-weight: 600; }
 .a.none { font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: 0; color: var(--dot); }
+.row.read .a { color: var(--soft); font-weight: 400; }
 .a.off { color: var(--soft); text-decoration: line-through; text-decoration-color: var(--bad); }
 
 /* What waits for the owner, and what was found wrong. */
 .ask { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 0 16px; margin-top: 30px; padding: 22px 22px 18px; border-radius: 14px; background: linear-gradient(180deg, var(--needbg), transparent 130%), var(--card); box-shadow: 0 0 0 1px var(--needline), 0 8px 30px #0000001f; }
-.ask + .ask { margin-top: 12px; }
+:is(.ask, .said) + :is(.ask, .said) { margin-top: 12px; }
+.said { display: flex; gap: 10px; margin-top: 30px; padding: 0 22px; font-size: 14px; line-height: 22px; color: var(--soft); }
+.said .face { width: 20px; height: 20px; margin-top: 1px; }
+.said .face::before { width: 13px; height: 13px; }
 .fell { --need: var(--bad); --needbg: light-dark(#fdf0ef, #2a1718); --needline: light-dark(#f3cfcd, #56292a); }
 .ask .first.first { line-height: 24px; font-weight: 600; }
 .ask .first + :is(.prose, .long) { margin-top: 6px; }
@@ -163,6 +167,13 @@ mark { background: none; color: var(--ink); font-weight: 600; }
 /* An answer, and what agents and the owner wrote. */
 .why { display: grid; gap: 10px; margin-top: 18px; }
 .why .one { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 0 11px; font-size: 14px; line-height: 22px; color: var(--soft); }
+.why.long { display: block; }
+.why.long > summary { display: grid; grid-template-columns: 20px minmax(0, 1fr) 12px; gap: 0 11px; font-size: 14px; line-height: 22px; text-decoration: none; }
+.why.long > summary > span:not(.face) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.why.long > summary > i { width: 12px; height: 12px; margin-top: 5px; }
+.why.long[open] > summary { display: none; }
+.why.long > .one + .one { margin-top: 10px; }
+.why.long + .ans { margin-top: 20px; }
 :is(.why, .ans, .facts) .face { width: 20px; height: 20px; margin-top: 1px; }
 :is(.why, .ans, .facts) .face::before { width: 13px; height: 13px; }
 .ans { margin-top: 26px; padding: 0 20px 20px; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--edge), 0 6px 24px #00000014; }
@@ -263,8 +274,13 @@ body:not(:has(.pick:checked)) #compare { display: none; }
 .send { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; background: var(--fill); color: var(--dot); box-shadow: none; }
 .write .send { position: absolute; right: 11px; bottom: 11px; }
 form:focus-within .send { background: var(--ink); color: var(--paper); }
-.calls { display: none; }
-.calling .calls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.calls, .calls [hidden] { display: none; }
+/* They lie over what stands above, so the field doesn't move while somebody types. In the panel there may be no room above it. */
+.calling .calls { display: grid; position: absolute; left: 0; bottom: calc(100% + 6px); min-width: 220px; padding: 5px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--edge), 0 10px 30px #0003; }
+.beside .calling .calls { position: static; margin: 0 -8px 8px; padding: 0; box-shadow: none; background: none; }
+.calls button { justify-content: start; padding: 0 8px; background: none; box-shadow: none; }
+.calls button:is(.on, :hover) { background: var(--hover); }
+.call { color: var(--need); }
 .start > summary::before { content: '+'; }
 .start .write { margin-top: 8px; }
 
@@ -298,7 +314,7 @@ main:not(:has(.beside)) .side + .more { margin-left: 0; }
 .fact > div:has(> i) { flex-wrap: nowrap; }
 .fact > div > * { min-width: 0; }
 .fact i { margin-top: 2px; }
-.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.cut, #now .a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .facts div.at { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; padding: 5px 0; color: var(--ink); font-weight: 500; }
 .facts .one { padding: 3px 28px 3px 0; }
 .facts p { padding: 3px 0; }
@@ -310,10 +326,18 @@ main:not(:has(.beside)) .side + .more { margin-left: 0; }
 .beside .msg { padding: 10px 0; }
 .beside .msg + .msg { border-top: 1px solid var(--rule); }
 .beside .more.more { opacity: 1; }
-.beside .write { margin-top: 12px; background: var(--paper); }
+/* The same code isn't quoted again under each answer. */
+.beside .msg + .msg :is(.place, .source) { display: none; }
+/* The field stays in sight however long the talk is, and nothing shows below it. */
+.beside .write { position: sticky; bottom: 0; margin-top: 12px; background: var(--paper); box-shadow: 0 0 0 1px var(--edge), 0 16px 0 8px var(--card); }
+.beside .write:focus-within { box-shadow: 0 0 0 1px var(--need), 0 16px 0 8px var(--card); }
 
 #changed > h2 { display: block; }
-#changed > p { padding: 4px 0; font-size: 14px; line-height: 22px; }
+#changed p { padding: 4px 0; font-size: 14px; line-height: 22px; }
+#changed > details > .sec { margin-top: 10px; }
+#changed-files > h6 { margin: 14px 0 4px; }
+#changed-files > p { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; align-items: baseline; font-size: 13px; font-variant-numeric: tabular-nums; }
+#changed-files code { padding: 0; background: none; box-shadow: none; color: var(--text); }
 
 /* A run, a file, pictures. */
 ins { text-decoration: none; font-weight: 600; color: var(--ink); }
@@ -382,7 +406,7 @@ body.home { display: block; padding: 8px; }
 @media (max-width: 1120px) {
   .two.two.two, main:has(#side[open]) .two:not(:has(> .beside)) { grid-template-columns: minmax(0, 1fr); }
   .facts { grid-area: 1 / 1; z-index: 2; top: 8px; justify-self: end; width: min(340px, 100% - 16px); height: auto; max-height: calc(100vh - 150px); margin: 8px; padding: 16px 20px 20px; border: 0; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--edge), 0 10px 50px #0006; }
-  .beside { position: fixed; z-index: 2; align-self: stretch; inset: 8px 8px 8px auto; width: min(420px, 100vw - 16px); max-width: none; height: auto; margin: 0; padding: 14px 16px 24px 20px; border-radius: 12px; box-shadow: 0 0 0 1px var(--edge), 0 10px 50px #0006; }
+  .beside { position: fixed; z-index: 2; align-self: stretch; inset: 8px 8px 8px auto; width: min(420px, 100vw - 16px); max-width: none; height: auto; max-height: none; margin: 0; padding: 14px 16px 24px 20px; border-radius: 12px; box-shadow: 0 0 0 1px var(--edge), 0 10px 50px #0006; }
 }
 @media (max-width: 800px) {
   body { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); padding: 0; }

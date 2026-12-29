@@ -124,7 +124,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
         let at = core.Id.parse(a.word("at"))
         if at is .Some(id) && (id.kind() == .Chat || !p.project.has(id)) { at = .None }
         look.pieces = p.pieces(at ?? core.Id.project(), look)
-        return http.whole("text/html", page.graph(p.project, look, [id for name in a.word("open").split(",") if core.Id.parse(name) is .Some(id)], at))
+        return http.whole("text/html", page.graph(p.project, look, at))
     }
     if leaf == "find" {
         let words = a.word("q").trim().clone()
@@ -136,7 +136,7 @@ priv fn Loaded.leaf(mut p: Loaded, mut look: page.Look, leaf: str, a: http.Ask) 
     if leaf == "seen" && a.post {
         let word = a.query.split("=")
         let n = http.number((word.get_cloned(1) ?? "").split(".")[0].split("&")[0])
-        p.sees(if word[0] == "looked" { [] } else if word[0] == "all" { [t.id.clone() for t in p.project.threads] } else { [p.project.named(word[0])?] }, n, look.now)
+        p.sees(if word[0] == "looked" { [] } else { [id for name in word[0].split(",") if core.Id.parse(name) is .Some(id)] }, n, look.now)
         return http.said("200 OK", "")
     }
     let want = a.word("plot")

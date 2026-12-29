@@ -11,7 +11,7 @@ requests can make the page wait, but not the commands.
 | `/P/project` | what is known in the project, its questions, and the experiments without one |
 | `/P/q9`, `/P/e48`, `/P/r213` | the page of a question, an experiment or a run. `?all` shows what is cut |
 | `/P/e48?to=e48.7` | the same page with this post and what was said about it beside the text, and a field that answers it. `?to=r213:41` or `?to=train.py:41` writes to a line, and `&wrong` asks why it is wrong |
-| `/P/graph?open=q5&at=e48` | how the experiments hang together, with the lane of `q5` open and `e48` in short beside it |
+| `/P/graph?at=e48` | how the experiments hang together, with `e48` in short beside it |
 | `/P/c5?at=120#120` | a chat, with the 200 steps around this one. `?out=120` is all of one step as plain text |
 | `/P/find?q=leak` | the threads, runs and posts that have these words. Outputs, files and chats only `hound find` reads |
 | `/P/r213?line=41#out` | a run with what it printed around line 41. Lines count as a terminal shows them, everywhere |
@@ -35,36 +35,41 @@ wrote it with `hound`, it is the first paragraph in the first 8 KB of its `READM
 without an answer, and who is at work, which Now itself has in its middle. The rest (`#main`) is one thing, with the way to it above.
 
 **Now** says what needs the owner, with the buttons that answer it, and how many answers came since their last visit.
-Half an hour without a look ends a visit, so what is new stays new while they read it. Then: what was found to be wrong
-and what stands on that, at most five of the new answers, one line for each question, a button for the older ones that
-they never opened, up to three answers with a mistake that nobody has repaired yet ("Don't build on these yet"), and last
-where somebody is at work. An answer is new until its page was open or somebody clicked "I have read them". At work is a
+Half an hour without a look ends a visit, so what is new stays new while they read it. A card that was answered turns into one line in its place, with "Take it back", until an agent has seen the answer. The
+headline only counts what an agent asked. Then: what was found to be wrong and what stands on that, the answers since the
+last visit, five of them in sight, a button for the older ones that they never opened, up to three answers with a mistake
+that nobody has repaired yet ("Has an open mistake"), and last where a program runs ("At work now") or somebody did
+something a moment ago ("Last steps"). An answer stays in the list until the next visit. It is grey once its page was open
+or somebody clicked "Mark all as read", which is only about the answers of that list. At work is a
 thread where something runs, or where an agent did something in the last 15 minutes and no answer or end of a check came
-since. The page of all projects shows what needs the owner and the new answers of each project, five of both, and changes
+since. The page of all projects shows what needs the owner and the new answers of each project, and changes
 nothing.
 
 **A thread** always has the same order. Under its title stands a coloured label that says how far one can trust it, with
 who worked on it, how much there is and when somebody last did something. Then come whose idea it was and what the agent
-understood, the answer with what nobody tested, what needs the owner here, what others found in their words (what is
-open, and the rest behind a click), what is different from the experiment before, its experiments or its output, plots, pictures and
+understood, once there is an answer in one line that opens, the answer with what nobody tested, what needs the owner here, what others found in their words (what is
+open, and the rest behind a click), what is different from the experiment before (settings and
+lines, and more than five files behind one line), its experiments or its output, plots, pictures and
 views, what was decided without them, how it went, and the field to write. Everything one only looks up is behind
 "Details" (`#beside`): how sure the answer is, what it rests and builds on, which rules hold, and everybody who worked
 here. When somebody opens a comment it stands beside the text, with all that was said about it and the field to answer it.
-In a narrow window both lie over the text as a card. Until somebody has checked the answer, the line of the project's own
+In a narrow window both lie over the text as a card. Closing it leads one step back,
+so the next step back leaves the page. The answer of a question says how many results of its experiments are newer. Until somebody has checked the answer, the line of the project's own
 checks stands under it. A list has the question, what came out and when somebody last worked there, the latest first.
 
 **How it went** is told in rounds (`core/round.blood`). A round is what one agent did without a break of an hour. It is
-one line that counts what came of it, and opens to its programs, comments, decisions and texts. What the owner wrote
-stands open between them. Of more than six only the last three are in sight. If at least two took turns, a table above
-shows who did what in which round, for the last 15 rounds that brought something, but not in a narrow window. `core/room.blood` decides what is one
+one line that says what came of it, with the first words of a question or a comment, and opens to its programs, comments, decisions and texts. What the owner wrote
+stands open between them. Of more than six only the last three are in sight. If at least two took turns, a table before the
+earlier ones shows who did what in which round, for the last 15 rounds that brought something, but not in a narrow window. `core/room.blood` decides what is one
 post and what stands below what: runs of one author in a row, the comments of a check, what an agent wrote within ten
 minutes. An answer stands below its comment. What the owner says about anything else stands for itself, so nobody has to
 open something to find it. A message of the owner that started several experiments stands in full only in the question. A
 long text shows its beginning, and a page only the newest part of a long talk. The rest is behind "show all".
 
 **Writing.** What is half written is kept in the browser's tab, by the name of the post or thread it answers. If a
-question is over while somebody answers it, its card stays until they send it, empty it or go to another page. `@` in the field lists the agents
-that can be called. Under the owner's words stands who saw them first, or that nobody has yet. The three dots hide or
+question is over while somebody answers it, its card stays until they send it, empty it or go to another page. `@` in the field lists up to six agents
+that can be called, and Enter takes the chosen one. The line below counts those that did something within the last hour. Find shows
+results 150 ms after the last letter. A name such as `e54` waits for Enter. Under the owner's words stands who saw them first, or that nobody has yet. The three dots hide or
 delete a thread and take back or delete a post. Behind them "This is wrong" opens the field for the reason. A click on the
 number of a line opens it for that line. For a file that goes to the experiment that last read it. hound keeps the content
 that the page shows, so the comment finds its line when the file has changed.
@@ -81,7 +86,7 @@ and commented the checker, who began after the first comment and repaired someth
 colour. The chat stands behind it as a link.
 
 **Signs of trust.** The sign before a thread says how sure its answer is, by its shape and its colour: a full circle for
-checked with nothing open, a ring with a tick for checked but changed since, a grey ring for not checked, half a circle
+checked with nothing open, a grey ring with a tick for checked but changed since, a grey ring with a dot for not checked, half a circle
 for at work, a dashed ring for no answer, red for an answer with an open mistake or one that stands on something wrong, and
 a question mark for what needs the owner. Without an answer nothing is red. A question is as sure as all its answered
 experiments and those that its answer names. If one of them has an open mistake it is grey and names it, and it is red
@@ -90,16 +95,19 @@ explains the signs at its end. The words for it are those of `core/stand.blood`,
 stands only at an answer that somebody began to read after it was written. A comment says which run it was repaired in and
 how that ended. A repair whose run failed counts as a try until somebody has checked the answer again.
 
-**Graph.** A lane for each question, its experiments beside it as cards with their sign and what they ask, and a line from
-each to what builds on it, also to one that its opening sentence (`--own`) names. Lines between two questions only show
-when somebody points at one of their ends or has opened it. The column is one more than that of the deepest one it builds on. What builds on nothing is in the first. In its
-lane an experiment hangs on one ground: from the same question, then the deepest, then the latest. The facts beside an
-experiment follow the same rule, `Project.ties`. Of two that name each other the later one builds on the earlier one.
-Lanes with lines come first. A lane shows cards if something in it needs the owner, has to be repaired or is at work, or
-if an answer with a line came since the last visit. The others are folded to dots. In each column it shows the latest 16 dots and counts the
-others. Only experiments in the lists are drawn: what builds on a run without an experiment, on a question or on something
-hidden has no line for that. Its own page names it, and so does `hound show graph`. A click on a card shows what came
-out beside the graph, and from there it opens.
+**Graph.** A map with a row for each question, the newest on top, and a sign for each experiment from left to right in the order
+in which they were opened. All rows have one scale: nobody stands left of one that was opened before, in no row. Above the map
+stand the days, and if it covers less than three of them also the time, every three hours. A line leads from an experiment to
+each one that builds on it, also to one that its opening sentence (`--own`) names, and a fainter one into another row. It is
+dotted if what the experiment builds on was opened later and so stands right of it. The signs beside the title say so then. In its row an experiment stands on the track of what it builds on, or on a new one below if that goes on already, as
+in `git log --graph`. Its main ground is from the same question, then the latest. The facts beside an experiment follow the same
+rule, `Project.ties`. Of two that name each other the later one builds on the earlier one. A red line passes on a mistake.
+A row shows its newest 22 experiments and says how many came earlier. If the map gets too wide, those that build on nothing in
+their row use up to three tracks, and then each row shows its newest 12, 6 or 3. An older one is there too if it has an open
+mistake, waits for the owner or is at work, if a red line begins or ends at it, or if `?at=` names it. Pointing at a sign, or reaching it with Tab, shows what came out there, and brings out its lines. A
+click shows more beside the map, and from there it opens. Where the panel leaves too little room, the questions show only their sign.
+Only experiments in the lists are drawn: what builds on a run without an experiment, on a question or on something hidden has no
+line for that. Its own page names it, and so does `hound show graph`.
 
 **Plots.** The page of a run or an experiment shows the two most telling numbers, with more than 60 runs only a link to
 all of them side by side. There it is one number with more than 100 runs. The others are links. `core/plot.blood` picks

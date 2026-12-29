@@ -19,22 +19,17 @@ priv fn tale(threads: str, links: str = "") -> Tale fails { Misfit } {
     s
 }
 
-priv fn all_lanes(p: Project) -> std.Set<Id> {
-    let all: std.Set<Id> = std.Set.new()
-    for t in p.threads { let _ = all.insert(t.id.clone()) }
-    all
+/// Each row with its experiments, their track and their place from left to right: `q1: e1 0@0 e2 1@950`.
+priv fn places(p: Project, keep: std.Set<Id> = std.Set.new()) -> Vec<str> {
+    let g = p.graph(p.ties(), keep)
+    ["${g.lanes[i].id}:${if g.lanes[i].earlier > 0 { " +${g.lanes[i].earlier}" } else { "" }}${std.text.join([" $id ${s.track}@${s.x}" for (id, s) in g.seats.entries() if s.lane == i], "")}" for i in 0..g.lanes.len()]
 }
-
-/// Each lane with its experiments, column and row: `q1: e1 0,0 e2 1,0`.
-priv fn places(g: Graph) -> Vec<str> { ["${l.id}:${std.text.join([" ${s.id} ${s.col},${s.row}" for s in l.seats], "")}" for l in g.lanes] }
-
-priv fn seated(p: Project) -> Vec<str> { places(p.graph(p.ties(), std.Set.new(), all_lanes(p))) }
 
 test "an experiment that was opened because of another one builds on it" {
     let s = tale("project q1, q1 e1, q1 e2, q1 e3")?
     s.tell("e2", .Own { text: "the critic of e1 found it, not e9 or r7" })?
     s.tell("e3", .Decided { text: "as in e1" })?
-    assert seated(s.p) == ["q1: e1 0,0 e2 1,0 e3 0,1"]
+    assert listed(s.p.ties().on.get_cloned(Id.new(.Experiment, 2)) ?? []) == "e1" && s.p.say_graph().contains("no line: e3")
 }
 
 /// A row of numbers that only looks random, so a failure comes again.
@@ -63,80 +58,76 @@ priv fn random(mut d: Dice) -> Tale fails { Misfit } {
     s
 }
 
-/// Whether a piece of a line has a point inside of a box.
-priv fn cuts(a: (u64, u64), b: (u64, u64), at: (u64, u64), size: (u64, u64)) -> bool {
-    std.num.max(a.0, b.0) > at.0 && std.num.min(a.0, b.0) < at.0 + size.0 && std.num.max(a.1, b.1) > at.1 && std.num.min(a.1, b.1) < at.1 + size.1
-}
-
-priv fn shared(a0: u64, a1: u64, b0: u64, b1: u64) -> bool { std.num.max(std.num.min(a0, a1), std.num.min(b0, b1)) < std.num.min(std.num.max(a0, a1), std.num.max(b0, b1)) }
-
-/// Whether two pieces lie on each other, not only cross.
-priv fn covers(a: ((u64, u64), (u64, u64)), b: ((u64, u64), (u64, u64))) -> bool {
-    if a.0.1 == a.1.1 && b.0.1 == b.1.1 { return a.0.1 == b.0.1 && shared(a.0.0, a.1.0, b.0.0, b.1.0) }
-    a.0.0 == a.1.0 && b.0.0 == b.1.0 && a.0.0 == b.0.0 && shared(a.0.1, a.1.1, b.0.1, b.1.1)
-}
-
-test "on a thousand random graphs every line is there, none runs through a card, and one more moves no other lane" {
+test "on a thousand random graphs every experiment has a place of its own inside its row, behind what it builds on" {
     let d = Dice { at: 4711 }
     for _ in 0..1000 {
         let s = random(mut d)?
-        let (t, open): (Ties, std.Set<Id>) = (s.p.ties(), std.Set.new())
-        for q in s.p.threads { if d.roll(3) > 0 { let _ = open.insert(q.id.clone()) } }
-        let g = s.p.graph(t, std.Set.new(), open)
-        let (seats, cards): (std.Set<(u64, u64)>, Vec<(u64, u64)>) = (std.Set.new(), [])
-        for l in g.lanes {
-            for s in l.seats {
-                assert seats.insert((s.x, s.y)) && s.y > l.top && s.y < l.top + l.height && s.x < g.width
-                if !l.folded { cards.push((s.x, s.y)) }
-            }
+        let t = s.p.ties()
+        let g = s.p.graph(t, std.Set.new())
+        assert g.seats.len() == t.on.len() && g.lanes.len() == s.p.listed_in(Id.project(), .Question).len() + if t.on.keys().any({ id => t.question(id) == Id.project() }) { 1 } else { 0 }
+        let (taken, x): (std.Set<(u64, u64)>, u64) = (std.Set.new(), 0)
+        for (id, seat) in g.seats.entries() {
+            // A day above the map holds for every row.
+            assert seat.x >= x
+            x = seat.x
+            let lane = g.lanes[seat.lane].clone()
+            assert lane.id == t.question(id) && seat.x <= 1000 && seat.y >= lane.top + 10 && seat.y + 10 <= lane.top + lane.height
+            assert taken.insert((seat.x, seat.y))
+            for on in t.on.get_cloned(id) ?? [] { if s.p.thread(on).opened < s.p.thread(id).opened { assert g.seat(on).x < seat.x } }
         }
-        assert seats.len() == t.on.len()
-        let (edges, pieces): (u64, Vec<(Id, Id, ((u64, u64), (u64, u64)))>) = (0, [])
-        for on in t.on.values() { edges += on.len() }
-        assert g.ways.len() == edges
-        for w in g.ways {
-            for i in 1..w.corners.len() {
-                let (a, b) = (w.corners[i - 1], w.corners[i])
-                assert a.0 == b.0 || a.1 == b.1
-                assert !cards.any({ at => cuts(a, b, at, CARD) })
-                pieces.push((w.from.clone(), w.to.clone(), (a, b)))
-            }
-        }
-        for i in 0..pieces.len() { for j in 0..i { assert pieces[i].0 == pieces[j].0 || pieces[i].1 == pieces[j].1 || !covers(pieces[i].2, pieces[j].2) } }
-        assert places(s.p.graph(s.p.ties(), std.Set.new(), open)) == places(g)
-
-        // One more in q1, on something of q1 or on nothing.
-        let old = seated(s.p)
-        let near = s.p.listed_in(Id.new(.Question, 1), .Experiment)
-        s.tell("q1", .Opened { id: Id.new(.Experiment, 99), title: "one more" })?
-        if !near.is_empty() { s.link("e99", "${near[d.roll(near.len())]}")? }
-        assert seated(s.p).filter({ l => !l.starts_with("q1:") }) == old.filter({ l => !l.starts_with("q1:") })
+        assert places(s.p) == places(s.p)
     }
 }
 
-test "the first that goes on stays in its row, a branch goes below, and the column counts over all questions" {
-    assert seated(tale("project q1, q1 e1, q1 e2, q1 e3, q1 e4", "e2 e1, e3 e1, e4 e2")?.p) == ["q1: e1 0,0 e2 1,0 e4 2,0 e3 1,1"]
-    assert seated(tale("project q1, project q2, q1 e1, q2 e2, project e3", "e2 e1, e3 e2")?.p) == ["q2: e2 1,0", "q1: e1 0,0", "project: e3 2,0"]
+test "every row has the scale of the whole project, and a branch gets a track of its own" {
+    for (threads, links, want) in [
+        ("project q1, q1 e1", "", "q1: e1 0@0"),
+        ("project q1, q1 e1, q1 e2, q1 e3", "e2 e1, e3 e2", "q1: e1 0@0 e2 0@475 e3 0@950"),
+        ("project q1, q1 e1, q1 e2, q1 e3", "e2 e1, e3 e1", "q1: e1 0@0 e2 0@475 e3 1@950"),
+        ("project q1, q1 e1, q1 e2, q1 e3, q1 e4", "e2 e1, e3 e1, e4 e2, e4 e3", "q1: e1 0@0 e2 0@316 e3 1@633 e4 1@950"),
+        ("project q1, q1 e1, q1 e2, q1 e3, q1 e4", "e2 e1, e3 e1, e4 e1", "q1: e1 0@0 e2 0@316 e3 1@633 e4 2@950"),
+        // The newest question stands on top, and what has none at the end.
+        ("project q1, project q2, q1 e1, q2 e2, project e3", "e2 e1, e3 e2", "q2: e2 0@475 | q1: e1 0@0 | project: e3 0@950"),
+        ("project q1, project q2, q1 e1", "", "q2: | q1: e1 0@0"),
+        ("project e1", "", "project: e1 0@0"),
+    ] { assert std.text.join(places(tale(threads, links)?.p), " | ") == want }
+    assert places(Project.new()).is_empty()
 }
 
-test "lanes that hang together stand together, and what is early comes first with them" {
-    let p = tale("project q1, project q2, project q3, q1 e1, q2 e2, q3 e3", "e3 e1")?.p
-    assert seated(p) == ["q3: e3 1,0", "q1: e1 0,0", "q2: e2 0,0"]
-    let early: std.Set<Id> = std.Set.new()
-    let _ = early.insert(Id.new(.Question, 2))
-    assert ["${l.id}" for l in p.graph(p.ties(), early, std.Set.new()).lanes] == ["q2", "q3", "q1"]
+test "a long row shows the newest, says how many came earlier, and keeps those that have to be in sight" {
+    let p = tale("project q1, ${std.text.join(["q1 e$i" for i in 1..=30], ", ")}", std.text.join(["e$i e${i - 1}" for i in 2..=30], ", "))?.p
+    assert places(p)[0].starts_with("q1: +8 e9 0@160 e10 0@200 ") && places(p)[0].ends_with(" e30 0@1000")
+    let keep: std.Set<Id> = std.Set.new()
+    let _ = keep.insert(Id.new(.Experiment, 1))
+    assert places(p, keep)[0].starts_with("q1: +7 e1 0@153 e9 0@192 ") && places(p, keep)[0].ends_with(" e30 0@1000")
 }
 
-test "the main ground is from the same question, then the deepest, then the latest" {
+test "a busy project keeps one scale and signs apart: more tracks, then fewer signs in a row" {
+    // One question after the other, or all at once.
+    for (apart, most) in [(true, 6u64), (false, 22)] {
+        let all = [if apart { "q${i / 25 + 1} e${i + 1}" } else { "q${i % 20 + 1} e${i + 1}" } for i in 0..500u64]
+        let p = tale("${std.text.join(["project q$q" for q in 1..=20u64], ", ")}, ${std.text.join(all, ", ")}")?.p
+        let (g, x, last): (Graph, u64, Map<(u64, u64), u64>) = (p.graph(p.ties(), std.Set.new()), 0, Map.new())
+        for s in g.seats.values() {
+            assert s.x >= x && s.x >= 100 && s.track < 3
+            if last.get_cloned((s.lane, s.track)) is .Some(before) { assert s.x >= before + 30 }
+            last.insert((s.lane, s.track), s.x)
+            x = s.x
+        }
+        assert g.lanes.all({ r => r.earlier + most == 25 }) && x >= 950 && x <= 1000
+    }
+}
+
+test "the main ground is from the same question, then the latest" {
     let p = tale("project q1, project q2, q2 e1, q2 e2, q1 e3, q1 e4, q1 e5, q1 e6", "e2 e1, e4 e3, e6 e2, e6 e5, e6 e4, e6 e3")?.p
-    assert listed(p.ties().on.get_cloned(Id.new(.Experiment, 6)) ?? []) == "e4, e5, e3, e2"
+    assert listed(p.ties().on.get_cloned(Id.new(.Experiment, 6)) ?? []) == "e5, e4, e3, e2"
 }
 
-test "two that name each other stand in two columns, and hidden ones are left out" {
+test "of two that name each other the later one goes on, and hidden ones are left out" {
     let s = tale("project q1, q1 e1, q1 e2, q1 e3", "e1 e2, e2 e1, e3 e2")?
-    assert seated(s.p) == ["q1: e1 0,0 e2 1,0 e3 2,0"]
+    assert places(s.p) == ["q1: e1 0@0 e2 0@475 e3 0@950"]
     s.tell("e2", .Hidden { why: "a try" })?
-    assert seated(s.p) == ["q1: e1 0,0 e3 0,1"]
+    assert places(s.p) == ["q1: e1 0@0 e3 0@950"]
 }
 
 test "a line is red only where the mistake itself goes on" {
@@ -156,25 +147,6 @@ test "an agent reads the graph in one line for each question" {
     // What has no place in the graph is named all the same.
     s.tell("e1", .Hidden { why: "a try" })?
     assert s.p.say_graph() == "q2   about q2\n     e4 (check again) on e2 (check again)\nq1   about q1\n     e2 (check again) on e1 (hidden); no line: e3"
-}
-
-test "a folded lane shows the latest dots that fit side by side, and counts the others" {
-    let names = std.text.join(["q1 e$i" for i in 1..=200], ", ")
-    let p = tale("project q1, $names", "e200 e199, e199 e1")?.p
-    let lane = p.graph(p.ties(), std.Set.new(), std.Set.new()).lanes[0].clone()
-    let places: std.Set<u64> = std.Set.new()
-    for s in lane.seats { assert places.insert(s.x) && !places.contains(s.x - 9) && !places.contains(s.x + 9) }
-    assert lane.seats.len() == 18 && lane.more == 182 && listed([s.id.clone() for s in lane.seats]).ends_with("e198, e199, e200")
-    assert p.graph(p.ties(), std.Set.new(), all_lanes(p)).lanes[0].seats.len() == 200 && p.say_graph().contains("e42")
-}
-
-test "the latest dots are those opened last, whatever row they have" {
-    let (names, ties) = (std.text.join(["q1 e$i" for i in 1..=20], ", "), std.text.join(["e$i e2" for i in 3..=19], ", "))
-    let p = tale("project q1, $names", "$ties, e20 e1")?.p
-    let lane = p.graph(p.ties(), std.Set.new(), std.Set.new()).lanes[0].clone()
-    let latest = lane.seats.filter { s => s.col == 1 }
-    assert listed([s.id.clone() for s in latest]) == "e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20" && lane.more == 2
-    for i in 1..latest.len() { assert latest[i - 1].x < latest[i].x }
 }
 
 test "a line is not red again after somebody checked, only because of another mistake" {

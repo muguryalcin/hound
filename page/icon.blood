@@ -31,6 +31,18 @@ work <circle cx='8' cy='8' r='6.2'/><path d='M8 4.4a3.6 3.6 0 0 1 0 7.2Z' fill='
 open <circle cx='8' cy='8' r='6.2' stroke-dasharray='2.1 2.23'/>
 "##
 
+/// The signs once more as parts of a drawing, where `<use href="#i-good">` stands for one. Not every browser has masks there.
+fn drawn_signs() -> Svg {
+    let all = ""
+    for line in ICONS.lines() {
+        let (name, drawn) = (line.split(" ")[0].clone(), line[(line.find(" ") ?? 0) + 1..].clone().replace("%23000", "currentColor"))
+        if !["good!", "bad!", "ask!", "mend", "said", "work", "open"].any({ sign => sign == name }) { continue }
+        if name.ends_with("!") { drawn = "<circle cx='8' cy='8' r='7' fill='currentColor' stroke='none'/><g stroke='var(--paper)'>$drawn</g>" }
+        all.push("<g id='i-${name.replace("!", "")}' transform='translate(-8 -8)' fill='none' stroke='currentColor' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'>$drawn</g>")
+    }
+    Svg { text: "<svg id='drawn' width='0' height='0'><defs>$all</defs></svg>" }
+}
+
 /// Everything that decides how a page looks. The class ".i-now" shows the picture "now".
 pub fn css() -> str {
     let all = "$CSS$PIECES$GRAPH_CSS"

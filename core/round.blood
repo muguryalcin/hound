@@ -30,7 +30,8 @@ pub fn By.is_same(by: By, other: By) -> bool { by.chat() == other.chat() && by.i
 
 pub fn Project.sum(p: Project, room: Room, r: Round) -> Sum {
     let (s, texts, say, decided, last) = (Sum {}, Vec.new<u64>(), Vec.new<str>(), Vec.new<u64>(), p.result(p.entry(r.posts[0].n).thread) ?? 0)
-    let (clean, asked, stands, older) = (true, 0u64, false, 0u64)
+    let (clean, asked, stands, older) = (true, Vec.new<u64>(), false, 0u64)
+    let found: Vec<u64> = []
     for x in r.posts {
         if x.weight == .Repaired { let (did, closed, _) = p.repaired(room, x); s.closed += closed; say.push(did.clone()); continue }
         let small: Vec<u64> = []
@@ -45,19 +46,32 @@ pub fn Project.sum(p: Project, room: Room, r: Round) -> Sum {
                 .ReadEnd if p.checked_since(n) is .Some(_) => { s.checks = true; if p.has_comments(n) { clean = false } }
                 // That is about one place. Only the end of a reading is a check of all of it.
                 .Mark { sign: .Checked, on, .. } => say.push(if p.is_no_check(n) { "looked at ${on.brief()}" } else { "found ${on.brief()} right" }),
-                .Asks => asked += 1,
+                .Asks => asked.push(n),
                 .Limit { of, most, .. } => say.push("${p.verb(n).0} of ${amount(of, most)}"),
-                _ => if p.is_remark(n) { s.comments += 1 } else if x.weight == .Said { texts.push(n) } else { small.push(n) },
+                _ => if p.is_remark(n) { found.push(n) } else if x.weight == .Said { texts.push(n) } else { small.push(n) },
             }
         }
         if !small.is_empty() { say.push(p.did(Post { n: small[0], weight: x.weight, id: x.id.clone(), all: small })) }
     }
     if s.answers { say.insert(0, if !stands { if older == 1 { "wrote an earlier answer" } else { "wrote $older earlier answers" } } else if older == 0 { "wrote the answer" } else { "wrote the answer after ${some(older, "earlier one")}" }) ?? () }
-    if asked > 0 { say.push(if asked == 1 { "asked you something" } else { "asked you $asked things" }) }
-    if s.comments > 0 { say.push("left ${some(s.comments, "comment")}") } else if s.checks { say.push(if clean { "checked it, nothing to repair" } else { "checked it" }) }
-    if decided.len() == 1 && s.runs == 0 && say.is_empty() { texts = decided.clone() } else if !decided.is_empty() { say.push("decided ${some(decided.len(), "thing")}") }
+    s.comments = found.len()
+    // What was said comes last, because it ends like a sentence.
+    let quotes: Vec<str> = []
+    if !found.is_empty() { quotes.push("left ${if found.len() == 1 { "a comment" } else { some(found.len(), "comment") }}: ${p.begins(found[0])}") } else if s.checks { say.push(if clean { "checked it, nothing to repair" } else { "checked it" }) }
+    if !asked.is_empty() {
+        let waits = asked.any { n => !p.is_answered(n) }
+        let q = if waits { asked.filter { n => !p.is_answered(n) } } else { asked }
+        let said: Option<u64> = if waits { .None } else { p.chain_of(q[0]).find { n => n > q[0] && p.entry(n).by.is_owner() } }
+        quotes.push("${if waits { "asks" } else { "asked" }} you${if q.len() == 1 { "" } else { " ${q.len()} things" }}: ${p.begins(q[0])}${if said is .Some(n) { " You said: ${p.begins(n)}" } else { "" }}")
+    }
+    if decided.len() == 1 && s.runs == 0 && say.is_empty() && quotes.is_empty() { texts = decided.clone() } else if !decided.is_empty() { say.push("decided ${some(decided.len(), "thing")}") }
     if s.runs > 0 { say.push("ran ${some(s.runs, "program")}${if s.failed > 0 { ", ${s.failed} failed" } else { "" }}") }
-    if !texts.is_empty() { say.push(if say.is_empty() { "${p.verb(texts[0]).0}: ${short(first_sentence(unpieced(p.text(texts[0])).0), 160)}" } else { "wrote ${some(texts.len(), "note")}" }) }
+    if !texts.is_empty() { say.push(if say.is_empty() && quotes.is_empty() { "${p.verb(texts[0]).0}: ${p.begins(texts[0])}" } else { "wrote ${some(texts.len(), "note")}" }) }
+    if quotes.len() == 2 { quotes[1] = capital(quotes[1]) }
+    if !quotes.is_empty() { say.push(std.text.join(quotes, " ")) }
     s.say = std.text.join(say, ", ")
     s
 }
+
+/// What an entry says first, in one line.
+priv fn Project.begins(p: Project, n: u64) -> str { short(unmarked(first_sentence(unpieced(p.text(n)).0)), 160) }

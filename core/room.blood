@@ -304,7 +304,7 @@ pub struct Busy { pub at: Id, pub last: u64, pub going: Vec<Id> }
 const A_QUARTER: i64 = 900_000
 
 /// Threads in which something runs, or an agent did something in the last quarter of an hour and that has neither an answer
-/// nor the end of a check since. Writing down an idea or a better title is no work on it. The latest comes first.
+/// nor the end of a check since. Writing down an idea or a better title is no work on it, nor is waiting for the owner. The latest comes first.
 pub fn Project.busy(p: Project, now: Time) -> Vec<Busy> {
     let (all, over): (Vec<Busy>, Vec<Id>) = ([], [])
     for r in p.list("runs") ?? [] {
@@ -314,7 +314,7 @@ pub fn Project.busy(p: Project, now: Time) -> Vec<Busy> {
     for i in 1..=p.entries.len() {
         let e = p.entry(p.entries.len() + 1 - i)
         if now.ms - e.at.ms >= A_QUARTER { break }
-        if !(e.by is .Agent) || p.is_gone(e.n) || e.what is .Heard | .Linked | .Tagged | .Titled | .Hidden | .TakenBack { continue }
+        if !(e.by is .Agent) || p.is_gone(e.n) || e.what is .Heard | .Linked | .Tagged | .Titled | .Hidden | .TakenBack | .Asks { continue }
         let at = p.experiment_of(if e.what is .Opened { id, .. } { id } else { e.thread })
         if e.what is .Result | .ReadEnd { over.push(at) } else if !(at.kind() is .Question | .Experiment) || p.is_hidden(at) || over.contains(at) || e.what is .Opened | .Own | .Asked && p.state(at) == .Idea { continue }
         else if all.find_index({ w => w.at == at }) is .Some(i) { all[i].last = std.num.max(all[i].last, e.n) }

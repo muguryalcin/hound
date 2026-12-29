@@ -13,6 +13,9 @@ fn Project.mark(mut p: Project, call: Call, id: Id, place: str, text: str, kind:
         fail no("$kind is no kind of comment. There are mistake, decision, request, look and checked")
     }
     if text.is_empty() { fail no("say it in a sentence: hound note $place \"...\" --as $kind") }
+    // Red on the page has to mean that something is wrong.
+    let can_wait = sign == .Mistake && begins_with_can_wait(text)
+    if can_wait { sign = .Look }
     let (to, stands) = p.aimed(call, id, place, quoted(text))?
     if sign == .Checked {
         let n = p.write(call, call.by, id, .Mark { sign, on: to.clone(), text: text.clone() })?
@@ -24,12 +27,17 @@ fn Project.mark(mut p: Project, call: Call, id: Id, place: str, text: str, kind:
     // The owner knows what is worth their time. Of several helpers nobody knows yet who left how many.
     if call.by != .Owner && !call.by.is_unsure() {
         if mine.len() >= MOST_MARKS { fail no("you have left $MOST_MARKS marks on $id, and that is the most. hound undo ${p.name(mine[MOST_MARKS - 1])} takes the last one back") }
-        if sign == .Look && mine.any({ n => p.entry(n).what is .Mark { sign: .Look, .. } }) { fail no("there is only one look for each reader. Is this one a mistake, a decision or a request?") }
+        if sign == .Look && !can_wait && mine.any({ n => p.entry(n).what is .Mark { sign: .Look, .. } }) { fail no("there is only one look for each reader. Is this one a mistake, a decision or a request?") }
     }
     if mine.any({ n => p.entry(n).what is .Mark { on: old, text: said, .. } && old == to && said == text }) { fail no("you have left this mark already") }
     let n = p.write(call, call.by, id, .Mark { sign, on: to.clone(), text: text.clone() })?
     let where = match sign { _ if call.by == .Owner => "", .Decision => ". The owner decides", .Look => ". It stays in the thread", _ => ". Whoever works on $id answers it" }
-    "${p.name(n)}  $kind on ${to.brief()}$where$stands"
+    "${p.name(n)}  ${said(sign)} on ${to.brief()}$where$stands${if can_wait { "\nkept as look: what can wait is no mistake" } else { "" }}"
+}
+
+priv fn begins_with_can_wait(text: str) -> bool {
+    let words = [w.trim_bytes({ b => !std.text.is_ascii_alnum(b) }).lower() for w in std.text.split_whitespace(text)]
+    words.len() > 1 && words[0] == "can" && words[1] == "wait"
 }
 
 /// The thread that a mark is written into: the experiment that somebody read.

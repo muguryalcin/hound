@@ -65,9 +65,9 @@ test "an answer and what it stands on are one line, and a question says how many
     t.say(chat_by(1), "e1", .Result { text: "It drops.", runs: [], file: .None })?
     t.say(chat_by(1), "q1", .Opened { id: Id.new(.Experiment, 2), title: "the second" })?
     t.say(chat_by(1), "e2", .Understood { text: "why" })?
-    assert t.p.unanswered(Id.new(.Question, 1)) == "No answer yet, 1 of 2 experiments has one"
+    assert t.p.unanswered(Id.new(.Question, 1)) == "1 of 2 experiments has an answer"
     t.say(chat_by(1), "e2", .Result { text: "It rises.", runs: [], file: .None })?
-    assert t.p.unanswered(Id.new(.Question, 1)) == "No answer yet, but all 2 experiments have one"
+    assert t.p.unanswered(Id.new(.Question, 1)) == "All 2 experiments have an answer"
     t.say(chat_by(1), "e2", .Linked { to: Place.parse("e1.2"), tie: .BuildsOn, source: .Said })?
     t.say(chat_by(1), "e2", .Check)?
     let posts = t.p.room(Id.new(.Experiment, 2)).posts
@@ -177,6 +177,15 @@ test "somebody is at work where something runs, or was written a moment ago with
     assert t.busy(now.ms + 9_000_000) == "e1 1"
 }
 
+test "an agent that only asked the owner something isn't at work, before and after the answer" {
+    let t = Told.new()?
+    t.say(chat_by(1), "e1", .Asks { text: "which one?", choices: [] })?
+    let now = t.p.entry(t.p.entries.len()).at
+    assert t.busy(now.ms + 60_000) == ""
+    t.say(.Owner, "e1", .Answered { on: Place.parse("e1.1"), yes: .None, text: "the first" })?
+    assert t.busy(now.ms + 60_000) == ""
+}
+
 test "one message that started several experiments stands once in their room" {
     let t = Told.new()?
     t.say(.Owner, "q1", .Opened { id: Id.new(.Experiment, 2), title: "the second" })?
@@ -245,12 +254,27 @@ test "what one agent did at a stretch is a round, and the owner's words stand fo
     assert t.went() == """
         Claude c1: wrote the answer, decided 1 thing, ran 2 programs, 1 failed
         You: wrote: one seed is not enough
-        Checker c3: left 1 comment
+        Checker c3: left a comment: the old split
         Claude c1: repaired it, ran 1 program
         Checker c3: checked it, nothing to repair
         Claude c1: wants a limit of 8 experiments
         Claude c1: decided: another one
         """
+}
+
+test "a round says what was asked and found, not only how often" {
+    let t = Told.new()?
+    for (line, text) in [(4u64, "The **old** split is read."), (9, "One seed.")] { t.say(chat_by(3), "e1", .Mark { sign: .Mistake, on: .File { path: "train.py", line, print: "" }, text: text.clone() })? }
+    t.say(chat_by(3), "e1", .Asks { text: "Shall I count the owls too? It takes an hour, and nobody else needs the machine tonight, as far as I can see from here.", choices: [] })?
+    t.say(chat_by(1), "e1", .Asks { text: "Which split?", choices: [] })?
+    assert t.went() == """
+        Checker c3: left 2 comments: The old split is read. Asks you: Shall I count the owls too? It takes an hour, and nobody else needs the machine tonight, as far as I can see from here.
+        Claude c1: asks you: Which split?
+        """
+    // An answered question doesn't read as if it waited.
+    let open = t.p.entries.len()
+    t.say(.Owner, "e1", .Answered { on: t.p.name(open), text: "The new one, please.", yes: .None })?
+    assert t.went().contains("Claude c1: asked you: Which split? You said: The new one, please.") && t.went().contains("Asks you: Shall I count")
 }
 
 test "what the owner says about an answer stands for itself, and about a comment below it" {

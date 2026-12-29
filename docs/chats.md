@@ -84,7 +84,7 @@ A reading also needs every part opened. "c1 or a helper" is no check yet, and `-
 hound can't count how many marks each of several unsure helpers left, so the limit of five doesn't hold for them. A chat and its helpers share the parts that hound keeps of an experiment.
 Until `--end` whoever checks isn't told the open marks of others, only that there are some. What was declined or repaired it sees, with the reason.
 
-A mark is a note with a kind: `hound note train.py:41 "..." --on e48 --as mistake`. Its form is free. If it has quotes and none of them is at the place, the answer says so. On a line of a file the answer
+A mark is a note with a kind: `hound note train.py:41 "..." --on e48 --as mistake`. A mistake that begins with "Can wait" is kept as a look. Its form is free. If it has quotes and none of them is at the place, the answer says so. On a line of a file the answer
 always says what stands there. A file is taken as the runs of the experiment had it, the latest first, then as it is now. A quote tells which of them is meant. One reader leaves at most five marks on an experiment, and none on work of its own chat, except
 `checked`. A helper with a chat of its own may check the work of its main agent, and its marks say whose helper it is.
 

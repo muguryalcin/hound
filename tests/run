@@ -607,7 +607,7 @@ is "the builder knows the rest" "[]" "[$(helper w1 "read $walk" | grep 'THE CHAN
 printf 'one\n2\n' >share.txt; helper w3 "run $walk -- cat share.txt" >/dev/null
 again=$("$hound" show "$walk" --full | sed -n 's/^  \(r[0-9]*\) .*/\1/p' | tail -1)
 helper w3 "answer $first 'as meant' --no" >/dev/null; helper w3 "answer $second 'now 2' --fixed $again" >/dev/null
-is "who repaired can't check it" "NOW: repaired, not checked" "$(helper w3 "read $walk")"
+is "who repaired can't check it" "NOW: repaired after the check" "$(helper w3 "read $walk")"
 said=$(helper w4 "read $walk")
 is "a second check" "NOW: a second check, only of what changed since" "$said"
 is "with the answers" "fixed in $again: now 2" "$said"

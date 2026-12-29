@@ -237,6 +237,10 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, file: Opti
     if !left.is_empty() { out.add("not named", "${either(["$r" for r in left])} ended well") }
     p.say_written(call, id, before, mut out)
     for (n, _, _) in p.all_open() { if p.path(p.entry(n).thread).contains(id) { out.add("open", "${p.point(call, n)}${p.next_step(n)}") } }
+    let asks = p.waiting().any { n => p.entry(n).what is .Asks && p.entry(n).by.chat() == call.by.chat() && p.path(p.entry(n).thread).contains(id) }
+    if id.kind() == .Experiment && last == 0 && !asks && call.by != .Owner && p.posts(id).any({ n => p.entry(n).what is .Asked }) {
+        out.add("for owner", "does something wait for their yes? They only see it if you ask: hound ask $id \"...\" --option \"Yes\" --option \"Not now\"")
+    }
     let q = p.thread(id).parent
     if q.kind() == .Question {
         let again = if p.doubts().contains("$q") { "That has to be checked again. " } else { "" }

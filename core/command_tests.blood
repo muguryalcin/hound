@@ -104,6 +104,7 @@ test "a new experiment says what was asked, what it builds on and what holds" {
         e1 done
         runs        r1
         not named   r2 ended well
+        for owner   does something wait for their yes? They only see it if you ask: hound ask e1 "..." --option "Yes" --option "Not now"
         question    q1, "is it the side channel?", has no answer so far. If you know more now: hound done q1 "..."
         begins      "Mostly." In most places the owner sees only this beginning. What is true, how much, against what? To say it better: hound done e1 "..."
         """.trim()
@@ -121,7 +122,7 @@ test "a new experiment says what was asked, what it builds on and what holds" {
 test "a result stands on the runs that it names, else on all that ended well since the last one" {
     let d = day()?
     d.runs("e1", "r3", "python train.py --lr 9", 1)?
-    assert d.type("done e1 '0.12 bits'").starts_with("e1 done\nruns        all 2 that ended well: r1, r2\nquestion")
+    assert d.type("done e1 '0.12 bits'").starts_with("e1 done\nruns        all 2 that ended well: r1, r2\nfor owner")
     // Who only corrects the text means the same runs.
     assert d.type("done e1 '0.13 bits'").starts_with("e1 done\nruns        r1, r2\nquestion") && d.project.behind(Id.new(.Experiment, 1))?.len() == 2
     assert d.type("wrong r1 'wrong split'").contains("check again e1")
