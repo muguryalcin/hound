@@ -37,8 +37,9 @@ pub struct Progress {
     /// How much of the files with the steps and their outputs counts.
     words: pack.Lengths = pack.Lengths {}
     outs: pack.Lengths = pack.Lengths {}
-    /// The last bytes that were read, as a hash. If they changed, the log was written anew.
-    mark: u64 = 0
+    /// The last bytes that were read, as a hash that is the same in every version of Blood. If they changed, the log was written
+    /// anew. 0: nobody knows, because an older hound wrote this, and then it reads on.
+    last: u64 = 0
     /// Answers of hound in new steps, until they are compared with the record.
     answers: chat.Answers = chat.Answers {}
     reader: chat.Reader
@@ -528,7 +529,7 @@ priv fn Part.read_file(mut p: Part) -> Vec<chat.Step> needs { std.sys.Fs } fails
         let at = p.done.reader.at
         let before = std.num.min(at, 1024)
         let (bytes, len) = if path.ends_with(".zst") { unpacked(path, at - before)? } else { stretch(path, at - before, before + want)? }
-        if len < at || std.hash.wyhash(bytes[0..before], 0) != p.done.mark && at > 0 {
+        if len < at || at > 0 && p.done.last != 0 && std.hash.xxh64(bytes[0..before], 0) != p.done.last {
             p.done.reader = p.done.reader.again(chat.latest(steps_in(p.file, "")))
             continue
         }
@@ -545,7 +546,7 @@ priv fn Part.read_file(mut p: Part) -> Vec<chat.Step> needs { std.sys.Fs } fails
             from = to + 1
         }
         p.done.reader.at = at - before + end
-        p.done.mark = std.hash.wyhash(bytes[end - std.num.min(end, 1024)..end], 0)
+        p.done.last = std.hash.xxh64(bytes[end - std.num.min(end, 1024)..end], 0)
         return steps
     }
 }

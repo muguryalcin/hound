@@ -279,7 +279,7 @@ pub fn Project.ask(mut p: Project, call: Call, name: str, question: Option<str>,
     let id = p.named(name)?
     let .Some(text) = question else { fail no("what is the question? hound ask $id \"...\"") }
     let choices = [c.trim().clone() for c in or]
-    let is_odd = choices.any { c => c.is_empty() || c.contains("\n") || choices.count({ other => other == c }) > 1 }
+    let is_odd = choices.any { c => c.is_empty() || c.contains("\n") || or.count({ other => other.trim() == c }) > 1 }
     if !or.is_empty() && (is_odd || or.len() < 2 || or.len() > 4) { fail no("give two to four different answers of one line: --option \"Yes, run it\" --option \"No, leave it\"") }
     if choices.any({ c => (try std.num.parse_f64(c)) is .Ok(_) }) { fail no("a choice can't be only a number, because the owner also types the number of a choice. Say what it counts: --option \"10 hours\"") }
     let n = p.write(call, call.by, id, .Asks { text: text.trim(), choices })?

@@ -469,7 +469,7 @@ fn matched(old: Vec<Series>, new: Vec<Series>) -> Vec<(u64, u64)> {
         let (front, back) = in_common(a[i].path, b[j].path)
         if a[i].file == b[j].file || a[i].is_in(front, back) && b[j].is_in(front, back) { found.push((i, j)) }
     } }
-    found.filter { p => a[p.0].file == b[p.1].file || !found.any({ q => q != p && (q.0 == p.0 || q.1 == p.1) }) }
+    [p for p in found if a[p.0].file == b[p.1].file || !found.any({ q => q != p && (q.0 == p.0 || q.1 == p.1) })]
 }
 
 /// What differs in the paths of two files that are compared, times apart, such as " (adam -> sgd)". Nobody can say for sure that those belong together.

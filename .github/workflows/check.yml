@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
-      BLOOD: "0.0.25"
+      BLOOD: "0.0.26"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache@v4

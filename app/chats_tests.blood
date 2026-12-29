@@ -146,6 +146,13 @@ test "a log is read on from where it was, and a step keeps its number" {
             std.sys.write_text(main_log(box), "$one$two")?
             s.read_all()
             assert steps_of(box, "c1") == "1 one, 2 two"
+            // An older hound kept another hash there. This one reads on and writes no step a second time.
+            let state = file.replace(".jsonl", ".json")
+            std.sys.write_text(state, std.sys.Fs.read_text(state)?.replace("\"last\":", "\"mark\":"))?
+            s = birds_again(box)?
+            std.sys.write_text(main_log(box), "$one$two$three")?
+            s.read_all()
+            assert steps_of(box, "c1") == "1 one, 2 two, 3 three" && std.sys.Fs.read_text(file)?.lines().len() == 3
             // Written anew without its beginning.
             std.sys.write_text(main_log(box), "$two$three")?
             s.read_all()

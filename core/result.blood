@@ -101,8 +101,10 @@ pub fn seek(text: [u8], wanted: Vec<Wanted>, mut found: Vec<bool>) {
 pub fn Checked.known(c: Checked) -> Vec<bool> {
     // Between an accuracy and a count lies nothing.
     let from = [c.wanted[i].clone() for i in 0..c.wanted.len() if c.found[i] && c.wanted[i].text.contains(".")]
-    [c.found[i] || from.any({ a => from.any { b => c.wanted[i].lies_between(a, b) } }) for i in 0..c.wanted.len()]
+    [c.found[i] || c.wanted[i].lies_within(from) for i in 0..c.wanted.len()]
 }
+
+priv fn Wanted.lies_within(w: Wanted, all: Vec<Wanted>) -> bool { all.any { a => all.any { b => w.lies_between(a, b) } } }
 
 priv fn Wanted.lies_between(w: Wanted, a: Wanted, b: Wanted) -> bool {
     // Both are rounded, so what is between them is less exact.
@@ -264,11 +266,9 @@ priv fn Project.untold(p: Project, result: u64) -> Vec<Id> {
     let told: Vec<Id> = []
     for n in p.posts(id) { told.append_move(names(p.entry(n).what.words() ?? "")) }
     let all = p.within(id).filter { r => r.kind() == .Run }
-    all.filter { r =>
-        p.arrived(r) > last && !runs.contains(r) && !told.contains(r) && p.state(r) != .Running && !p.ended_well(r)
-            && !p.posts(r).any({ n => p.entry(n).what is .Note && !p.entry(n).what.is_stop() && p.entry(n).by != .Hound })
-            && !all.any({ x => x.number() > r.number() && p.ended_well(x) && p.started(x).command == p.started(r).command })
-    }
+    [r.clone() for r in all if p.arrived(r) > last && !runs.contains(r) && !told.contains(r) && p.state(r) != .Running && !p.ended_well(r)
+        && !p.posts(r).any({ n => p.entry(n).what is .Note && !p.entry(n).what.is_stop() && p.entry(n).by != .Hound })
+        && !all.any({ x => x.number() > r.number() && p.ended_well(x) && p.started(x).command == p.started(r).command })]
 }
 
 /// The experiments that a chat looked at before it opened this one or later, and that this one has no link to. What it looked at before

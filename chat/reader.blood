@@ -98,7 +98,7 @@ priv fn call(mut r: Reader, key: str, tool: str, input: std.json.DocNode, at: Op
 }
 /// A step of a row. If the row was read before, the step keeps its number and only comes again when it changed.
 priv fn put(mut r: Reader, move step: Step, mut out: Vec<Step>) {
-    let (print, done) = (std.hash.wyhash(std.json.encode(step), 0), step.output.is_some())
+    let (print, done) = (std.hash.xxh64(std.json.encode(step), 0), step.output.is_some())
     let old = r.given.get_cloned(step.key) ?? Given { n: 0, print: 0, done: false }
     // An answer read again still holds the call without its result.
     if step.text.is_empty() || old.print == print || (old.done && !done) { return }

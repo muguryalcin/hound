@@ -54,7 +54,7 @@ priv fn claude_prompt(mut r: Reader, row: std.json.DocNode, about: std.json.DocN
 /// What the owner typed with /goal stands nowhere else, and it is logged again and again.
 priv fn goal(mut r: Reader, row: std.json.DocNode, a: std.json.DocNode, mut out: Vec<Step>) {
     let text = string(a, "condition")
-    let key = "goal ${std.hash.wyhash(text, 0)}"
+    let key = "goal ${std.hash.xxh64(text, 0)}"
     if !yes(a, "sentinel") || r.given.get_cloned(key) is .Some(old) && old.done { return }
     prompt(mut r, key, if r.helper || yes(row, "isSidechain") { .Agent } else { .Owner }, text, time(row), mut out)
     r.given.insert(key, Given { n: 0, print: 0, done: true })
