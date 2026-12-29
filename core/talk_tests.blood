@@ -1,7 +1,16 @@
 namespace core
 
 /// Whose turn it is at each place of e1, as "e1.6 Agent".
-priv fn Desk.turns(d: Desk) -> str { std.text.join(["${t.on} ${t.turn}" for t in d.project.talks(Id.new(.Experiment, 1))], ", ").replace("Turn.", "") }
+priv fn Desk.turns(d: Desk) -> str {
+    let all: Map<str, Turn> = Map.new()
+    for chain in d.project.talks(Id.new(.Experiment, 1)) {
+        let (root, turn) = (d.project.entry(chain[0]), d.project.standing(chain).0)
+        let on = "${root.what.places().get_cloned(0) ?? Place.Whole { id: root.thread.clone() }}"
+        // One open comment keeps the place open, and the owner comes first.
+        if turn == .Owner || (all.get_cloned(on) ?? .Nobody) == .Nobody { all.insert(on, turn) }
+    }
+    std.text.join(["$on $turn" for (on, turn) in all.entries()], ", ").replace("Turn.", "")
+}
 
 fn Desk.as(mut d: Desk, chat: str, line: str) -> str { d.chat = chat.clone(); d.type(line) }
 
@@ -96,7 +105,7 @@ test "what the owner writes is the turn of the next agent there, and stays in fo
     let _ = d.type("note project.3 'what about this?'")
     assert d.project.first_seen(note) is .None
     // A new chat that never worked here hears only of the project, until it does something in e1.
-    assert d.as("c2", "check").starts_with("YOUR TURN\nproject.7  note on project.3: what about this?")
+    assert d.as("c2", "check").starts_with("YOUR TURN\nproject.6  note on project.3: what about this?")
     let told = d.type("note e1 'I go on'")
     assert told.contains("q1.3  note: always use the new split   (owner)") && told.contains("r1.2  note on r1:2: too low?   (owner)   hound answer")
     assert d.project.first_seen(note) is .Some(_) && !d.as("c1", "check").contains("YOUR TURN\nq1.3") && !d.type("check").contains("q1.3")
@@ -117,24 +126,6 @@ test "the owner's words are shown whole, and what was cut doesn't count as shown
     assert told.contains("never use the test set") && told.contains("(cut. All of it: hound show e1.7)") && !told.contains("the end")
     assert !d.type("check").contains("never use") && d.type("check").contains("hound show e1.7")
     assert d.type("show e1.7").contains("the end") && d.type("check") == "nothing new"
-}
-
-test "of an old record only what nobody wrote after is open" {
-    let d = read_day()?
-    let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
-    let _ = d.as("", "note r1:2 'did you look?'")
-    let _ = d.type("answer e1.5 no")
-    let _ = d.as("c1", "note r1.2 'did that'")
-    let _ = d.type("note e1 'the next one'")
-    let _ = d.as("", "note r2:1 'and this?'")
-    // As an older hound wrote it.
-    let old = Project.new()
-    for e in d.project.entries { if !(e.what is .Heard) { old.add(Entry { n: old.entries.len() + 1, ..e.clone() })? } }
-    d.project = old
-    assert d.turns() == "r1:1 Nobody, r1:2 Nobody, e1.5 Nobody, e1 Nobody, r2:1 Agent"
-    assert d.as("c1", "check").starts_with("YOUR TURN\nr2.2  note on r2:1: and this?") && !d.type("check").contains("e1.6  ")
-    let _ = d.as("", "note r1:2 'again?'")
-    assert d.as("c1", "check").contains("again?")
 }
 
 test "an agent takes back what is the owner's only with words that hound found in a chat" {

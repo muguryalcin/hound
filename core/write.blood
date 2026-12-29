@@ -103,8 +103,16 @@ fn unquoted(text: str) -> str {
     std.text.join([parts[i].clone() for i in 0..parts.len() if i % 2 == 0 || i + 1 == parts.len()], " ")
 }
 
+/// Whether a word is typed behind a command, as in "type hound read e26". That is an example too.
+/// No run is typed behind run, so "the hound run r1" names it.
+priv fn is_typed(words: Vec<str>, i: u64) -> bool {
+    if i < 2 { return false }
+    words[i - 2].ends_with("hound") && !(words[i - 1] == "run" && words[i].starts_with("r")) && cli.describe<Command>("hound").find_child(cli.ROOT_CMD, words[i - 1]) is .Some(_) || Id.parse(words[i - 1]) is .Some(_) && is_typed(words, i - 1)
+}
+
 fn Project.link_names(mut p: Project, call: Call, id: Id, text: str) fails { Refusal } {
-    for name in names(unquoted(text)) {
+    let words = unquoted(text).split(" ")
+    for name in names(std.text.join([words[i].clone() for i in 0..words.len() if !is_typed(words, i)], " ")) {
         // The answer to a question stands on the experiments inside it. An experiment owns its runs anyway.
         let owned = id.kind() != .Question && p.within(id).contains(name)
         if "$name" == "r2" || !p.has(name) || p.path(id).contains(name) || owned { continue }
@@ -198,7 +206,7 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, file: Opti
     } else {
         out.add("runs", if behind.is_empty() { "none ended well${if last == 0 { "" } else { " since the last result" }}" } else if stands.is_empty() { listed(behind) } else { what })
     }
-    if !left.is_empty() { out.add("not named", "${few(["$r" for r in left])} ended well") }
+    if !left.is_empty() { out.add("not named", "${either(["$r" for r in left])} ended well") }
     p.say_grounds(id, before, mut out)
     for (n, _, _) in p.all_open() { if p.path(p.entry(n).thread).contains(id) { out.add("open", "${p.point(call, n)}${p.next_step(n)}") } }
     if p.check(id) is .Some(_) { out.add("open", "nobody has checked it yet: ${check_line(id)}") }
@@ -215,8 +223,7 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, file: Opti
 /// to a question stands on experiments, not on their runs.
 fn Project.fresh(p: Project, id: Id, before: u64) -> Vec<Id> {
     if id.kind() == .Question { return [] }
-    let last: u64 = 0
-    for n in p.posts(id) { if n < before && p.entry(n).what is .Result { .. } { last = n } }
+    let last = p.result(id, before) ?? 0
     p.within(id).filter { r =>
         r.kind() == .Run && p.thread(r).opened > last && p.posts(r).any { n => n < before && p.entry(n).what is .Ended { how: .Code(0), .. } }
     }
@@ -228,10 +235,7 @@ pub fn Project.unused(p: Project, result: u64) -> Vec<Id> {
     p.fresh(p.entry(result).thread, result).filter { r => !runs.contains(r) }
 }
 
-fn Project.ended_well(p: Project, run: Id) -> bool {
-    for n in p.posts(run) { if p.entry(n).what is .Ended { how, .. } { return how == .Code(0) } }
-    false
-}
+fn Project.ended_well(p: Project, run: Id) -> bool { p.end_of(run) is .Some(n) && p.entry(n).what is .Ended { how: .Code(0), .. } }
 
 pub fn Project.ask(mut p: Project, call: Call, name: str, question: Option<str>, or: Vec<str>, check: bool) -> str fails { Refusal } {
     let id = p.named(name)?

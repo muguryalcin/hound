@@ -54,7 +54,7 @@ test "a file as a run found it has a name" {
 }
 
 test "many files are counted" {
-    assert counted("a b c d e f".split(" ")) == "6 files: a, b, c, d, e, f"
-    assert counted("a b c d e f g".split(" ")) == "7 files: a, b, c, d, e and 2 more"
-    assert counted("a b c d e f g".split(" "), true).ends_with("f, g")
+    assert counted("a b c d e f".split(" ")) == "6 files: a, b, c, d, e and f"
+    assert counted("a b c d e f g".split(" ")) == "7 files: a, b, c, d, e, f and 1 more"
+    assert counted("a b c d e f g".split(" "), true).ends_with("f and g")
 }

@@ -56,7 +56,7 @@ test "a number with two digits belongs to no other experiment" {
     let _ = d.type("done e2 'fine'")
     let c = Checked { wanted: wanted("0.2 seconds, 0.41 bits"), found: [false, false] }
     let out = Lines.new("")
-    d.project.say_checked(d.call(), d.project.result(Id.new(.Experiment, 2)) ?? 0, c, mut out)
+    d.project.say_checked(d.project.result(Id.new(.Experiment, 2)) ?? 0, c, mut out)
     assert out.text.contains("0.41 is the result of e1") && !out.text.contains("0.2")
 }
 
@@ -170,6 +170,10 @@ test "names in backticks are examples" {
     let _ = d.type("new later -u why -w later")
     let _ = d.type("note e2 -d 'it says `done e1` and ```r1```'")
     assert d.project.grounds(Id.new(.Experiment, 2)).is_empty()
+    let _ = d.type("note e2 -d 'type hound read e1, or (hound link e1 q9)'")
+    assert d.project.grounds(Id.new(.Experiment, 2)).is_empty()
     let _ = d.type("note e2 -d 'a lone ` and then e1'")
     assert d.project.grounds(Id.new(.Experiment, 2)) == [Id.new(.Experiment, 1)]
+    let _ = d.type("note e2 -d 'hound run e1 -- ls, but the hound run r1 gave 0.7'")
+    assert d.project.grounds(Id.new(.Experiment, 2)) == [Id.new(.Experiment, 1), Id.new(.Run, 1)]
 }

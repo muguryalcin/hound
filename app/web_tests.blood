@@ -63,7 +63,7 @@ test "a click is a command of the owner, and a refused one says why" {
         assert no.status == "400 Bad Request" && std.text.from_utf8_lossy(no.body).contains("e9")
         assert s.click_on(["run", "--", "ls"]).status == "400 Bad Request"
         assert s.text("/aa/graph?open=q9,x").contains("No experiments yet") && s.text("/page.css").contains("#canvas") && s.text("/page.js").contains("#canvas")
-        assert lines("aa") == 3
+        assert lines("aa") == 2
     }
 }
 
@@ -78,7 +78,7 @@ test "the first click on delete tells what goes, and only the second one does it
         assert std.sys.Fs.read_text("/h/projects/aa/record.jsonl")? == record
         assert std.text.from_utf8_lossy(s.click_on(["delete", "e1", "--yes"]).body).contains("deleted e1: 1 experiment, 1 post")
         assert !std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?.contains("SECRET") && !std.sys.Fs.exists("/aa/.hound/files/e1")?
-        assert s.click_on(["note", "project", "--", "goes on"]).status == "200 OK" && lines("aa") == 6
+        assert s.click_on(["note", "project", "--", "goes on"]).status == "200 OK" && lines("aa") == 5
         assert s.click_on(["delete", "e1"]).status == "400 Bad Request"
     }
 }
@@ -109,7 +109,7 @@ test "a page waits for news, and the fifth is told to come again" {
         assert s.told().is_empty()
         let _ = s.click_on(["note", "project", "--", "news"])
         let told = s.told()
-        assert told.len() == 4 && std.text.from_utf8_lossy(told[0].1.body) == "2"
+        assert told.len() == 4 && std.text.from_utf8_lossy(told[0].1.body) == "1"
         assert s.get("/aa/changes?since=0&of=") is .None && s.told().len() == 1
     }
 }

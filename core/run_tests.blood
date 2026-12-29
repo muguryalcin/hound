@@ -87,7 +87,7 @@ test "what changed since another run is one line" {
     made.push_entry("", "out/model.pt")
     made.push_entry("r2", "out/loss.csv")
     d.project.say_changes(Id.new(.Run, 3), Id.new(.Run, 1), Edits { files, made, aside: ["notes.md", "README.md"] }, mut out)
-    assert out.text == "\nchanged     since r1: --drop all -> hard, --seed nothing -> 2, 3 files, not mentioned: src/losses.py +14 -3, new.py new, changed while r2 ran: out/loss.csv. All: hound diff r1 r3"
+    assert out.text == "\nchanged     since r1: --drop all -> hard, --seed nothing -> 2, 3 files, not mentioned: src/losses.py +14 -3 and new.py new, changed while r2 ran: out/loss.csv. All: hound diff r1 r3"
     let (aside, same) = (Lines.new(""), Lines.new(""))
     d.project.say_changes(Id.new(.Run, 3), Id.new(.Run, 1), Edits { aside: ["README.md"] }, mut aside)
     assert aside.text.contains("--seed nothing -> 2, README.md, and hound saw no run of train.py read that.")
@@ -161,7 +161,7 @@ test "a word counts as said if somebody wrote it, in the title too" {
         Change { path: "stays.py", how: .New, added: 5, removed: 0 },
     ]
     d.project.say_changes(Id.new(.Run, 3), Id.new(.Run, 1), Edits { files }, mut out)
-    assert out.text.contains("--k nothing -> 3, 3 files, not mentioned: train.py:41 batch 64 -> 32, train.py +5 -1. All")
+    assert out.text.contains("--k nothing -> 3, 3 files, not mentioned: train.py:41 batch 64 -> 32 and train.py +5 -1. All")
 }
 
 test "settings are read in every spelling" {

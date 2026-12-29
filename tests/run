@@ -376,9 +376,9 @@ is "a commit with the name of an experiment" "e719815" "$("$hound" show e719815 
 echo x >ignored.log
 is "what git ignores is no code" "exactly this code, r1" "$("$hound" show e1)"
 echo new >more.txt; echo better >code.txt
-is "files that changed" "check       ./test.sh passed in r1, then 2 files changed: code.txt, more.txt" "$("$hound" done e1 "better. Not tested: anything else")"
+is "files that changed" "check       ./test.sh passed in r1, then 2 files changed: code.txt and more.txt" "$("$hound" done e1 "better. Not tested: anything else")"
 echo bad >code.txt; passed e1
-is "it failed" "failed on exactly this code, r2. It passed in r1, since then: code.txt +1 -1, more.txt new" "$("$hound" show e1)"
+is "it failed" "failed on exactly this code, r2. It passed in r1, since then: code.txt +1 -1 and more.txt new" "$("$hound" show e1)"
 echo good >code.txt; echo "# weaker" >>test.sh; passed e1
 is "the check itself changed" "passed on exactly this code, r3. A test or the check itself is not as in r1: test.sh" "$("$hound" show e1)"
 "$hound" run -- sh -c 'cp code.txt was; echo odd >code.txt; cp was code.txt; rm was; ./test.sh' >/dev/null 2>&1
@@ -424,7 +424,7 @@ is "the same size and time" "passed in r1, then 1 file changed: code.txt" "$(lin
 echo good >code.txt; is "as it was" "exactly this code, r1" "$(line)"
 echo bad >.env; is "what git ignores and the check read" "passed in r1, then 1 file changed: .env" "$(line)"
 chmod -x test.sh; passed e1
-is "a check that can't start any more" "failed on exactly this code, r2. It passed in r1, since then: test.sh changed, .env changed" "$(line)"
+is "a check that can't start any more" "failed on exactly this code, r2. It passed in r1, since then: test.sh changed and .env changed" "$(line)"
 fresh wagtail; touch slow; passed e1; line >/dev/null; rm fix.txt
 is "a file that was there only for the check" "passed in r1, but 1 file changed while it ran: fix.txt" "$(line)"
 fresh linnet; passed e1; line >/dev/null; rm "$HOUND_HOME/projects/linnet/runs/r1/files.json"

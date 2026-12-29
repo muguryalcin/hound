@@ -200,7 +200,7 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             let .Some(checked) = s.check_result(mut p, call, by, p.project.result(id) ?? 0) else { return .Later }
             if !s.judge(mut p, call, by, id, because ?? "", mut out)? { return .Later }
             if file is .Some(_) { p.keep(by.files[0].path, p.home_for(call.top, by.files[0].path))? }
-            p.project.say_checked(by, p.project.result(id) ?? 0, checked, mut out)
+            p.project.say_checked(p.project.result(id) ?? 0, checked, mut out)
             .Now(Answer { code: 0, out: p.tell_news(by, c, with_checks(out.text, checks)) })
         }
         _ => {
@@ -274,7 +274,7 @@ priv fn Server.facts(mut s: Server, mut p: Loaded, call: Call, c: core.Command) 
     let used = if c is .Wrong { name, .. } { p.used(p.project.runs_behind(core.Place.parse(name))) } else { [] }
     let comments = p.project.turns(by)
     if !(c is .Check) { comments.truncate(3) } // Other commands show only two.
-    for name in c.looks() { if core.Id.parse(name) is .Some(id) && p.project.has(id) { for t in p.project.talks(id) { comments.append_cloned(t.posts) } } }
+    for name in c.looks() { if core.Id.parse(name) is .Some(id) && p.project.has(id) { for chain in p.project.talks(id) { comments.append_cloned(chain) } } }
     let home = if call.top == p.options.top { "" } else { "${p.options.top}/" }
     .Some(core.Call { home, moved: p.moved(call.top, comments), by, now: call.at, zone: zone_at(call.at), words, files: looked, used, own: p.typed_in(call.top), heard: p.heard(by) })
 }

@@ -88,13 +88,9 @@ pub fn Place.parse(text: str) -> Place {
             if id.kind() == .Chat { return .Step { chat: id, n: p.1 } }
         }
     }
-    let parts = text.split("@")
-    let print = if parts.len() > 1 && is_print(parts[parts.len() - 1]) { parts[parts.len() - 1].clone() } else { "" }
-    let file = if print.is_empty() { text.clone() } else { text[0..text.len() - print.len() - 1].clone() }
-    match split(file, ":") {
-        .Some(p) => .File { path: p.0.clone(), line: p.1, print },
-        .None => .File { path: file, line: 0, print },
-    }
+    let (file, print) = if (try std.text.rsplit_once(text, "@")) is .Ok(p) && is_print(p.after) { (p.before.clone(), p.after.clone()) } else { (text.clone(), "") }
+    let (path, line) = split(file, ":") ?? (file.clone(), 0)
+    .File { path, line, print }
 }
 
 /// `train.py:41@r213`: a file as a run found it.
@@ -106,19 +102,13 @@ pub fn Place.in_run(text: str) -> Option<(Place, Id)> {
 
 /// `e48.7` at the last dot: `e48` and 7.
 priv fn split(text: str, at: str) -> Option<(str, u64)> {
-    let parts = text.split(at)
-    if parts.len() < 2 { return .None }
-    let last = parts[parts.len() - 1].clone()
-    let .Some(n) = digits(last) else { return .None }
-    .Some((text[0..text.len() - last.len() - 1].clone(), n))
+    let .Ok(p) = try std.text.rsplit_once(text, at) else { return .None }
+    digits(p.after).map { move n => (p.before.clone(), n) }
 }
 
 /// A number as we write it: from 1, without zeros in front.
 priv fn digits(text: str) -> Option<u64> {
-    if text.is_empty() || text.len() > 15 || text.byte(0) == '0' { return .None }
-    for i in 0..text.len() {
-        if text.byte(i) < '0' || text.byte(i) > '9' { return .None }
-    }
+    if text.is_empty() || text.len() > 15 || text.byte(0) == '0' || std.text.find_byte_from(text, 0, { b => !std.text.is_ascii_digit(b) }) is .Some(_) { return .None }
     .Some(std.num.parse_u64(text) ?? 0)
 }
 

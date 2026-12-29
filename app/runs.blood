@@ -269,7 +269,7 @@ priv fn Loaded.link_files(mut p: Loaded, run: core.Id, at: core.Time, did: files
         }
     }
     for (to, (sure, files)) in links.entries() {
-        p.tell(at, .Hound, run.clone(), .Linked { to: .Whole { id: to.clone() }, tie: .BuildsOn, source: if sure { .Seen } else { .Guessed }, through: core.some_files(files) })?
+        p.tell(at, .Hound, run.clone(), .Linked { to: .Whole { id: to.clone() }, tie: .BuildsOn, source: if sure { .Seen } else { .Guessed }, through: core.either(files, 1) })?
     }
     for e in p.project.entries.clone() {
         if p.project.is_gone(e.n) { continue }
@@ -307,7 +307,7 @@ fn Loaded.used(mut p: Loaded, from: Vec<core.Id>) -> Vec<core.Used> needs { std.
         let made = p.did(by).read.filter { f => !core.is_by_hand(f.path) && (p.writers.get_cloned(f.key()) ?? []).any({ r => from.contains(r) }) }
         if made.is_empty() { continue }
         let maker = (p.writers.get_cloned(made[0].key()) ?? []).find { r => from.contains(r) }
-        found.push(core.Used { by: by.clone(), from: maker ?? from[0].clone(), through: core.some_files(made.map { f => f.path.clone() }) })
+        found.push(core.Used { by: by.clone(), from: maker ?? from[0].clone(), through: core.either(made.map { f => f.path.clone() }, 1) })
     }
     found
 }

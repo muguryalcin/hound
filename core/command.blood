@@ -457,7 +457,6 @@ pub fn Project.run(mut p: Project, call: Call, c: Command) -> Answer fails { Ref
 
 /// Puts what this chat has to answer and what is new for it next to an answer.
 pub fn Project.with_news(mut p: Project, call: Call, c: Command, move say: str) -> Answer {
-    if p.began() > p.entries.len() { let _ = p.write(call, .Hound, Id.project(), .Heard { of: .Whole { id: Id.project() } }) ?? 0 }
     // What stands in the answer already isn't said twice.
     let turns = p.turns(call.by).filter { n => !say.contains("${p.name(n)}  ") }
     let news = p.news(call).filter { one => !say.contains("${p.name(one.0)}  ") && !say.contains(" on ${p.name(one.0)}: ") && !turns.contains(p.chain_of(one.0)[0]) && (p.entry(one.0).by != .Hound || !say.contains(p.text(one.0))) }
@@ -479,7 +478,7 @@ pub fn Project.with_news(mut p: Project, call: Call, c: Command, move say: str) 
         let count = far.len()
         far.sort_by { a, b => std.Ord.cmp(a.number(), b.number()) }
         far.dedup()
-        lines.push("${some(count, "post")} elsewhere, in ${few(["$id" for id in far])}: hound show ${far[0]}")
+        lines.push("${some(count, "post")} elsewhere, in ${either(["$id" for id in far])}: hound show ${far[0]}")
     }
     let all = if turns.is_empty() { "" } else { "YOUR TURN\n$shown" }
     if !lines.is_empty() { all.push("${if all.is_empty() { "" } else { "\n\n" }}NEWS\n${std.text.join(lines, "\n")}") }

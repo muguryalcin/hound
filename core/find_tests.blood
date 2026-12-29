@@ -199,7 +199,7 @@ test "a message that started several experiments is one hit with all of them beh
     for (thread, said) in [("e2", "install the package"), ("e4", "try the lynx")] { p.post(.Quoted { chat: id("c1"), said: said.clone(), step: .Some(7) }, thread, .Asked { text: text.clone() })? }
     let query = Query.new("environment package", [])
     let f = p.find(query, p.lines(query), [], "", [])
-    assert f.texts.len() == 1 && f.texts[0].line.ends_with("(the owner, in e2, e4)")
+    assert f.texts.len() == 1 && f.texts[0].line.ends_with("(the owner, in e2 and e4)")
     assert [t.row.id.clone() for t in f.threads] == [id("e2")]
     assert p.finds("lynx", []).contains("e4.1 asked: try the lynx")
     // On a card one word of many is enough, so it is here too.

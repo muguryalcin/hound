@@ -257,8 +257,8 @@ priv fn Project.facts(p: Project, call: Call, id: Id, runs: Vec<Seen>, later: Ve
     if !later.is_empty() { out.add("changed", "after the last run behind the result, perhaps for later work: ${std.text.join([c.path.clone() for c in later], ", ")}") }
     for s in runs {
         if p.started(s.run).code.is_empty() { out.add("not saved", "the code of ${s.run}") }
-        if !s.unsaved.is_empty() { out.add("not shown", "${many(s.unsaved)}. Read while ${s.run} was going, and hound kept no content") }
-        if s.since is .None { for files in s.made.values_view() { out.add("not shown", "${many(files)}. Read while ${s.run} was going, and changed while others were") } }
+        if !s.unsaved.is_empty() { out.add("not shown", "${either(s.unsaved, 20)}. Read while ${s.run} was going, and hound kept no content") }
+        if s.since is .None { for files in s.made.values_view() { out.add("not shown", "${either(files, 20)}. Read while ${s.run} was going, and changed while others were") } }
         if !s.partly.is_empty() { out.add("not seen", "${s.run}: ${s.partly}") }
         let since = Lines.new("")
         if s.since is .Some(old) { p.say_changes(s.run, old, Edits { files: s.changes.clone(), made: s.made.clone() }, mut since) }
@@ -273,11 +273,6 @@ priv fn Project.facts(p: Project, call: Call, id: Id, runs: Vec<Seen>, later: Ve
     if kept.len() > 0 { out.add("kept back", "marks of others that nobody has settled, until you are done") }
     if out.text.len() == bare { out.text.push("\nnothing unusual") }
     out.text
-}
-
-priv fn many(files: Vec<str>) -> str {
-    let more = files.len() - std.num.min(files.len(), 20)
-    "${std.text.join(files.slice(0, files.len() - more), ", ")}${if more > 0 { " and $more more" } else { "" }}"
 }
 
 /// The runs that a reader of a thread has to see: its own, and those of others that its results name.

@@ -120,7 +120,7 @@ pub fn Project.lines(p: Project, query: Query) -> Vec<LongText> {
         let ids = [p.entry(n).thread.clone() for n in ns]
         ids.dedup()
         // It would be on their cards, and there one word is enough.
-        if seen.counts.any({ c => c > 0 }) { found.push(LongText { score: std.num.max(seen.score, query.need()), line: "${seen.line}   (the owner, in ${few(["$id" for id in ids])})", ..seen }) }
+        if seen.counts.any({ c => c > 0 }) { found.push(LongText { score: std.num.max(seen.score, query.need()), line: "${seen.line}   (the owner, in ${either(["$id" for id in ids])})", ..seen }) }
     }
     let threads: Vec<Id> = [Id.project()]
     threads.append_move(p.within(Id.project()))

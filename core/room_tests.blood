@@ -8,8 +8,6 @@ priv fn Told.new() -> Told fails { Misfit } {
     for i in 1..=3 { t.say(.Hound, "project", .Met { id: Id.new(.Chat, i), program: if i == 3 { "codex" } else { "claude" }, session: "$i", parent: .None })? }
     t.say(.Owner, "project", .Opened { id: Id.new(.Question, 1), title: "which layer?" })?
     t.say(.Owner, "q1", .Opened { id: Id.new(.Experiment, 1), title: "the first" })?
-    // From here on hound writes down who heard what.
-    t.say(chat_by(2), "project", .Heard { of: .Whole { id: Id.project() } })?
     t
 }
 

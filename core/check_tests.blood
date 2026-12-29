@@ -53,8 +53,8 @@ test "the line says what hound saw and nothing more" {
     assert say_check("./check", []) == "hound saw no run of ./check"
     assert say_check("./check", [tried(31, true)]) == "./check passed on exactly this code, r31"
     assert say_check("./check", [tried(33, false), tried(31, true, [edited("a.c")])]) == "./check failed on exactly this code, r33. It passed in r31, since then: a.c +3 -1"
-    assert say_check("./check", [tried(31, true, two)]) == "./check passed in r31, then 2 files changed: app/runs.blood, docs/blood.md"
-    assert say_check("./check", [tried(33, false, two), tried(31, true, two)]).ends_with(". It passed in r31, since then: app/runs.blood +3 -1, docs/blood.md +3 -1")
+    assert say_check("./check", [tried(31, true, two)]) == "./check passed in r31, then 2 files changed: app/runs.blood and docs/blood.md"
+    assert say_check("./check", [tried(33, false, two), tried(31, true, two)]).ends_with(". It passed in r31, since then: app/runs.blood +3 -1 and docs/blood.md +3 -1")
     assert say_check("./check", [tried(33, false, two), tried(31, true)]) == "./check passed on exactly this code, r31"
     assert say_check("./check", [tried(33, false), tried(31, true)]) == "./check failed on exactly this code, r33. r31 passed, and it began with the same code"
     assert say_check("./check", [tried(31, true, [], ["a.c"])]) == "./check passed in r31, but 1 file changed while it ran: a.c"
@@ -65,7 +65,7 @@ test "the line says what hound saw and nothing more" {
 
 test "a test or a check that changed or went is named, a new one isn't" {
     let since: Vec<Change> = [edited("tests/run", .Gone), edited("app/code_tests.blood"), edited("check"), edited("app/latest.blood"), edited("new_test.py", .New)]
-    let end = ". A test or the check itself is not as in r30: tests/run (gone), app/code_tests.blood, check"
+    let end = ". A test or the check itself is not as in r30: tests/run (gone), app/code_tests.blood and check"
     assert say_check("./check", [tried(31, true), tried(30, true, since)]) == "./check passed on exactly this code, r31$end"
     assert say_check("./check", [tried(30, true, since)]).ends_with(end)
     // One more edit doesn't make a weaker check a good one.

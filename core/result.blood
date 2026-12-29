@@ -210,14 +210,14 @@ pub fn Project.step(p: Project, id: Id, runs: Vec<Id>) -> Option<(Id, Id)> {
 }
 
 /// Asks about what a result leaves open. If all is fine it says nothing.
-pub fn Project.say_checked(p: Project, call: Call, result: u64, c: Checked, mut out: Lines) {
+pub fn Project.say_checked(p: Project, result: u64, c: Checked, mut out: Lines) {
     let .Result { runs, .. } = p.entry(result).what else { return }
     let id = p.entry(result).thread
     p.say_missing(id, runs, c, mut out)
     for (label, text) in c.slips { out.add(label, text) }
     let bad = p.untold(result)
-    if !bad.is_empty() { out.add("no word on", "${few(["$r" for r in bad])}, which didn't end well. Does that change the result? hound note $id -d \"...\"") }
-    let looked = p.unlinked(call, id, c.looked)
+    if !bad.is_empty() { out.add("no word on", "${either(["$r" for r in bad])}, which didn't end well. Does that change the result? hound note $id -d \"...\"") }
+    let looked = p.unlinked(result, c.looked)
     if !looked.is_empty() { out.add("looked at", "${listed(looked)} too. If $id builds on it: hound link $id ${looked[0]}") }
 }
 
@@ -233,13 +233,11 @@ priv fn Project.say_missing(p: Project, id: Id, runs: Vec<Id>, c: Checked, mut o
         for i in 0..found.len() { if found[i] && !before[i] && std.bytes.of_str(c.wanted[i].text).count({ b => std.text.is_ascii_digit(b) }) > 2 { said.push("${c.wanted[i].text} is the result of $on") } }
     }
     let nowhere = [c.wanted[i].text.clone() for i in 0..found.len() if !found[i]]
-    let most = std.num.min(nowhere.len(), 6)
-    if most > 0 {
-        let rest = if nowhere.len() > most { " and ${nowhere.len() - most} more are" } else if most > 1 { " are" } else { " is" }
-        said.push("${std.text.join(nowhere.slice(0, most), ", ")}$rest nowhere in ${span(runs)}${if c.ends.is_empty() { "" } else { ". ${c.ends}" }}")
+    if !nowhere.is_empty() {
+        said.push("${either(nowhere)} ${if nowhere.len() > 1 { "are" } else { "is" }} nowhere in ${span(runs)}${if c.ends.is_empty() { "" } else { ". ${c.ends}" }}")
     }
     out.add("numbers", std.text.join(said, ", "))
-    if most > 0 && !c.missed.is_empty() { out.add("not read", some_files(c.missed)) }
+    if !nowhere.is_empty() && !c.missed.is_empty() { out.add("not read", either(c.missed, 1)) }
 }
 
 /// `r1 to r5`, or `r1, r4`
@@ -256,8 +254,7 @@ priv fn Project.untold(p: Project, result: u64) -> Vec<Id> {
     let id = p.entry(result).thread
     // The experiments in it were asked already.
     if id.kind() == .Question { return [] }
-    let last: u64 = 0
-    for n in p.posts(id) { if n < result && p.entry(n).what is .Result { .. } { last = n } }
+    let last = p.result(id, result) ?? 0
     let told: Vec<Id> = []
     for n in p.posts(id) { told.append_move(names(p.entry(n).what.words() ?? "")) }
     let all = p.within(id).filter { r => r.kind() == .Run }
@@ -268,10 +265,12 @@ priv fn Project.untold(p: Project, result: u64) -> Vec<Id> {
     }
 }
 
-/// The experiments that a chat looked at since its last result elsewhere, and that this one has no link to.
-priv fn Project.unlinked(p: Project, call: Call, id: Id, looked: Vec<(Id, u64)>) -> Vec<Id> {
+/// The experiments that a chat looked at before it opened this one or later, and that this one has no link to. What it looked at before
+/// its last result elsewhere, or over an hour before the opening, was for something else.
+priv fn Project.unlinked(p: Project, result: u64, looked: Vec<(Id, u64)>) -> Vec<Id> {
+    let (id, chat) = (p.entry(result).thread.clone(), p.entry(result).by.chat())
     let (opened, since) = (p.thread(id).opened, 0u64)
-    for e in p.entries { if e.n < opened && e.what is .Result { .. } && e.by.chat() == call.by.chat() { since = e.n } }
+    for e in p.entries { if e.n < opened && (e.what is .Result && e.by.chat() == chat || p.entry(opened).at.ms - e.at.ms > AN_HOUR) { since = e.n } }
     let linked: Vec<Place> = []
     for n in p.posts(id) { linked.append_move(p.entry(n).what.places()) }
     let found: Vec<Id> = []

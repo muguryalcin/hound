@@ -224,26 +224,23 @@ pub fn Project.next(p: Project, kind: Kind) -> Id {
     Id.new(kind, last + 1)
 }
 
-/// The last result of a thread that still counts.
-pub fn Project.result(p: Project, id: Id) -> Option<u64> {
-    let last: Option<u64> = .None
-    for n in p.posts(id) { if p.entry(n).what is .Result { .. } { last = .Some(n) } }
-    last
+/// The last result of a thread that still counts, or that did before an entry.
+pub fn Project.result(p: Project, id: Id, before: u64 = std.u64.MAX) -> Option<u64> {
+    let all = p.posts(id).filter { n => n < before && p.entry(n).what is .Result }
+    all.try_pop()
 }
+
+/// The entry with which a run ended.
+fn Project.end_of(p: Project, run: Id) -> Option<u64> { p.posts(run).find { n => p.entry(n).what is .Ended } }
 
 /// A thread is done when its last result came after the last thing that began in it or moved into it.
 pub fn Project.state(p: Project, id: Id) -> State {
     if p.gone.contains(p.thread(id).opened) { return .Deleted }
-    let posts = p.posts(id)
-    if id.kind() == .Run {
-        return if (posts.find_index { n => p.entry(n).what is .Ended { .. } }) is .Some(_) { .Ended } else { .Running }
-    }
+    if id.kind() == .Run { return if p.end_of(id) is .Some(_) { .Ended } else { .Running } }
     let begun: u64 = 0
     for t in p.thread(id).inside { begun = std.num.max(begun, p.thread(t).placed) }
     if p.result(id) is .Some(result) { return if result > begun { .Done } else { .Open } }
-    let idea = id.kind() == .Experiment && begun == 0
-        && posts.find_index { n => p.entry(n).what is .Understood { .. } } is .None
-    if idea { .Idea } else { .Open }
+    if id.kind() == .Experiment && begun == 0 && !p.posts(id).any({ n => p.entry(n).what is .Understood }) { .Idea } else { .Open }
 }
 
 /// The chat behind an entry.

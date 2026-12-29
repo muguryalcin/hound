@@ -81,7 +81,7 @@ pub fn sketch(source: str) -> (Svg, str) fails { core.Refusal } {
         let svg = mermaid.to_svg_bare(scene, style)
         for (hex, name) in [("#1f2328", "ink"), ("#59636e", "soft"), ("#ffffff", "paper"), ("#d0d7de", "rule"), ("#f6f8fa", "fill"), ("#0969da", "need"), ("#57606a", "soft"), ("#afb8c1", "dot")] { svg = svg.replace("\"$hex\"", "\"var(--$name)\"") }
         let names = [std.text.join(n.lines, " ") for n in scene.nodes]
-        (Svg { text: svg }, if names.is_empty() { "hound drew it" } else { "${if names.len() == 1 { "1 box" } else { "${names.len()} boxes" }}: ${core.some_of(names)}. ${core.some(scene.edges.len(), "line")} between them" })
+        (Svg { text: svg }, if names.is_empty() { "hound drew it" } else { "${if names.len() == 1 { "1 box" } else { "${names.len()} boxes" }}: ${core.either(names, 8)}. ${core.some(scene.edges.len(), "line")} between them" })
     } catch {
         mermaid.Error.Empty => fail core.Refusal { say: "the drawing is empty" }
         mermaid.Error.UnsupportedDiagram { header, .. } => fail core.Refusal { say: "hound can't draw \"$header\". It draws flowchart, sequenceDiagram, stateDiagram, classDiagram and pie" }

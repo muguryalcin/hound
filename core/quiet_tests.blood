@@ -30,7 +30,7 @@ test "news is what is for a chat, and the rest is one line" {
     let _ = (d.as("c2", "note e1 'one'"), d.as("c2", "note e2 'two'"), d.as("c2", "note e3 'three'"))
     let news = d.as("c1", "check")
     assert news.contains("note: three") && !news.contains("note: one") && !news.contains("note: two")
-    assert news.ends_with("\n2 posts elsewhere, in e1, e2: hound show e1") && d.type("check") == "nothing new"
+    assert news.ends_with("\n2 posts elsewhere, in e1 and e2: hound show e1") && d.type("check") == "nothing new"
     let _ = d.as("c2", "note e1 '@c1 should look'")
     assert d.as("c1", "check").contains("@c1 should look")
 }
@@ -105,7 +105,7 @@ test "a run that still goes is none that ended badly" {
     let _ = d.start("e1", "python slow.py")
     let _ = d.type("done e1 'half way'")
     let out = Lines.new("")
-    d.project.say_checked(d.call(), d.project.result(Id.new(.Experiment, 1)) ?? 0, Checked {}, mut out)
+    d.project.say_checked(d.project.result(Id.new(.Experiment, 1)) ?? 0, Checked {}, mut out)
     assert out.text == ""
 }
 

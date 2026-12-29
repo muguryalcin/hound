@@ -167,19 +167,14 @@ priv fn Loaded.kept(mut p: Loaded, r: core.Ref) -> Vec<u8> needs { Machine } fai
     } catch { Refusal { why } => fail Refusal { why }, _ => fail Refusal { why: "hound didn't keep this content of ${r.path}" } }
 }
 
-/// The texts with pieces that `hound show NAME` is about: of one post, or of a whole thread.
-fn Loaded.with_pieces(p: Loaded, name: str) -> Vec<u64> {
-    let place = core.Place.parse(name)
-    let posts: Vec<u64> = if place is .Post { .. } { if p.project.post_at(place) is .Some(n) { [n] } else { [] } } else if core.Id.parse(name) is .Some(id) && p.project.has(id) { p.project.posts(id) } else { [] }
-    posts.filter { n => p.has_pieces(n) }
-}
+priv fn Loaded.pieces_in(p: Loaded, n: u64) -> Vec<core.Piece> { if p.project.entry(n).by.is_owner() || p.project.is_gone(n) { [] } else { core.pieces(p.project.text(n)) } }
 
-priv fn Loaded.has_pieces(p: Loaded, n: u64) -> bool { !p.project.entry(n).by.is_owner() && !p.project.is_gone(n) && !core.pieces(p.project.text(n)).is_empty() }
-
-/// What each piece says in numbers.
+/// What each piece in a post, or in a whole thread, says in numbers.
 fn Loaded.say_pieces(mut p: Loaded, name: str, mut out: core.Lines) needs { Machine } {
-    for n in p.with_pieces(name) {
-        for x in core.pieces(p.project.text(n)) {
+    let place = core.Place.parse(name)
+    let posts: Vec<u64> = if place is .Whole { id } && p.project.has(id) { p.project.posts(id) } else if p.project.post_at(place) is .Some(n) { [n] } else { [] }
+    for n in posts {
+        for x in p.pieces_in(n) {
             let say = try { p.piece(x, true)?.1 } catch { Refusal { why } | core.Refusal { say: why } => "can't be shown: $why" }
             out.add("shows", "${p.project.name(n)} ${x.line()} $say")
         }
@@ -195,8 +190,8 @@ fn Loaded.pieces(mut p: Loaded, id: core.Id, look: page.Look) -> Map<str, page.P
     if id.kind() == .Run { threads.push(p.project.thread(id).parent.clone()) }
     threads.push(p.project.room_of(id))
     for t in threads { let own = p.project.posts(t); own.reverse(); posts.append_move(own) }
-    for n in posts.filter({ n => p.has_pieces(n) }) {
-        for x in core.pieces(p.project.text(n)) {
+    for n in posts {
+        for x in p.pieces_in(n) {
             if all.contains(x.key) || all.len() == DRAWN { continue }
             let y: (page.Shape, str, Vec<core.Id>) = p.piece(x, false) catch { Refusal { why } | core.Refusal { say: why } => (.Gone { why }, "", []) }
             all.insert(x.key.clone(), page.Piece { shape: y.0.clone(), from: match x.form { .Drawing => "", .Code | .Page if y.2.is_empty() => "As it was when this was written", _ => p.project.origin(y.2, look.now, look.zone) } })

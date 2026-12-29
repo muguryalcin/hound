@@ -38,8 +38,7 @@ fn Html.thread(mut h: Html, p: core.Project, look: Look, k: Known, o: Open, clos
         h.holds(p, look, id)
         if o.changed is .Some(c) && !c.rows.is_empty() {
             h.el("details", "holds", [("id", "changed")]) { h =>
-                let first = [name.clone() for (name, _, _) in c.rows.slice(0, std.num.min(3, c.rows.len()))]
-                h.put("summary", "", "Different from ${if id.kind() == .Run { "${c.since}, the one before it" } else { "${p.thread(c.since).parent}" }}: ${std.text.join(first, ", ")}${if c.rows.len() > 3 { " and ${c.rows.len() - 3} more" } else { "" }}")
+                h.put("summary", "", "Different from ${if id.kind() == .Run { "${c.since}, the one before it" } else { "${p.thread(c.since).parent}" }}: ${core.either([name.clone() for (name, _, _) in c.rows], 3)}")
                 h.differs(c)
             }
         }

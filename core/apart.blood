@@ -21,8 +21,7 @@ pub struct Apart {
 
 /// `12 files: a, b and 10 more`
 pub fn counted(files: Vec<str>, all: bool = false) -> str {
-    let most = if all || files.len() < 7 { files.len() } else { 5 }
-    "${some(files.len(), "file")}: ${std.text.join(files.slice(0, most), ", ")}${if files.len() > most { " and ${files.len() - most} more" } else { "" }}"
+    "${some(files.len(), "file")}: ${either(files, if all { files.len() } else { 6 })}"
 }
 
 pub fn Project.say_start(p: Project, call: Call, run: Id, mut out: Lines) {
@@ -70,11 +69,10 @@ priv fn Project.settings_of(p: Project, runs: Vec<Id>) -> Map<str, str> {
     for one in all {
         for name in one.keys_view() {
             if found.contains(name) { continue }
-            let values = [value(x, name) for x in all]
-            let each: Vec<str> = []
-            for v in values { if !each.contains(v) { each.push(v.clone()) } }
+            let each = [value(x, name) for x in all]
             // Which one ran first is no difference.
             each.sort()
+            each.dedup()
             found.insert(name.clone(), std.text.join(each, ", "))
         }
     }

@@ -46,7 +46,7 @@ pub fn Project.samples(p: Project, runs: Vec<Id>) -> Vec<Sample> {
     let (doubts, wrong, _) = p.doubts_and_wrong()
     let all = [Sample {
         run: r.clone(), of: p.thread(r).parent.clone(), hidden: p.is_hidden(r), settings: named(p.started(r).command)
-        state: if (p.posts(r).find { n => p.entry(n).what is .Ended }) is .Some(n) { p.text(n).split(",")[0].clone() } else { "running" }
+        state: if p.end_of(r) is .Some(n) { p.text(n).split(",")[0].clone() } else { "running" }
         doubt: if wrong.contains("$r") { "wrong" } else if doubts.contains("$r") { "check again" } else { "" }
     } for r in runs.slice(std.num.max(runs.len(), SHOWN) - SHOWN, runs.len())]
     all.sort_by { a, b => std.Ord.cmp((p.thread(a.of).opened, a.run.number()), (p.thread(b.of).opened, b.run.number())) }

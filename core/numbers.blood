@@ -363,7 +363,7 @@ pub fn Numbers.say(n: Numbers, run: Id, full: bool, mut out: Lines) {
         let more = if all.len() > shown { ", ${all.len() - shown} more with --full" } else { "" }
         out.add("numbers", "${std.text.join(["${s.name} ${s.text()}" for s in all.slice(0, shown)], ", ")}$more")
     }
-    if !n.missed.is_empty() { out.add("not read", if full { std.text.join(n.missed, "; ") } else { some_files(n.missed) }) }
+    if !n.missed.is_empty() { out.add("not read", if full { std.text.join(n.missed, "; ") } else { either(n.missed, 1) }) }
 }
 
 /// The number with the same name in another run. Of a file with another name in every run only the last part counts.
@@ -381,10 +381,9 @@ pub fn compare(a: Numbers, b: Numbers, mut out: Lines) {
         let (before, after) = (old.ending(), s.ending())
         if before == after { same += 1 } else { rows.push("${s.name} $before -> $after") }
     }
-    let most = std.num.min(8, rows.len())
-    if most > 0 { out.add("numbers", "${std.text.join(rows.slice(0, most), ", ")}${if rows.len() > most { ", ${rows.len() - most} more differ" } else { "" }}${if same > 0 { ", $same the same" } else { "" }}") }
+    if !rows.is_empty() { out.add("numbers", "${either(rows, 8)}${if rows.len() > 8 { " differ" } else { "" }}${if same > 0 { ", $same the same" } else { "" }}") }
     else { out.add("numbers", if same > 0 { "${some(same, "number")} with the same name, all the same" } else { "none with the same name" }) }
     let missed = a.missed.clone()
     missed.append_cloned(b.missed)
-    if !missed.is_empty() { out.add("not read", some_files(missed)) }
+    if !missed.is_empty() { out.add("not read", either(missed, 1)) }
 }

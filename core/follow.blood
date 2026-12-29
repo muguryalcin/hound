@@ -31,29 +31,22 @@ pub fn Project.holding(p: Project, id: Id) -> Vec<u64> {
 
 /// How long a run took, or takes until now, in milliseconds.
 pub fn Project.took(p: Project, run: Id, now: Time) -> u64 {
-    for n in p.posts(run) { if p.entry(n).what is .Ended { ms, .. } { return ms } }
+    if p.end_of(run) is .Some(n) && p.entry(n).what is .Ended { ms, .. } { return ms }
     std.num.max(now.ms - p.entry(p.thread(run).opened).at.ms, 0).to_u64()
 }
 
 /// When a run was over.
-pub fn Project.over(p: Project, run: Id) -> Option<Time> {
-    for n in p.posts(run) { if p.entry(n).what is .Ended { .. } { return .Some(p.entry(n).at) } }
-    .None
-}
+pub fn Project.over(p: Project, run: Id) -> Option<Time> { p.end_of(run).map { move n => p.entry(n).at } }
 
 /// Whether a run counts as a try. A program that crashed within a minute doesn't.
 priv fn Project.counts(p: Project, run: Id) -> bool {
     if p.is_gone(p.thread(run).opened) { return false }
-    for n in p.posts(run) {
-        if p.entry(n).what is .Ended { how, ms, .. } { return how == .Code(0) || ms >= 60_000 }
-    }
-    true
+    let n = p.end_of(run) ?? return true
+    p.entry(n).what is .Ended { how, ms, .. } && (how == .Code(0) || ms >= 60_000)
 }
 
 /// Whether an experiment has used up one of a limit.
-fn Project.is_counted(p: Project, id: Id) -> bool {
-    (p.thread(id).inside.find_index { r => r.kind() == .Run && p.counts(r) }) is .Some(_)
-}
+fn Project.is_counted(p: Project, id: Id) -> bool { p.thread(id).inside.any { r => r.kind() == .Run && p.counts(r) } }
 
 /// How much of a limit is used up inside a thread: experiments that ran, or milliseconds.
 pub fn Project.used(p: Project, id: Id, of: Counted, now: Time) -> u64 {

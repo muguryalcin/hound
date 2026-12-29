@@ -51,7 +51,7 @@ test "rows are read out of everything that programs write" {
 test "dots say what was left out, and a wrong name says what is there" {
     let rows = read_rows("a.csv", "arm,n,s\nwith,3,1\nwithout,1,1\nwith,5,2\nwithout,oops,2\n")?
     let d = Chart.parse("title: T\nrows: r6\nx: arm\ny: n")?.over_rows(rows, "r6", [one_run("r6", "")])?
-    assert d.say == "3 dots over arm, with, without. n 1 to 5, with: 3, without: 1, with: 5. Left out: row 4, without a number in n or nothing in arm"
+    assert d.say == "3 dots over arm, with and without. n 1 to 5, with: 3, without: 1 and with: 5. Left out: row 4, without a number in n or nothing in arm"
     assert d.plot.places == ["with", "without"] && d.spots[1] == "without: 1"
     assert refusal(rows, "title: T\nrows: r6\nx: arms\ny: n") == "there is no column arms in r6. It has: arm, n, s"
     assert refusal(rows, "title: T\nrows: r6\nx: s\ny: arm").contains("no row of r6 has a number in arm. The first one says: with")
@@ -64,7 +64,7 @@ test "dots say what was left out, and a wrong name says what is there" {
 test "steps become a line for each colour, and several values at one step ask for one" {
     let rows = read_rows("a.csv", "step,loss,seed\n2,0.5,a\n1,0.9,a\n1,0.8,b\n2,0.4,b\n")?
     let d = Chart.parse("title: T\nrows: r6\nx: step\ny: loss\ncolor: seed")?.over_rows(rows, "r6", [one_run("r6", "")])?
-    assert d.say == "2 lines over step, 1 to 2. loss 0.4 to 0.9, a ends at 0.5, b ends at 0.4. colours: a, b. Left out: nothing" && d.plot.traces[0].points == [(1.0, 0.9), (2.0, 0.5)]
+    assert d.say == "2 lines over step, 1 to 2. loss 0.4 to 0.9, a ends at 0.5 and b ends at 0.4. colours: a and b. Left out: nothing" && d.plot.traces[0].points == [(1.0, 0.9), (2.0, 0.5)]
     assert refusal(rows, "title: T\nrows: r6\nx: step\ny: loss").contains("Add \"colour: COLUMN\"")
 }
 
@@ -77,9 +77,9 @@ test "runs give their last value over a setting, or their course" {
     t.end(true, mut n, mut curves)
     for s in mut all { s.curves = curves.clone() }
     give_numbers(mut all, [n.clone(), n.clone(), Numbers {}])
-    assert loss_of("x: lr")?.over_runs(all, 3)?.say == "the last loss of each run. 2 dots over lr, 1 to 3. loss 0.5, 1: 0.5, 3: 0.5. Left out: r3, without a number in loss or nothing in lr"
+    assert loss_of("x: lr")?.over_runs(all, 3)?.say == "the last loss of each run. 2 dots over lr, 1 to 3. loss 0.5, 1: 0.5 and 3: 0.5. Left out: r3, without a number in loss or nothing in lr"
     let d = loss_of("x: epoch\ncolour: lr")?.over_runs(all, 3)?
-    assert d.say == "2 lines over epoch. loss: lr 1 ends at 0.5, lr 3 ends at 0.5. Left out: 1 run without loss" && d.plot.groups == ["lr 1", "lr 3"]
+    assert d.say == "2 lines over epoch. loss: lr 1 ends at 0.5 and lr 3 ends at 0.5. Left out: 1 run without loss" && d.plot.groups == ["lr 1", "lr 3"]
     assert (try { loss_of("x: epoch\ncolour: wd")?.over_runs(all, 3)?.say } catch { Refusal { say } => say }).contains("There are: run, lr")
 }
 

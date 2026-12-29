@@ -35,9 +35,8 @@ pub struct Edits {
 pub fn Project.alike(p: Project, start: Start, most: u64) -> Vec<Id> {
     let like = p.runs().filter { r => p.started(r).command == start.command && p.started(r).dir == start.dir }
     like.reverse()
-    let first = like.filter { r => p.state(r) == .Running }
-    first.append_move(like.filter { r => p.state(r) != .Running })
-    first.slice(0, std.num.min(most, first.len()))
+    like.sort_by_key { r => p.state(r) != .Running }
+    like.slice(0, std.num.min(most, like.len()))
 }
 
 /// Takes a run into the record, or says why it may not start. The caller then really starts the program.
@@ -55,7 +54,7 @@ pub fn Project.start(mut p: Project, call: Call, to: Id, start: Start, same: Opt
         if p.state(twin) == .Running {
             out.add("running now", "$twin runs the same command for ${p.thread(twin).parent}. To wait for it instead: hound stop $id, hound wait $twin")
         } else {
-            let end = p.posts(twin).find { n => p.entry(n).what is .Ended { .. } }
+            let end = p.end_of(twin)
             out.add("ran already", "$twin ran the same command for ${p.thread(twin).parent}, ${p.entry(p.thread(twin).opened).at.said(call.now, call.zone)}: ${p.text(end ?? 1)}. The code and the files that it read and wrote are as they were$packages")
         }
     }
@@ -119,13 +118,13 @@ pub fn Project.say_changes(p: Project, run: Id, since: Id, e: Edits, mut out: Li
     let rows = p.told(p.thread(run).parent, run, since, e)
     let parts = ["$name $change" for (name, change, _) in rows.slice(0, rows.len() - e.files.fold(0u64, { sum, c => sum + c.rows().len() }))]
     let new = ["$name $change" for (name, change, known) in rows.slice(parts.len(), rows.len()) if !known]
-    let (most, only) = (std.num.min(new.len(), 3), if parts.is_empty() { "only " } else { "" })
-    let silent = if new.is_empty() { "" } else { ", not mentioned: ${std.text.join(new.slice(0, most), ", ")}${if new.len() > most { " and ${new.len() - most} more" } else { "" }}" }
+    let only = if parts.is_empty() { "only " } else { "" }
+    let silent = if new.is_empty() { "" } else { ", not mentioned: ${either(new, 3)}" }
     if !e.files.is_empty() { parts.push("${some(e.files.len(), "file")}$silent") }
-    else if !e.aside.is_empty() { parts.push("$only${some_files(e.aside)}, and hound saw no run of ${script(p.started(run).command)} read that") }
+    else if !e.aside.is_empty() { parts.push("$only${either(e.aside, 1)}, and hound saw no run of ${script(p.started(run).command)} read that") }
     else if e.merged > 0 { parts.push("$only${some(e.merged, "file")} of a merge") }
-    else if e.made.get_view("") is .Some(new) { parts.push("${only}outputs, ${some_files(new)}") }
-    for (by, files) in e.made.entries() { if !by.is_empty() { parts.push("changed while $by ran: ${some_files(files)}") } }
+    else if e.made.get_view("") is .Some(new) { parts.push("${only}outputs, ${either(new, 1)}") }
+    for (by, files) in e.made.entries() { if !by.is_empty() { parts.push("changed while $by ran: ${either(files, 1)}") } }
     if !parts.is_empty() { out.add("changed", "since $since: ${std.text.join(parts, ", ")}. All: hound diff $since $run") }
 }
 
@@ -181,9 +180,6 @@ pub fn Project.runs_behind(p: Project, on: Place) -> Vec<Id> {
         _ => [],
     }
 }
-
-/// `split.csv and 3 more`
-pub fn some_files(files: Vec<str>) -> str { if files.len() < 2 { files.get_cloned(0) ?? "" } else { "${files[0]} and ${files.len() - 1} more" } }
 
 /// Every run that wasn't deleted, the oldest first.
 fn Project.runs(p: Project) -> Vec<Id> { [t.id.clone() for t in p.threads if t.id.kind() == .Run && p.state(t.id) != .Deleted] }

@@ -19,7 +19,7 @@ fn Loaded.copy_for(mut p: Loaded, call: Call, name: str, remove: bool) -> (str, 
         for r in p.project.runs() { if p.project.state(r) == .Running && "${p.project.started(r).copy}/".starts_with("$folder/") { fail Refusal { why: "$r is still running in $folder. First: hound stop $r" } } }
         try {
             let only = only_there(git, folder, std.path.normalize("${p.options.top}/${"../".repeat(inner.split("/").len() - 1)}"))?
-            if !only.is_empty() { fail Refusal { why: "${core.some_files(only)} in $folder isn't committed, and the project doesn't have it. Commit it, bring it over or delete it, then try again" } }
+            if !only.is_empty() { fail Refusal { why: "${core.either(only, 1)} in $folder isn't committed, and the project doesn't have it. Commit it, bring it over or delete it, then try again" } }
             if folder == place && git.theirs(folder, ["for-each-ref", "--contains", "HEAD"])?.is_empty() { fail Refusal { why: "no branch holds the last commit in $folder. Give it one with git switch -c NAME, then try again" } }
             if folder == place { let _ = git.theirs(p.options.top, ["worktree", "remove", "--force", folder.clone()])? } else { let _ = tool(p.options.top, ["ovnfs", "rm", checkout])? }
         } catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }

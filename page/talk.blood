@@ -133,9 +133,8 @@ fn Html.entry(mut h: Html, p: core.Project, look: Look, id: core.Id, v: Voice, n
     if e.what is .Answered { saw, .. } && !saw.is_empty() { h.el("div", "saw", []) { h => h.say("hound saw: "); h.names(p, id, saw) } }
     if e.what is .Result { runs, file, .. } && (!runs.is_empty() || file is .Some(_)) { h.el("div", "s dim", []) { h => if !runs.is_empty() { h.names(p, id, "from ${core.listed(runs)}") }; h.kept(p, n) } }
     if e.by != .Owner || !(e.what is .Note | .Mark | .Answered) { return }
-    // Of what is older hound didn't write down who saw it.
     if p.seen_by(n, look.now, look.zone) is .Some(seen) { h.el("div", "saw", []) { h => h.names(p, id, seen) } }
-    else if n >= p.began() { h.el("div", "s faint", []) { h => h.say("${readers(p, p.hearers(e.thread, p.text(n)))} · "); h.button("bare", "Take it back", ["undo", "${p.name(n)}"]) } }
+    else { h.el("div", "s faint", []) { h => h.say("${readers(p, p.hearers(e.thread, p.text(n)))} · "); h.button("bare", "Take it back", ["undo", "${p.name(n)}"]) } }
 }
 
 /// The file that an answer goes with.

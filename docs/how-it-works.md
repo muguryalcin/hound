@@ -103,7 +103,7 @@ which experiment was last worked on in each copy.
   a limit, rule, fence or a note to the whole project, and it holds once the owner says yes. A note there that calls a chat proposes nothing. A comment there on a line of a file is no such note.
   A note of the owner to the whole project is news for every agent, and nobody has to answer it. Its view holds at once. A rule that an agent wrote needs that yes also when it came with the owner's words.
 - **What it builds on.** `--from`, `hound link`, and names in what somebody understood, decided or found out make a link. A comment,
-  a mark or an answer never does.
+  a mark or an answer never does, nor does a name in backticks or right behind a command: "type hound read e26". "The hound run r1" does.
 - **Who disagrees.** `hound link e2 e1 --as disagrees` stands at both and at the questions above them, until it is taken back or one is deleted.
 - **Who works on it.** Whoever has a run going there or did something in the last hour, since the last pause of an hour. Nobody, once it is done.
 - **Whose words.** The owner's own, or passed on by an agent from a message that hound found. Where hound
@@ -125,8 +125,6 @@ which experiment was last worked on in each copy.
     of the owner is theirs again.
   - After two answers from each side it is the owner's turn, whatever was said last. `--fixed` is always possible.
   - A note of the owner stays until they take it back. What an agent answered with `--fixed` is only shown short, with `(done: q1.19)`.
-  - What is older than the first command of this hound has nothing that says who saw it. It counts as answered if another agent wrote
-    anything into that thread later. Questions and decisions still wait.
 - **What somebody saw.** When an answer shows an agent the owner's words for the first time, hound writes that down as an
   entry. It means shown, not understood. The words are shown whole up to 1,000 characters. Longer ones are cut, with the command that
   shows the rest, and count as shown only after that. Words that no agent was shown yet are the turn of the next one that works there.

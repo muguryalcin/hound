@@ -169,8 +169,7 @@ test "a wrong number in a sweep isn't fine only because it lies between the othe
 priv fn Desk.asks(d: Desk, c: Checked) -> str {
     let id = Id.new(.Experiment, 2)
     let out = Lines.new("")
-    let call = Call { by: .Agent { chat: Id.new(.Chat, 1) }, now: d.now(), zone: 180, words: [], files: [], heard: 0 }
-    d.project.say_checked(call, d.project.result(id) ?? 0, c, mut out)
+    d.project.say_checked(d.project.result(id) ?? 0, c, mut out)
     out.text
 }
 
@@ -202,10 +201,15 @@ test "a chat is asked about the experiments it looked at since its last result" 
     let _ = (d.type("new d --from e1 -u why -u d -w d"), d.type("new later -u why -u later -w x"), d.type("done e4 'good'"))
     let at = d.project.entries.len()
     let out = Lines.new("")
-    let call = Call { by: .Agent { chat: Id.new(.Chat, 1) }, now: d.now(), zone: 180, words: [], files: [], heard: 0 }
-    let looked: Vec<(Id, u64)> = [(Id.new(.Run, 1), at), (Id.new(.Experiment, 2), 1), (Id.new(.Experiment, 3), at), (Id.new(.Experiment, 4), at), (Id.new(.Experiment, 5), at)]
-    d.project.say_checked(call, d.project.result(Id.new(.Experiment, 4)) ?? 0, Checked { looked }, mut out)
+    let looked: Vec<(Id, u64)> = [(Id.new(.Run, 1), at), (Id.new(.Experiment, 2), 1), (Id.new(.Experiment, 3), d.project.thread(Id.new(.Experiment, 4)).opened - 1), (Id.new(.Experiment, 4), at), (Id.new(.Experiment, 5), at)]
+    d.project.say_checked(d.project.result(Id.new(.Experiment, 4)) ?? 0, Checked { looked }, mut out)
     assert out.text == "\nlooked at   e3 too. If e4 builds on it: hound link e4 e3"
+    // Read over an hour before the opening.
+    for i in 0..61 { let _ = d.type("note e1 'still slow $i'") }
+    let _ = (d.type("new f -u why -u f -w f"), d.type("done e6 'good'"))
+    let late = Lines.new("")
+    d.project.say_checked(d.project.result(Id.new(.Experiment, 6)) ?? 0, Checked { looked: [(Id.new(.Experiment, 3), at)] }, mut late)
+    assert late.text == ""
 }
 
 test "a file can be the result" {
