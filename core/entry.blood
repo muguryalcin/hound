@@ -24,7 +24,8 @@ pub enum By {
     Passed { chat: Id, step: u64, @std.Json(omit_empty) said: str = "" }
     /// An agent says that the owner said it, in a chat that hound can't read.
     Quoted { chat: Id, said: str }
-    Agent { chat: Id }
+    /// `unsure`: a helper of this chat can have typed it too, and nothing tells which.
+    Agent { chat: Id, unsure: bool = false }
     Hound
 }
 

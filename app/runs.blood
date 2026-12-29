@@ -18,18 +18,20 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     let to = if name.is_empty() { p.home_of(call.top) } else { p.project.named(name)? }
     let rules = p.rules(s.home, call, to)?
     let (saved, trouble, began, commit) = (code.Saved { tree: "", big: [] }, "", std.sys.Clock.wall().ns, ("", false))
+    let start = core.Start {
+        command: command.clone(), code: "", because: because.clone(), host: std.sys.Env.hostname() ?? ""
+        dir: std.text.strip_prefix(call.dir, "${call.top}/") ?? "", copy: if call.top == p.options.top { "" } else { call.top.clone() }
+    }
     try {
         p.open_code()?
-        if p.code is .Some(c) { saved = c.save(call.top)?; commit = c.commit(call.top) }
+        if p.code is .Some(c) { saved = c.save(call.top, p.scripts(start, call.top))?; commit = c.commit(call.top) }
     } catch {
         code.GitError { text } => { trouble = text }
         std.sys.IoError { path, kind } => { trouble = io_text(path, kind) }
     }
-    let start = core.Start {
-        command: command.clone(), code: saved.tree.clone(), because: because.clone(), host: std.sys.Env.hostname() ?? ""
-        dir: std.text.strip_prefix(call.dir, "${call.top}/") ?? "", copy: if call.top == p.options.top { "" } else { call.top.clone() }
-        commit: commit.0, uncommitted: commit.1
-    }
+    start.code = saved.tree.clone()
+    start.commit = commit.0
+    start.uncommitted = commit.1
     p.know_writers()
     let twin = p.project.alike(start, 5).find { r => s.is_same(p, r, call.top, saved) }
     // The first save of a big project takes seconds, and a run doesn't begin before it.
@@ -71,9 +73,43 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     answer
 }
 
+/// What a command names in `.hound/files`, and the scripts next to it: git ignores that folder, and agents put their
+/// scripts there. The name in the project, and where the file is, because in a copy it can be the project's own folder.
+fn Loaded.scripts(p: Loaded, start: core.Start, top: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let found: Vec<(str, str)> = []
+    let (dir, last) = (std.path.join(top, start.dir), "")
+    for part in std.text.join(std.text.split_whitespace(std.text.join(start.command, " ").replace(";", " ")), "=").split("=") {
+        let path = std.path.normalize(std.path.join(dir, part))
+        // sh -c 'cd .hound/files/e1 && sh try.sh'
+        if last == "cd" { dir = path.clone() }
+        last = part.clone()
+        for home in [top.clone(), p.options.top.clone()] {
+            if !path.starts_with("$home/.hound/files/") { continue }
+            let dir = std.path.parent(path) ?? home
+            for e in std.sys.Fs.list(dir) ?? [] {
+                let one = "$dir/${e.name}"
+                if e.kind != .File || one != path && !core.is_script(one) || found.any({ f => f.1 == one }) { continue }
+                if (std.sys.Fs.stat(one) catch { std.sys.IoError { .. } => continue }).len <= 1_048_576 { found.push((one[home.len() + 1..].clone(), one)) }
+            }
+            break
+        }
+    }
+    found
+}
+
 /// What is different from an earlier run. Outputs of runs are only named.
 fn Loaded.say_since(p: Loaded, run: core.Id, since: core.Id, top: str, mut say: core.Lines) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
     p.project.say_changes(run, since, p.edits(run, since, top) ?? core.Edits {}, mut say)
+}
+
+/// The files that differ between the code of two runs, without those that a merge brought, and how many it brought.
+fn Loaded.own_changes(p: Loaded, c: code.Code, run: core.Id, since: core.Id) -> Option<(Vec<core.Change>, u64)> needs { std.sys.Process } {
+    let (was, start) = (p.project.started(since), p.project.started(run))
+    if p.changes.get_cloned("${was.code} ${start.code}") is .Some(known) { return .Some(known) }
+    let all = c.changes(was.code, start.code) ?? return .None
+    let own = c.own_changes(if start.copy.is_empty() { p.options.top } else { start.copy }, was.commit, start, all)
+    let merged = all.len() - own.len()
+    .Some((own, merged))
 }
 
 /// What is different between two runs besides their commands. None if the code of one wasn't saved.
@@ -89,7 +125,9 @@ fn Loaded.edits(p: Loaded, run: core.Id, since: core.Id, top: str) -> Option<cor
     // What the earlier run had read itself is no output, but its data or settings.
     let read = set_of(paths(was.read))
     let (known, seen) = p.reads.get_cloned(core.script(start.command)) ?? (Set.new(), false)
-    for f in p.changes.get_cloned("$old ${start.code}") ?? c.changes(old, start.code) ?? return .None {
+    let (own, merged) = p.own_changes(c, run, since) ?? return .None
+    e.merged = merged
+    for f in own {
         if p.is_output(f.path, top) && !read.contains(f.path) { e.made.push(f.path.clone()) }
         else if !seen || !core.is_by_hand(f.path) || known.contains(f.path) || start.names(f.path) { e.files.push(f.clone()) }
         else { e.aside.push(f.path.clone()) }
@@ -107,7 +145,9 @@ priv fn Server.is_same(s: Server, p: Loaded, run: core.Id, top: str, now: code.S
     let here = start.copy == (if top == p.options.top { "" } else { top })
     let later = drift(c, .Some(did.clone()), c.changes(start.code, now.tree, false) ?? return false, p.project.over(run) ?? core.Time { ms: std.i64.MAX }, top, here, now, p.options.data)
     let (read, own) = (set_of(paths(did.read)), set_of(paths(did.new)))
-    later.unseen.is_empty() && later.others.is_empty() && later.files.all { x => own.contains(x.path) || x.how == .Edited && !read.contains(x.path) }
+    // Python reads a module once and then its own copy of it.
+    if p.reads.get_cloned(core.script(start.command)) is .Some((known, _)) { for f in known.items() { let _ = read.insert(f.clone()) } }
+    !later.blind && later.unseen.is_empty() && later.others.is_empty() && later.files.all { x => own.contains(x.path) || x.how == .Edited && !read.contains(x.path) }
 }
 
 /// Writes down the runs of this project that are over.
@@ -256,8 +296,7 @@ pub fn Loaded.changed(mut p: Loaded, id: core.Id) -> Option<page.Changed> needs 
     // A page that follows a run asks for this four times a second. What git compares stays the same while it goes.
     let (old, new) = (p.project.started(since).code, p.project.started(run).code)
     if !p.changes.contains("$old $new") && !old.is_empty() && !new.is_empty() && p.code is .Some(c) {
-        let found: Option<Vec<core.Change>> = try c.changes(old, new)
-        if found is .Some(all) { p.changes.insert("$old $new", all) }
+        if p.own_changes(c, run, since) is .Some(found) { p.changes.insert("$old $new", found) }
     }
     let rows = p.project.told(p.project.thread(run).parent, run, since, p.edits(run, since, "") ?? core.Edits {})
     .Some(page.Changed { since, run, rows })

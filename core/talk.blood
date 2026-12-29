@@ -166,7 +166,7 @@ pub fn Project.turns(p: Project, by: By) -> Vec<u64> {
 /// A comment, what the owner said to it, and the last words of each of the others.
 pub fn Project.point(p: Project, call: Call, n: u64) -> str {
     let chain = p.chain_of(n)
-    let line = "${p.tells(chain[0])}${call.line_now(p, chain[0])}   (${p.who(p.entry(chain[0]).by, call.by)})"
+    let line = "${p.tells(chain[0])}${call.line_now(p, chain[0])}   (${p.signed(chain[0], call.by)})"
     for i in 1..chain.len() {
         let by = p.entry(chain[i]).by
         if by.is_owner() { line.push(" | ${p.name(chain[i])}  owner: ${p.in_whole(chain[i])}") }

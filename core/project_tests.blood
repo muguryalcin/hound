@@ -216,7 +216,7 @@ test "what stands on a result that is gone has to be checked, a guessed link car
 test "an entry is one readable line and reads back the same" {
     let p = birds()?
     let line = std.json.encode(p.entry(8))
-    assert line == r#"{"n":8,"at":"1970-01-01T00:00:08Z","in":"e31","by":{"who":"agent","chat":"c1"},"what":{"kind":"result","text":"the leak drops","runs":["r1"]}}"#
+    assert line == r#"{"n":8,"at":"1970-01-01T00:00:08Z","in":"e31","by":{"who":"agent","chat":"c1","unsure":false},"what":{"kind":"result","text":"the leak drops","runs":["r1"]}}"#
     for e in p.entries { assert std.json.decode<Entry>(std.json.encode(e))? == e }
 }
 

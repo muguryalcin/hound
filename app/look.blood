@@ -96,7 +96,7 @@ priv fn Loaded.say_later(mut p: Loaded, id: core.Id, mut out: core.Lines) needs 
     p.open_code()?
     if touched.len() > MANY { rows.push("${touched.len()} of ${did.read.len()} files have another time") }
     else if !touched.is_empty() && p.code is .Some(c) {
-        let saved = c.save(top)?
+        let saved = c.save(top, p.scripts(start, top))?
         let now = drift(c, .Some(did.clone()), c.changes(start.code, saved.tree)?, core.Time { ms: std.i64.MAX }, top, true, saved, p.options.data)
         for path in touched {
             if files.stamp_of(top, path).is_none() { rows.push("$path is gone") }

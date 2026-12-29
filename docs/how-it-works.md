@@ -74,7 +74,8 @@ can delete: the entries keep their places, names and links, and lose their texts
 `{"format":1}`. A hound that is older than a record leaves it alone and asks for an update.
 
 `seen.json` and `reads/` are not part of the record and may be lost. Then nobody hears again what they missed,
-and a reader begins again. `seen.json` also has what each chat asked about, as `c5 e12`.
+and a reader begins again. `seen.json` also has what each chat asked about, as `c5 e12`, and
+which experiment was last worked on in each copy.
 
 ## What follows from the record
 
@@ -132,7 +133,9 @@ with text only for lines and files. It tells no news, the next command does.
 
 **Who called.** The agent programs set variables with the id of their chat. If two are set, the closest agent
 among the parent processes counts. No agent anywhere means the owner. Claude Code gives its helpers the id of
-the main chat. If hound reads the chats, the one whose last calls hold the command typed it.
+the main chat, and nothing else in their variables tells them apart. If hound reads the chats, the one whose last calls
+hold the command typed it. If no call holds it, or only one that is over while another chat runs something, hound says "claude c1 or a helper".
+Such a command can't leave a mark, and no helper of c1 can check what it wrote.
 
 ## A run
 
@@ -225,7 +228,8 @@ notes are never taken for the output of a run, because people and agents write t
 for a file of another one isn't tied to it: `hound link` says it.
 
 **Code.** `code.git` is a git repository of our own. The owner's index, branches and commits stay untouched.
-What git ignores is left out. An untracked file over 1 MB is named with its content but not kept.
+What git ignores is left out, except files in `.hound/files` that the command of a run names, and the scripts next to them, up to 1 MB each.
+What a merge from the main branch brought is counted, but nobody is asked about it. An untracked file over 1 MB is named with its content but not kept.
 
 **The end.** What `hound stop` or an agent that gave its command up ended is "stopped", whatever its exit code was.
 The start of a run keeps the commit it stands on, and whether something wasn't committed. `hound show 3f2a9c1`
@@ -244,13 +248,13 @@ their commands, then in everything that the runs printed and the files that chan
 are left out: "by 0.15", "± 0.01", "2.3x". The mean of the last values of runs that differ in one setting
 only, such as the seed, is fine too if the text has a word of their name. If one is nowhere, a line says so,
 with what the runs reached. Then it asks about changes, runs that failed and experiments that the chat looked
-at, if nobody mentioned them. A short number can match by chance, so this proves nothing. It never refuses a
+at, if nobody mentioned them. That a number is the result of another experiment is only said if it has three digits or more. A short number can match by chance, so this proves nothing. It never refuses a
 result, and waits 20 seconds at most.
 
 ## A check
 
 `hound options --check "./check"` writes into `project.json` which command checks the whole project. From then on `hound`,
-`hound show e48`, `hound done e48` and `hound show COMMIT` have a line about it:
+`hound read e48`, `hound show e48`, `hound done e48` and `hound show COMMIT` have a line about it:
 
 ```
 check   ./check passed on exactly this code, r31
@@ -259,16 +263,19 @@ check   ./check failed on exactly this code, r33. It passed in r31, since then: 
 ```
 
 - Nobody writes this down, and no agent's word counts for it. It follows from the runs and the files when somebody asks.
-- Compared is the content of all files that git would see, in the copy of the experiment, else in the folder where it ran
-  last, else in the project's own. A run on the same content counts wherever it was, so a squashed commit keeps its check.
+- Compared is the content of all files that git would see, in the folder where the experiment ran last, or in its copy if that was the project's own. A run on the same content counts wherever it was, so a squashed commit keeps its check.
 - A file that git ignores or that lies in a data folder counts if the check read it and it has another size or time now. So
   does the folder of such a file if something came or went there. What the check wrote itself doesn't.
+- An experiment has the line only if the check ran for it or it is worked on in a copy. Plain `hound` always has it. If the
+  code lies in another folder than yours, the line names it.
 - Only the exact command counts, started from the top. One that was stopped or lost says nothing.
 - Where hound can't tell, it says "passed in r31, but hound didn't see all of it" and why: links that lead out of the project,
-  a repository inside it, files that were used after the run before hound could look, a disk without access times, a lost
+  a repository inside it, files that were used after the run before hound could look, a lost
   list of files, or a check that read an ignored file in another folder.
 - If a test, the check itself or `project.json` is not as in the first good run of the experiment or the last good one with other
-  code, the line names them. A test is a file with "test" or "spec" as a word in its path.
+  code, the line names them, but not if a merge from the main branch brought them. A test is a file with "test" or "spec" as a word in its path.
+- On a disk without access times the same code is "passed on exactly this code", and the line says that hound couldn't see
+  whether the check read files that git ignores.
 - Beside the loop hound notes the size, the number on the disk and the time of the last change of the files that git doesn't
   ignore, and of their folders. Nobody can set that time back. As long as all are the same it doesn't ask git for the code.
 - It doesn't see: a change in the ignore file of your home folder, a new ignored file at the top of the project, a file that
@@ -279,7 +286,8 @@ check   ./check failed on exactly this code, r33. It passed in r31, since then: 
 `hound show e48 --pr` prints Decisions and Verification for a pull request: what was decided and by whom, this line, the runs
 behind the result, and the result as it is.
 
-A run without a name in the copy of e48 belongs to e48. Every program that hound starts has its
+A run without a name in the copy of e48 belongs to e48. In another checkout it belongs to the experiment of the last run, result or
+decision (`-u`, `-d`) that was typed there. A plain note doesn't count, because reviewers write them too. Every program that hound starts has its
 run and the first word of its command in `HOUND_RUN`, as in "r31 ./check".
 All of this works the same on Linux.
 
@@ -407,7 +415,8 @@ Until `--end` the reader isn't told the open marks of others, only that there ar
 
 A mark is refused if its quote isn't at its place. A file is taken as the runs of the experiment had it, the
 latest first. One reader leaves at most five marks on an experiment, and none on work of its own chat, except
-`checked`. Helpers that share the chat id of their agent count as that agent. The owner's own
+`checked`. A helper with a chat of its own may check the work of its main agent, and its marks say whose helper it is. A mark has at
+most 35 words, on a line of a file 60, with room for the smallest fix. The reader also gets the branch, its commits and changed files, and the check. The owner's own
 marks need no quote.
 
 A comment on a line of a file keeps the file as it was. Later hound compares that with the file of now: a line that is

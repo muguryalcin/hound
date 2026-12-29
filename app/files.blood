@@ -5,6 +5,8 @@ namespace app.files
 priv const SKIPPED: [str; 7] = [".git", ".hound", ".venv", "node_modules", "__pycache__", ".blood", ".DS_Store"]
 /// In a folder with more files than this only those that git knows are watched.
 pub const MOST: u64 = 200_000
+/// How `partly` begins if the disk keeps no access times, as in every copy that ovnfs makes.
+pub const BLIND: str = "no access times could be seen"
 priv const SECOND: i64 = 1_000_000_000
 /// Linux stamps files with a clock that can be a few milliseconds behind the one programs ask.
 priv const SLACK: i64 = 10_000_000
@@ -103,7 +105,7 @@ pub fn arm(tops: Vec<str>, now: i64, ours: i64, mut running: Vec<Before>, mut di
     for is in b.files.values_view() {
         if disks.lookup(is.disk) != .Some(true) { add(mut b.blind, is.disk); unseen += 1 } else if is.changed < SECOND { mute += 1 }
     }
-    if unseen > 0 { b.partly.push("no access times could be seen on the disk of $unseen files, so reads of them are missing") }
+    if unseen > 0 { b.partly.push("$BLIND on the disk of $unseen files, so reads of them are missing") }
     if mute > 0 { b.partly.push("reads of $mute files can be missing, because of their owner or their date") }
     b
 }
@@ -165,6 +167,8 @@ priv fn watched(top: str, tops: Vec<str>, mut partly: Vec<str>) -> (Vec<str>, bo
     while (try dirs.pop()) is .Ok(dir) {
         let .Ok(entries) = try std.sys.Fs.list(dir) else { closed += 1; continue }
         for e in entries {
+            // Agents keep their scripts and data there.
+            if e.name == ".hound" && (std.sys.Fs.exists("$dir/.hound/files") ?? false) { dirs.push("$dir/.hound/files") }
             if skipped(e.name) { continue }
             if e.kind == .Dir { dirs.push("$dir/${e.name}") } else if e.kind == .File { out.push("$dir/${e.name}") }
             if e.kind == .Symlink && (try std.sys.Fs.resolve("$dir/${e.name}")) is .Ok(to) && !covers(real, to) { leaving += 1 }

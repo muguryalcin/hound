@@ -221,7 +221,7 @@ priv fn Project.say_missing(p: Project, id: Id, runs: Vec<Id>, c: Checked, mut o
     for on in others {
         let before = found.clone()
         p.seek([on.clone()], c.wanted, mut found)
-        for i in 0..found.len() { if found[i] && !before[i] { said.push("${c.wanted[i].text} is the result of $on") } }
+        for i in 0..found.len() { if found[i] && !before[i] && std.bytes.of_str(c.wanted[i].text).count({ b => std.text.is_ascii_digit(b) }) > 2 { said.push("${c.wanted[i].text} is the result of $on") } }
     }
     let nowhere = [c.wanted[i].text.clone() for i in 0..found.len() if !found[i]]
     let most = std.num.min(nowhere.len(), 6)

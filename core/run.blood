@@ -24,6 +24,8 @@ pub struct Edits {
     pub read: Vec<str> = []
     /// Other files that people write by hand, and that no run of the program was seen to read.
     pub aside: Vec<str> = []
+    /// How many files are only different because the main branch was merged.
+    pub merged: u64 = 0
 }
 
 /// The runs of the same command in the same folder, those that are running first, then the latest. Whether
@@ -116,7 +118,9 @@ pub fn Project.say_changes(p: Project, run: Id, since: Id, e: Edits, mut out: Li
     let rows = p.told(to, run, since, e)
     if !e.made.is_empty() { out.add("changed", "${some_files(e.made)}, while runs were going") }
     let program = script(p.started(run).command)
+    let merged = if e.merged > 0 { "${some(e.merged, "file")} came with a merge" } else { "" }
     if rows.is_empty() {
+        if !merged.is_empty() { out.add("changed", "since $since only what a merge brought: ${some(e.merged, "file")}") }
         if !e.aside.is_empty() { out.add("changed", "since $since only ${some_files(e.aside)}, and hound saw no run of $program read that") }
         return
     }
@@ -126,6 +130,7 @@ pub fn Project.say_changes(p: Project, run: Id, since: Id, e: Edits, mut out: Li
         let (name, change, known) = rows[i]
         out.text.push("\n  ${wide("$name", 26)}${wide(change, 26)}${if known { "" } else { "not mentioned in $to" }}".trim_end())
     }
+    if !merged.is_empty() { out.text.push("\n  $merged") }
     if !e.aside.is_empty() { out.text.push("\n  hound saw no run of $program read ${some_files(e.aside)}") }
 }
 
@@ -195,7 +200,7 @@ priv const BY_HAND: [str; 25] = [
     ".java", ".kt", ".jsx", ".tsx", ".mjs", ".html", ".css", ".lua", ".metal", ".gitignore"
 ]
 
-priv fn is_script(path: str) -> bool { SCRIPTS.any({ s => path.lower().ends_with(s) }) }
+pub fn is_script(path: str) -> bool { SCRIPTS.any({ s => path.lower().ends_with(s) }) }
 
 /// Whether the command of a run names a file: `conf/new.yaml` in "train.py --config=conf/new.yaml".
 pub fn Start.names(s: Start, path: str) -> bool {

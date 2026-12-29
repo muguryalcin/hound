@@ -40,7 +40,7 @@ test "a packet has everything in order and the report last" {
         at = text.find_from(part, at)?
     }
     d.chat = "c1"
-    assert d.packet([]).parts[0].contains("You worked on e1 yourself")
+    assert d.packet([]).parts[0].contains("You can't mark it, because your own chat worked on e1")
     assert std.text.split_whitespace(how_to_mark(Id.new(.Experiment, 1))).len() < 90
 }
 
@@ -114,7 +114,7 @@ test "few marks: five, one look, and never on the own work" {
     assert d.mark("r1:1", "$one 9", "mistake", "0.71").starts_with("NO you have left 5 marks on e1")
     assert d.type("show waiting") == "nothing waits for the owner"
     d.chat = "c1"
-    assert d.mark("r1:1", one, "mistake", "0.71").starts_with("NO this chat worked on e1")
+    assert d.mark("r1:1", one, "mistake", "0.71").starts_with("NO your own chat worked on e1")
     assert d.mark("e1", "I ran it twice", "checked", "") == "e1.11  checked e1.5"
     d.chat = ""
     assert d.mark("r1:1", "this looks odd", "mistake", "0.71") == "e1.12  mistake on r1:1"

@@ -413,20 +413,23 @@ priv fn Server.is_behind(s: Server, project: str, key: str) -> bool {
 }
 
 /// Who of a family typed a command. Claude Code gives its helpers the id of the main chat, but a call is in the log
-/// before it runs. So it is the chat whose call holds the command, the latest if there are several. Nobody, if no call
-/// holds all of it and one of their logs is being read beside the loop: then the command has to come again.
-fn Server.typist(s: Server, p: Loaded, call: Call, caller: Caller) -> Option<str> {
+/// before it runs. So it is the chat whose call holds the command, the latest if there are several. If no call holds
+/// all of it, or only one that is over while another chat runs something, it can be any of them: then this names the main chat and says that it isn't sure. Nobody, if one of their
+/// logs is being read beside the loop: then the command has to come again.
+fn Server.typist(s: Server, p: Loaded, call: Call, caller: Caller) -> Option<(str, bool)> {
     let key = "${caller.program} ${caller.session}"
     let (best, fits) = (key.clone(), (0u64, core.Time { ms: 0 }))
-    if !p.options.chats { return .Some(key) }
+    if !p.options.chats { return .Some((key, false)) }
     let family = s.family(p.name, key)
     for name in family {
         let .Some(part) = s.chats.parts.get_view(name) else { continue }
         let now = part.done.reader.typed(call.args)
         if now > fits { best = part.log.key(); fits = now }
     }
-    if fits.0 < 2 && family.contains(s.chats.busy) && call.at.ms - call.typed.ms < MOMENT { return .None }
-    .Some(best)
+    let others = family.any { name => s.chats.parts.get_view(name) is .Some(part) && part.log.key() != best && part.done.reader.is_running() }
+    if fits.0 == 3 || fits.0 == 2 && !others { return .Some((best, false)) }
+    if family.contains(s.chats.busy) && call.at.ms - call.typed.ms < MOMENT { return .None }
+    .Some((key, family.len() > 1))
 }
 
 // Reading them

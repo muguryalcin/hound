@@ -138,7 +138,7 @@ pub enum Command {
     Mark {
         @cli.Command(positional: true)
         place: str
-        /// What the owner should know, with a quote from the place
+        /// What the owner should know, with a quote from the place. 35 words at most, 60 on a line of a file
         @cli.Command(positional: true)
         text: str
         /// The experiment that you read
@@ -384,6 +384,8 @@ pub struct Call {
     pub saw: str = ""
     /// Lines of files that somebody commented on, and what became of them since: ` (now line 44)`.
     pub moved: Vec<(str, str)> = []
+    /// The project's own folder with a "/", if somebody types in a copy. What git ignores goes away with a copy.
+    pub home: str = ""
     /// The last entry that this chat has heard of. A new chat has heard of everything.
     pub heard: u64
 }
@@ -422,6 +424,11 @@ pub fn Command.quotes(c: Command) -> Vec<str> {
 /// The threads that somebody looks at with this command.
 pub fn Command.looks(c: Command) -> Vec<str> {
     match c { .Show { name, .. } => [name.clone()], .Diff { a, b, .. } => [a.clone(), b.clone()], _ => [] }
+}
+
+/// The thread that a folder is about, if somebody types this there.
+pub fn Command.works_on(c: Command) -> str {
+    match c { .Note { place, with, .. } if !with.understood.is_empty() || !with.decided.is_empty() => place.clone(), .Done { name, .. } => name.clone(), .Run { words, .. } if !words.is_empty() && !words[0].after_double_dash => words[0].path.display_safe(), _ => "" }
 }
 
 /// Files whose content has to be looked up before the command can run.

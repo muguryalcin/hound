@@ -9,7 +9,7 @@ priv const MOST_NAMES: u64 = 200
 /// git knows this one without having it: a folder with nothing in it.
 priv const EMPTY: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
-fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, end: bool) -> str needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
+fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, end: bool, checks: Vec<str>) -> str needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
     p.open_code() catch { code.GitError { text } => fail Refusal { why: text }, e => fail e }
     if core.Place.parse(name) is .File { print, .. } && !print.is_empty() {
         return core.Packet.from_lines(core.printed_lines(p.content(print) ?? fail Refusal { why: "hound didn't keep $name" })).page(name, part)?
@@ -30,7 +30,7 @@ fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, e
         std.sys.Fs.remove(file) ?? ()
         return say
     }
-    let k = if part == 1 { p.packet(call, by, id) catch { code.GitError { text } => fail Refusal { why: text }, e => fail e } } else {
+    let k = if part == 1 { p.packet(call, by, id, checks) catch { code.GitError { text } => fail Refusal { why: text }, e => fail e } } else {
         read_json<core.Packet>(file) catch { _ => fail Refusal { why: "begin with: hound read $id" } }
     }
     let say = k.page(name, part)?
@@ -42,11 +42,13 @@ fn Loaded.read(mut p: Loaded, call: Call, by: core.Call, name: str, part: u64, e
     say
 }
 
-priv fn Loaded.packet(mut p: Loaded, call: Call, by: core.Call, id: core.Id) -> core.Packet needs { Machine } fails { code.GitError, std.sys.IoError } {
+priv fn Loaded.packet(mut p: Loaded, call: Call, by: core.Call, id: core.Id, checks: Vec<str>) -> core.Packet needs { Machine } fails { code.GitError, std.sys.IoError } {
     p.know_writers()
     let runs = [p.look_at(call, run)? for run in p.project.runs_of(id)]
     let missing = p.project.workers(id).filter { chat => !(std.sys.Fs.exists("${p.dir}/chats/$chat.jsonl") ?? false) }
-    p.project.packet(by, id, runs, p.changed_later(id)?, missing)
+    let state = if p.code is .Some(git) { git.branch(p.folder_of(id)) } else { "" }
+    for line in checks { state = "$state\ncheck: $line".trim().clone() }
+    p.project.packet(by, id, runs, p.changed_later(id)?, missing, state)
 }
 
 /// A run with what changed before it. Files that are still as a run left them are only named.
@@ -68,7 +70,8 @@ priv fn Loaded.look_at(p: Loaded, call: Call, run: core.Id) -> core.Seen needs {
     }
     seen.unsaved = read.filter { f => !saved.contains(f) }
     if start.code.is_empty() || old.is_empty() { return seen }
-    for f in c.changes(old, start.code)? {
+    let since_commit = if since is .Some(r) { p.project.started(r).commit } else { "" }
+    for f in c.own_changes(call.top, since_commit, start, c.changes(old, start.code)?) {
         if since is .None && !read.contains(f.path) && !start.names(f.path) { continue }
         if p.is_output(f.path, call.top) { seen.made.push(f.path.clone()) } else { seen.changes.push(f.clone()) }
     }
@@ -100,7 +103,7 @@ priv fn Loaded.changed_later(p: Loaded, id: core.Id) -> Vec<core.Change> needs {
     let top = if start.copy.is_empty() { p.options.top.clone() } else { start.copy.clone() }
     // A copy goes away when its work is done.
     if start.code.is_empty() || !std.sys.Fs.exists(top)? { return [] }
-    c.changes(start.code, (c.save(top)?).tree)?.filter { f => !p.is_output(f.path, top) }
+    c.changes(start.code, (c.save(top, p.scripts(start, top))?).tree)?.filter { f => !p.is_output(f.path, top) }
 }
 
 /// What a run printed.

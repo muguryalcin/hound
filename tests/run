@@ -287,7 +287,8 @@ git init -q && "$hound" init >/dev/null 2>&1
 is "no check, no line" "[]" "[$("$hound" show e1 | grep '^check ')]"
 is "a check of the project" "check       ./test.sh, as $box/wren/.hound/project.json" "$("$hound" options --check ./test.sh)"
 is "in git" '{"name":"wren","check":["./test.sh"]}' "$(cat .hound/project.json)"
-is "nobody ran it" "check       hound saw no run of ./test.sh" "$("$hound" show e1)"
+is "nobody ran it" "check       hound saw no run of ./test.sh" "$("$hound")"
+is "who only reads has nothing to check" "[]" "[$("$hound" show e1 | grep '^check ')]"
 as add -A && as commit -qm one
 passed() { "$hound" run "$@" -- ./test.sh >/dev/null 2>&1; }
 passed e1
@@ -311,6 +312,16 @@ as add -A && as commit -qm two
 cd "$("$hound" copy e1 2>/dev/null)" || exit 2
 is "a run knows its name" "[r6 sh]" "[$("$hound" run -- sh -c 'echo $HOUND_RUN' 2>/dev/null)]"
 is "a run in a copy belongs to its experiment" "r6 " "$("$hound" show e1)"
+git commit --allow-empty -qm x 2>/dev/null || as commit --allow-empty -qm x; echo mine >mine.txt; as add . ; as commit -qm "add mine"
+is "a reader gets the commits" "add mine" "$("$hound" read e1)"
+is "and the files" "mine.txt | 1 +" "$("$hound" read e1)"
+# What an agent puts into .hound/files is a part of the run, though git ignores it.
+cd "$box/wren" || exit 2
+mkdir -p .hound/files/e1; echo 'echo one' >.hound/files/e1/try.sh
+"$hound" run e1 -- sh .hound/files/e1/try.sh >/dev/null 2>&1
+echo 'echo two' >.hound/files/e1/try.sh
+is "a script there that changed" "try.sh" "$("$hound" run e1 -- sh .hound/files/e1/try.sh 2>&1)"
+is "is not the same again" "[]" "[$("$hound" run e1 -- sh .hound/files/e1/try.sh 2>&1 | grep 'same as r7')]"
 # What hound can't know is never "exactly this code". It looks at a run that is over with the next command at the latest.
 fresh() {
     mkdir "$box/$1" && cd "$box/$1" || exit 2
@@ -319,6 +330,12 @@ fresh() {
     "$hound" init >/dev/null 2>&1; "$hound" options --check ./test.sh >/dev/null; "$hound" new "a change" --own "to see it" -u "$why" >/dev/null
 }
 line() { "$hound" show e1 | grep '^check '; }
+"$hound" run e1 -- sh -c 'cd .hound/files/e1 && sh try.sh' >/dev/null 2>&1
+echo 'echo three' >.hound/files/e1/try.sh
+is "also behind a cd" "one -> three" "$("$hound" run e1 -- sh -c 'cd .hound/files/e1 && sh try.sh' 2>&1 | sed 's/echo two/one/')"
+fresh pipit; passed e1; as add -A; as commit -qm one; git worktree add -q "$box/review"
+(cd "$box/review" && echo other >code.txt && "$hound" note e1 "I looked at it" >/dev/null)
+is "a reviewer's folder is not the code" "check       ./test.sh passed on exactly this code, r1" "$(line)"
 fresh robin; passed e1
 is "it passed there" "exactly this code, r1" "$(line)"
 touch -r code.txt "$box/time"; echo evil >code.txt; touch -r "$box/time" code.txt
@@ -339,7 +356,7 @@ fresh dunnock; echo good >"$box/far.txt"; ln -s "$box/far.txt" far.txt; passed e
 is "a link that leads out" "passed in r1, but hound didn't see all of it: 1 links in" "$(line)"
 fresh whinchat; { echo '#!/bin/sh'; sed -n '/^recorded()/,/^fi/p' "${hound%/build/hound}/check" | sed 's|\./check|./test.sh|g; s|"$out"|/dev/null|g; s|rm -f /dev/null||'; } >test.sh
 PATH="$(dirname "$hound"):$PATH" "$hound" run e1 -- sh -c ./test.sh >/dev/null 2>&1
-is "a check inside another run" "exactly this code, r2" "$(line)"
+is "a check inside another run" "exactly this code, r2" "$("$hound")"
 PATH="$(dirname "$hound"):$PATH" "$hound" run e1 -- ./test.sh >/dev/null 2>&1
 is "is written down once" "[r1 r2 r3 ]" "[$(ls "$HOUND_HOME/projects/whinchat/runs" | tr '\n' ' ')]"
 # Files that came or changed since are no reason to say that a run did the same.
@@ -646,7 +663,8 @@ fi
 # A rule of the owner is tried on all runs, waits for a yes, and then holds runs back.
 if command -v sandbox-exec >/dev/null; then
     rule() { mkdir -p "$box/birds/.hound/rules"; printf 'namespace rules\npub fn rule(r: hound.Run) -> hound.Verdict { %s }\n' "$2" >"$box/birds/.hound/rules/$1.blood"; }
-    agrees() { printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"%s","by":{"who":"owner"},"what":{"kind":"answered","on":"%s","yes":true}}\n' "$(wc -l <"$record" | tr -d ' ')" "${1%.*}" "$1" >>"$record"; }
+    # hound writes down first that the run before is over. Else both lines get the same number.
+    agrees() { "$hound" >/dev/null 2>&1; printf '{"n":%s,"at":"2026-12-28T12:00:00.000Z","in":"%s","by":{"who":"owner"},"what":{"kind":"answered","on":"%s","yes":true}}\n' "$(wc -l <"$record" | tr -d ' ')" "${1%.*}" "$1" >>"$record"; }
     CODEX_SESSION_ID=b2 "$box/codex" "'$hound' new rules --own 'to see them' -u '$why'" >"$box/out"
     ruled=$(sed -n 's/ opened.*//p' "$box/out")
     rule seeds 'if r.settings.contains("seed") { .Fine } else { .Broken("no seed") }'

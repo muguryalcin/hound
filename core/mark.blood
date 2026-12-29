@@ -3,6 +3,8 @@ namespace core
 
 priv const MOST_MARKS: u64 = 5
 priv const MOST_WORDS: u64 = 35
+/// On a line of code there is room for the smallest fix.
+priv const MOST_ON_CODE: u64 = 60
 
 /// A text that hound kept: what a run printed, or a file as one of the runs had it.
 pub struct Held { pub place: Place, pub text: str }
@@ -15,7 +17,9 @@ pub fn Project.mark(mut p: Project, call: Call, place: str, text: str, on: Optio
     }
     let id = p.marked_thread(place, on)?
     let count = std.text.split_whitespace(text).len()
-    if count > MOST_WORDS { fail no("a mark has at most $MOST_WORDS words, and this one has $count") }
+    let most = if Place.parse(place) is .File { line, .. } && line > 0 { MOST_ON_CODE } else { MOST_WORDS }
+    if count > most { fail no("a mark has at most $most words, and this one has $count") }
+    call.sure()?
     if sign == .Checked {
         // Of a file that hound didn't keep, or of a thread, only the whole can be checked.
         let whole = match Place.parse(place) { .Whole { id: t } => t.kind() != .Run || held.is_empty(), .File { line: 0, .. } => held.is_empty(), _ => false }
@@ -23,7 +27,7 @@ pub fn Project.mark(mut p: Project, call: Call, place: str, text: str, on: Optio
         let n = p.write(call, call.by, id, .Mark { sign, on: to.clone(), text: text.trim() })?
         return "${p.name(n)}  checked ${to.brief()}"
     }
-    if p.has_worked(call.by, id) { fail no("this chat worked on $id, and its helpers count as the same chat. A reader needs a chat of its own. What you looked at yourself: --as checked") }
+    if p.has_worked(call.by, id) { fail no("your own chat worked on $id, or hound can't tell whether it did, so somebody else has to check it, also a helper of yours: hound ask $id --check. What you looked at yourself: --as checked") }
     let mine = p.posts(id).filter { n => p.entry(n).by == call.by && p.asks(n) }
     // The owner knows what is worth their time. Everybody else has to prove it.
     if call.by != .Owner {

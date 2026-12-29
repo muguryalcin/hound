@@ -45,6 +45,7 @@ priv fn prompt(box: str, id: str, text: str) -> str {
 priv fn ran(id: str, command: str) -> str {
     "{\"type\":\"assistant\",\"uuid\":\"$id\",\"timestamp\":\"2026-12-28T17:40:28.209Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"$id\",\"name\":\"Bash\",\"input\":{\"command\":\"$command\"}}]}}\n"
 }
+priv fn answered(id: str) -> str { "{\"type\":\"user\",\"uuid\":\"a$id\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"$id\",\"content\":\"ok\"}]}}\n" }
 priv fn codex_log(box: str) -> str {
     "{\"type\":\"session_meta\",\"payload\":{\"id\":\"$CODEX\",\"cwd\":\"$box/birds\",\"originator\":\"codex_exec\"}}\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"UserMessage\",\"id\":\"m1\",\"content\":[{\"type\":\"text\",\"text\":\"count them\"}]}}}\n"
 }
@@ -106,13 +107,13 @@ test "the owner's words are looked up, also in the chat that started a helper" {
         let s = birds(box)?
         s.allow(box)?
         std.sys.write_text(main_log(box), "${prompt(box, "u1", "please use the new split")}${prompt(box, "u2", "go on")}${prompt(box, "u3", "go on")}")?
-        std.sys.write_text(helper_log(box), ran("t1", "hound new hard -u y -w 'the new split'"))?
+        std.sys.write_text(helper_log(box), ran("t1", "hound new hard -u '$WHY' -w 'the new split'"))?
         s.read_all()
         s.read_all()
         // The helper types, but Claude Code says that it is the main chat.
         assert s.say(box, MAIN, ["new", "hard", "-u", WHY, "-w", "the new split"])?.contains("please use the new split")
         assert record(box).contains("\"by\":{\"who\":\"passed\",\"chat\":\"c1\",\"step\":1,\"said\":\"the new split\"},\"what\":{\"kind\":\"asked\",\"text\":\"please use the new split\"}")
-        assert record(box).contains("\"by\":{\"who\":\"agent\",\"chat\":\"c2\"},\"what\":{\"kind\":\"opened\"")
+        assert record(box).contains("\"by\":{\"who\":\"agent\",\"chat\":\"c2\",\"unsure\":false},\"what\":{\"kind\":\"opened\"")
         let before = record(box)
         assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "the old split"])?.contains("typed no message with")
         assert s.say(box, MAIN, ["new", "x", "-u", WHY, "-w", "go on"])?.contains("fits 2 messages of the owner, the latest first: c1:3, c1:2")
@@ -308,13 +309,25 @@ test "who typed a command is only said when the logs of the family are read" {
         let p = s.take("birds")?
         assert s.typist(p, call, MAIN) is .None
         s.took(reading.run())
-        assert s.typist(p, call, MAIN) == .Some("claude agent-b1")
+        assert s.typist(p, call, MAIN) == .Some(("claude agent-b1", false))
+        // Its call still runs and holds only the first word. That proves nothing.
+        assert s.typist(p, Call { args: ["note", "project", "something else"], ..call.clone() }, MAIN) == .Some(("claude ${MAIN.session}", true))
         // A main chat that wrote a lot since then doesn't hide the call of another helper.
         std.sys.write_text(other, "$ls${ran("t3", "hound note project 'not yet'")}")?
         let long = "x"
         for _i in 0..21 { long.push(long.clone()) }
         std.sys.write_text(main_log(box), "$main${prompt(box, "u2", long)}")?
         s.catch_up(mut p, MAIN)?
-        assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call }, MAIN) == .Some("claude agent-b2")
+        assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false))
+        // Once that call is over, a script that the main chat runs can have typed the same.
+        let over = "$ls${ran("t3", "hound note project 'not yet'")}${answered("t1")}${answered("t3")}"
+        std.sys.write_text(other, over)?
+        std.sys.write_text(helper_log(box), "$ls${ran("t2", "hound note project 'it is clean'")}${answered("t1")}${answered("t2")}")?
+        s.catch_up(mut p, MAIN)?
+        assert s.typist(p, Call { args: ["note", "project", "not yet"], ..call.clone() }, MAIN) == .Some(("claude agent-b2", false))
+        std.sys.write_text(main_log(box), "$main${ran("t4", "python3 batch.py")}")?
+        s.catch_up(mut p, MAIN)?
+        let later = Call { args: ["note", "project", "not yet"], at: core.Time { ms: 60_000 }, ..call }
+        assert s.typist(p, later, MAIN) == .Some(("claude ${MAIN.session}", true))
     }
 }

@@ -138,7 +138,7 @@ fn Server.numbers(mut s: Server, p: Loaded, call: Call, run: core.Id) -> Option<
 fn Server.check_result(mut s: Server, mut p: Loaded, call: Call, by: core.Call, result: u64) -> Option<core.Checked> needs { Machine } {
     let .Result { text, runs, file } = p.project.entry(result).what.clone() else { return .Some(core.Checked {}) }
     let id = p.project.entry(result).thread.clone()
-    if file is .Some(f) { text.push("\n${read_note("${call.top}/${f.path}")}") }
+    if file is .Some(f) { text.push("\n${read_note("${p.home_for(call.top, f.path)}/${f.path}")}") }
     let c = core.Checked { wanted: core.wanted(text), looked: p.looked(by.by) }
     c.found = Vec.filled(c.wanted.len(), false)
     if !c.wanted.is_empty() {

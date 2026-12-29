@@ -72,7 +72,7 @@ pub fn Project.open(mut p: Project, call: Call, c: New) -> str fails { Refusal }
     p.say_grounds(id, 0, mut out)
     p.say_holding(call, id, mut out)
     if !later {
-        out.add("files", ".hound/files/$id/")
+        out.add("files", "${call.home}.hound/files/$id/")
         out.add("helpers", "tell them to start programs with: hound run $id --")
     }
     out.text
@@ -94,10 +94,15 @@ fn Project.write_with(mut p: Project, call: Call, id: Id, with: With) fails { Re
 }
 
 fn Project.link_names(mut p: Project, call: Call, id: Id, text: str) fails { Refusal } {
-    for name in names(text) {
+    // What stands in backticks is an example or a command.
+    let parts = text.split("`")
+    let bare = std.text.join([parts[i].clone() for i in 0..parts.len() if i % 2 == 0 || i + 1 == parts.len()], " ")
+    for name in names(bare) {
         // The answer to a question stands on the experiments inside it. An experiment owns its runs anyway.
         let owned = id.kind() != .Question && p.within(id).contains(name)
         if "$name" == "r2" || !p.has(name) || p.path(id).contains(name) || owned { continue }
+        // "That goes on in e13": what began later and has neither a run nor a result can't be what this stands on.
+        if id.kind() == .Experiment && name.kind() == .Experiment && p.thread(name).opened > p.thread(id).opened && p.result(name) is .None && !p.within(name).any({ t => t.kind() == .Run }) { p.build_on(call, name, id)?; continue }
         p.build_on(call, id, name)?
     }
 }

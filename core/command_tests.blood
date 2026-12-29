@@ -11,7 +11,7 @@ fn Desk.new() -> Desk fails { Misfit } {
     d
 }
 
-priv fn Desk.keep(mut d: Desk, move what: What) fails { Misfit } {
+fn Desk.keep(mut d: Desk, move what: What) fails { Misfit } {
     let n = d.project.entries.len() + 1
     d.project.add(Entry { n, at: d.now(), thread: Id.project(), by: .Hound, what })?
 }

@@ -237,7 +237,7 @@ pub fn Project.state(p: Project, id: Id) -> State {
 /// The chat behind an entry.
 pub fn By.chat(by: By) -> Option<Id> {
     match by {
-        .Passed { chat, .. } | .Quoted { chat, .. } | .Agent { chat } => .Some(chat.clone()),
+        .Passed { chat, .. } | .Quoted { chat, .. } | .Agent { chat, .. } => .Some(chat.clone()),
         .Owner | .Hound => .None,
     }
 }

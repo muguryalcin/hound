@@ -11,12 +11,16 @@ pub struct Drift {
     pub during: Vec<str> = []
     /// Why hound can't be sure.
     pub unseen: Vec<str> = []
+    /// Nobody could see which files it read. What git knows is the same anyway.
+    pub blind: bool = false
+    /// Tests that are as in the main branch, because that was merged since.
+    pub merged: Vec<str> = []
 }
 
 /// A run of a check that came to its end. `code` is empty if nothing was saved, `copy` for the project's own folder.
 /// `mine` says that it belongs to the thread, `near` that it does or ran in the same folder.
 pub struct Tried {
-    pub run: Id, pub passed: bool, pub code: str, pub copy: str = "", pub end: Time = Time { ms: 0 }
+    pub run: Id, pub passed: bool, pub code: str, pub commit: str = "", pub copy: str = "", pub end: Time = Time { ms: 0 }
     pub mine: bool = false, pub near: bool = false, pub drift: Drift = Drift {}
 }
 
@@ -32,7 +36,7 @@ pub fn Project.tried(p: Project, check: str, id: Id, copy: str) -> Vec<Tried> {
         // If somebody stopped it or nobody saw its end, it says nothing.
         let .Ended { how: .Code(_) | .Signal(_), .. } = p.entry(n).what else { continue }
         let mine = id != Id.project() && p.path(t.id).contains(id)
-        found.push(Tried { run: t.id.clone(), passed: p.entry(n).what is .Ended { how: .Code(0), .. }, code: run.code.clone(), copy: run.copy.clone(), end: p.entry(n).at, mine, near: mine || run.copy == copy })
+        found.push(Tried { run: t.id.clone(), passed: p.entry(n).what is .Ended { how: .Code(0), .. }, code: run.code.clone(), commit: run.commit.clone(), copy: run.copy.clone(), end: p.entry(n).at, mine, near: mine || run.copy == copy })
     }
     found
 }
@@ -72,7 +76,7 @@ pub fn say_check(check: str, runs: Vec<Tried>, on: str = "") -> str {
     let (did, is) = ("$check ${if last.passed { "passed" } else { "failed" }}", last.drift.clone())
     let changed = [c.path.clone() for c in is.files]
     changed.append_cloned(is.others)
-    let text = if last.is_exact() { "$did on exactly this code, ${last.run}" }
+    let text = if last.is_exact() { "$did on exactly this code, ${last.run}${if is.blind { ", but hound couldn't see whether it read files that git ignores" } else { "" }}" }
         else if last.code.is_empty() { "$did in ${last.run}, but hound doesn't have its code" }
         else if !is.during.is_empty() { "$did in ${last.run}, but ${some(is.during.len(), "file")} changed while it ran: ${few(is.during)}" }
         else if !changed.is_empty() { "$did in ${last.run}, then ${some(changed.len(), "file")} changed: ${few(changed)}" }
@@ -83,10 +87,10 @@ pub fn say_check(check: str, runs: Vec<Tried>, on: str = "") -> str {
         for path in good.drift.others { rows.push("$path changed") }
         text.push(if rows.is_empty() { ". ${good.run} passed, and it began with the same code" } else { ". It passed in ${good.run}, since then: ${few(rows)}" })
     }
-    let (words, told): (Vec<str>, Vec<str>) = (std.text.split_whitespace(check), [])
+    let told: Vec<str> = []
     for k in 1..=runs.len() {
         let t = runs[runs.len() - k]
-        let own = [c.clone() for c in t.drift.files if t.passed && c.how != .New && is_test(words, c.path) && !told.contains(c.path)]
+        let own = [c.clone() for c in t.drift.files if t.passed && c.how != .New && is_test(check, c.path) && !t.drift.merged.contains(c.path) && !told.contains(c.path)]
         if own.is_empty() { continue }
         text.push(". A test or the check itself is not as in ${t.run}: ${few([if c.how == .Gone { "${c.path} (gone)" } else { c.path.clone() } for c in own])}")
         for c in own { told.push(c.path.clone()) }
@@ -100,8 +104,8 @@ priv fn few(names: Vec<str>) -> str {
 }
 
 /// Whether a file decides what the check finds: a test by its name, a file that the command names, or the list of checks.
-priv fn is_test(command: Vec<str>, path: str) -> bool {
-    path.contains("Test") || path == ".hound/project.json" || command.any({ word => std.path.normalize(word) == path })
+pub fn is_test(check: str, path: str) -> bool {
+    path.contains("Test") || path == ".hound/project.json" || std.text.split_whitespace(check).any({ word => std.path.normalize(word) == path })
         || words(path).any({ w => ["test", "tests", "spec", "specs", "conftest"].any { t => t == w } })
 }
 

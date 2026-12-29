@@ -325,6 +325,56 @@ test "a run knows its commit and whether something wasn't committed" {
     }
 }
 
+priv fn at(commit: str, code: str) -> core.Start { core.Start { command: [], host: "", code: code.clone(), commit: commit.clone() } }
+
+test "what a merge brought is told apart from own changes, and a branch says what it has" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "git init -q -b main .; echo 1 > a; echo 1 > b; echo 1 > c; git add .; git commit -qm 1; git switch -qc mine; echo 2 > c; git commit -qam 'change c'")?
+            let (old, was) = (sh(d.top, "git rev-parse HEAD")?.trim().clone(), d.c.save(d.top)?.tree)
+            sh(d.top, "git switch -q main; echo 2 > a; echo 2 > b; git commit -qam 2; git switch -q mine; git merge -q --no-edit main; echo 3 > b")?
+            let (new, is) = (sh(d.top, "git rev-parse HEAD")?.trim().clone(), d.c.save(d.top)?.tree)
+            let changed = [x.path.clone() for x in d.c.changes(was, is)?]
+            assert changed == ["a", "b"] && d.c.merged(d.top, old, at(new, is), changed) == ["a"]
+            assert d.c.merged(d.top, old, at(old, is), changed).is_empty() && d.c.merged(d.top, "gone", at(new, is), changed).is_empty()
+            sh(d.top, "echo new > fresh")?
+            let text = d.c.branch(d.top)
+            assert text.starts_with("All of it: git -C '${d.top}' diff --merge-base main\n") && text.contains(" change c\n") && text.contains("\n c | 2 +-\n")
+            assert !text.contains("\n a | ") && text.contains("2 files changed") && text.contains("\n## mine\n M b\n?? fresh")
+            sh(d.top, "git reset -q --hard; git switch -q main; rm fresh")?
+            assert d.c.branch(d.top) == ""
+        }?
+    }
+}
+
+test "own commits are never what a merge brought" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            // On the main branch itself, with no merge anywhere.
+            sh(d.top, "git init -q -b main .; echo 1 > test; echo 1 > a; echo 1 > c; git add .; git commit -qm 1")?
+            let (old, was) = (sh(d.top, "git rev-parse HEAD")?.trim().clone(), d.c.save(d.top)?.tree)
+            sh(d.top, "echo 2 > test; git commit -qam 2; echo 2 > b; git add .; git commit -qm 3")?
+            let now = at(sh(d.top, "git rev-parse HEAD")?.trim(), d.c.save(d.top)?.tree)
+            assert [x.path.clone() for x in d.c.own_changes(d.top, old, now, d.c.changes(was, now.code)?)] == ["b", "test"]
+            // A branch that went into main as one commit, and main came back.
+            sh(d.top, "git switch -qc mine; echo 3 > test; git commit -qam 4; git switch -q main; git merge -q --squash mine; git commit -qm 5; echo 2 > c; git commit -qam 6; git switch -q mine; git merge -q --no-edit main")?
+            let after = at(sh(d.top, "git rev-parse HEAD")?.trim(), d.c.save(d.top)?.tree)
+            assert [x.path.clone() for x in d.c.own_changes(d.top, now.commit, after, d.c.changes(now.code, after.code)?)] == ["test"]
+        }?
+    }
+}
+
+test "scripts that git ignores belong to the saved code of their run" {
+    provide { std.sys.Host } {
+        at_desk { d =>
+            sh(d.top, "git init -q .; echo files > .gitignore; echo 1 > a; mkdir files; echo one > files/x.py")?
+            let tree = d.c.save(d.top, [("files/x.py", "${d.top}/files/x.py")])?.tree
+            assert names(d, tree)? == ".gitignore a files/x.py" && read(d, tree, "files/x.py")? == "one\n"
+            assert names(d, d.c.save(d.top)?.tree)? == ".gitignore a"
+        }?
+    }
+}
+
 test "no odd line in a patch ends the server" (seed: u64) {
     let o = core.Odd.new(seed)
     for _ in 0..40 {

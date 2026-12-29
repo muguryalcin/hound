@@ -134,12 +134,26 @@ pub fn Project.who(p: Project, by: By, asks: By) -> str {
         .Owner => "owner",
         .Passed { chat, step, .. } => "owner in $chat:$step",
         .Quoted { chat, .. } => "owner, says $chat",
-        .Agent { chat } => {
-            if asks.chat() is .Some(me) { if me == chat { return "you" } }
-            if p.entry(p.chats[chat.number() - 1]).what is .Met { program, .. } { "$program $chat" } else { "$chat" }
+        .Agent { chat, unsure } => {
+            if asks == by && !unsure { return "you" }
+            "${if p.entry(p.chats[chat.number() - 1]).what is .Met { program, .. } { "$program $chat" } else { "$chat" }}${if unsure { " or a helper" } else { "" }}"
         }
         .Hound => "hound",
     }
+}
+
+/// Whose helper somebody is, so that nobody takes them for a stranger.
+fn Project.kin(p: Project, by: By, id: Id) -> str {
+    let .Some(chat) = by.chat() else { return "" }
+    let (above, here) = (p.starters(chat), p.workers(id))
+    if above.is_empty() { return "" }
+    if above.find({ c => here.contains(c) }) is .Some(main) { ", a helper of $main, who works here" } else { ", a helper of ${above[0]}" }
+}
+
+/// Who wrote an entry. Comments say it in full.
+fn Project.signed(p: Project, n: u64, asks: By) -> str {
+    let (e, who) = (p.entry(n), p.who(p.entry(n).by, asks))
+    if e.by is .Agent && who != "you" && e.what is .Mark | .Note { on: .Some(_), .. } { "$who${p.kin(e.by, e.thread)}" } else { who }
 }
 
 /// The text of an entry.
@@ -334,7 +348,7 @@ fn Project.show_post(p: Project, call: Call, id: Id, n: u64) -> str fails { Refu
     if n == 0 || n > posts.len() { fail Refusal { say: "$id has ${posts.len()} posts" } }
     let e = p.entry(posts[n - 1])
     let gone = if p.is_gone(posts[n - 1]) { ", taken back" } else { "" }
-    "$id.$n ${e.what.label()}, ${p.who(e.by, call.by)}, ${e.at.said(call.now, call.zone)}$gone\n${p.text(posts[n - 1])}"
+    "$id.$n ${e.what.label()}, ${p.signed(e.n, call.by)}, ${e.at.said(call.now, call.zone)}$gone\n${p.text(posts[n - 1])}"
 }
 
 /// A post as its thread shows it. Of the owner's message the line that was quoted, because it can be about ten other
@@ -373,7 +387,7 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
         let e = p.entry(posts[i])
         let text = if full { p.text(posts[i]) } else { p.brief(posts[i]) }
         let place = p.points_at(posts[i])
-        let line = "${if place.is_empty() { "" } else { "${place[1..]}${call.line_now(p, posts[i])}: " }}$text   (${p.who(e.by, call.by)}, ${e.at.said(call.now, call.zone)})"
+        let line = "${if place.is_empty() { "" } else { "${place[1..]}${call.line_now(p, posts[i])}: " }}$text   (${p.signed(e.n, call.by)}, ${e.at.said(call.now, call.zone)})"
         if full { out.text.push("\n${wide("${p.name(posts[i])}", 8)}${wide(e.what.label(), 12)}$line") } else { out.add(e.what.label(), line) }
     }
     p.say_used(id, mut out)
@@ -408,7 +422,7 @@ pub fn Project.news(p: Project, call: Call) -> Vec<(u64, str)> {
         if e.by.chat() == .Some(chat.clone()) || !near && own.is_empty() || seen.contains(e.n) || p.is_reading(e.thread, me) && p.kept_from(me, e.thread).contains(e.n) { continue }
         own.sort_by { a, b => std.Ord.cmp(a.number(), b.number()) }
         let again = if own.is_empty() { "" } else { ". Check again: ${listed(own)}" }
-        news.push((e.n, "${p.tells(e.n)}   (${p.who(e.by, me)})$again"))
+        news.push((e.n, "${p.tells(e.n)}   (${p.signed(e.n, me)})$again"))
     }
     news
 }

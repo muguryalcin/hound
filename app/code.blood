@@ -41,7 +41,8 @@ pub fn Code.open(dir: str) -> Code needs { std.sys.Env, std.sys.Fs, std.sys.Proc
     c
 }
 
-pub fn Code.save(c: Code, top: str) -> Saved needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
+/// `more` are files that git ignores and that belong to it anyway: their names, and where they are.
+pub fn Code.save(c: Code, top: str, more: Vec<(str, str)> = []) -> Saved needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
     let found = Found { files: Set.new(), large: Set.new(), big: [] }
     c.find(top, "", mut found)?
     let index = c.index(top)
@@ -52,6 +53,11 @@ pub fn Code.save(c: Code, top: str) -> Saved needs { std.sys.Fs, std.sys.Process
         // An index of their own remembers their content, so they are read only once.
         c.update(top, "$index-big", "--info-only", found.large.items())?
         for f in c.stored(top, "$index-big")? { if found.large.contains(f.path) { found.big.push(f.clone()) } }
+    }
+    if !more.is_empty() {
+        let prints = c.text(c.dir, ["hash-object", "-w", "--no-filters", "--stdin-paths"], c.ours(c.dir, ""), std.text.join(["${m.1}\n" for m in more], ""))?.lines()
+        let _ = c.text(top, ["update-index", "-z", "--add", "--replace", "--index-info"], c.ours(top, index), std.text.join(["100644 ${prints[i]}\t${more[i].0}\0" for i in 0..more.len()], ""))?
+        for (name, _) in more { let _ = found.files.insert(name.clone()) }
     }
     Saved { tree: c.text(top, ["write-tree"], c.ours(top, index), "")?.trim().clone(), big: found.big, files: found.files.items() }
 }
@@ -161,9 +167,63 @@ pub fn Code.now(c: Code, path: str) -> str needs { std.sys.Process } {
 pub fn Code.prints(c: Code, tree: str, paths: Vec<str>) -> Vec<core.Kept> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
     let args: Vec<str> = ["ls-tree", "-z", tree.clone(), "--"]
     args.append_cloned(paths)
+    prints_in(c.text(c.dir, args, c.ours(c.dir, ""), "")?)
+}
+
+priv fn prints_in(text: str) -> Vec<core.Kept> {
     // MODE blob PRINT<tab>PATH, or "tree" for a folder
-    let items = c.text(c.dir, args, c.ours(c.dir, ""), "")?.split("\0")
-    [core.Kept { path: x[53..].clone(), print: x[12..52].clone() } for x in items if x.len() > 53 && x[7..11] == "blob"]
+    [core.Kept { path: x[53..].clone(), print: x[12..52].clone() } for x in text.split("\0") if x.len() > 53 && x[7..11] == "blob"]
+}
+
+/// The branch that everything is merged into, as the owner's git knows it.
+priv fn Code.main_branch(c: Code, top: str) -> str needs { std.sys.Process } {
+    let named: Option<str> = try c.theirs(top, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"])
+    if named is .Some(name) { return name.trim().clone() }
+    let own: Option<str> = try c.theirs(top, ["rev-parse", "-q", "--verify", "--abbrev-ref", "main"])
+    if own is .None { "master" } else { "main" }
+}
+
+/// Those of the files that are now as in the main branch and weren't there like that when the older commit left it. So a
+/// merge brought them. What a commit from here touched is own work, also if it is in the main branch by now. Nothing if git doesn't know one of the commits any more.
+pub fn Code.merged(c: Code, top: str, old: str, now: core.Start, files: Vec<str>) -> Vec<str> needs { std.sys.Process } {
+    let (new, tree) = (now.commit.clone(), now.code.clone())
+    if files.is_empty() || old.is_empty() || new.is_empty() || old == new { return [] }
+    let found: Option<Vec<str>> = try {
+        let main = c.main_branch(top)
+        let (was, is) = (c.theirs(top, ["merge-base", old.clone(), main.clone()])?.trim().clone(), c.theirs(top, ["merge-base", new.clone(), main])?.trim().clone())
+        if was == is { return [] }
+        let own = c.theirs(top, ["-c", "core.quotePath=false", "log", "--first-parent", "--no-merges", "--no-renames", "--relative", "--format=", "--name-only", "$old..$new"])?.lines()
+        let some = files.slice(0, std.num.min(files.len(), 1_000))
+        let sides: Vec<Vec<core.Kept>> = [c.prints(tree, some)?]
+        for base in [is, was] {
+            let args: Vec<str> = ["ls-tree", "-z", base.clone(), "--"]
+            args.append_cloned(some)
+            sides.push(prints_in(c.theirs(top, args)?))
+        }
+        some.filter { path =>
+            let prints = [side.find({ k => k.path == path }).map({ move k => k.print.clone() }) for side in sides]
+            !own.contains(path) && prints[0] == prints[1] && prints[1] != prints[2]
+        }
+    }
+    found ?? []
+}
+
+/// The changes without those that a merge brought.
+pub fn Code.own_changes(c: Code, top: str, old: str, now: core.Start, all: Vec<core.Change>) -> Vec<core.Change> needs { std.sys.Process } {
+    let merged = c.merged(top, old, now, [f.path.clone() for f in all])
+    all.filter { f => !merged.contains(f.path) }
+}
+
+/// What a folder has that the main branch hasn't, as git says it: commits, files and what isn't committed. Empty if there is nothing.
+pub fn Code.branch(c: Code, top: str) -> str needs { std.sys.Process } {
+    let said: Option<str> = try {
+        let main = c.main_branch(top)
+        let more = c.theirs(top, ["log", "--oneline", "--no-decorate", "-20", "$main..HEAD"])?
+        more.push(c.theirs(top, ["diff", "--no-ext-diff", "--stat=120", "--stat-count=30", "--merge-base", main.clone(), "--", "."])?)
+        let now = c.theirs(top, ["status", "--short", "--branch", "--", "."])?
+        if more.is_empty() && now.lines().len() < 2 { "" } else { "All of it: git -C '$top' diff --merge-base $main\n$more${now.trim_end()}" }
+    }
+    said ?? ""
 }
 
 /// The files of a saved state.

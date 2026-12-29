@@ -38,19 +38,21 @@ pub fn Reader.again(r: Reader, steps: Vec<Step>) -> Reader {
     for s in steps { new.given.insert(s.key.clone(), Given { n: s.n, print: 0, done: false }) }
     new
 }
-/// Whether one of the last calls typed this command, and when: 2 if it holds all of the words, 1 if it still runs and
-/// holds the first one, as with a variable. A script can go on after its call has an answer, so finished ones count.
+/// Whether one of the last calls typed this command, and when: 3 if it still runs and holds all of the words, 2 if it is
+/// over, because a script can go on after its call has an answer, 1 if it runs and holds the first one, as with a variable.
 pub fn Reader.typed(r: Reader, args: Vec<str>) -> (u64, core.Time) {
     let best = (0u64, core.Time { ms: 0 })
     let words = [bare(a) for a in args]
     for step in r.calls {
         let text = bare(step.text)
-        let fits: u64 = if words.all({ w => std.text.contains(text, w) }) { 2 }
+        let fits: u64 = if words.all({ w => std.text.contains(text, w) }) { if r.open.contains(step.key) { 3 } else { 2 } }
             else if r.open.contains(step.key) && std.text.contains(text, words[0]) { 1 } else { continue }
         best = std.num.max(best, (fits, step.at ?? core.Time { ms: 0 }))
     }
     best
 }
+/// Whether a command of this chat is still going.
+pub fn Reader.is_running(r: Reader) -> bool { r.open.entries().any { e => e.1.kind == .Ran } }
 /// Without what a shell or a script puts around words.
 priv fn bare(text: str) -> str { std.text.from_utf8_lossy([b for b in std.bytes.of_str(text) if std.text.is_ascii_alnum(b) || b >= 0x80]) }
 /// Takes the next full line of a file, without its newline.

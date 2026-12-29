@@ -21,8 +21,8 @@ pub struct Loaded {
     pub reads: Map<str, (Set<str>, bool)> = Map.new()
     /// Whether these two are filled.
     pub knows_writers: bool = false
-    /// What the page has compared: the files that differ between the code of two runs.
-    pub changes: Map<str, Vec<core.Change>> = Map.new()
+    /// What the page has compared: the files that differ between the code of two runs, and how many a merge brought.
+    pub changes: Map<str, (Vec<core.Change>, u64)> = Map.new()
     /// What the page says about the checks of an experiment.
     pub checked: Map<core.Id, Checked> = Map.new()
     /// Where the last lines of an output begin: the byte and the line.
@@ -137,6 +137,13 @@ pub fn Loaded.last_look(l: Loaded) -> Option<core.Time> { if l.heard.get_cloned(
 pub fn Loaded.looks(mut l: Loaded, by: core.By, id: core.Id) needs { std.sys.Fs } {
     if by.chat() is .Some(chat) { l.hear("$chat $id", l.project.entries.len()) }
 }
+
+/// Notes which experiment somebody works on in a copy of the project: "/checkouts/birds-split 12".
+pub fn Loaded.works(mut l: Loaded, top: str, name: str) needs { std.sys.Fs } {
+    let .Some(id) = core.Id.parse(name) else { return }
+    if top != l.options.top && id.kind() == .Experiment && l.project.has(id) { l.hear(top.clone(), id.number()) }
+}
+pub fn Loaded.worked_in(l: Loaded, top: str) -> Option<core.Id> { l.heard.get_cloned(top).map { move n => core.Id.new(.Experiment, n) } }
 
 /// The threads that a chat asked about, and how many entries there were.
 pub fn Loaded.looked(l: Loaded, by: core.By) -> Vec<(core.Id, u64)> {
