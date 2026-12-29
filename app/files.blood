@@ -134,7 +134,7 @@ pub fn look(b: Before, end: i64 = std.i64.MAX) -> Files needs { std.sys.Fs, std.
         }
     }
     if lost > 0 { partly.push("$lost files can't be looked at any more") }
-    if later > 0 { partly.push("$later files were used after the run, before hound could look") }
+    if later > 0 { partly.push("${core.some(later, "file")} used after the run, before hound could look") }
     out.partly = std.text.join(partly, "; ")
     out
 }

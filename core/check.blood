@@ -94,7 +94,7 @@ pub fn say_check(check: str, runs: Vec<Tried>, on: str = "") -> str {
         let t = runs[runs.len() - k]
         let own = [c.clone() for c in t.drift.files if t.passed && c.how != .New && is_test(check, c.path) && !t.drift.merged.contains(c.path) && !told.contains(c.path)]
         if own.is_empty() { continue }
-        text.push(". A test or the check itself is not as in ${t.run}: ${few([if c.how == .Gone { "${c.path} (gone)" } else { c.path.clone() } for c in own])}")
+        text.push(if own.len() > 5 { ". ${own.len()} tests are not as in ${t.run}" } else { ". A test or the check itself is not as in ${t.run}: ${few([if c.how == .Gone { "${c.path} (gone)" } else { c.path.clone() } for c in own])}" })
         for c in own { told.push(c.path.clone()) }
     }
     text

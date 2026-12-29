@@ -98,7 +98,7 @@ test "what happened after the run isn't taken for its own" {
         let after = std.time.Timestamp { ns: end + SECOND + 1 }
         for name in ["edited", "new"] { std.sys.Fs.set_times(t.join(name)?, .Omit, .At { value: after })? }
         std.sys.Fs.set_times(t.join("read")?, .At { value: after }, .Omit)?
-        assert look(b, end) == Files { partly: "3 files were used after the run, before hound could look" }
+        assert look(b, end) == Files { partly: "3 files used after the run, before hound could look" }
     }
 }
 

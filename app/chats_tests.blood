@@ -298,7 +298,7 @@ test "who typed a command is only said when the logs of the family are read" {
         let box = std.sys.Fs.resolve(t.path())?
         let s = birds(box)?
         s.allow(box)?
-        let (main, ls, other) = (prompt(box, "u1", "hi"), ran("t1", "ls"), std.text.replace(helper_log(box), "b1", "b2"))
+        let (main, ls, other) = (prompt(box, "u1", "hi"), ran("t1", "ls"), std.text.replace(helper_log(box), "agent-b1", "agent-b2"))
         for (path, text) in [(main_log(box), main.clone()), (helper_log(box), ls.clone()), (other.clone(), ls.clone())] { std.sys.write_text(path, text)? }
         s.read_all()
         s.read_all()

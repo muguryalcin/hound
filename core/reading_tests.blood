@@ -173,7 +173,7 @@ test "what isn't shown is named and counted" {
     let d = read_day()?
     let s = seen("r1", "")
     s.unsaved = ["secret.yaml"]
-    s.partly = "3 files were used after the run"
+    s.partly = "3 files used after the run"
     s.patches = [Patch { path: "a.py", print: "3fa9c1e0aa", text: .Some("@@ -0,0 +1 @@\n${std.text.repeat("+x = 1\n", 9_000)}") }, Patch { path: "b.py", print: "77a9c1e0aa", text: .None }]
     s.changes = [Change { path: f.path.clone(), how: .New, added: 1, removed: 0 } for f in s.patches]
     let k = d.packet([s])
