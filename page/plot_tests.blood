@@ -16,7 +16,7 @@ priv fn shown(count: u64, values: Vec<f64>, apart: bool = false) -> Shown {
 priv fn drawing(s: Shown) -> str fails { core.Misfit } {
     let story = Story.new()?
     for i in 1..9 { story.open("project", "e$i", "<b>")? }
-    let h = Html.new()
+    let h = Html.page()
     h.plots(story.p, s)
     h.done()
 }
@@ -44,19 +44,10 @@ test "more than six experiments are grey, and each colour is named" {
     assert html.contains("<g class=\"c6\">") && html.split("<g class=\"c0\">").len() == 3
 }
 
-priv fn ticks(values: Vec<f64>) -> Vec<str> { [text.clone() for (_, text) in Axis.new(values, 1000.0, 0.04, 0.0, 100.0).labels()] }
-
-test "axes have round values, also over powers of ten and for a single value" {
-    assert ticks([0.0, 4000.0]) == ["0", "2000", "4000"]
-    assert ticks([0.00001, 1.0]) == ["1e-4", "0.01", "1"]
-    assert ticks([2.3412, 2.3416]) == ["2.3412", "2.3414", "2.3416"] && ticks([0.0, 0.00002])[1] == "1e-5"
-    assert !ticks([3.0]).is_empty() && !ticks([0.0]).is_empty() && !ticks([]).is_empty()
-}
-
-test "one number of one run is a text, and runs side by side have a row each" {
+test "one number of one run is no plot, and runs side by side have a row each" {
     let one = shown(1, wave(1))
     let html = drawing(one)?
-    assert html.contains("loss</b> 0</figcaption>") && !html.contains("<svg")
+    assert !html.contains("<svg") && !html.contains("figure")
     let table = compare(plain()?, look(), [id("e1"), id("r1")], Shown { at: "compare?of=e1,r1&", ..shown(3, wave(20)) })
-    assert table.contains("data-of=\"e1,r1\"") && table.contains("<td class=\"bad\">failed with 1</td>") && table.split("<tr id=\"run-").len() == 4
+    assert table.contains("data-of=\"e1,r1\"") && table.contains("<td class=\"red\">failed with 1</td>") && table.split("<tr id=\"run-").len() == 4
 }

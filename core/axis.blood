@@ -1,0 +1,47 @@
+/// The axes of a plot: from values to places, and the round values that stand along them.
+namespace core
+
+/// From values to places. `low` and `high` are powers of ten if `log` is on.
+@derive(Copy)
+pub struct Axis { pub low: f64, pub high: f64, pub log: bool, pub from: f64, pub to: f64 }
+
+/// `wide` is the ratio from which only powers of ten can show the small values too, `air` what stays free at both ends.
+pub fn Axis.new(values: Vec<f64>, wide: f64, air: f64, from: f64, to: f64) -> Axis {
+    if values.is_empty() { return Axis { low: 0.0, high: 1.0, log: false, from, to } }
+    let (low, high) = (values.fold(values[0]) { a, b => std.f64.min(a, b) }, values.fold(values[0]) { a, b => std.f64.max(a, b) })
+    let log = low > 0.0 && high / low >= wide
+    if log { low = std.f64.log10(low); high = std.f64.log10(high) }
+    let more = if high > low { (high - low) * air } else { std.f64.max(std.f64.abs(high) * 0.1, 0.000001) }
+    Axis { low: low - more, high: high + more, log, from, to }
+}
+
+pub fn Axis.at(a: Axis, value: f64) -> f64 {
+    let x = if a.log { std.f64.log10(value) } else { value }
+    a.from + (x - a.low) / (a.high - a.low) * (a.to - a.from)
+}
+
+/// Round values, about four.
+priv fn Axis.ticks(a: Axis) -> Vec<f64> {
+    let raw = (a.high - a.low) / 4.0
+    let power = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
+    let step = power * (if raw <= power { 1.0 } else if raw <= 2.0 * power { 2.0 } else if raw <= 5.0 * power { 5.0 } else { 10.0 })
+    if a.log { step = std.f64.max(std.f64.ceil(raw), 1.0) }
+    let first = std.f64.ceil(a.low / step).to_i64()
+    let last = std.f64.floor(a.high / step).to_i64()
+    [if a.log { std.f64.pow(10.0, i.to_f64() * step) } else { i.to_f64() * step } for i in first..last + 1]
+}
+
+/// As many digits as it takes to tell two ticks apart.
+pub fn Axis.labels(a: Axis) -> Vec<(f64, str)> {
+    let ticks = a.ticks()
+    let gap = if ticks.len() > 1 { ticks[1] - ticks[0] } else { 0.0 }
+    let digits = if gap > 0.0 { std.f64.max(-std.f64.floor(std.f64.log10(gap) + 0.000000001), 0.0).to_u64() } else { 0 }
+    let short = a.log || gap == 0.0 || digits > 9 || std.f64.abs(ticks[ticks.len() - 1]) >= 10_000_000.0 || std.f64.max(std.f64.abs(ticks[0]), std.f64.abs(ticks[ticks.len() - 1])) < 0.001
+    let labels: Vec<(f64, str)> = []
+    for v in ticks {
+        let s = ""
+        if short { s = brief(v) } else { std.text.push_f64_trimmed(mut s, v, digits.to_u8()) }
+        labels.push((v, s))
+    }
+    labels
+}

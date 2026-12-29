@@ -89,7 +89,7 @@ fn Loaded.edits(p: Loaded, run: core.Id, since: core.Id, top: str) -> Option<cor
     // What the earlier run had read itself is no output, but its data or settings.
     let read = set_of(paths(was.read))
     let (known, seen) = p.reads.get_cloned(core.script(start.command)) ?? (Set.new(), false)
-    for f in c.changes(old, start.code) ?? return .None {
+    for f in p.changes.get_cloned("$old ${start.code}") ?? c.changes(old, start.code) ?? return .None {
         if p.is_output(f.path, top) && !read.contains(f.path) { e.made.push(f.path.clone()) }
         else if !seen || !core.is_by_hand(f.path) || known.contains(f.path) || start.names(f.path) { e.files.push(f.clone()) }
         else { e.aside.push(f.path.clone()) }
@@ -246,19 +246,25 @@ fn Loaded.prints(p: Loaded, saved: code.Saved, paths: Vec<str>) -> Vec<core.Kept
     all
 }
 
-/// What the page tells about a run besides the record. Of what it printed the lines around one, or the last ones for 0.
-pub fn Loaded.ran(mut p: Loaded, run: core.Id, line: u64) -> page.Ran needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
-    // A page that follows a run asks for this four times a second.
-    let now = "$run ${p.project.entries.len()}"
-    if p.differs_for != now {
-        let say = core.Lines.new("")
-        // Without the saved code the settings are still there.
-        p.open_code() ?? ()
-        p.know_writers()
-        if p.project.compared(run) is .Some(since) { p.say_since(run, since, "", mut say) }
-        p.differs = say.text.trim().clone()
-        p.differs_for = now
+/// What is different in a run from the one before, and in an experiment from what it builds on.
+pub fn Loaded.changed(mut p: Loaded, id: core.Id) -> Option<page.Changed> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let pair: Option<(core.Id, core.Id)> = if id.kind() == .Experiment { p.project.step(id, p.project.behind(id) ?? []) } else if id.kind() == .Run && p.project.compared(id) is .Some(old) { .Some((old, id.clone())) } else { .None }
+    let .Some((since, run)) = pair else { return .None }
+    // Without the saved code the settings are still there.
+    p.open_code() ?? ()
+    p.know_writers()
+    // A page that follows a run asks for this four times a second. What git compares stays the same while it goes.
+    let (old, new) = (p.project.started(since).code, p.project.started(run).code)
+    if !p.changes.contains("$old $new") && !old.is_empty() && !new.is_empty() && p.code is .Some(c) {
+        let found: Option<Vec<core.Change>> = try c.changes(old, new)
+        if found is .Some(all) { p.changes.insert("$old $new", all) }
     }
+    let rows = p.project.told(p.project.thread(run).parent, run, since, p.edits(run, since, "") ?? core.Edits {})
+    .Some(page.Changed { since, run, rows })
+}
+
+/// What the page tells about a run besides the record. Of what it printed the lines around one, or the last ones for 0.
+pub fn Loaded.ran(mut p: Loaded, run: core.Id, line: u64) -> page.Ran needs { std.sys.Fs, std.os.Libc } {
     let did = if p.project.state(run) == .Running { files.Files {} } else { p.did(run) }
     let read = [f.path.clone() for f in did.read if !did.late.contains(f.path)]
     let screen = p.lines(run, line) ?? core.Screen.new(core.Spot {}, 1)
@@ -266,7 +272,7 @@ pub fn Loaded.ran(mut p: Loaded, run: core.Id, line: u64) -> page.Ran needs { st
     if line > 0 && !there { screen = p.lines(run, 0) ?? screen }
     let (middle, half) = if there { (line, KEPT / 5) } else { (screen.last(), KEPT) }
     let from = std.num.max(std.num.max(middle, half + 1) - half, screen.first)
-    page.Ran { changes: p.differs.clone(), read, late: did.late, changed: [f.path.clone() for f in did.wrote], new: [f.path.clone() for f in did.new], gone: did.gone, partly: did.partly, printed: screen.text(from, middle + half), first: from, line }
+    page.Ran { read, late: did.late, changed: [f.path.clone() for f in did.wrote], new: [f.path.clone() for f in did.new], gone: did.gone, partly: did.partly, printed: screen.text(from, middle + half), first: from, line }
 }
 
 /// What a run did with files. Empty if nobody could see it, and only with the big ones while it is going.

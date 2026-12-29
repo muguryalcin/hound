@@ -8,8 +8,6 @@ struct Html {
     at: str = ""
 }
 
-fn Html.new() -> Html { Html { text: "" } }
-
 /// Without the first line browsers lay a page out by the rules of the nineties.
 fn Html.page() -> Html { Html { text: "<!doctype html>" } }
 
@@ -55,6 +53,21 @@ fn Html.put(mut h: Html, tag: str, class: str, text: str, with: Vec<(str, str)> 
 }
 
 fn Html.link(mut h: Html, class: str, text: str, to: str) { h.put("a", class, text, [("href", "${h.at}$to")]) }
+
+/// A piece of a page, and beside it what is said about it. The margin comes first, so that it begins at the same height.
+fn Html.part(mut h: Html, id: str, beside: (mut Html) -> (), inside: (mut Html) -> ()) {
+    h.el("section", "", [("id", "${h.at}$id")]) { h =>
+        h.el("div", "m", [], beside)
+        h.el("div", "b", [], inside)
+    }
+}
+
+/// A file, with its name in the address.
+fn Html.jump(mut h: Html, to: str, word: str) {
+    let whole = to.clone()
+    std.url.encode_component(mut whole, word)
+    h.link("m", word, whole)
+}
 
 priv fn is_plain(name: str) -> bool {
     for i in 0..name.len() { if !std.text.is_ascii_alnum(name.byte(i)) && name.byte(i) != '-' { return false } }

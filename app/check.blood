@@ -65,12 +65,12 @@ fn drift(git: code.Code, saw: Option<files.Files>, move changes: Vec<core.Change
 fn checks_of(top: str) -> Vec<str> needs { std.sys.Fs } { (read_json<ProjectFile>("$top/.hound/project.json") ?? ProjectFile { name: "" }).check }
 
 /// A line for every check, about a commit or the folder where a thread is worked on. None: ask again when they are there.
-fn Server.checks(mut s: Server, mut p: Loaded, call: Call, id: core.Id, commit: str = "") -> Option<Vec<str>> needs { Machine } {
+fn Server.checks(mut s: Server, mut p: Loaded, call: Call, id: core.Id, commit: str = "", page: str = "") -> Option<Vec<str>> needs { Machine } {
     let top = if id == core.Id.project() { call.top.clone() } else { p.folder_of(id) }
     let checks = checks_of(top)
     if checks.is_empty() { return .Some([]) }
     let copy = if top == p.options.top { "" } else { top.clone() }
-    let key = "check ${call.typed.ms} $id $top ${std.text.join(call.args, " ")}"
+    let key = if page.is_empty() { "check ${call.typed.ms} $id $top ${std.text.join(call.args, " ")}" } else { page }
     // A result is written down also if git has a problem.
     let said: Option<str> = try {
         p.open_code()?
@@ -82,6 +82,31 @@ fn Server.checks(mut s: Server, mut p: Loaded, call: Call, id: core.Id, commit: 
         std.sys.IoError { path, kind } => .Some("hound can't compare the code: ${io_text(path, kind)}")
     }
     said.map { move text => text.lines() }
+}
+
+/// What a page says about the checks of an experiment. `at` is how many entries there were, and `news` how often it changed.
+pub struct Checked { pub lines: Vec<str> = [], at: u64 = 0, pub news: u64 = 0 }
+
+/// Has the checks looked at for a page that was opened, and after every new entry. Only for an answer, and if one ran.
+fn Server.check_for_page(mut s: Server, mut p: Loaded, id: core.Id, opened: bool) needs { Machine } {
+    let (known, at, top) = (p.checked.get_cloned(id) ?? Checked {}, p.project.entries.len(), p.folder_of(id))
+    if p.project.result(id) is .None || !opened && known.at == at { return }
+    p.checked.insert(id.clone(), Checked { at, ..known })
+    if !checks_of(top).any({ check => !p.project.tried(check, id, if top == p.options.top { "" } else { top }).is_empty() }) { return }
+    let t = core.Time { ms: 0 }
+    let _ = s.checks(mut p, Call { at: t, typed: t, caller: .None, dir: top.clone(), top, fenced: false }, id, "", "page ${p.name} $id")
+}
+
+/// Keeps what an errand found out for a page. The page hears of it if it is something else than before.
+fn Server.checked(mut s: Server, key: str, said: std.Result<str, Refusal>) {
+    let words = key.split(" ")
+    if words[0] != "page" || words.len() != 3 { return }
+    let (.Ok(text), .Some(id)) = (said.clone(), core.Id.parse(words[2])) else { return }
+    if move s.projects.remove(words[1]) is .Some(p) {
+        let known = p.checked.get_cloned(id) ?? Checked {}
+        if known.lines != text.lines() { p.checked.insert(id, Checked { lines: text.lines(), news: known.news + 1, ..known }) }
+        s.projects.insert(words[1].clone(), p)
+    }
 }
 
 /// Where somebody works on an experiment: where it ran last outside of the project's own folder, or in its copy.

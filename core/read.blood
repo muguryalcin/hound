@@ -68,7 +68,7 @@ fn Project.row(p: Project, id: Id, doubts: Map<str, u64>, waiting: Vec<u64>) -> 
     for n in p.posts(id) {
         last = n
         match p.entry(n).what {
-            .Answered { on, yes: .Some(yes), .. } if !(p.entry(n).by is .Agent) && on == (if result is .Some(r) { p.name(r) } else { .Whole { id: id.clone() } }) => verdict = .Some(yes),
+            .Answered { on, yes: .Some(yes), .. } if p.entry(n).by.is_owner() && on == (if result is .Some(r) { p.name(r) } else { .Whole { id: id.clone() } }) => verdict = .Some(yes),
             .Ended { .. } => end = p.text(n),
             .Judged { rule, broken: true, .. } => if p.post_at(rule) is .Some(r) { breaks.push(p.rule_name(r)) },
             _ => {}

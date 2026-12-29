@@ -4,7 +4,7 @@ namespace page
 /// `at` is when the file last changed. `runs` is what hound says about the runs, or that there is no file.
 pub struct Framed { pub name: str, pub at: Option<i64>, pub runs: str }
 
-fn Html.views(mut h: Html, id: core.Id, views: Vec<Framed>) {
+fn Html.views(mut h: Html, p: core.Project, id: core.Id, views: Vec<Framed>) {
     if views.is_empty() { return }
     h.el("section", "", [("id", "views")]) { h =>
         for v in views {
@@ -12,6 +12,7 @@ fn Html.views(mut h: Html, id: core.Id, views: Vec<Framed>) {
                 h.el("figcaption", "", [("id", "view-${v.name}-runs")]) { h =>
                     h.put("b", "", v.name)
                     h.put("small", "", v.runs)
+                    if p.holding(id).find({ n => p.entry(n).what is .View { name } && name == v.name }) is .Some(n) { h.more(p, n) }
                 }
                 if v.at is .Some(at) { h.put("iframe", "", "", [("id", "view-${v.name}-frame"), ("title", v.name.clone()), ("sandbox", "allow-scripts"), ("src", "view?name=${v.name}&at=$at"), ("data-rows", "rows?view=${v.name}&of=$id")]) }
             }

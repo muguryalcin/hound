@@ -360,9 +360,18 @@ is "without a browser" "?key=" "$(BROWSER=false "$hound" open 2>&1)"
 key=$(sed 's/.*"key":"\([0-9a-f]*\)".*/\1/' "$HOUND_HOME/server.json")
 get() { curl -s -m 20 --resolve "hound.localhost:$(sed 's/.*"port":\([0-9]*\).*/\1/' "$HOUND_HOME/server.json"):127.0.0.1" -c "$box/jar" -b "$box/jar" "$@"; }
 is "a stranger" "hound open" "$(get "$page")"
-is "with the key" "Folded away" "$(get -L "$page?key=$key")"
+is "with the key" "What we know so far" "$(get -L "$page?key=$key")"
 is "from now on without it" "the split" "$(get "${page}e1")"
 is "a run" "bird,1" "$(get "${page}r1")"
+for _ in $(seq 50); do
+    got=$(get "${page%birds/}wren/e1?seen=1")
+    case $got in *'<p class="by">./test.sh '*) break ;; esac
+    sleep 0.1
+done
+is "the check under an answer" '<p class="by">./test.sh passed in <a' "$got"
+printf '# birds\n\n[![ci](a.svg)](b)\n\nWhich bird sings at night?\n' >"$box/birds/README.md"
+is "what the project is about" '<p class="lead q">Which bird sings at night?</p>' "$(get "$page")"
+is "a search on the page" "another split" "$(get "${page}find?q=another")"
 is "a line that no run has" "has not printed a line 99" "$(get "${page}r1?line=99")"
 is "a number that no line has" "bird,1" "$(get "${page}r1?line=18446744073709551615")"
 is "a file as a run found it" "made" "$(get "${page}file?of=r2&at=src%2Fmade.txt")"
@@ -417,7 +426,7 @@ wait $changes
 is "a page hears the news" "[$(($(wc -l <"$record") - 1))]" "[$(cat "$box/changes")]"
 end_server
 is "the same address after a restart" "$page" "$(BROWSER=true "$hound" open)"
-is "and the same key" "Folded away" "$(get "$page")"
+is "and the same key" "What we know so far" "$(get "$page")"
 
 # The numbers of a run, and what a result leaves open.
 "$hound" new "the leak" --own "to see it" -u "$why" >/dev/null

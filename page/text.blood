@@ -1,4 +1,4 @@
-/// Three voices, also inside one sentence: the owner in a serif, agents in a sans, machines in a mono.
+/// Texts with their links. The owner's own words are slanted, also inside a sentence of somebody else.
 namespace page
 
 /// In which thread a text stands, and what the owner said there: a quote only looks like theirs if it is.
@@ -9,27 +9,6 @@ fn Voice.of(p: core.Project, id: core.Id) -> Voice {
     for around in p.path(id) { for n in p.posts(around) { if p.entry(n).by.is_owner() { heard.push(p.text(n)) } } }
     Voice { here: id.clone(), heard }
 }
-
-/// Whether the owner said just this. A single word proves nothing.
-priv fn Voice.is_theirs(v: Voice, quote: str) -> bool {
-    std.text.split_whitespace(quote).len() > 1 && v.heard.any { text => is_whole(text, quote) }
-}
-
-/// Whether a quote stands somewhere in a text without cutting a word in two.
-priv fn is_whole(text: str, quote: str) -> bool {
-    let parts = text.split(quote)
-    for i in 1..parts.len() {
-        // Between spaces, so that a quote at the very end has a neighbour too.
-        let (before, after) = (" ${parts[i - 1]}", "${parts[i]} ")
-        let cut = is_letter(before.byte(before.len() - 1)) && is_letter(quote.byte(0)) || is_letter(after.byte(0)) && is_letter(quote.byte(quote.len() - 1))
-        if !cut { return true }
-    }
-    false
-}
-
-priv fn is_letter(b: u8) -> bool { std.text.is_ascii_alnum(b) || b >= 0x80 }
-
-fn voice(p: core.Project, n: u64) -> str { if p.entry(n).by.is_owner() { "owner" } else { "" } }
 
 /// The address of a place in its project. There is no page for a chat yet.
 pub fn address(place: core.Place) -> Option<str> {
@@ -64,12 +43,16 @@ priv fn leads(p: core.Project, here: core.Id, name: str) -> Option<str> {
     if there { address(place) } else { .None }
 }
 
+priv fn in_name(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '.' || b == ':' || b == '/' || b == '_' || b == '-' || b == '@' }
+
 /// A text in which every name is a link.
 fn Html.names(mut h: Html, p: core.Project, here: core.Id, text: str) {
     let said: u64 = 0
     let at: u64 = 0
     while at < text.len() {
-        let end = std.text.skip_bytes(text, at, { b => std.text.is_ascii_alnum(b) || b == '.' || b == ':' || b == '/' || b == '_' || b == '-' || b == '@' })
+        // Over everything else at once: a step of one byte would end inside a letter like ü.
+        at = std.text.skip_bytes(text, at, { b => !in_name(b) })
+        let end = std.text.skip_bytes(text, at, { b => in_name(b) })
         let to = std.num.max(at, std.text.rskip_bytes(text, end, { b => b == '.' || b == ':' || b == '-' }))
         let name = text[at..to].clone()
         if leads(p, here, name) is .Some(link) {
@@ -77,7 +60,7 @@ fn Html.names(mut h: Html, p: core.Project, here: core.Id, text: str) {
             h.link(if core.Place.parse(name) is .File | .Line { "m" } else { "" }, name, link)
             said = to
         }
-        at = std.num.max(end, at + 1)
+        at = end
     }
     h.say(text[said..])
 }
@@ -86,17 +69,19 @@ fn Html.words(mut h: Html, p: core.Project, v: Voice, text: str, links: bool) {
     let parts = text.split("\"")
     for i in 0..parts.len() {
         let closed = i % 2 == 1 && i + 1 < parts.len()
-        if closed && v.is_theirs(parts[i]) { h.put("span", "owner", "\"${parts[i]}\""); continue }
+        if closed && core.is_quote(parts[i], v.heard) { h.put("span", "owner", "\"${parts[i]}\""); continue }
         if i % 2 == 1 { h.say("\"") }
         if links { h.names(p, v.here, parts[i]) } else { h.say(parts[i]) }
         if closed { h.say("\"") }
     }
 }
 
-/// One line for a list, without links: there a click chooses the row.
+/// One line for a list, without links: the title above it is one.
 fn Html.line(mut h: Html, p: core.Project, v: Voice, text: str) {
     h.words(p, v, core.short(text.replace("**", "").replace("`", "").trim_bytes { b => b == '#' || b == ' ' }, 240), false)
 }
+
+fn Html.wrote(mut h: Html, class: str, p: core.Project, v: Voice, text: str, by: core.By) { h.el("div", if class.is_empty() { "prose" } else { "prose $class" }, []) { h => h.prose(p, v, text, by) } }
 
 /// What somebody wrote, in full. The owner's words stay as they were typed, agents write Markdown.
 fn Html.prose(mut h: Html, p: core.Project, v: Voice, text: str, by: core.By) {
@@ -150,6 +135,22 @@ priv fn cells(row: str) -> Vec<str> {
     let spans: Vec<md.Span> = []
     md.split_table_row(std.bytes.of_str(row), mut spans)
     [row[s.start..s.end].clone().replace("\\|", "|") for s in spans]
+}
+
+/// What a README says first about its project: no headings, pictures, badges or HTML, and of a link only its words.
+pub fn opening(readme: str) -> str {
+    let found = ""
+    md.parse_events(readme, .Gfm) { batch, inlines =>
+        for e in batch.events {
+            let .Para { text: at, .. } = e else { continue }
+            if !found.trim().is_empty() { return }
+            let pictures: u64 = 0
+            inlines.parse(at.slice(batch.text)) { x =>
+                match x { .Image => pictures += 1, .EndImage => pictures -= 1, .Text { text } | .Code { text } if pictures == 0 => found.push(utf8(text)), .Break => found.push(" "), _ => {} }
+            }
+        }
+    }
+    found.trim().clone()
 }
 
 /// The parser cuts a text at every `_`, and `my_file.py:41` is one name. So its pieces are put together first.

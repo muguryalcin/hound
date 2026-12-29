@@ -52,7 +52,8 @@ the program and says that nothing was recorded.
   projects/concepts/
     options.json               its folder, what is switched on, since when and by whom
     record.jsonl               the record, one entry per line
-    seen.json                  what the owner and each chat have heard of, and what the owner saw of each thread
+    seen.json                  what the owner and each chat have heard of, what the owner saw of each thread,
+                               and when they last looked at the page
     code.git                   the exact code of every run and every kept file, stored once each. Beside it, in index-*, how the
                                files of a folder looked last. These may be lost
     runs/r213/                 out, out.idx, end.json, files.json, numbers.json, points.json, fence, and in, a
@@ -322,23 +323,34 @@ requests can make the page wait, but not the commands.
 
 | Address | What it is |
 |---|---|
-| `/`, `/P/` | all projects, the first screen of one |
-| `/P/e48`, `/P/r213`, `/P/project` | a thread, a run, the project itself |
+| `/`, `/P/` | all projects, where one stands |
+| `/P/e48`, `/P/r213`, `/P/project` | a thread, a run, everything in the project |
+| `/P/find?q=leak` | the threads, runs and posts that have these words. Outputs, files and chats only `hound find` reads |
 | `/P/r213?line=41#out` | a run with what it printed around line 41. Lines count as a terminal shows them, everywhere |
 | `/P/compare?of=e2,e3,r9` | their curves in one plot, and a row for each run |
 | `/P/e48?plot=val.loss` | the same page with the plot of this number first |
 | `/P/view?name=loss`, `/P/rows?view=loss&of=e48` | a view of the owner for the frame, and its runs as JSON |
 | `/P/file?at=train.py:41` | a file of the project now, with `&of=r213` as this run found it |
 | `/P/changes?since=N&of=e48` | waits until the page of `e48` would look different, 25 s at most |
-| `/P/do`, `/P/seen?e48=N` | a click as a list of words, and up to where the owner has read |
+| `/P/do`, `/P/seen?e48=N` | a click as a list of words, and up to where the owner has read. `seen?project=` only says that they looked |
 
 Four pages can wait at the same time, the next one is told to come again.
+
+**What it says.** Every sentence comes from the record. Only what a project is about can also come from outside: if nobody
+wrote it with `hound`, it is the first paragraph in the first 8 KB of its `README.md`. The first page has an answer for every
+question. A project without questions shows its experiments there. A thread is new as long as an agent wrote something in it
+after its page was open. Under the owner's words stands who saw them first, or that nobody has yet. Under an answer stands what the
+checks say about the code, if one ever ran. That is compared beside the loop when the page opens and after every new entry, so
+on a page that stays open it can be older than the files. The three dots hide or delete a thread and take
+back or delete a post. They open without a script, but every click that changes something needs it, and so do the
+live updates. The page of all projects only shows.
 
 **Plots.** The page of a run, an experiment or a question shows the two most telling numbers, with more than 100
 runs only one. The others are links.
 A number with one value in each run is a point for each run, over the setting that changes if it is only one, not
 counting the seed. Everything else is a line, over the column `step` or `epoch` of its file if all runs have one that
-tells their rows apart, else over the rows. At most the last 300 runs are drawn, and a line above says how many there are, and
+tells their rows apart, else over the rows. A table that a run printed is no line: several columns in the same rows, and none that counts steps,
+epochs or time. At most the last 300 runs are drawn, and a line above says how many there are, and
 which of them have no such number, a gap of NaN in between, or no points because of too many columns. What failed, is
 hidden or doesn't stand is drawn hollow, never left out. An experiment has one colour, the seventh and later ones are
 grey. The server draws finished SVG from `points.json`. While somebody looks at a run that goes on, its numbers are

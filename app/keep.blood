@@ -136,7 +136,7 @@ fn Loaded.delete(mut p: Loaded, by: core.Call, name: str, yes: bool, seen: Optio
     p.writers = Map.new()
     p.reads = Map.new()
     p.knows_writers = false
-    p.differs_for = ""
+    p.changes = Map.new()
     gone.say.text = "deleted ${gone.say.text}"
     gone.say.add("freed", size)
     gone.say.text

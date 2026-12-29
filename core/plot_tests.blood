@@ -42,6 +42,21 @@ test "curves lie over the step that they were written at, and NaN ends them" {
     assert drawn([sample(1, "t", often), sample(2, "t", again)], "loss").starts_with("lines over row [] r1 0:3 1:2 2:1, r2")
 }
 
+priv fn printed(lines: str) -> Vec<Sample> {
+    let (t, n, curves): (Table, Numbers, Vec<Curve>) = (Table.new(""), Numbers {}, [])
+    for line in lines.lines() { let _ = t.take(line) }
+    t.end(true, mut n, mut curves)
+    let all = [Sample { curves, ..sample(1, "t", "").0 }]
+    give_numbers(mut all, [n])
+    all
+}
+
+test "the rows of a table that a run printed are no course, unless one of them counts" {
+    let table = printed("calls 7, files 3\ncalls 5, files 9\ncalls 6, files 1")
+    assert is_table(table, "calls") && !plot(table, "calls").lines
+    for course in ["loss 3\nloss 2", "epoch 1, loss 3\nepoch 2, loss 2", "loss 3, time 1s\nloss 2, time 5s"] { let all = printed(course); assert !is_table(all, "loss") && plot(all, "loss").lines }
+}
+
 test "what is not drawn is said" {
     let (all, numbers): (Vec<Sample>, Vec<Numbers>) = ([], [])
     for (s, n) in [sample(1, "t", "{\"loss\": 3}\n{\"loss\": NaN}\n{\"loss\": 1}"), sample(2, "t", "{\"loss\": 3}\n{\"loss\": 99}\n{\"loss\": 1}"), sample(3, "t", "", "failed with 1"), sample(4, "t", "", "stopped"), sample(5, "t", "")] { all.push(s.clone()); numbers.push(n.clone()) }

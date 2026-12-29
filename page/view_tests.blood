@@ -1,12 +1,12 @@
 namespace page
 
 test "a view stands in a closed frame, under what hound says" {
-    let h = Html.new()
-    h.views(id("e1"), [Framed { name: "rates", at: .Some(7), runs: "12 runs, 1 of them wrong" }, Framed { name: "gone", at: .None, runs: "there is no <file>" }])
+    let h = Html.page()
+    h.views(plain()?, id("e1"), [Framed { name: "rates", at: .Some(7), runs: "12 runs, 1 of them wrong" }, Framed { name: "gone", at: .None, runs: "there is no <file>" }])
     let html = h.done()
     assert html.contains("12 runs, 1 of them wrong</small></figcaption><iframe id=\"view-rates-frame\" title=\"rates\" sandbox=\"allow-scripts\" src=\"view?name=rates&amp;at=7\" data-rows=\"rows?view=rates&amp;of=e1\">")
     assert html.contains("there is no &lt;file&gt;") && !html.contains("view-gone-frame")
     // Its line 1 is line 1 for the browser, and it has our colours for light and dark.
     let whole = view("<p>\nx")
-    assert whole.lines().len() == 2 && whole.lines()[0].ends_with("</script><p>") && whole.contains("prefers-color-scheme: dark")
+    assert whole.lines().len() == 2 && whole.lines()[0].ends_with("</script><p>") && whole.contains("light-dark(")
 }

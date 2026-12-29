@@ -21,9 +21,10 @@ pub struct Loaded {
     pub reads: Map<str, (Set<str>, bool)> = Map.new()
     /// Whether these two are filled.
     pub knows_writers: bool = false
-    /// What was different in the run that the page showed last, and its name with the number of entries then.
-    pub differs: str = ""
-    pub differs_for: str = ""
+    /// What the page has compared: the files that differ between the code of two runs.
+    pub changes: Map<str, Vec<core.Change>> = Map.new()
+    /// What the page says about the checks of an experiment.
+    pub checked: Map<core.Id, Checked> = Map.new()
     /// Where the last lines of an output begin: the byte and the line.
     pub counted: Map<core.Id, (u64, core.Spot)> = Map.new()
     /// Runs whose numbers a page wanted to show and that nobody has read yet.
@@ -121,11 +122,16 @@ pub fn Loaded.seen(l: Loaded) -> Map<core.Id, u64> {
     seen
 }
 
-/// A page that is older than another one takes nothing back.
-pub fn Loaded.sees(mut l: Loaded, id: core.Id, n: u64) needs { std.sys.Fs } {
-    if n > l.project.entries.len() || n <= (l.heard.get_cloned("$id") ?? 0) { return }
-    l.hear("$id", n)
+/// A page that is older than another one takes nothing back. A page that stays open looks again and again, and a minute
+/// is exact enough.
+pub fn Loaded.sees(mut l: Loaded, id: core.Id, n: u64, at: core.Time) needs { std.sys.Fs } {
+    if n > l.project.entries.len() { return }
+    if at.ms.to_u64() > (l.heard.get_cloned("looked") ?? 0) + 60_000 { l.hear("looked", at.ms.to_u64()) }
+    if n > (l.heard.get_cloned("$id") ?? 0) { l.hear("$id", n) }
 }
+
+/// When the owner last looked at a thread.
+pub fn Loaded.last_look(l: Loaded) -> Option<core.Time> { if l.heard.get_cloned("looked") is .Some(ms) { .Some(core.Time { ms: ms.to_i64() }) } else { .None } }
 
 /// Notes that a chat asked about a thread, next to what it has heard: "c5 e12".
 pub fn Loaded.looks(mut l: Loaded, by: core.By, id: core.Id) needs { std.sys.Fs } {

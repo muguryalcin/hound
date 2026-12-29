@@ -34,7 +34,7 @@ fn Loaded.shown(mut p: Loaded, of: str, at: str, want: str) -> page.Shown needs 
     if names.contains(want) { drawn.push(want.clone()) }
     // Three hundred lines weigh as much as the rest of the page three times over.
     let most = if all.len() > page.MANY { 1u64 } else { 2 }
-    for name in names { if drawn.len() < most && core.weight(name) > 0 && !drawn.contains(name) { drawn.push(name.clone()) } }
+    for name in names { if drawn.len() < most && core.weight(name) > 0 && !core.is_table(all, name) && !drawn.contains(name) { drawn.push(name.clone()) } }
     p.read_curves_of(mut all, drawn)
     page.Shown { all, of: runs.len(), names, drawn, at: at.clone() }
 }

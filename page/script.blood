@@ -1,27 +1,15 @@
 namespace page
 
-/// The server writes every page in full. The script chooses rows, sends answers and swaps what changed.
+/// The server writes every page in full. The script sends answers and swaps what changed.
 pub const JS: str = r##"'use strict'
 const all = (q, at = document) => [...at.querySelectorAll(q)], $ = (q, at = document) => at.querySelector(q)
-const lead = (at = document) => $('.row.on .id', at)?.getAttribute('href') || $('#main', at).dataset.open
 const typed = at => all('textarea', at).some(f => f.value.trim()) // nobody loses what they are writing
 const sweep = () => { // a row that is over stays as long as the owner writes in it
-  for (const e of all('.row, #main > section')) if (!shown.getElementById(e.id) && !typed(e)) e.remove()
+  for (const e of all('#main li[id], #main > section')) if (!shown.getElementById(e.id) && !typed(e)) e.remove()
 }
-const main = $('#main'), leads = (a, name) => a.getAttribute('href') === name
-let chosen = lead(), shown = document.cloneNode(true) // the page as the server last wrote it
+const main = $('#main')
+let shown = document.cloneNode(true) // the page as the server last wrote it
 
-// Marks a thread in the list and in the map, and shows it under the map.
-async function show(name, row = all('.row').find(r => leads($('.id', r), name))) {
-  chosen = name
-  for (const e of all('.row.on, #map .on')) e.classList.remove('on')
-  for (const e of [row, ...all('#map .d, #map .q').filter(a => leads(a, name))]) e?.classList.add('on')
-  const part = document.createElement('template'), got = await fetch(name + '?side').catch(() => null)
-  part.innerHTML = got?.ok ? await got.text() : ''
-  if (chosen !== name || !part.innerHTML) return
-  $('#lines').replaceWith($('#lines', part.content))
-  $('#side').replaceChildren(part.content)
-}
 // Swaps what the server wrote differently, in elements as small as the ids allow. The rest isn't touched.
 function patch(live, was, now) {
   if (was?.outerHTML === now.outerHTML) return
@@ -54,62 +42,71 @@ addEventListener('message', e => {
   const frame = all('#views iframe').find(f => f.contentWindow === e.source)
   if (frame && Number.isFinite(e.data)) frame.style.height = Math.min(e.data, 3000) + 'px'
 })
-const atEnd = e => e.scrollHeight - e.scrollTop - e.clientHeight < 9
 async function follow() {
   for (;;) try {
-    const { open, of, last, seen } = main.dataset
-    if (open && !document.hidden) await fetch(`seen?${open}=${last}`, { method: 'POST' })
+    const { open, of, last, seen, looked } = main.dataset
+    // The first page shows no thread in full, so it only says that somebody looked.
+    if ((open || of === 'project') && !document.hidden) await fetch(`seen?${open || of}=${open && last}`, { method: 'POST' })
     const news = await fetch(`changes?since=${last}&of=${of}`)
     if (!news.ok) throw news
     if (await news.text() === last) continue
-    const page = await fetch(`?seen=${seen}${location.search.replace('?', '&')}`)
+    const page = await fetch(`?seen=${seen}&looked=${looked}${location.search.replace('?', '&')}`)
     if (!page.ok) throw page
     const next = new DOMParser().parseFromString(await page.text(), 'text/html')
-    const out = $('#out'), up = out && !atEnd(out) && out.scrollTop
+    const out = $('#out'), up = out && out.scrollHeight - out.scrollTop - out.clientHeight > 8 && out.scrollTop
     const picked = all('.pick:checked').map(b => b.value)
-    for (const id of ['#tabs', '#main', '#aside']) patch($(id), $(id, shown), $(id, next))
+    for (const id of ['#rail', '#main']) patch($(id), $(id, shown), $(id, next))
     if (out) $('#out').scrollTop = up === false ? 1e9 : up
     shown = next
     sweep()
     for (const b of all('.pick')) b.checked = picked.includes(b.value)
     all('#views iframe').forEach(feed)
-    if (chosen !== lead(next)) show(all('.row .id, #map a').some(a => leads(a, chosen)) ? chosen : lead(next))
   } catch { await new Promise(r => setTimeout(r, 2000)) }
 }
 async function send(at, words, field) {
   const got = await fetch('do', { method: 'POST', body: JSON.stringify(words) }).catch(() => null)
   const say = $('output', at) ?? at.appendChild(document.createElement('output'))
   const asks = got?.ok && words[0] === 'delete' && !words.includes('--yes')
-  say.textContent = got?.ok && !asks ? '' : got ? await got.text() : 'hound does not answer'
+  const told = got ? await got.text() : 'hound does not answer'
+  // How to type it is for a terminal.
+  say.textContent = asks ? told.replace(/^(instead|for good) .*\n?/gm, '').replace(/ {2,}/g, ' ') : got?.ok ? '' : told
   if (asks) {
     const sure = say.appendChild(document.createElement('button'))
-    sure.textContent = 'delete for good'
-    sure.dataset.do = JSON.stringify([...words, '--yes', ...say.textContent.match(/--seen \w+/)[0].split(' ')])
+    sure.textContent = 'Delete for good'
+    sure.dataset.do = JSON.stringify([...words, '--yes', ...told.match(/--seen \w+/)[0].split(' ')])
   }
   if (got?.ok && field?.value.trim() === words.at(-1)) field.value = ''
   sweep()
 }
 document.addEventListener('submit', e => {
-  if (e.target.id === 'compare') return
+  if (!e.target.dataset.do) return
   e.preventDefault()
   const field = $('textarea', e.target), text = field.value.trim()
   if (text) send(e.target, [...JSON.parse(e.target.dataset.do), text], field)
 })
 document.addEventListener('click', e => {
-  const [button, dot, row] = ['button[data-do]', '#map .d', '.row'].map(q => e.target.closest(q))
-  if (button) send(button.closest('article') ?? button.closest('output')?.parentNode ?? button.parentNode, JSON.parse(button.dataset.do))
-  else if (dot && !leads(dot, chosen) && !e.metaKey && !e.ctrlKey) { e.preventDefault(); show(dot.getAttribute('href')) }
-  else if (row && !e.target.closest('a, form, input')) show($('.id', row).getAttribute('href'), row)
+  const button = e.target.closest('button[data-do]'), menu = e.target.closest('.more')
+  for (const open of all('.more[open]')) if (open !== menu) open.open = false
+  if (button) send(button.closest('output')?.parentNode ?? button.parentNode, JSON.parse(button.dataset.do))
 })
 document.addEventListener('keydown', e => {
   const plain = !e.metaKey && !e.ctrlKey && !e.altKey, field = e.target.closest('textarea')
   if (field && plain && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); field.form.requestSubmit() }
-  if (!plain || field) return
-  const rows = all('.row'), at = rows.indexOf($('.row.on')), to = rows[at + ({ j: 1, k: -1 }[e.key] ?? 0)]
-  if (e.key === 'Enter' && rows[at] && !e.target.closest('button, a, summary, input')) $('.id', rows[at]).click()
-  else if ('jk'.includes(e.key) && to) { show($('.id', to).getAttribute('href'), to); to.scrollIntoView({ block: 'nearest' }) }
+  if (!plain || field || e.target.closest('input')) return
+  const titles = all('#main .t a, #main .where a:last-child'), at = titles.indexOf(document.activeElement)
+  if (e.key === 'j') titles[at + 1]?.focus()
+  else if (e.key === 'k') titles[at - 1]?.focus()
+  else if (e.key === '/') { e.preventDefault(); $('#find input').focus() }
 })
+const there = () => { // a link can lead into something that is folded
+  const e = document.getElementById(decodeURIComponent(location.hash.slice(1)))
+  for (let d = e?.closest('details'); d; d = d.parentNode.closest('details')) d.open = true
+  if (e?.closest('details')) e.scrollIntoView({ block: 'center' })
+}
+addEventListener('hashchange', there)
+there()
 if ($('li.at')) $('li.at').scrollIntoView({ block: 'center' })
 else if ($('#out')) $('#out').scrollTop = 1e9
-if ($('#aside')) { all('#views iframe').forEach(feed); follow() }
+all('#views iframe').forEach(feed)
+follow()
 "##

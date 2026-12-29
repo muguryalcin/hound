@@ -3,8 +3,6 @@ namespace page
 
 /// What is known about a run besides the record.
 pub struct Ran {
-    /// What is different from the run it is compared with, as lines.
-    pub changes: str = ""
     /// What happened to files while it was going. Nobody can see which program did it.
     pub read: Vec<str> = []
     /// Read after its first minute, so perhaps by somebody else.
@@ -20,39 +18,68 @@ pub struct Ran {
     pub line: u64 = 0
 }
 
-fn Html.facts(mut h: Html, p: core.Project, look: Look, id: core.Id, r: Ran) {
-    let start = p.started(id)
-    if !start.because.is_empty() { h.fact("because") { h => h.say(start.because) } }
-    h.fact("took") { h => h.say("${core.lasted(p.took(id, look.now))} on ${start.host}, since ${look.said(p.entry(p.thread(id).opened).at)}") }
-    if !start.dir.is_empty() || !start.copy.is_empty() { h.fact("in") { h => h.say("${start.copy} ${start.dir}".trim()) } }
-    if !r.changes.is_empty() { h.fact("different") { h => h.put("pre", "", r.changes) } }
-    for (what, paths, link) in [
-        ("read meanwhile", r.read.clone(), "file?of=$id&at="), ("read later", r.late.clone(), "file?of=$id&at=")
-        ("changed meanwhile", r.changed.clone(), "file?at="), ("new since then", r.new.clone(), "file?at="), ("gone since then", r.gone.clone(), "file?of=$id&at=")
-    ] {
-        if paths.is_empty() { continue }
-        h.fact(what) { h =>
-            let most = std.num.min(look.most, paths.len())
-            for i in 0..most {
-                let to = link.clone()
-                std.url.encode_component(mut to, paths[i])
-                h.link("m", paths[i], to)
-                h.say(" ")
+/// How a run ended, its numbers, what is different from the one before, what it printed and its files.
+fn Html.ran(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, r: Ran, shown: Option<Shown>, changed: Option<Changed>, talks: Vec<core.Talk>) {
+    let (start, opened) = (p.started(id), p.entry(p.thread(id).opened))
+    h.part("ended", { _ => {} }) { h =>
+        let ((end, colour), took) = (outcome(k.row(id).end.split(",")[0]), core.lasted(p.took(id, look.now)))
+        h.el("p", "by", []) { h =>
+            if p.state(id) == .Deleted { return h.say("deleted") }
+            if end == "running" { h.say("Running for $took") } else if end == "ok" { h.say("Went well in $took") } else { h.put("b", colour, capital(end)); h.say(" after $took") }
+            h.say(". Started by ${called(p, opened.by)}, ${look.said(opened.at)}, on ${start.host}${if start.dir.is_empty() && start.copy.is_empty() { "" } else { " in ${"${start.copy} ${start.dir}".trim()}" }}.")
+        }
+        if !start.because.is_empty() { h.put("p", "by", "Because: ${start.because}") }
+        for n in p.posts(id) { if p.entry(n).what is .Judged { .. } { h.put("p", "but red", p.text(n)) } }
+        h.doubts(p, k, id)
+    }
+    if shown is .Some(s) && !s.all.is_empty() && !s.names.is_empty() {
+        h.part("numbers", { _ => {} }) { h =>
+            h.put("h2", "s", "Its numbers")
+            h.el("div", "nums", []) { h =>
+                for name in s.names.slice(0, std.num.min(3, s.names.len())) {
+                    let .Some(n) = s.all[0].numbers.get_cloned(name) else { continue }
+                    h.el("div", "", []) { h =>
+                        h.put("b", "", n.ending())
+                        h.put("span", "q", "$name${if n.count > 1 && !core.is_table(s.all, name) { ", from ${core.brief(n.first.value)}" } else { "" }}")
+                    }
+                }
             }
-            if paths.len() > most { h.link("rest", "${paths.len() - most} more", "?all") }
+        }
+        h.plots(p, s)
+    }
+    if changed is .Some(c) && !c.rows.is_empty() {
+        h.part("changed", { _ => {} }) { h =>
+            h.el("h2", "s", []) { h => h.say("Different from "); h.link("u", "${c.since}", "${c.since}"); h.say(", the one before it") }
+            h.differs(c)
         }
     }
-    if !r.partly.is_empty() { h.fact("not seen") { h => h.say(r.partly) } }
-}
-
-fn Html.printed(mut h: Html, id: core.Id, r: Ran) {
-    h.el("section", "", [("id", "printed")]) { h =>
-        h.el("h2", "", [("id", "printed-n")]) { h =>
+    h.part("printed", { h => h.talks(p, look, k, id, talks, "runs"); h.talks(p, look, k, id, talks, "result") }) { h =>
+        h.el("h2", "s", []) { h =>
             h.say(r.head())
-            if r.line > 0 { h.link("", "the end", "$id"); h.say(" ") }
-            if !r.printed.is_empty() { h.link("", "as a file", "$id?out") }
+            if r.line > 0 { h.link("u", "the end", "$id"); h.say(" ") }
+            if !r.printed.is_empty() { h.link("u", "all of it", "$id?out") }
         }
-        h.numbered("out", r.printed, r.first, r.line)
+        if !r.printed.is_empty() { h.numbered("out", r.printed, r.first, r.line) }
+    }
+    let files: Vec<(str, Vec<str>, str)> = [
+        ("It read", r.read.clone(), "file?of=$id&at="), ("It read later", r.late.clone(), "file?of=$id&at="), ("New since then", r.new.clone(), "file?at=")
+        ("Changed meanwhile", r.changed.clone(), "file?at="), ("Gone since then", r.gone.clone(), "file?of=$id&at=")
+    ]
+    files = files.filter { f => !f.1.is_empty() }
+    if files.is_empty() && r.partly.is_empty() { return }
+    h.part("files", { _ => {} }) { h =>
+        h.put("h2", "s", "Files")
+        h.el("dl", "how", []) { h =>
+            for (what, paths, link) in files {
+                h.put("dt", "", what)
+                h.el("dd", "", []) { h =>
+                    let most = std.num.min(look.most, paths.len())
+                    for i in 0..most { if i > 0 { h.say(", ") }; h.jump(link, paths[i]) }
+                    if paths.len() > most { h.say(" "); h.link("rest", "${paths.len() - most} more", "?all") }
+                }
+            }
+            if !r.partly.is_empty() { h.put("dt", "", "Not seen"); h.put("dd", "", r.partly) }
+        }
     }
 }
 
@@ -71,18 +98,11 @@ priv fn Html.numbered(mut h: Html, id: str, lines: Vec<str>, first: u64, line: u
 }
 
 /// A text file of the project. `line` is marked, 0 marks none, and `when` says from when the content is.
-pub fn file(look: Look, path: str, line: u64, text: str, when: str) -> str {
-    let h = Html.page()
-    h.head(look, path)
-    h.el("main", "", [("id", "main")]) { h =>
-        h.el("header", "", [("id", "top")]) { h =>
-            h.el("p", "path", []) { h => h.link("", "inbox", "./") }
-            h.el("h1", "", []) { h =>
-                h.put("span", "m", path)
-                h.put("small", "", when)
-            }
+pub fn file(p: core.Project, look: Look, path: str, line: u64, text: str, when: str) -> str {
+    frame(p, look, Known.of(p), path, core.Id.project(), "", "file") { h =>
+        h.part("top", { _ => {} }) { h =>
+            h.el("h1", "cmd", []) { h => h.say("$path "); h.put("span", "id", when) }
+            h.numbered("text", text.lines(), 1, line)
         }
-        h.numbered("text", text.lines(), 1, line)
     }
-    h.done()
 }

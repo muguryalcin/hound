@@ -6,6 +6,9 @@ priv const SHOWN: u64 = 300
 /// Columns that count how far a run is, the most exact first.
 priv const STEPS: [str; 6] = ["global_step", "step", "iteration", "iter", "epoch", "ep"]
 
+/// What else tells that rows follow each other, if it only grows.
+priv const COURSE: [str; 8] = ["step", "iter", "epoch", "ep", "time", "sec", "elapsed", "date"]
+
 /// One run with what it left.
 pub struct Sample {
     pub run: Id
@@ -134,12 +137,22 @@ pub fn Plot.silent(p: Plot, all: Vec<Sample>) -> str {
     ] if n > 0], "")
 }
 
+/// The experiments of these runs, in the order of their colours.
+pub fn sources(all: Vec<Sample>) -> Vec<Id> {
+    let ids: Vec<Id> = []
+    for s in all { if !ids.contains(s.of) { ids.push(s.of.clone()) } }
+    ids
+}
+
+/// Its last value.
+pub fn Series.ending(s: Series) -> str { if s.lost is .Some(_) { "NaN" } else { brief(s.last.value) } }
+
 /// How one number is drawn: a line if a run has several values of it, else a point for each run, over the
 /// setting that changes if there is just one. Another seed is no other setting.
 pub fn plot(all: Vec<Sample>, name: str) -> Plot {
     let having = [i for i in 0..all.len() if all[i].numbers.contains(name)]
     let series = [all[i].numbers.get_cloned(name) ?? Series { file: "", name: "" } for i in having]
-    if series.any({ s => s.count > 1 }) {
+    if series.any({ s => s.count > 1 }) && !is_table(all, name) {
         let places = [k for k in 0..having.len()]
         // The same row is another moment in a run that writes more often.
         let every = [step.clone() for step in STEPS if places.all({ k => all[having[k]].climbs(series[k], step) })]
@@ -166,6 +179,17 @@ pub fn plot(all: Vec<Sample>, name: str) -> Plot {
         traces.push(Trace { at: having[k], points: if series[k].count > 0 { [(x, series[k].last.value)] } else { [] }, lost: if series[k].lost is .Some(_) { .Some(x) } else { .None } })
     }
     Plot { name: name.clone(), lines: false, over, places, traces }
+}
+
+/// Whether the runs only printed it as a column of a table: with others in the same rows, and none of them counts a step or
+/// the time. Such rows are no course of anything.
+pub fn is_table(all: Vec<Sample>, name: str) -> bool {
+    let long = all.filter { s => s.numbers.get_view(name) is .Some(n) && n.count > 1 }
+    !long.is_empty() && long.all({ s =>
+        let n = s.numbers.get_cloned(name) ?? Series { file: "", name: "" }
+        let beside = s.numbers.values_view().to_vec().filter { x => x.file.is_empty() && x.count == n.count && x.first.at == n.first.at && x.last.at == n.last.at }
+        n.file.is_empty() && beside.len() > 1 && !beside.any({ x => x.first.value == x.low && x.last.value == x.high && has(words(x.name), COURSE) })
+    })
 }
 
 /// The column that counts the steps in a file, unless it ever goes back.

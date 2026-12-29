@@ -1,0 +1,127 @@
+/// What is said about a place, beside it: comments with their answers, and what the owner can do there.
+namespace page
+
+/// Where on the page of a thread a conversation belongs.
+fn spot(p: core.Project, t: core.Talk) -> str {
+    let first = p.entry(t.posts[0])
+    if first.what is .Mark { sign: .Mistake | .Look, .. } { return "result" }
+    if p.post_at(t.on) is .Some(n) {
+        if p.entry(n).what is .Result { .. } { return "result" }
+        if p.entry(n).what is .Decided { .. } { return "how" }
+    }
+    if first.thread.kind() == .Run || t.on is .Line { .. } { "runs" } else { "top" }
+}
+
+/// The conversations of one part of a page, or all for "": first those that wait for the owner, last what is settled.
+fn Html.talks(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, talks: Vec<core.Talk>, at: str) {
+    for turn in [core.Turn.Owner, .Agent, .Nobody] { for t in talks { if t.turn == turn && (at.is_empty() || spot(p, t) == at) { h.talk(p, look, k, id, t) } } }
+}
+
+priv fn Html.talk(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, t: core.Talk) {
+    let place = "${p.name(t.posts[0])}"
+    let settled = t.turn == .Nobody
+    h.el(if settled { "details" } else { "div" }, if t.turn == .Owner { "c you" } else { "c" }, [("id", "talk-$place")]) { h =>
+        if settled {
+            h.el("summary", "", []) { h =>
+                h.put("b", "", capital(p.role(id, p.entry(t.posts[0]).by)))
+                h.say(" ${core.short(p.text(t.posts[0]), 60)}")
+            }
+        }
+        for n in t.posts { h.said(p, look, id, n) }
+        let waits = t.posts.filter { n => k.waiting.contains(n) }
+        if !waits.is_empty() { return h.ask(p, look, waits[0]) }
+        let (first, last) = (p.entry(t.posts[0]).by.clone(), p.entry(t.posts[t.posts.len() - 1]).by.clone())
+        let next = if id == core.Id.project() { "an agent" } else if !first.is_owner() && p.role(id, last) is "author" { p.whom(id, first) } else { "the author" }
+        let turn = if t.turn == .Agent { "${capital(next)} has to answer" } else { "" }
+        h.el("details", "turn", [("id", "reply-$place")]) { h =>
+            h.el("summary", "", []) { h => h.put("span", "", turn); h.put("span", "link", "Reply") }
+            h.field(["note", place.clone()], "Your words")
+        }
+    }
+}
+
+/// One thing that somebody said.
+fn Html.said(mut h: Html, p: core.Project, look: Look, id: core.Id, n: u64) {
+    let e = p.entry(n)
+    let role = p.role(id, e.by)
+    h.el("div", "h", []) { h =>
+        h.put("b", "", capital(role))
+        if role is "author" | "checker" { h.put("span", "", called(p, e.by)) }
+        h.put("time", "", look.said(e.at))
+        h.more(p, n)
+    }
+    h.wrote("x", p, Voice.of(p, id), wish(p, look, n), e.by)
+    if e.what is .Mark { on, .. } | .Note { on: .Some(on), .. } && on is .Line | .File { h.el("p", "on", []) { h => h.names(p, id, on.brief()) } }
+    if !e.by.is_owner() || !(e.what is .Note | .Mark | .Answered) { return }
+    // Of what is older hound didn't write down who saw it.
+    if p.first_seen(n) is .Some(m) { h.put("p", "by", "seen ${look.said(p.entry(m).at)} by ${called(p, p.entry(m).by)}") }
+    else if e.by == .Owner && n >= p.began() { h.put("p", "by", "nobody has seen it yet") }
+}
+
+/// What the owner said when they asked for this.
+fn Html.asked(mut h: Html, p: core.Project, look: Look, id: core.Id) {
+    let all = p.posts(id).filter { n => p.entry(n).what is .Asked { .. } }
+    if all.is_empty() { return }
+    h.el("div", "c", [("id", "asked")]) { h => for n in all.slice(0, std.num.min(3, all.len())) { h.said(p, look, id, n) } }
+}
+
+/// What an entry says, in words that stand alone. A limit says how much of the one that it would replace is used.
+fn wish(p: core.Project, look: Look, n: u64) -> str {
+    let e = p.entry(n)
+    if p.is_gone(n) { return "deleted" }
+    let claim = if e.by is .Quoted { "${p.who(e.by, .Owner)}: " } else { "" }
+    match e.what {
+        .Limit { of, most, .. } => {
+            let held = p.holding(e.thread).find { m => m != n && p.entry(m).thread == e.thread && p.entry(m).what is .Limit { of: same, .. } && same == of }
+            "${if held is .Some(m) { "${p.use_of(m, look.now)}. " } else { "" }}$claim${called(p, e.by)} wants ${core.amount(of, most)} here."
+        }
+        .Answered { fixed: .Some(by), text, saw, .. } => "${claim}done, $by${if text.is_empty() { "" } else { ": $text" }}${if saw.is_empty() { "" } else { " ($saw)" }}",
+        .Answered { yes: .Some(false), text, .. } if !e.by.is_owner() => "${claim}disagrees: $text",
+        _ => "$claim${p.text(n)}",
+    }
+}
+
+/// The buttons or the field with which the owner answers. They send the words that somebody would type.
+fn Html.ask(mut h: Html, p: core.Project, look: Look, n: u64) {
+    let (place, e) = ("${p.name(n)}", p.entry(n))
+    if e.what is .Asks || e.by.is_owner() { return h.field(["answer", place], "Your answer to ${called(p, p.entry(p.wants(n)).by)}") }
+    let (yes, no) = match e.what { .Mark => ("It matters", "It is fine"), .Limit { of, most, .. } => ("Yes, ${core.amount(of, most)}", "No"), _ => ("Yes", "No") }
+    h.el("div", "act", []) { h => for (word, say) in [("yes", yes.clone()), ("no", no.clone())] { h.button("btn", say, ["answer", place.clone(), word.clone()]) } }
+}
+
+/// A click that sends what somebody would type.
+fn Html.button(mut h: Html, class: str, say: str, words: Vec<str>) { h.put("button", class, say, [("data-do", std.json.encode(words))]) }
+
+/// The text of the field becomes the last word of the command, also if it begins with a dash.
+fn Html.field(mut h: Html, command: Vec<str>, hint: str) {
+    let words = command.clone()
+    words.push("--")
+    h.el("form", "act", [("data-do", std.json.encode(words))]) { h =>
+        h.put("textarea", "field", "", [("rows", "1"), ("placeholder", hint.clone()), ("aria-label", hint.clone())])
+        h.put("button", "btn", "Send")
+    }
+}
+
+/// What somebody rarely wants to do with a post: behind three dots, and open without a script.
+fn Html.more(mut h: Html, p: core.Project, n: u64) {
+    let .Post { id, n: at } = p.name(n) else { return }
+    if p.can_go(id, at) { h.dots("$id.$at", [("Take back", ["undo", "$id.$at"]), ("Delete", ["delete", "$id.$at"])]) }
+}
+
+/// The same for a whole thread.
+fn Html.more_of(mut h: Html, p: core.Project, id: core.Id) {
+    if id == core.Id.project() || p.state(id) == .Deleted { return }
+    let acts: Vec<(str, Vec<str>)> = []
+    if p.posts(id).find({ n => p.entry(n).what is .Hidden { .. } }) is .Some(n) { acts.push(("Show in lists again", ["undo", "${p.name(n)}"])) }
+    else if !p.is_hidden(id) { acts.push(("Hide", ["hide", "$id", "on the page"])) }
+    acts.push(("Delete", ["delete", "$id"]))
+    h.dots("$id", acts)
+}
+
+/// The first click on delete only tells what goes. The script puts the second button under that.
+fn Html.dots(mut h: Html, name: str, acts: Vec<(str, Vec<str>)>) {
+    h.el("details", "more", [("id", "more-$name")]) { h =>
+        h.put("summary", "", "...", [("aria-label", "more for $name"), ("title", "$name")])
+        h.el("div", "", []) { h => for (say, words) in acts { h.button("", say, words) } }
+    }
+}

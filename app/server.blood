@@ -99,6 +99,7 @@ pub fn serve() needs { Machine, Pipes, std.sys.Net, std.sys.Random } fails { Ref
             match jobs.recv() ?? .Tick {
                 .Done { errand } => match move errand {
                     .Found { key, said } => {
+                        s.checked(key, said)
                         s.found.insert(key.clone(), .Some(said))
                         s.try_again(mut waiting)
                         // Its command may be gone.
