@@ -28,6 +28,7 @@ Use these words in code, commands and texts, and no others for the same things.
 | doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted |
 | rule | one sentence of the owner about runs, as a small Blood program in `.hound/rules` |
 | fence | keeps the runs of a thread away from the network, from writing outside the project, or from a folder |
+| machine | another computer that ssh reaches, `~/.hound/machines/lab.json`. Its job is what runs there |
 | reader | a fresh agent that reads one experiment and leaves marks |
 
 ## One program, three roles
@@ -50,6 +51,7 @@ the program and says that nothing was recorded.
   server.json                  port and key of the page. They stay the same
   mail/                        commands on their way to the server
   rules/                       every rule that was tried, by its content, and its program
+  machines/lab.json            how to get to another machine. An agent writes it once, `hound help run` says what stands in it
   closed                       an empty file that nobody may read. On Linux a fence puts it over a closed file
   projects/concepts/
     options.json               its folder, what is switched on, since when and by whom
@@ -59,7 +61,7 @@ the program and says that nothing was recorded.
     code.git                   the exact code of every run and every kept file, stored once each. Beside it, in index-*, how the
                                files of a folder looked last. These may be lost
     runs/r213/                 out (packed: out.zst, out.json), out.idx, end.json, files.json, numbers.json, points.json, fence, and in, a
-                               pipe for messages to the holder
+                               pipe for messages to the holder. On another machine also away.json, what to do there, and job.json, what the job does
     reads/c7-e48.json          the parts that a reader is reading, until the end of the reading
     chats/c5.*                 the steps of a chat in .jsonl, what its tools printed in .out, the packed part of both in .zst.
                                c5.json says how much of each counts, and how far the log is read
@@ -199,6 +201,27 @@ never gets a terminal.
 `CODEX_SANDBOX` is left out, because programs read it to know that there is no graphics chip. If the command is
 killed, the server does what the holder does for others. After a restart of the server nobody does. If holder and
 server both die, the command waits until somebody uses hound again.
+
+**On another machine.** With `hound run e48 --on lab` the holder holds hound itself, in the role `hound away`. So what the
+job prints there is what the run prints here, and the end code of the job is its own.
+
+- It pushes the saved code of the run into `hound/PROJECT/code.git` on the machine. Only what is missing travels. It tries once,
+  and if that fails nothing was started. Files that look like keys or passwords by their name (`.env`, `*.pem`, `id_rsa` and
+  the like) stay here, also if git knows them. hound names them, and files over 50 MB that go for the first time. Each run has
+  a folder of its own there, `r213-TIME`, with the code in `work` and links to the folders of data that lie there.
+- Then it sends one script over ssh. That starts the job if nobody did, tells what the job printed from a byte on, its end, and
+  its files. If the line breaks, the job goes on, and the same script is sent again with the next byte, after pauses that
+  grow from a quarter of a second to a minute. The job writes its end code into a file itself.
+- A job that is gone for a minute (4 seconds without a queue) and left no such file is "lost", with the last word of the queue.
+- At the end, files that the job made or changed come into `.hound/files/e48/r213/`: 50 at most, each under 1 MB, tables first.
+  Place and size of up to 1000 others stand in a note of the run.
+- `hound stop` ends the job there too. If it can't reach the machine in ten seconds, it says how to end the job by hand.
+  A job that had ended before the stop keeps its own end code.
+- While it doesn't run, `hound` and the page say what it does instead, as "waits in the queue of lab, job 4711".
+- hound can't see there which files were read. A thread with a fence runs nothing there, because the fence wouldn't hold.
+- Error output and output come as one. The time of a run counts its wait in the queue. If the holder dies or this Mac restarts,
+  the run is "lost" here and the job goes on there. A note of the run says so, with the command that looks for it. Nothing is ever deleted there, also not by `hound delete`.
+- If no server of hound answers, such a run isn't started, unlike others.
 
 **Fences.** `sandbox-exec` of macOS or `bwrap` (bubblewrap) on Linux starts the program with what stands in `fence`, and everything
 that it starts is in it too. Without a fence there is no sandbox and no lost time.

@@ -175,11 +175,13 @@ priv fn Options.since(o: Options, by: core.Call, what: str) -> str {
     ", since ${s.at.said(by.now, by.zone)} by ${s.by}${if s.said.is_empty() { "" } else { ": \"${s.said}\"" }}"
 }
 
-priv fn Loaded.say_options(p: Loaded, by: core.Call, state: str) -> core.Lines {
+priv fn Loaded.say_options(p: Loaded, by: core.Call, state: str) -> core.Lines needs { std.sys.Fs } {
     let out = core.Lines.new("hound is $state in the project ${p.name}, ${p.options.top}${p.options.since(by, "on")}")
     out.add("chats", if p.options.chats { "on${p.options.since(by, "chats on")}" } else { "off${p.options.since(by, "chats off")}. Only the owner decides that: hound options --chats on" })
     for d in p.options.chats_from { out.add("chats from", "$d${p.options.since(by, "chats from $d")}") }
     for d in p.options.data { out.add("data", "$d${p.options.since(by, "data $d")}") }
+    let home = std.path.normalize("${p.dir}/../..")
+    for name in machines(home) { out.add("machine", "$name, ${try { let m = machine(home, name)?; "ssh ${m.ssh}${if m.start.is_empty() { "" } else { ", ${std.text.join(m.start, " ")}" }}" } catch { Refusal { why } => why, std.sys.IoError { path, kind } => io_text(path, kind) }}. To run there: hound run e48 --on $name -- ...") }
     if p.options.from_sandbox { out.add("sandbox", "runs from inside one start outside of it, in a fence that is not tested against attacks${p.options.since(by, "from sandbox on")}") }
     if p.options.data.is_empty() { out.add("data", "no folder outside of the project is watched. To add one: hound options --data FOLDER") }
     out

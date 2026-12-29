@@ -13,6 +13,8 @@ pub struct Project {
     priv index: Map<Id, u64>
     /// Entries that were taken back or deleted, each with the entry that did it.
     priv gone: Map<u64, u64>
+    /// What runs on other machines do instead of running, as "waits in the queue of lab, job 4711". Not in the record.
+    pub instead: Map<Id, str> = Map.new()
 }
 
 pub struct Thread {

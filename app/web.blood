@@ -242,6 +242,7 @@ fn Loaded.mark(p: Loaded, of: str) -> str needs { std.sys.Fs } {
     let .Some(run) = core.Id.parse(of) else { return all }
     if p.checked.get_view(run) is .Some(c) { all.push(".c${c.news}") }
     if run.kind() != .Run || !p.project.has(run) || p.project.state(run) != .Running { return all }
+    if p.project.instead.get_view(run) is .Some(does) { all.push(".${does.len()}") }
     if (try std.sys.Fs.stat("${p.run_dir(run)}/out")) is .Ok(out) { "$all.${out.len}" } else { all }
 }
 

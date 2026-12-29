@@ -18,6 +18,8 @@ pub enum Command {
         bg: bool
         /// Why it has to run although a limit or a rule is against it
         because: Option<str>
+        /// Runs it on another machine, such as lab. An agent writes once how to get there, into ~/.hound/machines/lab.json: {"ssh": "lab", "dir": "hound", "start": ["sbatch", "--gres=gpu:1", "--time=4:00:00"], "data": {"data/birds": "/data/birds"}}. ssh is the name that works behind ssh without a password, and dir a folder there for hound. start is how the queue Slurm gets a job. Without it the program starts at once. data has the folders that lie there already, each by its place in the project. The code goes there by itself, but not what git ignores, new files over 1 MB, and what looks like a key or a password by its name. The program gets no input and none of your variables, and hound doesn't delete anything there
+        on: Option<str>
     }
     /// Writes into a thread, or a comment on a post, a run or a line: hound note train.py:41 "..." --on e48. "@c7" in it calls that chat
     Note {

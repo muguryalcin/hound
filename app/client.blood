@@ -25,9 +25,9 @@ pub fn ask(typed: Vec<str>) -> u8 needs { Machine } fails { Refusal, std.sys.IoE
         if command is .Run { check_on()? }
         send(command, args, caller)?
     } catch {
-        // hound is never the reason that a program doesn't run.
-        Refusal { why } if command is .Run { .. } => { run_alone(command, why)?; return 125 }
-        std.sys.IoError { path, kind } if command is .Run { .. } => { run_alone(command, io_text(path, kind))?; return 125 }
+        // hound is never the reason that a program doesn't run, but it was meant for another machine.
+        Refusal { why } if command is .Run { on: .None, .. } => { run_alone(command, why)?; return 125 }
+        std.sys.IoError { path, kind } if command is .Run { on: .None, .. } => { run_alone(command, io_text(path, kind))?; return 125 }
         e => fail e
     }
     // Whoever reads us may have seen enough, as in `hound show e48 | head`.

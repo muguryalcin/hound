@@ -10,16 +10,18 @@ pub fn Loaded.run_dir(p: Loaded, run: core.Id) -> str { "${p.dir}/runs/$run" }
 
 /// Takes a run into the record and gets everything ready. If hound itself can't do a part of it, it says so
 /// and the program runs anyway.
-fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: str, command: Vec<str>, because: str) -> Answer
+fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: str, command: Vec<str>, because: str, on: str) -> Answer
     needs { Machine } fails { Refusal, core.Refusal, std.sys.IoError } {
     if call.fenced && !p.options.from_sandbox {
         fail Refusal { why: "not started: runs from inside a sandbox are off, because the fence that hound would put around them is not tested against attacks. The owner can switch them on: hound options --from-sandbox on" }
     }
     let to = if name.is_empty() { p.home_of(call.top) } else { p.project.named(name)? }
+    let there: Option<core.Machine> = if on.is_empty() { .None } else { .Some(machine(s.home, on)?) }
+    if there is .Some(_) && (call.fenced || p.project.fences(to).any({ f => !f.1 })) { fail Refusal { why: "not started: a fence holds for this run, and it wouldn't hold on $on" } }
     let rules = p.rules(s.home, call, to)?
     let (saved, trouble, began, commit) = (code.Saved { tree: "", big: [] }, "", std.sys.Clock.wall().ns, ("", false))
     let start = core.Start {
-        command: command.clone(), code: "", because: because.clone(), host: std.sys.Env.hostname() ?? ""
+        command: command.clone(), code: "", because: because.clone(), host: if on.is_empty() { std.sys.Env.hostname() ?? "" } else { on.clone() }
         dir: std.text.strip_prefix(call.dir, "${call.top}/") ?? "", copy: if call.top == p.options.top { "" } else { call.top.clone() }
     }
     try {
@@ -28,6 +30,13 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     } catch {
         code.GitError { text } => { trouble = text }
         std.sys.IoError { path, kind } => { trouble = io_text(path, kind) }
+    }
+    let (sent, secret, heavy): (str, Vec<str>, Vec<str>) = (saved.tree.clone(), [], [])
+    if there.is_some() && saved.tree.is_empty() { fail Refusal { why: "not started: its code couldn't be saved, so it can't be sent to $on. $trouble" } }
+    if there.is_some() && p.code is .Some(c) {
+        secret = saved.files.filter { f => core.is_secret(f) }
+        if !secret.is_empty() { sent = c.without(sent, secret) catch { code.GitError { text } => fail Refusal { why: text }, e => fail e } }
+        heavy = p.heavy(c, on, sent, saved.files, call.top)
     }
     start.code = saved.tree.clone()
     start.commit = commit.0
@@ -53,7 +62,17 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     tops.append_cloned(p.options.data)
     let now = std.sys.Clock.wall().ns
     // It has to see whether reading moves the access times. On Linux the save has moved them too.
-    let before = files.arm(tops, now, if hold.Sys.quiet(0) == 0 { now } else { began }, mut s.running, mut s.disks)
+    let before = if there is .Some(m) {
+        let home = "${m.dir}/${p.name}"
+        let far = core.Trip { name: on.clone(), machine: m.clone(), run: "$run", home, folder: "$home/$run-${ready.now.ms}", git: "${p.dir}/code.git", tree: sent.clone(), dir: start.dir.clone(), command: command.clone(), files: "${p.options.top}/.hound/files/$to/$run" }
+        for d in [dir.clone(), far.files.clone()] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.write_text("$dir/away.json", std.json.encode(far))?
+        let kept = [b.path.clone() for b in saved.big if !m.data.contains(b.path)]
+        if !kept.is_empty() { say.add("not sent", "${core.counted(kept)}, because git doesn't know them and they are big") }
+        if !secret.is_empty() { say.add("not sent", "${core.counted(secret, true)}, because the name looks like a key or a password") }
+        if !heavy.is_empty() { say.add("big", "${core.counted(heavy)}, over 50 MB each, go to $on first. They are sent once") }
+        files.Before { since: now, tops: [call.top.clone()], whole: [far.files.clone()], partly: ["it ran on $on, where hound can't see what it read"] }
+    } else { files.arm(tops, now, if hold.Sys.quiet(0) == 0 { now } else { began }, mut s.running, mut s.disks) }
     let _ = hold.Sys.quiet(1)
     if rules.contains("\"--ro-bind\",\"/\"") && !p.options.data.is_empty() { before.partly.push("a fence of Linux hides reads of the data folders") }
     before.dir = dir.clone()
@@ -72,6 +91,15 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     p.flush()?
     begin_for(dir, call, command) catch { std.sys.IoError { path, kind } => std.sys.Stdio.eprintln(io_text(path, kind)) }
     answer
+}
+
+/// The files over 50 MB that the last job on this machine didn't have like that.
+priv fn Loaded.heavy(p: Loaded, c: code.Code, on: str, tree: str, files: Vec<str>, top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+    let big = files.filter { f => (try std.sys.Fs.lstat("$top/$f")) is .Ok(s) && s.len > 50_000_000 }
+    if big.is_empty() { return [] }
+    let there = p.project.runs().filter { r => p.project.started(r).host == on && !(read_json<core.Job>("${p.run_dir(r)}/job.json") ?? core.Job {}).id.is_empty() }
+    let known = if there.try_pop() is .Some(r) { c.prints(p.project.started(r).code, big) ?? [] } else { [] }
+    [k.path.clone() for k in c.prints(tree, big) ?? [] if !known.contains(k)]
 }
 
 /// What a command names in `.hound/files`, and the scripts next to it: git ignores that folder, and agents put their
@@ -161,11 +189,15 @@ fn Server.book(mut s: Server, mut p: Loaded) needs { Machine } fails { Refusal, 
         let run = p.project.named(name) catch { core.Refusal { .. } => { let _ = s.running.remove(i) ?? files.Before {}; continue } }
         let since = p.project.entry(p.project.thread(run).opened).at
         let over = std.sys.Fs.exists("$dir/end.json")?
+        let job = read_json<core.Job>("$dir/job.json") ?? core.Job {}
+        if over || job.now.is_empty() { let _ = p.project.instead.remove(run) } else { p.project.instead.insert(run.clone(), job.now.clone()) }
         if !over && (now.ms - since.ms < ALONE || !hold.lost(dir)) { i += 1; continue }
         std.sys.Fs.make_dir_all(dir)?
         // Who follows a run from inside a sandbox can't see that its holder is gone.
         if !over { std.sys.write_text("$dir/end.json", std.json.encode(hold.End { at: now, ms: (now.ms - since.ms).to_u64() }))? }
         let end = read_json<hold.End>("$dir/end.json")?
+        if job.lost { end.how = .Lost } else if job.over is .Some(code) { end.how = .Code(code) }
+        if !over { let far: Option<core.Trip> = try read_json<core.Trip>("$dir/away.json"); if far is .Some(t) { job.trouble = t.unheld(job.id) } }
         let before = s.running.remove(i) ?? files.Before {}
         // Without a start it may be written down already: the server ended in this moment.
         let did = if before.since == 0 { p.did(run) } else { files.look(before, if over { (std.sys.Fs.stat("$dir/end.json")?).modified.ns } else { std.i64.MAX }) }
@@ -174,10 +206,13 @@ fn Server.book(mut s: Server, mut p: Loaded) needs { Machine } fails { Refusal, 
         std.sys.write_text("$dir/files.json", std.json.encode(did))?
         let going: Vec<(core.Id, i64)> = []
         for b in s.running {
-            if b.tops.get_cloned(0) != before.tops.get_cloned(0) { continue }
+            // A run on another machine watches no file here, and changes none.
+            if b.tops.get_cloned(0) != before.tops.get_cloned(0) || b.files.is_empty() { continue }
             if core.Id.parse(std.path.file_name(b.dir) ?? "") is .Some(other) { going.push((other, b.since)) }
         }
         p.end_run(run, end, did, going) catch { core.Misfit { why } => fail Refusal { why } }
+        if !job.left.is_empty() { p.tell(end.at, .Hound, run.clone(), .Note { text: "stayed on ${p.project.started(run).host}: ${core.counted(job.left)}", on: .None }) catch { core.Misfit { why } => fail Refusal { why } } }
+        if !job.trouble.is_empty() { p.tell(end.at, .Hound, run.clone(), .Note { text: job.trouble, on: .None }) catch { core.Misfit { why } => fail Refusal { why } } }
         s.ask_at_end(mut p, run, end.at)
         s.read_numbers(p, run)
     }

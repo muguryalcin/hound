@@ -6,6 +6,7 @@ mkdir -p build && blood build app.main -o build/hound && blood build app.hold_tr
 hound=$PWD/build/hound
 # Enough for somebody who knows nothing of it. Less than that is refused.
 why="We want to know whether it works, so we try it once and look at what hound says."
+beside=$(mktemp) && { python3 -I tests/away.py >"$beside" 2>&1 & away=$!; }
 python3 -I tests/hold.py && python3 -I tests/pack.py 15 && python3 -I tests/see.py || exit 1
 # Each look also checks the words that a state has to show. Pages need a Chrome, commands don't.
 for state in show one; do
@@ -764,6 +765,8 @@ tries=0
 while kill -0 "$pid" 2>/dev/null && [ $tries -lt 100 ]; do sleep 0.02; tries=$((tries + 1)); done
 is "a server without a folder ends" "[gone]" "[$(kill -0 "$pid" 2>/dev/null || echo gone)]"
 
+wait $away || { failed=1; printf 'FAIL tests/away.py\n%s\n' "$(cat "$beside")"; }
+rm -f "$beside"
 tries=0
 while kill -0 $stuck 2>/dev/null && [ $tries -lt 80 ]; do sleep 0.1; tries=$((tries + 1)); done
 is "a server that is stuck" "nothing was recorded" "$(cat "$box/stuck.err")"

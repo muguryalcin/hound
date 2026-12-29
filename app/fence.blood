@@ -64,7 +64,9 @@ fn Loaded.rules(p: Loaded, home: str, call: Call, to: core.Id) -> str needs { st
 }
 
 /// The command as the holder starts it: with the rules of this run around it, if there are any.
-fn in_fence(dir: str, vars: Vec<str>, command: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+fn in_fence(dir: str, vars: Vec<str>, command: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // On another machine it is started by us.
+    if std.sys.Fs.exists("$dir/away.json")? { return [std.sys.Process.self_path()?, "away", dir.clone()] }
     if !std.sys.Fs.exists("$dir/fence")? { return command.clone() }
     // macOS takes these away from its own programs, and Linux from a `bwrap` with more rights. So `env` sets them again.
     let also = vars.filter { v => v.starts_with(if std.os.linux() { "LD_" } else { "DYLD_" }) }

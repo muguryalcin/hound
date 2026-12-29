@@ -19,7 +19,7 @@ priv const CONFIG: str = "[core]\n\tquotePath = false\n[gc]\n\tauto = 0\n\tprune
 /// Up to so many changed lines are looked at one by one.
 priv const FEW: u64 = 16
 /// These win over every .gitattributes in a project, so files are stored byte for byte.
-priv const ATTRIBUTES: str = "* -text -eol -ident -filter -working-tree-encoding\n"
+pub const ATTRIBUTES: str = "* -text -eol -ident -filter -working-tree-encoding\n"
 
 pub fn Code.open(dir: str) -> Code needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
     for part in ["objects", "refs", "info"] { std.sys.Fs.make_dir_all("$dir/$part")? }
@@ -60,6 +60,14 @@ pub fn Code.save(c: Code, top: str, more: Vec<(str, str)> = []) -> Saved needs {
         for (name, _) in more { let _ = found.files.insert(name.clone()) }
     }
     Saved { tree: c.text(top, ["write-tree"], c.ours(top, index), "")?.trim().clone(), big: found.big, files: found.files.items() }
+}
+
+/// The same state without some of its files.
+pub fn Code.without(c: Code, tree: str, files: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
+    let index = "${c.dir}/index-sent"
+    let _ = c.text(c.dir, ["read-tree", tree.clone()], c.ours(c.dir, index), "")?
+    c.update(c.dir, index, "--force-remove", files)?
+    c.text(c.dir, ["write-tree"], c.ours(c.dir, index), "")?.trim().clone()
 }
 
 priv struct Found { files: Set<str>, large: Set<str>, big: Vec<core.Kept> }

@@ -17,10 +17,10 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             let say = p.show_steps(by, name, full)?
             .Now(Answer { code: 0, out: if json { "${as_text(say)}\n" } else { p.tell_news(by, c, say) } })
         }
-        .Run { words, because, bg } => {
+        .Run { words, because, bg, on } => {
             let (names, command) = ([w.path.display_safe() for w in words if !w.after_double_dash], c.program())
             if names.len() > 1 || command.is_empty() { fail Refusal { why: "put -- in front of the program: hound run e48 -- python train.py" } }
-            let answer = s.start(mut p, call, by, names.get_cloned(0) ?? "", command, because ?? "")?
+            let answer = s.start(mut p, call, by, names.get_cloned(0) ?? "", command, because ?? "", on ?? "")?
             let news = p.tell_news(by, c, "")
             let whole = Answer { err: "${answer.err}$news", ..answer }
             if !whole.begun || bg { .Now(whole) } else { .Begun(whole) }
@@ -55,8 +55,10 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
                 return .Later
             }
             if p.project.over(id) is .Some(end) && end.ms < call.typed.ms { fail Refusal { why: "$run is over already. Look at it with: hound show $run" } }
+            let job = read_json<core.Job>("${p.run_dir(id)}/job.json") ?? core.Job {}
+            if job.over is .Some(code) { return .Now(Answer { code: 0, out: p.tell_news(by, c, "$run had ended with $code already") }) }
             p.tell(call.at, by.by.clone(), id, .Note { text: "stopped", on: .None })?
-            .Now(Answer { code: 0, out: p.tell_news(by, c, "$run is stopped") })
+            .Now(Answer { code: 0, out: p.tell_news(by, c, if job.trouble.is_empty() { "$run is stopped" } else { "$run is over here, but ${job.trouble}" }) })
         }
         .Attach { run } => {
             let id = p.a_run(run)?

@@ -50,6 +50,8 @@ pub struct Row {
     @std.Json(omit_empty) pub doubt: str = ""
     /// How a run ended.
     @std.Json(omit_empty) pub end: str = ""
+    /// What a run on another machine does instead of running.
+    @std.Json(omit_empty) pub instead: str = ""
     /// Whether something came out at all, also if the work went on since.
     pub answered: bool
     pub last: u64
@@ -82,7 +84,7 @@ fn Project.row(p: Project, id: Id, doubts: Map<str, u64>, waiting: Vec<u64>) -> 
         line: if result is .Some(n) { "${short(title, 60)}${if title.ends_with("?") { "" } else { ":" }} ${short(p.text(n), 90)}" } else { short(title, 90) }, end,
         doubt: if doubts.get_cloned("$id") is .Some(n) { p.tells(n) } else { "" },
         open: waiting.filter { n => p.entry(n).thread == id }.len(),
-        id: id.clone(), title, verdict, last, answered: result is .Some(_),
+        id: id.clone(), title, verdict, last, instead: p.instead.get_cloned(id) ?? "", answered: result is .Some(_),
     }
 }
 
@@ -92,7 +94,7 @@ pub fn Row.text(r: Row) -> str {
     if r.open > 0 { signs.push("${r.open} open") }
     if !r.doubt.is_empty() { signs.push("check again") }
     if !r.end.is_empty() { signs.push(r.end.clone()) }
-    if r.state is .Running | .Idea { signs.push(if r.state == .Idea { "idea" } else { "running" }) }
+    if r.state is .Running | .Idea { signs.push(if r.state == .Idea { "idea" } else if r.instead.is_empty() { "running" } else { r.instead.clone() }) }
     if r.id.kind() == .Experiment && r.state == .Open { signs.push(if r.answered { "worked on since" } else { "no result yet" }) }
     let line = "${wide("${r.id}", 5)}${r.line}"
     if signs.is_empty() { line } else { "${wide(line, 74)}${std.text.join(signs, ", ")}" }
@@ -393,7 +395,7 @@ priv fn Project.shortened(p: Project, n: u64) -> str {
 
 fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     let row = p.rows([id.clone()])[0].clone()
-    let out = Lines.new("$id  ${short(row.title, 200)}   ${if row.end.is_empty() { said(row.state) } else { row.end }}")
+    let out = Lines.new("$id  ${short(row.title, 200)}   ${if !row.end.is_empty() { row.end } else if !row.instead.is_empty() { row.instead } else { said(row.state) }}")
     if id != Id.project() { out.text.push("\n${p.where_is(id)}${if p.is_hidden(id) { ", hidden" } else { "" }}") }
     if id.kind() is .Question | .Experiment && p.entry(p.thread(id).opened).from is .Some(step) { out.add("opened in", "$step   hound show $step") }
     if !row.doubt.is_empty() { out.add("check again", row.doubt) }
@@ -494,6 +496,7 @@ pub fn Project.overview(p: Project, call: Call) -> str {
     let running = every.filter { t => p.state(t) == .Running }.len()
     let hidden = if all.len() > every.len() { ", ${all.len() - every.len()} hidden" } else { "" }
     let out = Lines.new("${some(count(every, .Question), "question")}, ${some(count(every, .Experiment), "experiment")}, ${some(count(every, .Run), "run")}, $running running$hidden")
+    for (run, does) in p.instead.entries() { out.add("$run", does) }
     if call.by == .Owner { push_some("WAITING FOR YOU", [p.point(call, n) for n in p.waiting()], 10, "waiting", mut out) }
 
     let open = rows.filter { r => r.id.kind() == .Question && r.state == .Open }
