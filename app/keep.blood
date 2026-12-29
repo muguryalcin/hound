@@ -122,7 +122,7 @@ fn Loaded.delete(mut p: Loaded, by: core.Call, name: str, yes: bool, seen: Optio
         p.project.rewind(before)
         gone.say.add("frees", "$size, and the code that nothing else needs")
         let post = core.Place.parse(name) is .Post { .. }
-        gone.say.add("instead", if gone.chat is .Some(_) || name == "hidden" { "leave it. Nobody sees it in a list" } else { "${if post { "hound undo $name" } else { "hound hide $name \"why\"" }} is enough most of the time" })
+        gone.say.add("instead", if gone.chat is .Some(_) || name == "hidden" { "leave it. Nobody sees it in a list" } else { "${if post { "hound undo $name" } else { "hound hide $name \"...\"" }} is enough most of the time" })
         gone.say.add("for good", "hound delete $name --yes --seen ${gone.key}")
         return gone.say.text
     }

@@ -244,3 +244,20 @@ test "a checker's objection in plain words asks for one more check" {
     worked(d.checked("c3", "answer $note 'line 2 is really wrong'")?)?
     assert d.stands() == "Recheck repaired, not checked"
 }
+
+test "an answer ends with where the experiment stands, and the last one hands the work on" {
+    let d = read_day()?
+    for say in ["why 3?", "why 0.1?"] { worked(d.as("", "note e1 '$say'"))? }
+    worked(d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71"))?
+    worked(d.mark("r1:2", "It says \"0.71\" too", "request", "\n0.71"))?
+    let open = d.project.stand(Id.new(.Experiment, 1), d.call()).comments.filter { c => c.1 }
+    let last = open.len() - 1
+    for i in 0..open.len() {
+        let said = d.as("c1", "answer ${d.project.name(open[i].0[0])} 'it was the old one' --fixed r2")
+        let left = if i == last { "\ne1: repaired, not checked\nGo on with e1: type hound read e1 and do what it says." } else { "\ne1: ${some(last - i, "comment")} to repair" }
+        assert said.contains(left) && said.contains("Go on with") == (i == last)
+    }
+    // An idea has nothing to hand on, and a question no stand.
+    d.did("new 'With more birds?' --idea")?
+    assert !d.as("", "answer e2 yes").contains("Go on with")
+}

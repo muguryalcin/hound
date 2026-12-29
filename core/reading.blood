@@ -53,10 +53,10 @@ pub fn Packet.from_lines(lines: Vec<str>) -> Packet { Packet.new(if lines.is_emp
 pub fn Packet.page(k: Packet, name: str, part: u64) -> str fails { Refusal } {
     let of = k.parts.len()
     if part == 0 || part > of { fail no("$name has ${some(of, "part")}") }
-    let head = if part > 1 { "$name, part $part of $of\n" } else { "" }
+    let head = if of > 1 { "$name, part $part of $of\n" } else { "" }
     // An agent pays for its whole context at every turn, so it should open them all in one.
-    let next = if of > 8 { "Go on with: hound read $name --part ${part + 1}" } else if part == 1 { "Open the others all at once, each in a call of its own: hound read $name ${either(["--part $i" for i in 2..=of], 8)}" } else { "" }
-    "$head${k.parts[part - 1].trim_end()}${if part < of { "\n\nThis was part $part of $of. $next" } else { "" }}"
+    let next = if part == of { "" } else if of > 8 { "\n\nGo on with: hound read $name --part ${part + 1}" } else if part == 1 { "\n\nOpen the others all at once, each in a call of its own: hound read $name ${either(["--part $i" for i in 2..=of], 8)}" } else { "" }
+    "$head${k.parts[part - 1].trim_end()}$next"
 }
 
 priv fn number(n: u64) -> str {
@@ -250,7 +250,7 @@ fn then(p: Project, id: Id, step: Step, comments: Vec<(Vec<u64>, bool)>, w: Work
     match step {
         .Check | .Over => how_to_mark(id, if w.change is .Some(files) && !files.is_empty() { files[0].path } else { "" }),
         .Recheck => "\nTHEN\n${if first.is_empty() { "" } else { "still wrong: hound answer $first \"...\"\n" }}new: hound note PLACE \"...\" --on $id\nat the end, also if nothing is wrong: hound read $id --end",
-        .Repair => "\nTHEN\nfor what you run: hound run $id -- PROGRAM\nfor each comment: hound answer $first \"what you did\" --fixed RUN, or why not: --no",
+        .Repair => "\nTHEN\nfor what you run: hound run $id -- PROGRAM\nfor each comment: hound answer $first \"what you did\" --fixed RUN, or --fixed last for the last one here, or why not: --no",
         .Begin | .GoOn => "\nTHEN\nfor what you run: hound run $id -- PROGRAM\nfor what you decide: hound note $id -d \"...\"\nat the end: hound done $id \"...\"   The first sentence says what is true, how much and against what, and works without the title",
     }
 }
@@ -409,7 +409,7 @@ fn Project.has_worked(p: Project, by: By, id: Id, before: u64 = std.u64.MAX) -> 
 fn Project.may_check(p: Project, by: By, id: Id, before: u64) -> bool { !by.is_unsure() && !p.has_worked(by, id, before) }
 
 /// Whether two names can be the same chat, because one of them can be any of a family.
-priv fn Project.may_be(p: Project, a: By, b: By) -> bool {
+fn Project.may_be(p: Project, a: By, b: By) -> bool {
     let (.Some(x), .Some(y)) = (a.chat(), b.chat()) else { return false }
     (a.is_unsure() || b.is_unsure()) && (x == y || p.starters(x).contains(y) || p.starters(y).contains(x))
 }

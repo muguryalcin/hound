@@ -75,11 +75,12 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
 /// One line, the same for everybody. Praise from whoever made it would change what a reader finds.
 fn go_on(id: Id) -> str { "Go on with $id: type hound read $id and do what it says." }
 
-/// Where an experiment stands, and the line for a fresh agent if there is something to do.
-pub fn Project.hand_on(p: Project, call: Call, id: Id) -> str {
-    if id.kind() != .Experiment { return "" }
+/// Where an experiment stands, and the line for a fresh agent if there is something to do. The step `own` is no work for
+/// somebody else, because whoever types this is still at it.
+pub fn Project.hand_on(p: Project, call: Call, id: Id, own: Option<Step> = .None) -> str {
+    if id.kind() != .Experiment || p.state(id) == .Idea { return "" }
     let s = p.stand(id, call)
-    "\n$id: ${s.say}${if s.step == .Over || s.busy { "" } else { "\n${go_on(id)}" }}"
+    "\n$id: ${s.say}${if s.step == .Over || s.busy || own == .Some(s.step) { "" } else { "\n${go_on(id)}" }}"
 }
 
 /// What brought an experiment to where it stands and a chat wasn't told yet.

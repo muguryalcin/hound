@@ -74,6 +74,6 @@ says why, `docs/` what is true now.
 
 <!-- hound -->
 Record every experiment with hound: `hound new` opens it, `hound run e48 -- COMMAND` runs each program, `hound done` closes it. Small edits need none.
-Run `hound skill` before the first of these commands, and again after your context was compacted.
+Before that run `hound skill` in one call with your first look around, and after each compaction.
 The owner reads what you write there on a page, often weeks later and without your chat. Begin each text with a full sentence that names its subject. Not "Yes, it helps." but "Yes, the model reads the file names: with random names it gets 61 of 100 birds right instead of 83."
 <!-- /hound -->

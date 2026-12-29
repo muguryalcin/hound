@@ -6,11 +6,12 @@ namespace app
 pub bundle Machine = { hold.Machine, std.sys.Env, std.tasks.Tasks, Processes }
 
 /// A refused command leaves nothing behind, the server sees to that.
-pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> Reply needs { Machine } fails { Refusal, core.Refusal, core.Misfit, std.sys.IoError } {
-    let .Some(by) = s.facts(mut p, call, c)? else { return .Later }
+pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, given: core.Command) -> Reply needs { Machine } fails { Refusal, core.Refusal, core.Misfit, std.sys.IoError } {
+    let .Some(by) = s.facts(mut p, call, given)? else { return .Later }
+    let c = p.project.with_last_run(by, given, p.copy_at(call.top))?
     for name in c.looks() { if core.Id.parse(name) is .Some(id) && p.project.has(id) { p.looks(by.by, id) } }
     p.works(call.top, c.works_on())
-    if c is .Note { place, on, r#as: kind, .. } { if kind is .Some(_) { by.held = p.held(call, by, place, on)? } else { p.keep_line(call, by, place)? } }
+    if c is .Note { place, on, r#as: kind, .. } { if kind is .Some(_) { by.held = p.held(call, by, place, on)? } else { by.line = p.keep_line(call, by, place)? } }
     if c is .Answer { place, fixed: .Some(repair), .. } { by.saw = p.saw(call.top, place, repair) }
     match c {
         .Show { name, full, steps, json } if steps || core.Place.parse(name) is .Step || core.Place.parse(name) is .Whole { id } && id.kind() == .Chat && !p.project.may_be_commit(name) => {
@@ -207,6 +208,9 @@ pub fn Server.run(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> 
             if c is .New { .. } {
                 let id = p.project.threads[p.project.threads.len() - 1].id
                 std.sys.Fs.make_dir_all("${p.options.top}/.hound/files/$id")?
+                p.hears(by.by, answer.heard)
+                // Nothing but the name goes to the output: e=$(hound new "...") && hound run $e -- python train.py
+                return .Now(Answer { code: 0, out: "$id\n", err: "${answer.say}\n" })
             }
             p.hears(by.by, answer.heard)
             .Now(Answer { code: 0, out: "${answer.say}\n" })
@@ -276,7 +280,7 @@ priv fn Server.facts(mut s: Server, mut p: Loaded, call: Call, c: core.Command) 
     if !(c is .Check) { comments.truncate(3) } // Other commands show only two.
     for name in c.looks() { if core.Id.parse(name) is .Some(id) && p.project.has(id) { for chain in p.project.talks(id) { comments.append_cloned(chain) } } }
     let home = if call.top == p.options.top { "" } else { "${p.options.top}/" }
-    .Some(core.Call { home, moved: p.moved(call.top, comments, p.texts_at(comments)), by, now: call.at, zone: zone_at(call.at), words, unfound, files: looked, used, own: p.typed_in(call.top), heard: p.heard(by) })
+    .Some(core.Call { home, moved: p.moved(call.top, comments, p.texts_at(comments)), by, now: call.at, typed: core.in_our_words(call.args) ?? [], zone: zone_at(call.at), words, unfound, files: looked, used, own: p.typed_in(call.top), heard: p.heard(by) })
 }
 
 /// Minutes east of Greenwich.

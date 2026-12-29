@@ -519,7 +519,7 @@ pub fn Project.news(p: Project, call: Call) -> Vec<(u64, str, bool)> {
         let again = if own.is_empty() { "" } else { ". Check again: ${listed(own)}" }
         let is_mine = is_called || !own.is_empty() || p.is_word(e.n) || p.is_begun(e.n) || e.what is .ReadEnd || p.experiment_of(e.thread) == home || p.replies_to(e.n, chat)
         let next = if p.state(e.thread) != .Idea { "" } else { match p.on_idea(e.n) {
-            .Some(yes) => ", to the idea \"${short(p.title(e.thread), 90)}\". ${if yes { "To begin: hound new ${e.thread} -u \"...\"" } else { "To take it off the list: hound hide ${e.thread} \"why\"" }}",
+            .Some(yes) => ", to the idea \"${short(p.title(e.thread), 90)}\". ${if yes { "To begin: hound new ${e.thread} -u \"...\"" } else { "To take it off the list: hound hide ${e.thread} \"...\"" }}",
             .None => "",
         } }
         news.push((e.n, "${p.tells(e.n)}$next   (${p.signed(e.n, me)})$again", is_mine))

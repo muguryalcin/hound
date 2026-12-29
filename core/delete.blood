@@ -9,7 +9,7 @@ pub struct Gone { pub threads: Vec<Id>, pub chat: Option<Id>, pub authors: Vec<I
 /// Takes something out of the project. The texts are still there until `without_deleted`.
 pub fn Project.delete(mut p: Project, call: Call, name: str) -> Gone fails { Refusal } {
     if call.by != .Owner {
-        fail no("only the owner deletes, and hiding is enough most of the time: hound hide $name \"why\". If it has to go for good, they type hound delete $name, or click on the page")
+        fail no("only the owner deletes, and hiding is enough most of the time: hound hide $name \"...\". If it has to go for good, they type hound delete $name, or click on the page")
     }
     let gone = Gone { threads: [], chat: .None, authors: [], key: "", say: Lines.new("") }
     let before = p.entries.len()

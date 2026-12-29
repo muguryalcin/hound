@@ -5,18 +5,24 @@ namespace app
 const ORDER: str = """
 <!-- hound -->
 Record every experiment with hound: `hound new` opens it, `hound run e48 -- COMMAND` runs each program, `hound done` closes it. Small edits need none.
-Run `hound skill` before the first of these commands, and again after your context was compacted.
+Before that run `hound skill` in one call with your first look around, and after each compaction.
 The owner reads what you write there on a page, often weeks later and without your chat. Begin each text with a full sentence that names its subject. Not "Yes, it helps." but "Yes, the model reads the file names: with random names it gets 61 of 100 birds right instead of 83."
 <!-- /hound -->
 """
 
-/// What hound wrote there before. `hound init` renews it if nobody changed it.
-const OLD_ORDER: str = """
+/// What hound wrote there at first.
+priv const OLDEST_ORDER: str = """
 <!-- hound -->
 Record every experiment with hound: `hound new` starts it, `hound run e48 -- COMMAND` runs each program, `hound done` ends it.
 Run `hound skill` once, right before your first experiment.
 <!-- /hound -->
 """
+
+/// What hound wrote there before. `hound init` renews it if nobody changed it.
+fn old_orders() -> [str; 2] {
+    let before = ORDER.replace("Before that run `hound skill` in one call with your first look around, and after each compaction.", "Run `hound skill` before the first of these commands, and again after your context was compacted.")
+    [OLDEST_ORDER.clone(), before]
+}
 
 /// Makes the project around a folder, if hound doesn't know it yet, and returns what it did.
 pub fn Server.set_up(mut s: Server, dir: str) -> Vec<str> needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
@@ -101,16 +107,18 @@ priv fn put(top: str, name: str, text: str) -> str needs { std.sys.Fs } fails { 
     let real = std.sys.Fs.resolve(path)?
     if !holds(top, real) { return "not added   to $path, because it leads out of the project to $real. Add these lines there yourself" }
     let old = std.sys.Fs.read(real)?
-    for end in ["\n", "\r\n"] {
-        let was = OLD_ORDER.replace("\n", end)
-        let at = std.bytes.find(old, 0, old.len(), was)
-        if at == old.len() { continue }
-        let new = std.bytes.Bytes.new()
-        new.push_bytes(old[0..at])
-        new.push_str(text.replace("\n", end))
-        new.push_bytes(old[at + was.len()..])
-        std.sys.Fs.write(real, std.bytes.Bytes.into_vec(move new))?
-        return "renewed     the lines of hound in $path"
+    for old_order in old_orders() {
+        for end in ["\n", "\r\n"] {
+            let was = old_order.replace("\n", end)
+            let at = std.bytes.find(old, 0, old.len(), was)
+            if at == old.len() { continue }
+            let new = std.bytes.Bytes.new()
+            new.push_bytes(old[0..at])
+            new.push_str(text.replace("\n", end))
+            new.push_bytes(old[at + was.len()..])
+            std.sys.Fs.write(real, std.bytes.Bytes.into_vec(move new))?
+            return "renewed     the lines of hound in $path"
+        }
     }
     if read_lossy(real).contains("<!-- hound -->") { return "kept        the lines of hound in $path, because somebody changed them. These are the new ones" }
     let gap = if old.is_empty() { "" } else if old[old.len() - 1] == '\n' { "\n" } else { "\n\n" }
@@ -130,7 +138,7 @@ fn Loaded.change_options(mut p: Loaded, call: Call, by: core.Call, c: core.Comma
     let .Options { chats, chats_from, no_chats_from, data, check, no_data, from_sandbox, .. } = c else { assert false }
     let (new, whats) = (p.options.clone(), Vec.new<str>())
     if (chats.is_some() || !chats_from.is_empty() || !no_chats_from.is_empty()) && by.owner() is .None | .Some(.Quoted { step: .Some(_), .. }) {
-        fail Refusal { why: "only the owner decides which chats hound reads. Ask them, then pass on their answer: the same command with -w \"a few words of it\"" }
+        fail Refusal { why: "only the owner decides which chats hound reads. Ask them, then pass on their answer: the same command with -w \"${core.OWNERS_WORDS}\"" }
     }
     if chats is .Some(word) {
         if word != "on" && word != "off" { fail Refusal { why: "--chats is on or off" } }

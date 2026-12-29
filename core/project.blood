@@ -114,7 +114,7 @@ priv fn Project.misfit(p: Project, e: Entry) -> Option<str> {
             .Some("$here.$post can't be taken back. That works for notes, results, marks, links and the like")
         }
         .TakenBack { post, .. } if !e.by.is_owner() && p.agreed(p.thread(here).posts[post - 1]) is .Some(_) => {
-            .Some("$here.$post is the owner's. If they want it gone, pass on their words: hound undo $here.$post -w \"a few words of their message\"")
+            .Some("$here.$post is the owner's. If they want it gone, pass on their words: hound undo $here.$post -w \"$OWNERS_WORDS\"")
         }
         .Deleted { .. } if e.by != .Owner => .Some("only the owner deletes"),
         .Deleted { on } if !(on is .Whole { id } && id != Id.project() || on is .Post { id, n } && p.can_go(id, n)) => .Some("$on can't be deleted"),

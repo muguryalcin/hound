@@ -8,14 +8,14 @@ priv const PATIENCE: u64 = 60
 
 /// Returns the exit code.
 pub fn ask(typed: Vec<str>) -> u8 needs { Machine } fails { Refusal, std.sys.IoError, std.os.Errno } {
-    let args = core.helped(typed)
+    let args = core.in_our_words(typed) catch { core.Refusal { say } => fail Refusal { why: say } }
     if args.get_cloned(0) == .Some("mark") { fail Refusal { why: "a mark is a note with a kind: hound note ${std.text.join([std.os.shell_quote(a) for a in args.slice(1, args.len())], " ")}" } }
     // Here, so that help and typing mistakes need neither a server nor a project.
     let command = cli.parse_versioned<core.Command>("hound", "hound from ${core.Time { ms: modified(std.sys.Process.self_path() ?? "") / 1_000_000 }}, record format $FORMAT", args) catch {
         u => {
             let code = u.code
             let text = cli.show(move u)
-            if code == 0 { let _ = std.sys.Stdio.write_out_or_broken_pipe(core.grouped(text))? } else { std.sys.Stdio.write_err_bytes(text)? }
+            if code == 0 { let _ = std.sys.Stdio.write_out_or_broken_pipe(core.grouped(text))? } else { std.sys.Stdio.write_err_bytes(core.refused(text, args))? }
             return code
         }
     }
@@ -24,7 +24,7 @@ pub fn ask(typed: Vec<str>) -> u8 needs { Machine } fails { Refusal, std.sys.IoE
     let caller = read_caller()
     let answer = try {
         if command is .Run { check_on()? }
-        let said = send(command, args, caller)?
+        let said = send(command, typed, caller)?
         if said.alone && command is .Run { on: .None, .. } { fail Refusal { why: said.err["hound: ".len()..].trim().clone() } }
         said
     } catch {

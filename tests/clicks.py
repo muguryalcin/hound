@@ -44,7 +44,7 @@ class Page:
         """The posts that got an answer from the owner."""
         return [e["what"]["on"] for e in map(json.loads, self.record.read_text().splitlines()[1:]) if e["what"]["kind"] == "answered" and e["by"]["who"] == "owner"]
 
-def ask(agent, bird): return agent(f"hound ask e2 'Shall I count the {bird} too, which takes an hour?' --or Yes --or No")
+def ask(agent, bird): return agent(f"hound ask e2 'Shall I count the {bird} too, which takes an hour?' --option Yes --option No")
 
 def moved_under_the_mouse(p, agent):
     for bird in "owls", "ducks": ask(agent, bird)
@@ -53,13 +53,13 @@ def moved_under_the_mouse(p, agent):
     at, name = p.middle(button), p.run(f"{CARDS}[1].id").replace("need-", "")
     # A hand that rests on a button keeps it, whatever comes in above.
     p.mouse("mouseMoved", at)
-    agent("hound ask e2 'Shall I delete the old recordings, which takes a minute?' --or Yes --or No")
+    agent("hound ask e2 'Shall I delete the old recordings, which takes a minute?' --option Yes --option No")
     p.until(f"{CARDS}.length === 3")
     if (now := p.run(f"document.elementFromPoint({at[0]}, {at[1]}).closest('.ask')?.id")) != f"need-{name}": return f"another card came under the mouse: {now} instead of {name}"
     # A hand that only just gets there has aimed at what stood there before.
     p.open("/roles/")
     at = p.middle(button)
-    agent("hound ask e2 'Shall I sell the old recordings, which takes a minute?' --or Yes --or No")
+    agent("hound ask e2 'Shall I sell the old recordings, which takes a minute?' --option Yes --option No")
     p.until(f"{CARDS}.length === 4")
     p.click(at)
     time.sleep(.3)

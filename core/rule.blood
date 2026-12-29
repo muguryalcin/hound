@@ -73,7 +73,7 @@ pub fn rules_skill() -> str {
         if all.len() < 2 { .Fine } else { .Broken("$${all[0].name} and $${all[1].name}") }
     }
 
-    Then: hound rule e48 one-thing --ask -w "a few words of the owner"
+    Then: hound rule e48 one-thing --ask -w "a few words of the owner's message"
     --tell says it, --ask wants a reason first, --stop doesn't start it. "project" for e48: everywhere.
     It is tried on all runs. Show the owner what it says. It needs their yes, and a changed file a new one.
     If something is None, say CantTell, never Fine.

@@ -76,7 +76,7 @@ test "parts are small enough for every agent and lose nothing" {
     let k = Packet.new(["one", long.clone(), std.text.repeat("x\n", 20_000)])
     for part in k.parts { assert part.len() <= PART && !part.is_empty() }
     assert std.text.join(k.parts, "").replace("\n", "") == "one$long${std.text.repeat("x", 20_000)}"
-    assert k.page("e1", 1)?.starts_with("one") && k.page("e1", 1)?.contains("hound read e1 --part 2, --part 3") && k.page("e1", 2)?.starts_with("e1, part 2 of ")
+    assert k.page("e1", 1)?.starts_with("e1, part 1 of ${k.parts.len()}\none") && Packet.new(["one"]).page("e1", 1)? == "one" && k.page("e1", 1)?.contains("hound read e1 --part 2, --part 3") && k.page("e1", 2)?.starts_with("e1, part 2 of ")
     assert (try k.page("e1", 0)).is_err() && (try k.page("e1", 99)).is_err()
 }
 

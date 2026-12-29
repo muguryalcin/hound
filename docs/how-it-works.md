@@ -125,6 +125,8 @@ which experiment was last worked on in each copy.
     saw: whether the run ended well and what changed since the run before. It never says that something is repaired.
   - Nothing that an agent answers counts as the owner's yes or no, also not a quote that hound can't find. After an agent's no, a comment
     of the owner is theirs again.
+    `--fixed last` is the last run of the experiment in this folder since the last word there. It has to have ended well, and if somebody
+    else can have run something there since, hound names the runs and refuses. In a copy "c1 or a helper" counts as one.
   - After two answers from each side it is the owner's turn, whatever was said last. `--fixed` is always possible.
   - A note of the owner stays until they take it back. What an agent answered with `--fixed` is only shown short, with `(done: q1.19)`.
 - **What somebody saw.** When an answer shows an agent the owner's words for the first time, hound writes that down as an
@@ -144,6 +146,8 @@ Commands travel as files, because files also work from inside a sandbox, where s
 2. The server takes one command after the other. A command waits a minute for its turn, or `HOUND_PATIENCE` seconds. It first writes down which runs have ended, so that a
    `done` right after a `run` knows how it went. The page puts its clicks into the same line, as the owner.
 3. `app` gathers what the command needs from outside: the changed code, a chat message, a file.
+   Before that a word that models type first, such as `hound search`, becomes ours. The table is `GUESSES` in `core/command.blood`, and only
+   what stands before `--` changes. The help shows one word for each thing. A guess that could write something else than was meant is refused.
 4. `core` decides. It gets the project and plain data, and returns the entries to write and the answer,
    or a refusal that says what to type instead.
 5. `app` writes the entries and sends the answer. What a run printed can have gigabytes, so for

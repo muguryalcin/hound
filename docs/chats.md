@@ -66,7 +66,7 @@ count more than words far apart. Names, settings, numbers and words of one or tw
 ## A reading
 
 hound starts no agents. One line is enough for whoever goes on, always the same, because what the author says about the work would
-change what a reader finds: "Go on with e48: type hound read e48 and do what it says." `hound wait` and `hound done` end with it.
+change what a reader finds: "Go on with e48: type hound read e48 and do what it says." `hound wait` and `hound done` end with it, and `hound answer` once no comment is left to repair.
 `hound read e48` says what is to do now and has what that needs. It is put together once, at the first part that somebody opens, so that no part moves while they read. The order of the parts is free. Part 1 opened again begins anew.
 
 | It stands | Who types it gets |

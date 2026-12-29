@@ -11,7 +11,8 @@ priv const LINES: u64 = 200
 /// The command with the files and runs of this moment in its texts, and what hound drew of them. So a post of an agent stays as
 /// it was, whichever command wrote it. None: numbers have to be read first.
 fn Server.posted(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> Option<(core.Command, str)> needs { Machine } fails { Refusal, core.Refusal } {
-    let (args, drew) = (call.args.clone(), "")
+    let (args, drew) = (core.in_our_words(call.args)?, "")
+    let typed = args.clone()
     // A list begins with a dash too, and after a new line it is no option.
     if c.takes_text() { for i in 0..args.len() { if args[i] == "-" { args[i] = "\n${call.text}" } } }
     if call.caller is .Some(_) && !(c is .Run | .Find) {
@@ -27,7 +28,7 @@ fn Server.posted(mut s: Server, mut p: Loaded, call: Call, c: core.Command) -> O
             }
         }
     }
-    .Some((if args == call.args { c.clone() } else { read_command(args)? }, drew))
+    .Some((if args == typed { c.clone() } else { read_command(args)? }, drew))
 }
 
 /// The piece with the print of its file, or the runs that are over, and which ones go on.

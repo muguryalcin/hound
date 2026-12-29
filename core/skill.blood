@@ -29,6 +29,7 @@ Open an experiment before you run something to learn something:
 Put the name in front of every program, short tests too. Tell your helpers the same:
    hound run e48 -- python train.py --names random
    For a long one add --bg, then hound wait r213
+   Both in one call: e=$$(hound new "..." -w "..." -u "...") && hound run $$e -- python train.py
    "changed" says what differs from the last run. Not meant? Stop.
 
 Write down each choice that the owner could notice, pay for or want otherwise. The rest goes into the commit:
@@ -44,7 +45,7 @@ YOUR TURN is a comment for you: hound answer e48.7 "No bird is in both training 
 A comment says what goes wrong and for whom, how to see it, the smallest fix:
    hound note train.py:41 "300 of 2,000 photos never count: those without a date are left out silently. Fix: stop with an error." --on e48
 A question to the owner says what each answer brings, what you would do, and what you do meanwhile. No code:
-   hound ask e48 "28 of 200 kinds of birds have under 5 photos, so their score is luck. Leave them out? The score gets steadier, but says nothing about rare birds. I would. Until you answer they stay in." --or "Leave them out" --or "Keep them"
+   hound ask e48 "28 of 200 kinds of birds have under 5 photos, so their score is luck. Leave them out? The score gets steadier, but says nothing about rare birds. I would. Until you answer they stay in." --option "Leave them out" --option "Keep them"
 A mistake: hound wrong r213 "64 birds are in both training and test"
 "check again": something under a result was wrong. Run again what it touches, then write a new result.
 Check or repair: tell a fresh agent "type hound read e48 and do what it says."

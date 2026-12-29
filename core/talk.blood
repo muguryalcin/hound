@@ -307,7 +307,7 @@ fn Project.check_answer(p: Project, by: By, on: Place, answer: str, fixes: bool)
     if !p.there(on) { fail no("there is no $on here") }
     let chain: Vec<u64> = if p.post_at(on) is .Some(n) { p.chain_of(n) } else { [] }
     if by is .Agent && (chain.is_empty() || !(p.entry(chain[0]).what is .Note | .Mark | .Answered) && p.is_handed(chain[0], chat) || is_verdict(p.chosen(on, answer))) {
-        fail no("only the owner answers this, or says just yes or no. Pass their words on: hound answer $on ${in_quotes(answer)} -w \"a few words of their message\". To comment: hound note $on \"...\"")
+        fail no("only the owner answers this, or says just yes or no. Pass their words on: hound answer $on ${in_quotes(answer)} -w \"$OWNERS_WORDS\". To comment: hound note $on \"...\"")
     }
     if answer.trim().is_empty() { fail no("say it in a sentence: hound answer $on \"...\"") }
     if fixes || chain.is_empty() || p.standing(chain).1.contains(chat) { return }

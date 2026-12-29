@@ -58,13 +58,20 @@ fn Loaded.read_lines(mut p: Loaded, id: core.Id) needs { Machine } {
     }
 }
 
-/// Keeps the file that somebody comments on, because later only this content tells which line was meant.
-fn Loaded.keep_line(mut p: Loaded, call: Call, by: core.Call, place: str) needs { Machine } fails { Refusal, std.sys.IoError } {
-    let .File { line, print, .. } = core.Place.parse(place) else { return }
-    let .Some(f) = by.files.get_cloned(0) else { return }
+/// Keeps the file that somebody comments on, because later only this content tells which line was meant, and says what stands there.
+fn Loaded.keep_line(mut p: Loaded, call: Call, by: core.Call, place: str) -> Option<str> needs { Machine } fails { Refusal, std.sys.IoError } {
+    let on = core.Place.parse(place)
+    if on is .Line { run, line } {
+        let screen = p.lines(run, line) ?? return .None
+        if screen.last() < line { fail Refusal { why: "$run printed only ${core.some(screen.last(), "line")}" } }
+        return .Some(screen.text(line, line)[0].clone())
+    }
+    let .File { line, print, .. } = on else { return .None }
+    let .Some(f) = by.files.get_cloned(0) else { return .None }
     if print.is_empty() { p.keep(f.path, call.top)? }
-    let last = (p.content(f.print) ?? fail Refusal { why: "hound didn't keep $place" }).lines().len()
-    if line > last { fail Refusal { why: "${f.path} has only ${core.some(last, "line")}" } }
+    let lines = (p.content(f.print) ?? fail Refusal { why: "hound didn't keep $place" }).lines()
+    if line > lines.len() { fail Refusal { why: "${f.path} has only ${core.some(lines.len(), "line")}" } }
+    if line == 0 { .None } else { .Some(lines[line - 1].clone()) }
 }
 
 /// What hound saw of a repair: how the run ended and what changed since the last one before the comment. Never that it is right.

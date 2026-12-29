@@ -84,7 +84,7 @@ pub fn Trip.script(t: Trip, aim: Aim, at: u64) -> str {
     "{\n${set}links() {\n:\n$links}\nsubmit() {\n$submit\n}\n$THERE} >&3 3>&-\n"
 }
 
-priv fn in_shell(words: Vec<str>) -> str { std.text.join([std.os.shell_quote(w) for w in words], " ") }
+fn in_shell(words: Vec<str>) -> str { std.text.join([std.os.shell_quote(w) for w in words], " ") }
 
 // Bash runs it there and answers on channel 3, because login files print what they like on the usual one. Only one can make the folder begun, so the job is started once.
 priv const THERE: str = r#"

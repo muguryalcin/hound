@@ -30,7 +30,7 @@ test "a mistake goes to the agent that works there, and its answer settles it fo
     d.runs("e1", "r3", "python train.py --drop none", 0)?
     assert d.type("answer e1.6 'read the right column' --fixed r9").starts_with("NO there is no r9 here")
     assert d.type("answer e1.6 x --fixed r3 --no").starts_with("NO it is either")
-    assert d.type("answer e1.6 'read the right column' --fixed r3") == "e1.9  answer on e1.6: fixed in r3: read the right column"
+    assert d.type("answer e1.6 'read the right column' --fixed r3") == "e1.9  answer on e1.6: fixed in r3: read the right column\ne1: repaired, not checked\nGo on with e1: type hound read e1 and do what it says."
     assert d.turns() == "r1:1 Nobody" && d.type("check") == "nothing new"
     assert d.as("c2", "check") == "NEWS\ne1.9  answer on e1.6: fixed in r3: read the right column   (claude c1)"
     // The reader can still say that it isn't.
@@ -268,7 +268,7 @@ test "whom the owner calls has the turn, and nobody else" {
 
 test "the owner chooses by number, by a click or in their own words" {
     let d = read_day()?
-    let ask = "ask e1 'Run it again on the old split? It takes an hour, I would do it.' --or 'Yes, run it' --or 'No, leave it'"
+    let ask = "ask e1 'Run it again on the old split? It takes an hour, I would do it.' --option 'Yes, run it' --option 'No, leave it'"
     assert !d.type(ask).contains("missing")
     assert d.type("show e1").contains("I would do it.  1) Yes, run it  2) No, leave it") && d.as("", "").contains("  2) No, leave it")
     assert d.type("answer e1.6 2 -w 'the second'").contains("answer on e1.6: No, leave it")
@@ -286,7 +286,7 @@ test "a called agent can choose, but no way to type a choice says just yes or no
     for (typed, read) in [("1", "yes"), ("2", "no"), ("Yes", "yes"), ("no", "no")] {
         let d = read_day()?
         worked(d.as("c2", "tag project birds"))?
-        worked(d.as("c1", "ask e1 'May I delete the old split?' --or Yes --or No"))?
+        worked(d.as("c1", "ask e1 'May I delete the old split?' --option Yes --option No"))?
         worked(d.as("", "note e1.6 '@c2 what do you think?'"))?
         for word in ["1", "2", "' 01 '", "yes", "no", "Yes", "NO", "1 --no", "2 --fixed r1"] { assert d.as("c2", "answer e1.6 $word").starts_with("NO only the owner answers this") }
         assert d.type("answer e1.6 '1, it is quick'").contains("answer on e1.6: 1, it is quick")
@@ -295,7 +295,7 @@ test "a called agent can choose, but no way to type a choice says just yes or no
     for (typed, read) in [("1", "Yes, run it"), ("'No, leave it'", "No, leave it")] {
         let d = read_day()?
         worked(d.as("c2", "tag project birds"))?
-        worked(d.as("c1", "ask e1 'Run it again?' --or 'Yes, run it' --or 'No, leave it'"))?
+        worked(d.as("c1", "ask e1 'Run it again?' --option 'Yes, run it' --option 'No, leave it'"))?
         worked(d.as("", "note e1.6 '@c2 what do you think?'"))?
         assert d.as("c2", "answer e1.6 $typed").contains("answer on e1.6: $read")
     }
@@ -305,9 +305,9 @@ test "a question says once what it lacks, and odd choices are refused" {
     let d = read_day()?
     let said = d.type("ask e1 'which split?'")
     assert said.contains("missing: answers to click") && said.contains("And what a yes does") && said.contains("hound undo e1.6")
-    assert !d.type("ask e1 'which split?' --or old --or new").contains("answers to click")
-    for odd in ["--or a", "--or a --or a", "--or a --or ''", "--or a --or b --or c --or d --or e"] { assert d.type("ask e1 what $odd").starts_with("NO give two to four") }
-    for odd in ["--or 10 --or 20", "--or none --or 0.5"] { assert d.type("ask e1 what $odd").starts_with("NO a choice can't be only a number") }
+    assert !d.type("ask e1 'which split?' --option old --option new").contains("answers to click")
+    for odd in ["--option a", "--option a --option a", "--option a --option ''", "--option a --option b --option c --option d --option e"] { assert d.type("ask e1 what $odd").starts_with("NO give two to four") }
+    for odd in ["--option 10 --option 20", "--option none --option 0.5"] { assert d.type("ask e1 what $odd").starts_with("NO a choice can't be only a number") }
 }
 
 test "after an answer hound names what that agent began there next" {
@@ -384,7 +384,7 @@ test "a number answers only a question that has this choice or none at all" {
     let d = day()?
     d.did("note e1 'the photos are the same'")?
     let note = d.project.name(d.project.entries.len())
-    d.did("ask e1 'rare birds?' --or 'Leave them out' --or 'Keep them'")?
+    d.did("ask e1 'rare birds?' --option 'Leave them out' --option 'Keep them'")?
     let asked = d.project.name(d.project.waiting()[0])
     assert d.as("", "answer $note 2").starts_with("NO $note has no choices")
     for n in [0u64, 3] { assert d.type("answer $asked $n") == "NO $asked has no choice $n, only  1) Leave them out  2) Keep them" }
@@ -392,7 +392,61 @@ test "a number answers only a question that has this choice or none at all" {
     assert !d.as("c1", "show waiting").contains("to answer")
     // The command that a refusal names can be typed as it is.
     assert d.type("answer $asked 'Keep them'").contains("hound answer $asked \"Keep them\" -w ") && d.type("answer $asked '5 $'").contains("hound answer $asked \"...\" -w ")
-    assert d.as("", "answer $asked 2").ends_with("Keep them")
+    assert d.as("", "answer $asked 2").contains(": Keep them\n")
     worked(d.as("c1", "ask e1 'how many epochs?'"))?
-    assert d.as("", "answer ${d.project.name(d.project.waiting()[0])} 3").ends_with(": 3") && d.type("show waiting") == "nothing waits for the owner"
+    assert d.as("", "answer ${d.project.name(d.project.waiting()[0])} 3").contains(": 3\n") && d.type("show waiting") == "nothing waits for the owner"
+}
+
+priv fn by_name(who: str) -> By { By.Agent { chat: Id.parse(who.replace("?", "")) ?? Id.project(), unsure: who.ends_with("?") } }
+
+/// A run of e1 that a chat started in a folder. Without a code it goes on.
+priv fn Desk.tried_by(mut d: Desk, run: u64, who: str, copy: str = "", code: Option<u8> = .Some(0)) fails { Misfit } {
+    let (n, id) = (d.project.entries.len() + 1, Id.new(.Run, run))
+    d.project.add(Entry { n, at: d.now(), thread: Id.new(.Experiment, 1), by: by_name(who), what: .Started { id: id.clone(), run: Start { command: ["x"], host: "mac", code: "", copy: copy.clone() } } })?
+    if code is .Some(end) { d.project.add(Entry { n: n + 1, at: d.now(), thread: id, by: .Hound, what: .Ended { how: .Code(end), ms: 1, files: .All } })? }
+}
+
+/// The run that `--fixed last` finds for e1.6 when this one types it, or why none.
+priv fn Desk.last(d: Desk, copy: str = "", own: Vec<u64> = [], who: str = "c1") -> str {
+    let typed = Command.Answer { place: "e1.6", answer: .Some("x"), fixed: .Some("last"), no: false, said: Said { words: [] } }
+    try { if d.project.with_last_run(Call { own: own.clone(), by: by_name(who), ..d.call() }, typed, copy)? is .Answer { fixed: .Some(run), .. } { run.clone() } else { "" } } catch { Refusal { say } => "NO $say" }
+}
+
+test "--fixed last is the last run here since the last word, if it ended well and nobody else can have run something" {
+    let d = read_day()?
+    worked(d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71"))?
+    assert d.last().starts_with("NO no run of e1 began in this folder since e1.6.")
+    d.tried_by(11, "c1")?
+    d.tried_by(12, "c2", "/copy")?
+    d.tried_by(13, "c1")?
+    assert d.last() == "r13" && d.last("/copy", [], "c2") == "r12" && d.last("/other").starts_with("NO no run")
+    // An objection asks for a new one.
+    worked(d.as("c1", "answer e1.6 'it is 3 now' --fixed r13"))?
+    worked(d.as("c2", "answer e1.6 'it still says 0.71'"))?
+    assert d.last().starts_with("NO no run")
+    d.tried_by(14, "c1")?
+    d.tried_by(15, "c1", "", .Some(1))?
+    assert d.last().starts_with("NO the last run of e1 here, r15, failed with 1.")
+    d.tried_by(16, "c1", "", .None)?
+    assert d.last().starts_with("NO the last run of e1 here, r16, goes on.")
+    d.tried_by(17, "c2")?
+    assert d.last().contains(": r14 (you), r15 (you), r16 (you), r17 (codex c2). Name")
+}
+
+test "--fixed last never takes the run of somebody else, or of somebody who can be another helper" {
+    let d = read_day()?
+    worked(d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71"))?
+    d.tried_by(10, "c1?")?
+    let first = d.project.entries.len() - 1
+    for who in ["c1", "c1?", "c2"] { assert d.last("", [], who).contains(": r10 (claude c1 or a helper). Name the one that repaired it: --fixed RUN") }
+    // From this copy both are taken as the one helper that works there, but only for itself.
+    d.tried_by(11, "c1?")?
+    assert d.last("", [first, first + 2], "c1?") == "r11" && d.last("", [first], "c1?").starts_with("NO ") && d.last("", [first, first + 2]).starts_with("NO ")
+    // Its log can tell later which helper of c1 ran one of them.
+    d.keep(.Met { id: Id.new(.Chat, 3), program: "claude", session: "agent-7", parent: .Some(Id.new(.Chat, 1)) })?
+    d.tried_by(12, "c3")?
+    let named = d.project.entries.len() - 1
+    assert d.last("", [first, first + 2, named], "c1?") == "r12" && d.last("", [first, first + 2], "c1?").starts_with("NO ") && d.last("", [first, first + 2, named]).starts_with("NO ")
+    d.tried_by(13, "c2")?
+    for who in ["c1", "c1?", "c2"] { assert d.last("", [first, first + 2, named, named + 2], who).contains(", r13 (") }
 }

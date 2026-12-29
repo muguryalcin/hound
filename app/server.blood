@@ -314,7 +314,8 @@ priv fn Server.answer(mut s: Server, l: Letter) -> Reply needs { Machine } fails
     let asked = std.json.decode<Request>(l.text) catch {
         _ => fail other_version()
     }
-    let c = read_command(asked.args)?
+    // The log of the chat has the words as they were typed, so they stay in the call.
+    let c = read_command(core.in_our_words(asked.args) catch { core.Refusal { say } => fail Refusal { why: say } })?
     let fenced = l.folder != "${s.home}/mail"
     if !fenced && find_top(asked.dir, [".hound/project.json"])? is .None {
         if c is .Overview { return .Now(Answer { code: 0, out: "${s.all_projects()?}\n" }) }
@@ -344,7 +345,7 @@ fn Server.obey(mut s: Server, name: str, call: Call, c: core.Command) -> Reply n
     let reply = try {
         if s.posted(mut p, now, c)? is .Some((kept, drew)) {
             let reply = s.run(mut p, now, kept)?
-            match reply { .Now(answer) if answer.code == 0 => Reply.Now(Answer { out: "$drew${answer.out}", ..answer.clone() }), _ => reply }
+            match reply { .Now(answer) if answer.code == 0 => Reply.Now(Answer { err: "$drew${answer.err}", ..answer.clone() }), _ => reply }
         } else { Reply.Later }
     } catch {
         Refusal { why } | core.Refusal { say: why } | core.Misfit { why, .. } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
