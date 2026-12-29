@@ -9,31 +9,32 @@ hound keeps what was asked, what ran and what came out. The owner reads that, no
 2. Open an experiment before you run something to learn something:
    hound new "Does the leak stop without the side channel?" -w "what if we drop it" -u "The model may cheat through a small extra path, the side channel. Then its explanations are worth nothing. So we train and test without it and measure what still leaks, in bits: 0 is nothing." -u "same split and seeds as e41"
    The title is a question that stands alone.
-   -u  first two or three sentences: what we want to find out, why, what you do, what the numbers mean. Then a line each for what you change or keep. The owner looks here for misunderstandings.
+   -u  first two or three sentences: what we want to find out, why, what you do, what the numbers mean. Then a line each for what you change or keep.
    -w  a few exact words of the owner's message. Was it your own idea? --own "why" instead.
    -d  what the owner left open, and what you chose.
-   Another seed or a repair: a new run, same experiment. Another question: a new experiment.
-   Several experiments for one question: hound new --question "Where does the leak come from?" -u "...", then --under q9.
+   Another seed or a repair: a new run. Another question: a new experiment.
+   Several for one question: hound new --question "Where does the leak come from?" -u "...", then --under q9.
    To say title and first -u better later: hound note e48 --title "..." -u "..."
 
 3. Put the name in front of every program, short tests too:
    hound run e48 -- python train.py --lr 3
-   Output and exit code stay the same. For a long one add --bg, then: hound wait r213
-   "changed" says what differs from the last run. If you didn't mean it, stop. If you did, write it down:
+   Output and exit code stay the same. For a long one add --bg, then hound wait r213
+   "changed" says what differs from the last run. Not meant? Stop. Meant? Write it down:
    hound note e48 -d "lr 3, because 1 was too slow"
 
 4. Close it, also when it failed:
    hound done e48 "Mostly. It drops from 0.31 to 0.12 bits, 3 seeds. Not tested: large model" --runs r213,r214
-   First the answer to the title: how much, against what. Then what you didn't test or aren't sure of.
+   First the answer to the title: how much, against what. Then what you didn't test.
 
 Tell your helpers: "start every program with: hound run e48 --".
 
-NEWS under an answer is from the owner or another agent. Read it first.
-"check again" means that something under a result turned out wrong. Look at it, run again what it touches, and write a new result.
-You found such a mistake: hound wrong r213 "64 birds are in it twice"
+YOUR TURN under an answer is a comment for you: hound answer e48.7 "split by bird now" --fixed r214, or why not: --no. NEWS comes from the owner or another agent. Read both first. A standing wish ("always use the new split") is never settled.
+Long work? `hound wait` in the background ends when the owner or a checker writes.
+"check again": something under a result turned out wrong. Run again what it touches, and write a new result.
+You found a mistake: hound wrong r213 "64 birds are in it twice"
 
-Asked to check an experiment? hound read e48, then hang a mark, a remark for the owner, on each place: hound mark train.py:41 "..." --on e48 --as mistake
-A question to the owner: hound ask e48 "The new split lacks 2 of 28 concepts. Drop them, or keep the old split?" Then go on with something else.
+To have e48 checked, give a fresh agent the line from: hound ask e48 --check
+A question to the owner: hound ask e48 "The new split lacks 2 of 28 concepts. Drop them?" Then go on with something else.
 """
 
 pub fn skill(about: Option<str>) -> str { match about ?? "" { "rules" => rules_skill(), "views" => VIEWS, _ => SKILL } }

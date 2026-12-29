@@ -14,7 +14,7 @@ test "a rule holds once the owner said yes to what it does, and a changed one ne
     assert d.type("show waiting").contains("rule: committed, reason. \"commit first\" fine 2, broken 0")
     // The owner's words that hound can't find are only a quote, so the proposal stays.
     let quote = Call { by: .Agent { chat: Id.new(.Chat, 1) }, now: d.now(), zone: 0, words: [Words { by: .Quoted { chat: Id.new(.Chat, 1), said: "yes" }, text: "yes" }], files: [], heard: 0 }
-    assert d.project.answer(quote, place, "yes")?.contains("It doesn't hold yet")
+    assert d.project.answer(quote, place, "yes", .None, false)?.contains("It doesn't hold yet")
     assert d.project.rules(e1).is_empty() && d.type("show waiting").contains("rule: committed")
     let _ = d.type("answer $place yes -w yes")
     assert d.project.rules(e1).map { r => r.1.clone() } == ["aa"]

@@ -104,11 +104,13 @@ pub fn Project.packet(p: Project, call: Call, id: Id, runs: Vec<Seen>, later: Ve
     let before = blocks.len()
     let around = p.path(id)
     around.reverse()
+    let kept = p.kept_from(call.by, id)
     for t in around {
         for n in p.posts(t) {
+            if kept.contains(n) { continue }
             let e = p.entry(n)
             let own = e.by.is_owner() || e.by is .Quoted
-            if e.what is .Asked && t != Id.project() || t == id && (e.what is .Asks | .Answered || own && e.what is .Note) { blocks.push(p.in_full(call, n)) }
+            if e.what is .Asked && t != Id.project() || t == id && (e.what is .Asks || own && e.what is .Note | .Answered) { blocks.push(p.in_full(call, n)) }
         }
     }
     for n in p.holding(id) { if !(p.entry(n).what is .View) { blocks.push("${p.in_full(call, n)}${if p.entry(n).what is .Limit { ", ${p.use_of(n, call.now)}" } else { "" }}") } }
@@ -134,7 +136,7 @@ pub fn Project.packet(p: Project, call: Call, id: Id, runs: Vec<Seen>, later: Ve
         outputs.push(if s.printed is .None { "its output is gone, or too long to show" } else if lines.is_empty() { "it printed nothing" } else { "it printed\n$text" })
     }
 
-    blocks.push(p.facts(id, runs, later, missing, cut))
+    blocks.push(p.facts(call, id, runs, later, missing, cut))
     blocks.push("\nCODE CHANGES")
     let (none, cut_files) = (blocks.len(), 0u64)
     for s in runs {
@@ -193,7 +195,7 @@ priv fn Project.in_full(p: Project, call: Call, n: u64) -> str {
 }
 
 /// What hound knows by itself.
-priv fn Project.facts(p: Project, id: Id, runs: Vec<Seen>, later: Vec<Change>, missing: Vec<Id>, cut: Vec<Id>) -> str {
+priv fn Project.facts(p: Project, call: Call, id: Id, runs: Vec<Seen>, later: Vec<Change>, missing: Vec<Id>, cut: Vec<Id>) -> str {
     let out = Lines.new("\nFACTS FROM HOUND")
     let bare = out.text.len()
     let result = p.result(id)
@@ -215,7 +217,9 @@ priv fn Project.facts(p: Project, id: Id, runs: Vec<Seen>, later: Vec<Change>, m
     for c in missing { out.add("no chat", "hound didn't keep ${p.who(.Agent { chat: c.clone() }, .Hound)}, so what its agent did without hound is unknown") }
     p.say_grounds(id, 0, mut out)
     p.say_used(id, mut out)
-    for n in p.posts(id) { if p.entry(n).what is .Mark { out.add("mark", p.tells(n)) } }
+    let kept = p.kept_from(call.by, id)
+    for n in p.posts(id) { if p.entry(n).what is .Mark && !kept.contains(n) { out.add("mark", p.point(call, n)) } }
+    if kept.len() > 0 { out.add("kept back", "marks of others that nobody has settled, until you are done") }
     if out.text.len() == bare { out.text.push("\nnothing unusual") }
     out.text
 }
@@ -240,6 +244,16 @@ pub fn Project.runs_of(p: Project, id: Id) -> Vec<Id> {
 /// something to check it.
 pub fn Project.workers(p: Project, id: Id) -> Vec<Id> {
     let chats: Vec<Id> = []
+    for (_, chat) in p.worked(id) { if !chats.contains(chat) { chats.push(chat.clone()) } }
+    chats
+}
+
+/// Every piece of work on a thread and who did it.
+fn Project.worked(p: Project, id: Id) -> Vec<(u64, Id)> {
+    let done: Vec<(u64, Id)> = []
+    // When each reader began.
+    let read: Map<Id, u64> = Map.new()
+    for n in p.posts(id) { if p.entry(n).what is .Read { part: 1, .. } && p.entry(n).by.chat() is .Some(chat) && !read.contains(chat) { read.insert(chat, n) } }
     let all = p.within(id)
     all.push(id.clone())
     for t in all {
@@ -249,22 +263,22 @@ pub fn Project.workers(p: Project, id: Id) -> Vec<Id> {
         for n in posts {
             let by = p.entry(n).by
             let .Some(chat) = by.chat() else { continue }
-            if p.entry(n).what is .Started && p.readings(id, by).any({ r => r.first < n }) || chats.contains(chat) { continue }
-            chats.push(chat)
+            if p.entry(n).what is .Started && read.get_cloned(chat) is .Some(began) && began < n { continue }
+            done.push((n, chat))
         }
     }
-    chats
+    done
 }
 
 fn Project.has_worked(p: Project, by: By, id: Id) -> bool { if by.chat() is .Some(chat) { p.workers(id).contains(chat) } else { false } }
 
 /// One reading: the entry it began with, the last time that the reader began at part 1, and its end, or 0.
 @derive(Copy)
-priv struct Reading { first: u64, begun: u64, end: u64 }
+struct Reading { first: u64, begun: u64, end: u64 }
 
 /// All readings of one reader, the oldest first. Beginning again without an end is still the same one, or
 /// it would be a way to get more marks in front of the owner.
-priv fn Project.readings(p: Project, id: Id, by: By) -> Vec<Reading> {
+fn Project.readings(p: Project, id: Id, by: By) -> Vec<Reading> {
     let all: Vec<Reading> = []
     for n in p.posts(id) {
         if p.entry(n).by != by { continue }
@@ -292,7 +306,7 @@ pub fn Project.read_part(mut p: Project, call: Call, id: Id, part: u64, k: Packe
     let _ = p.write(call, call.by, id, .Read { part, of: k.parts.len(), cut: if part == 1 { k.cut.clone() } else { [] }, cut_files: if part == 1 { k.cut_files } else { 0 } })?
 }
 
-priv fn Project.is_reading(p: Project, id: Id, by: By) -> bool { p.readings(id, by).any { r => r.end == 0 } }
+fn Project.is_reading(p: Project, id: Id, by: By) -> bool { p.readings(id, by).any { r => r.end == 0 } }
 
 pub fn Project.end_reading(mut p: Project, call: Call, id: Id) -> str fails { Refusal } {
     let .Some(r) = p.readings(id, call.by).find { r => r.end == 0 } else { fail no("you aren't reading $id. Begin with: hound read $id") }
@@ -300,14 +314,14 @@ pub fn Project.end_reading(mut p: Project, call: Call, id: Id) -> str fails { Re
     let opened = p.opened_parts(id, call.by, r.begun)
     for part in 1..=of { if !opened.contains(part) { fail no("part $part of $of is still unread: hound read $id --part $part") } }
     let n = p.write(call, call.by, id, .ReadEnd)?
-    "read by ${p.text(n)}"
+    "read by ${p.text(n)}${if p.posts(id).any({ m => p.entry(m).by == call.by && p.asks(m) }) { "\nAnswers to your marks come with your next hound command. To wait for them: hound wait $id" } else { "" }}"
 }
 
 /// Entries that only count for the text of another one: every part but the first, and the first once the
 /// reading has an end.
 pub fn Project.is_step(p: Project, n: u64) -> bool {
     let e = p.entry(n)
-    e.what is .Read && (e.thread.kind() == .Run || !p.readings(e.thread, e.by).any({ r => r.first == n && r.end == 0 }))
+    e.what is .Heard || e.what is .Read && (e.thread.kind() == .Run || !p.readings(e.thread, e.by).any({ r => r.first == n && r.end == 0 }))
 }
 
 /// What a reader opened, never whether it is right.

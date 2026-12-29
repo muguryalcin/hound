@@ -1,4 +1,4 @@
-/// Marks: few, each with a proof, and only the most important one in front of the owner.
+/// Marks: few, each with a proof, and answered by whoever works there.
 namespace core
 
 priv const MOST_MARKS: u64 = 5
@@ -41,7 +41,7 @@ pub fn Project.mark(mut p: Project, call: Call, place: str, text: str, on: Optio
         }
     }
     let n = p.write(call, call.by, id, .Mark { sign, on: to.clone(), text: text.trim() })?
-    let where = if call.by == .Owner { "" } else if p.is_first_mark(n) { ". The owner sees it first" } else { ". It stays in the thread, only the first mark of a reading waits for the owner" }
+    let where = match sign { _ if call.by == .Owner => "", .Decision => ". The owner decides", .Look => ". It stays in the thread", _ => ". Whoever works on $id answers it" }
     "${p.name(n)}  $kind on ${to.brief()}$where"
 }
 
@@ -119,14 +119,8 @@ priv fn Project.asked_of(p: Project, id: Id) -> Vec<str> {
     all
 }
 
-/// Whether an entry is a mark that wants something of the owner.
+/// Whether an entry is a mark that points at something, and not one that says it was checked.
 pub fn Project.asks(p: Project, n: u64) -> bool { p.entry(n).what is .Mark { sign: .Mistake | .Decision | .Request | .Look, .. } }
-
-/// Only the first mark of a reading waits for the owner.
-fn Project.is_first_mark(p: Project, n: u64) -> bool {
-    let e = p.entry(n)
-    !p.posts(e.thread).any({ m => m < n && p.asks(m) && p.entry(m).by == e.by && p.is_same_reading(m, n) })
-}
 
 /// How the owner answered marks, by kind. It says which kinds are worth reading.
 fn Project.mark_counts(p: Project) -> str {
@@ -137,7 +131,7 @@ fn Project.mark_counts(p: Project) -> str {
             for n in p.posts(t.id) {
                 if !(p.entry(n).what is .Mark { sign: s, .. } && s == sign) { continue }
                 let last: Option<bool> = .None
-                for m in p.posts(t.id) { if p.entry(m).what is .Answered { on, yes: .Some(yes), .. } && on == p.name(n) { last = .Some(yes) } }
+                for m in p.posts(t.id) { if p.entry(m).what is .Answered { on, yes: .Some(yes), .. } && !(p.entry(m).by is .Agent) && on == p.name(n) { last = .Some(yes) } }
                 if last is .Some(yes) { if yes { useful += 1 } else { not += 1 } }
             }
         }

@@ -1,0 +1,55 @@
+/// What comments need from outside of the record: files as they are now, and what a repair changed.
+namespace app
+
+/// More files, or longer ones, would hold up everybody else.
+priv const MOST_FILES: u64 = 6
+priv const LONGEST: u64 = 4_194_304
+
+/// What became of the lines that these comments point at: the place, and ` (now line 44)` or nothing.
+fn Loaded.moved(mut p: Loaded, top: str, comments: Vec<u64>) -> Vec<(str, str)> needs { Machine } {
+    let all: Vec<(str, str)> = []
+    for n in comments {
+        for on in p.project.entry(n).what.places() {
+            let .File { path, line, print } = on else { continue }
+            if print.is_empty() || all.len() == MOST_FILES { continue }
+            p.open_code() ?? ()
+            let size = if (try std.sys.Fs.stat("$top/$path")) is .Ok(s) { s.len } else { all.push(("$on", " (the file is gone)")); continue }
+            let old: Option<str> = if size > LONGEST { .None } else { p.content(print) }
+            let now = if old is .None { "" } else { std.text.from_utf8_lossy(std.sys.Fs.read("$top/$path") ?? []) }
+            all.push(("$on", if old is .Some(was) { core.line_now(was, now, line) } else { " (not compared with now)" }))
+        }
+    }
+    all
+}
+
+/// Keeps the file that somebody comments on, because later only this content tells which line was meant.
+fn Loaded.keep_line(mut p: Loaded, call: Call, by: core.Call, place: str) needs { Machine } fails { Refusal, std.sys.IoError } {
+    let .File { line, print, .. } = core.Place.parse(place) else { return }
+    let .Some(f) = by.files.get_cloned(0) else { return }
+    if print.is_empty() { p.keep(f.path, call.top)? }
+    let last = (p.content(f.print) ?? fail Refusal { why: "hound didn't keep $place" }).lines().len()
+    if line > last { fail Refusal { why: "${f.path} has only ${core.some(last, "line")}" } }
+}
+
+/// What hound saw of a repair: how the run ended and what changed since the last one before the comment. Never that it is right.
+fn Loaded.saw(mut p: Loaded, top: str, place: str, repair: str) -> str needs { Machine } {
+    let (on, by) = (core.Place.parse(place), core.Place.parse(repair))
+    if !p.project.there(on) || !p.project.there(by) { return "" }
+    let comment = p.project.chain_of(p.project.post_at(on) ?? return "")[0]
+    let at = if by is .Whole { id } { p.project.thread(id).opened } else { p.project.post_at(by) ?? return "" }
+    let seen: Vec<str> = if at < comment { ["$repair is older than this"] } else { [] }
+    if by is .Whole { id: run } && run.kind() == .Run {
+        seen.push("$run ${core.said(p.project.state(run))}")
+        p.open_code() ?? ()
+        p.know_writers()
+        let to = p.project.thread(run).parent
+        let before = p.project.runs_of(to).filter { r => r != run && p.project.thread(r).opened < comment && core.script(p.project.started(r).command) == core.script(p.project.started(run).command) }
+        if before.try_pop() is .Some(old) {
+            let edits = p.edits(run, old, top)
+            let rows = ["$name $change" for (name, change, _) in p.project.told(to, run, old, edits.clone() ?? core.Edits {})]
+            if rows.is_empty() { rows.push(if edits is .None { "no saved code to compare" } else { "nothing changed since $old" }) }
+            seen.push(core.short(std.text.join(rows, ", "), 200))
+        }
+    }
+    std.text.join(seen, ", ")
+}

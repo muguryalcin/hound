@@ -326,7 +326,7 @@ fn Server.obey(mut s: Server, name: str, call: Call, c: core.Command) -> Reply n
         Refusal { why } | core.Refusal { say: why } | core.Misfit { why, .. } => Reply.Now(Answer { code: 1, err: "hound: $why\n" })
         std.sys.IoError { path, kind } => Reply.Now(Answer { code: 1, err: "hound: ${io_text(path, kind)}\n" })
     }
-    if !(reply is .Begun || reply is .Now(answer) && answer.code == 0) { p.project.rewind(before) }
+    if !(reply is .Begun || reply is .Now(answer) && (answer.code == 0 || c is .Wait)) { p.project.rewind(before) }
     p.flush() catch {
         std.sys.IoError { path, kind } => fail Refusal { why: "nothing was recorded. ${io_text(path, kind)}" }
         e => fail e

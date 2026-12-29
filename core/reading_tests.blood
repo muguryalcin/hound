@@ -1,29 +1,29 @@
 namespace core
 
 /// e1 of the usual day, made by claude c1, with a result. codex c2 is about to read it.
-priv fn read_day() -> Desk fails { Misfit } {
+fn read_day() -> Desk fails { Misfit } {
     let d = day()?
     let _ = d.type("done e1 'The leak drops to 0.12 bits' --runs r1")
     d.chat = "c2"
     d
 }
 
-priv fn Desk.call(d: Desk) -> Call {
+fn Desk.call(d: Desk) -> Call {
     let by = if Id.parse(d.chat) is .Some(chat) { By.Agent { chat } } else { By.Owner }
     Call { by, now: d.now(), zone: 180, words: [], files: [], heard: 0 }
 }
 
 priv fn seen(run: str, printed: str) -> Seen { Seen { run: Id.parse(run) ?? Id.project(), since: .None, printed: .Some(printed.clone()) } }
 
-priv fn Desk.packet(d: Desk, runs: Vec<Seen>) -> Packet { d.project.packet(d.call(), Id.new(.Experiment, 1), runs, [], [Id.new(.Chat, 1)]) }
+fn Desk.packet(d: Desk, runs: Vec<Seen>) -> Packet { d.project.packet(d.call(), Id.new(.Experiment, 1), runs, [], [Id.new(.Chat, 1)]) }
 
 /// Opens every part of e1.
-priv fn Desk.reads(mut d: Desk) fails { Refusal } { d.project.read_part(d.call(), Id.new(.Experiment, 1), 1, Packet { parts: ["x"], cut: [Id.new(.Run, 2)] })? }
+fn Desk.reads(mut d: Desk) fails { Refusal } { d.project.read_part(d.call(), Id.new(.Experiment, 1), 1, Packet { parts: ["x"], cut: [Id.new(.Run, 2)] })? }
 
-priv fn Desk.ends(mut d: Desk) -> str { d.project.end_reading(d.call(), Id.new(.Experiment, 1)) catch { Refusal { say } => "NO $say" } }
+fn Desk.ends(mut d: Desk) -> str { d.project.end_reading(d.call(), Id.new(.Experiment, 1)) catch { Refusal { say } => "NO $say" } }
 
 /// A mark on e1. `says` is what hound kept of the place.
-priv fn Desk.mark(mut d: Desk, place: str, text: str, kind: str, says: str) -> str {
+fn Desk.mark(mut d: Desk, place: str, text: str, kind: str, says: str) -> str {
     let on = match Place.parse(place) { .File { path, .. } => Place.File { path: path.clone(), line: 0, print: std.text.repeat("ab", 20) }, on => on.clone() }
     let held: Vec<Held> = if says.is_empty() { [] } else { [Held { place: on, text: says.clone() }] }
     d.project.mark(d.call(), place, text, .Some("e1"), kind, held) catch { Refusal { say } => "NO $say" }
@@ -91,9 +91,9 @@ test "a mark has to quote its place" {
     assert d.mark("e1.4", "It says \"0.71\"", "wrong", "").starts_with("NO wrong is no kind of mark")
     assert d.mark("e1.9", "It says \"0.71\"", "mistake", "").starts_with("NO e1 has ")
     assert d.mark("r1:2", "\"loss 0.71\" ${std.text.repeat("word ", 34)}", "mistake", "a\nloss 0.71").starts_with("NO a mark has at most 35 words, and this one has 36")
-    assert d.mark("r1:2", "It says \"loss  0.71\"", "mistake", "a\nloss 0.71") == "e1.6  mistake on r1:2. The owner sees it first"
+    assert d.mark("r1:2", "It says \"loss  0.71\"", "mistake", "a\nloss 0.71") == "e1.6  mistake on r1:2. Whoever works on e1 answers it"
     assert d.mark("train.py:1", "It has \"lr = 3\"", "decision", "lr = 3").contains("decision on train.py:1@abab")
-    assert d.mark("r1", "It ran with \"--drop all\"", "mistake", "x").contains("on r1. It stays in the thread")
+    assert d.mark("r1", "It ran with \"--drop all\"", "mistake", "x").contains("on r1. Whoever works on e1 answers it")
 }
 
 test "a request needs the words that it breaks" {
@@ -112,13 +112,12 @@ test "few marks: five, one look, and never on the own work" {
     assert d.mark("r1:1", one, "mistake", "0.71") == "NO you have left this mark already"
     for i in 0..4 { assert d.mark("r1:1", "$one $i", "mistake", "0.71").starts_with("e1.") }
     assert d.mark("r1:1", "$one 9", "mistake", "0.71").starts_with("NO you have left 5 marks on e1")
-    assert d.type("show waiting") == "e1.6  look on r1:1: It says \"0.71\""
+    assert d.type("show waiting") == "nothing waits for the owner"
     d.chat = "c1"
     assert d.mark("r1:1", one, "mistake", "0.71").starts_with("NO this chat worked on e1")
     assert d.mark("e1", "I ran it twice", "checked", "") == "e1.11  checked e1.5"
     d.chat = ""
     assert d.mark("r1:1", "this looks odd", "mistake", "0.71") == "e1.12  mistake on r1:1"
-    assert d.project.waiting().len() == 1
 }
 
 test "a reading says what was opened, and never that it is fine" {
@@ -128,15 +127,15 @@ test "a reading says what was opened, and never that it is fine" {
     assert d.type("show e1").contains("read by     codex c2: not finished, 1 of 1 part opened")
     let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
     d.reads()?
-    assert d.mark("r1:1", "It chose \"0.71\"", "decision", "0.71").contains("It stays in the thread")
-    assert d.ends() == "read by codex c2: 2 of 2 runs opened, 1 output cut, 2 marks"
+    assert d.mark("r1:1", "It chose \"0.71\"", "decision", "0.71").contains("The owner decides")
+    assert d.ends() == "read by codex c2: 2 of 2 runs opened, 1 output cut, 2 marks\nAnswers to your marks come with your next hound command. To wait for them: hound wait e1"
     d.runs("e1", "r3", "python more.py", 0)?
     let show = d.type("show e1")
     assert show.contains("codex c2: 2 of 3 runs opened, 1 output cut, 2 marks") && !show.contains("not finished")
     d.reads()?
     d.project.read_part(d.call(), Id.new(.Run, 2), 1, Packet { parts: ["x"] })?
-    assert d.ends() == "read by codex c2: 3 of 3 runs opened, no marks"
-    assert d.mark("r1:1", "Again \"0.71\"", "mistake", "0.71").contains("The owner sees it first")
+    assert d.ends().starts_with("read by codex c2: 3 of 3 runs opened, no marks")
+    assert d.mark("r1:1", "Again \"0.71\"", "mistake", "0.71").contains("answers it")
 }
 
 test "a reading with unread parts can't be closed" {
@@ -154,7 +153,6 @@ test "the owner says which marks were useful" {
     let d = read_day()?
     for (text, kind) in [("one \"0.71\"", "mistake"), ("two \"0.71\"", "mistake"), ("\"0.71\"", "look")] { let _ = d.mark("r1:1", text, kind, "0.71") }
     d.chat = ""
-    assert d.type("answer e1.6 maybe") == "NO e1.6 is a mark: yes if it was useful, no if not"
     for line in ["answer e1.6 yes", "answer e1.7 yes", "answer e1.7 no", "answer e1.8 no"] { let _ = d.type(line) }
     assert d.type("show waiting") == "nothing waits for the owner\n\nmarks so far: mistake 1 useful, 1 not. look 0 useful, 1 not"
 }

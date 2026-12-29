@@ -21,6 +21,8 @@ Use these words in code, commands and texts, and no others for the same things.
 | owner | the one person whose words count. Only what they typed or clicked is theirs |
 | agent | a program such as Claude Code that works for the owner. A chat, `c5`, is one session of it, the fifth that hound met in this project |
 | mark | an entry that points at a place: mistake, decision, request, look, checked, wrong |
+| turn | who has to say the next word in a conversation: the owner, an agent or nobody |
+| check | somebody asked for a reader. It is over when one has ended a reading that began after that |
 | result | what somebody says came out, with the runs it stands on. An experiment can have several, the last one counts |
 | doubt | "check again": a result stands on a run, a file or a result that was marked wrong or deleted |
 | rule | one sentence of the owner about runs, as a small Blood program in `.hound/rules` |
@@ -91,6 +93,20 @@ and a reader begins again. `seen.json` also has what each chat asked about, as `
 - **Doubt.** It starts at a wrong run, result or content of a file, goes to every result that stands on it,
   and stops where somebody checked since. Links go to a result, not to an experiment, so an old result can
   be wrong while the new one is fine.
+- **Whose turn.** A comment and what answers it are one conversation. A mistake or a request of a reader, and what the
+  owner writes at a post, a run or a line, is for the agent that last worked there. A question and a decision are for the
+  owner. A note to a thread itself asks for nothing. `core/talk_tests.blood` has the exact rules.
+  - An agent settles a comment of another agent with `--fixed` or `--no` and a sentence. With `--fixed` hound says what it
+    saw: whether the run ended well and what changed since the run before. It never says that something is repaired.
+  - Nothing that an agent answers counts as the owner's yes or no, also not a quote that hound can't find. After an agent's no, a comment
+    of the owner is theirs again.
+  - After two answers from each side it is the owner's turn, whatever was said last. `--fixed` is always possible.
+  - A note of the owner stays until they take it back. What an agent answered with `--fixed` is only shown short, with `(done: q1.19)`.
+  - What is older than the first command of this hound has nothing that says who saw it. It counts as answered if another agent wrote
+    anything into that thread later. Questions and decisions still wait.
+- **What somebody saw.** When an answer shows an agent the owner's words for the first time, hound writes that down as an
+  entry. It means shown, not understood. The words are shown whole up to 1,000 characters. Longer ones are cut, with the command that
+  shows the rest, and count as shown only after that. Words that no agent was shown yet are the turn of the next one that works there.
 
 ## A command
 
@@ -106,6 +122,9 @@ Commands travel as files, because files also work from inside a sandbox, where s
    or a refusal that says what to type instead.
 5. `app` writes the entries and sends the answer. What a run printed can have gigabytes, so for
    `hound show r213 --full` the answer only names the file, and the command reads it itself.
+
+Under an answer an agent finds `YOUR TURN`, two comments at most with the command that answers each, and then `NEWS`.
+`hound done` lists what is open in its experiment and refuses nothing.
 
 The most important line of an answer comes first. What is left out is counted. `--json` gives the same as data for `show` and `find`,
 with text only for lines and files. It tells no news, the next command does.
@@ -130,6 +149,11 @@ the main chat. If hound reads the chats, the one whose last calls hold the comma
    tells whether it lives: without a holder nobody can open it for writing.
 6. The server writes down the end, also of runs that ended while there was no server, and what the run builds on:
    earlier runs that were going when a file changed that was read during this one.
+
+**A word of the owner.** What they wrote and the agent hasn't seen stands above the output of its next `hound run`, before the program
+starts. hound holds nothing back for it, only the owner's own rules do that. `hound wait r213` ends with exit code 1 when the owner writes, and says that
+the run goes on. `hound wait e48` ends when it is the agent's turn there, when a check is over, or when nothing is open.
+`hound wait` alone ends as soon as the owner or a reader says something to any agent of the project.
 
 When the caller is killed, the holder waits three seconds. If the agent is still there, it meant the program,
 and the program is stopped. If the agent is gone too, the program goes on. Ctrl-C always goes to the program.
@@ -361,14 +385,19 @@ that Claude Code keeps in files of their own are only named, and it deletes them
 
 ## A reading
 
-hound starts no readers. An agent or the owner does, with `hound read e48`. What it shows is put together once,
+hound starts no readers. `hound ask e48 --check` prints a line for a fresh agent, always the same one, because what the
+author says about the work would change what a reader finds. The reader types `hound read e48`. What it shows is put together once,
 at part 1, so that no part moves while somebody reads. Every opened part is an entry, so the thread can say how
 much was opened and what was cut. It never says that something is fine.
+Until `--end` the reader isn't told the open marks of others, only that there are some. What was declined or repaired it sees, with the reason.
 
 A mark is refused if its quote isn't at its place. A file is taken as the runs of the experiment had it, the
 latest first. One reader leaves at most five marks on an experiment, and none on work of its own chat, except
-`checked`. Helpers that share the chat id of their agent count as that agent. Only the first mark of a reading
-waits for the owner. The owner's own marks need no quote and wait for nobody.
+`checked`. Helpers that share the chat id of their agent count as that agent. The owner's own
+marks need no quote.
+
+A comment on a line of a file keeps the file as it was. Later hound compares that with the file of now: a line that is
+the same moves along, else it says "changed since" with the old line. It looks at six files at most for one command.
 
 ## The parts of `app`
 
@@ -392,6 +421,7 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 | `numbers` | reads the numbers of a run, and looks for those of a result |
 | `views` | the files of the owner's views and the rows for them |
 | `plots` | what the page draws of the numbers, and when they are read again |
+| `talk` | where commented lines are now, what a repair changed, and what the owner wrote before a run |
 | `look` | `hound show` for runs, lines and files, and `hound diff` |
 | `reading` | what a reader gets: code, outputs and files |
 | `keep` | copies, deleting, and what hound keeps on the disk |
@@ -403,6 +433,7 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 ## What an agent may not do
 
 Delete something, switch hound off, or on again after the owner switched it off. Switch on
-runs from inside a sandbox. Set a limit, a rule, a fence or a note for the whole project, or let hound read the
-chats, without the owner's words. Speak as the owner.
+runs from inside a sandbox. Set a limit,
+a rule, a fence or a note for the whole project, take back what is the owner's, or let hound read the chats, without the
+owner's words from a chat. Speak as the owner.
 Everything else is allowed and visible. hound is made against slips, not against cheating.

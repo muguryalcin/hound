@@ -135,7 +135,7 @@ priv fn What.bare(what: What) -> What {
         .Result { runs, .. } => .Result { text, runs: runs.clone(), file: .None },
         .File { .. } => .File { file: Kept { path: text, print: "" } },
         .Asks { .. } => .Asks { text },
-        .Answered { on, yes, .. } => .Answered { on: on.clone(), yes, text: if yes is .None { text } else { "" } },
+        .Answered { on, yes, fixed, .. } => .Answered { on: on.clone(), yes, text: if yes is .None { text } else { "" }, fixed: fixed.clone() },
         .Tagged { .. } => .Tagged { word: text },
         .Mark { sign, on, .. } => .Mark { sign, on: on.bare(), text },
         .Linked { to, tie, source, .. } => .Linked { to: to.bare(), tie, source },
@@ -144,6 +144,6 @@ priv fn What.bare(what: What) -> What {
         .View { .. } => .View { name: text },
         .Judged { rule, broken, .. } => .Judged { rule: rule.clone(), broken, why: text },
         .TakenBack { post, .. } => .TakenBack { post },
-        .Met | .Ended | .Moved | .Read | .ReadEnd | .Limit | .Deleted => what.clone(),
+        .Met | .Ended | .Moved | .Read | .ReadEnd | .Check | .Heard | .Limit | .Deleted => what.clone(),
     }
 }

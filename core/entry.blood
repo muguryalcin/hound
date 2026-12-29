@@ -61,13 +61,18 @@ pub enum What {
     File { file: Kept }
     /// A question to the owner.
     Asks { text: str }
-    /// An answer to a question, a mark, a proposal or an idea in the same thread. It settles it.
-    Answered { on: Place, @std.Json(omit_empty) yes: Option<bool>, @std.Json(omit_empty) text: str = "" }
+    /// An answer to a question, a comment, a proposal, a result or an idea in the same thread.
+    /// `fixed` is what repaired it, and `saw` what hound could see of that. An agent's no is a reason, never a verdict.
+    Answered { on: Place, @std.Json(omit_empty) yes: Option<bool>, @std.Json(omit_empty) text: str = "", @std.Json(omit_empty) fixed: Option<Place> = .None, @std.Json(omit_empty) saw: str = "" }
     Tagged { word: str }
     Mark { sign: Sign, on: Place, text: str }
     /// `through` names the files if hound saw it.
     Linked { to: Place, tie: Tie, source: Source, @std.Json(omit_empty) through: str = "" }
 
+    /// A fresh agent shall read this experiment.
+    Check
+    /// This chat got to see what the owner wrote there. Of the project itself: from here on hound writes that down.
+    Heard { of: Place }
     /// Somebody opened a part of what `hound read` shows, here an experiment or a run. Part 1 names the runs
     /// whose output was cut, and counts the changed files that were.
     Read { part: u64, of: u64, @std.Json(omit_empty) cut: Vec<Id> = [], cut_files: u64 = 0 }

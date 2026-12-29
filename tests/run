@@ -83,7 +83,7 @@ question=$("$hound" ask project "which split?" | sed -nE 's/^asked as (project\.
 "$hound" show project >/dev/null
 is "still waits" "[]" "[$(cat "$box/late")]"
 kill $given_up
-"$hound" answer "$question" "the new one" -w "the new one" >/dev/null || kill $late
+"$hound" undo "$question" >/dev/null || kill $late
 wait $late
 is "answered later" "nothing in project waits" "$(cat "$box/late")"
 
@@ -453,6 +453,35 @@ pids=
 for who in a b; do (for i in 1 2 3 4 5 6 7 8 9 10; do "$hound" note project "$who$i" >/dev/null; done) & pids="$pids $!"; done
 wait $pids
 is "two at once" "[$((before + 20))]" "[$(notes)]"
+
+# A reader, the agent and the owner answer each other, and each hears whose turn it is.
+author() { CODEX_SESSION_ID=b2 "$box/codex" "'$hound' $1" 2>&1; }
+talk=$(author "new 'the talk' --own 'to see it' -u '$why'" | sed -n 's/ opened.*//p')
+printf 'lr = 3\nseed = 1\n' >try.py
+first=$(author "run $talk -- cat try.py" | sed -n 's/ started for.*//p')
+author "done $talk 'it is slow' --runs $first" >/dev/null
+is "a check for a fresh agent" "type hound read $talk," "$(author "ask $talk --check")"
+reader "read $talk" >/dev/null
+mark=$(reader "mark try.py:1 'It has \"lr = 3\"' --on $talk --as mistake" | sed -n 's/  mistake on.*//p')
+reader "read $talk --end" >/dev/null
+printf '# new\nlr = 3\nseed = 1\n' >try.py
+is "it is the agent's turn, and the line moved" 'It has "lr = 3" (now line 2)' "$(author check)"
+printf 'lr = 1\nseed = 1\n' >try.py
+is "or changed" "(changed since, it was: lr = 3)" "$(author check)"
+second=$(author "run $talk -- cat try.py" | sed -n 's/ started for.*//p')
+is "a repair, and what hound saw of it" "fixed in $second: lr is 1 now ($second ended, src/try.py:1 lr 3 -> 1)" "$(author "answer $mark 'lr is 1 now' --fixed $second")"
+is "the reader hears it" "answer on $mark: fixed in $second" "$(reader check)"
+author wait >"$box/heard" & waits=$!
+sleep 0.3
+click "[\"note\",\"$second:1\",\"--\",\"why not 2?\"]" >"$box/out"
+note=$(sed -nE 's/.*written as ([^ .]+\.[0-9]+).*/\1/p' "$box/out")
+wait $waits
+is "a wait hears the owner" "why not 2?" "$(cat "$box/heard")"
+click "[\"note\",\"$second:1\",\"--\",\"or 4?\"]" >/dev/null
+is "a word of the owner stands above the output" "or 4?" "$(author "run $talk -- echo printed" | sed '/^printed/,$d')"
+is "only words from a chat take it back" "${note%.*}.4 is the owner's" "$(author "undo ${note%.*}.4 -w 'or 4?'")"
+is "an agent's no" "declined: 2 was slow" "$(author "answer $note '2 was slow' --no")"
+is "is for the owner to see" "declined: 2 was slow" "$("$hound" show waiting)"
 
 # Many commands without a server: all but one server give up, and all get their answer.
 end_server

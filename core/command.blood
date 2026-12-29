@@ -19,12 +19,14 @@ pub enum Command {
         /// Why it has to run although a limit or a rule is against it
         because: Option<str>
     }
-    /// Writes into a thread, or a comment on a post, a run or a line of it
+    /// Writes into a thread, or a comment on a post, a run or a line: hound note train.py:41 "..." --on e48
     Note {
         @cli.Command(positional: true)
         place: str
         @cli.Command(positional: true)
         text: Option<str>
+        /// The experiment that a comment on a file belongs to
+        on: Option<str>
         /// A better title. The first -u then says anew what it is about
         title: Option<str>
         with: With
@@ -87,10 +89,11 @@ pub enum Command {
         @cli.Command(positional: true)
         run: str
     }
-    /// Waits until a run is over, or until the owner has answered everything in a thread
+    /// Waits until a run is over, or it is your turn in a thread. Without a name: until the owner or a checker writes
     Wait {
+        /// For a run it also ends when the owner writes. Then its exit code is 1, and the run goes on
         @cli.Command(positional: true)
-        name: str
+        name: Option<str>
     }
     /// Stops a run
     Stop {
@@ -102,15 +105,21 @@ pub enum Command {
         @cli.Command(positional: true)
         name: str
         @cli.Command(positional: true)
-        question: str
+        question: Option<str>
+        /// Asks for a check instead, and prints the line that you give to a fresh agent. It takes no text of yours
+        check: bool
     }
-    /// The owner's answer to a question, a mark, a proposal, an idea or a result
+    /// Answers a comment. Without --fixed or --no it stays open. Questions and proposals are for the owner
     Answer {
         @cli.Command(positional: true)
         place: str
-        /// yes, no, or a text. For a mark: yes if it was useful, no if not
+        /// A sentence. The owner also says just yes or no. For a mark: yes if it matters, no if not
         @cli.Command(positional: true)
         answer: str
+        /// What repaired it, a run or a new result. hound says what it saw of that
+        fixed: Option<str>
+        /// It stays as it is, and the sentence says why
+        no: bool
         /// For agents: a few words of the owner's message
         @cli.Command(short: "w")
         words: Vec<str>
@@ -181,6 +190,9 @@ pub enum Command {
         post: str
         @cli.Command(positional: true, default: "")
         why: str
+        /// For agents, if it is the owner's: a few words of their message
+        @cli.Command(short: "w")
+        words: Vec<str>
     }
     /// Makes a copy of the project's folder for an agent that changes code
     Copy {
@@ -368,6 +380,10 @@ pub struct Call {
     pub files: Vec<Looked>
     /// For something that is wrong: the runs that can have used what came out of it.
     pub used: Vec<Used> = []
+    /// What hound could see of a repair.
+    pub saw: str = ""
+    /// Lines of files that somebody commented on, and what became of them since: ` (now line 44)`.
+    pub moved: Vec<(str, str)> = []
     /// The last entry that this chat has heard of. A new chat has heard of everything.
     pub heard: u64
 }
@@ -398,7 +414,7 @@ pub fn Command.quotes(c: Command) -> Vec<str> {
     match c {
         .New(new) => new.with.words.clone(),
         .Note { with, .. } | .Done { with, .. } => with.words.clone(),
-        .Answer { words, .. } | .Limit { words, .. } | .Rule { words, .. } | .Fence { words, .. } | .View { words, .. } | .Options { words, .. } => words.clone(),
+        .Answer { words, .. } | .Undo { words, .. } | .Limit { words, .. } | .Rule { words, .. } | .Fence { words, .. } | .View { words, .. } | .Options { words, .. } => words.clone(),
         _ => [],
     }
 }
@@ -429,38 +445,46 @@ pub fn Project.run(mut p: Project, call: Call, c: Command) -> Answer fails { Ref
     p.with_news(call, c, say)
 }
 
-/// Puts what is new for this chat next to an answer.
-pub fn Project.with_news(p: Project, call: Call, c: Command, move say: str) -> Answer {
-    let news = p.news(call)
+/// Puts what this chat has to answer and what is new for it next to an answer.
+pub fn Project.with_news(mut p: Project, call: Call, c: Command, move say: str) -> Answer {
+    if p.began() > p.entries.len() { let _ = p.write(call, .Hound, Id.project(), .Heard { of: .Whole { id: Id.project() } }) ?? 0 }
+    // What stands in the answer already isn't said twice.
+    let turns = p.turns(call.by).filter { n => !say.contains("${p.name(n)}  ") }
+    let news = p.news(call).filter { one => !say.contains("${p.name(one.0)}  ") && !say.contains(" on ${p.name(one.0)}: ") && !turns.contains(p.chain_of(one.0)[0]) }
+    let first = if c is .Check { turns.len() } else { std.num.min(2, turns.len()) }
+    let shown = std.text.join(["${p.point(call, n)}${p.next_step(n)}" for n in turns.slice(0, first)], "\n")
+    if turns.len() > first { shown.push("\n${turns.len() - first} more: hound check") }
     let most = match c { .Check => news.len(), .Overview => 10, _ => 2 }
-    let heard = p.entries.len()
+    let (heard, last) = (p.entries.len(), p.entries.len())
     let lines: Vec<str> = []
     for (n, line) in news {
         if lines.len() == most { lines.push("${news.len() - most} more: hound check"); break }
         lines.push(line.clone())
         if lines.len() == most && news.len() > most { heard = n }
     }
-    if lines.is_empty() { return Answer { say, heard } }
-    let told = "NEWS\n${std.text.join(lines, "\n")}"
-    Answer { say: match c { .Check => told, .Overview => "$told\n\n$say", _ => "$say\n\n$told" }, heard }
+    let all = if turns.is_empty() { "" } else { "YOUR TURN\n$shown" }
+    if !lines.is_empty() { all.push("${if all.is_empty() { "" } else { "\n\n" }}NEWS\n${std.text.join(lines, "\n")}") }
+    if !all.is_empty() { say = match c { .Check => all, .Overview => "$all\n\n$say", _ => "$say\n\n$all" } }
+    p.note_seen(call, say)
+    Answer { say, heard: if heard == last { p.entries.len() } else { heard } }
 }
 
 priv fn Project.answer_to(mut p: Project, call: Call, c: Command) -> str fails { Refusal } {
     match c {
         .Overview => p.overview(call),
         .New(new) => p.open(call, new)?,
-        .Note { place, text, title, with } => p.note(call, place, text ?? "", title, with)?,
+        .Note { place, text, on, title, with } => p.note(call, place, text ?? "", on, title, with)?,
         .Done { name, text, file, runs, with } => p.done(call, name, text ?? "", file, runs, with)?,
         .Show { name, full, .. } => p.show(call, name, full)?,
         .Check => "nothing new",
-        .Ask { name, question } => p.ask(call, name, question)?,
-        .Answer { place, answer, .. } => p.answer(call, place, answer)?,
+        .Ask { name, question, check } => p.ask(call, name, question, check)?,
+        .Answer { place, answer, fixed, no: declines, .. } => p.answer(call, place, answer, fixed, declines)?,
         .Wrong { name, why } => p.wrong(call, name, why)?,
         .Link { name, to, r#as: tie } => p.link(call, name, to, tie)?,
         .Tag { name, word } => p.simple(call, name, .Tagged { word: word.clone() }, "tagged with $word")?,
         .Move { name, to } => p.move_to(call, name, to)?,
         .Hide { name, why } => p.simple(call, name, .Hidden { why: why.clone() }, "is hidden, hound show $name still finds it")?,
-        .Undo { post, why } => p.undo(call, post, why)?,
+        .Undo { post, why, .. } => p.undo(call, post, why)?,
         .Limit { name, most, hours, force, .. } => p.limit(call, name, most, hours, force)?,
         .Fence { name, what, open, .. } => p.fence(call, name, what, open)?,
         .Skill { about } => skill(about),

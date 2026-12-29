@@ -141,7 +141,7 @@ test "a wrong file reaches the runs that read it" {
     let _ = d.type("done e1 'Mostly' --runs r1")
     let say = d.type("wrong data/split.csv '64 birds are in it twice'")
     assert say.contains("\nread by     r1\ncheck again e1   without the side channel: Mostly")
-    assert d.type("undo project.5") == "project.5 is taken back"
+    assert d.type("undo project.7") == "project.7 is taken back"
     assert !d.type("show e1").contains("check again")
     assert d.type("wrong data/split.csv@${std.text.repeat("ab", 20)} x").contains("\nread by     r1\n")
     assert d.type("wrong gone.csv 'x'").starts_with("NO there is no gone.csv here")
@@ -306,7 +306,7 @@ test "a project in one line: when, what waits, what runs" {
     d.runs("project", "r1", "python train.py", 0)?
     let n = d.project.entries.len() + 1
     d.project.add(Entry { n, at: d.now(), thread: Id.project(), by: .Hound, what: .Started { id: Id.new(.Run, 2), run: Start { command: ["x"], host: "mac", code: "" } } })?
-    assert d.project.stands(d.now(), 180) == "07:31      1 for you, the latest project.3  question: which split?, 1 running"
+    assert d.project.stands(d.now(), 180) == "07:32      1 for you, the latest project.3  question: which split?, 1 running"
     assert Project.new().stands(d.now(), 180).starts_with("new ")
 }
 
@@ -329,17 +329,17 @@ test "a thread shows who said what, and what came out" {
     assert d.type("show e1") == """
         e1  without the side channel   done
         under q1 is it the side channel?
-        asked       what if we drop it, please   (owner in c1:12, 07:31)
-        understood  $WHY   (you, 07:31)
-        decided     left out r2   (you, 07:40)
-        result      Mostly   (you, 07:40)
+        asked       what if we drop it, please   (owner in c1:12, 07:32)
+        understood  $WHY   (you, 07:32)
+        decided     left out r2   (you, 07:42)
+        result      Mostly   (you, 07:42)
           r1   python train.py --drop all                                           ok, 6m
           r2   python leak.py --random                                              ok, 6m
           r3   python train.py --lr 9                                               failed with 1, 6m
         limit       1 of 5 experiments used in q1
         note        always use the new split
         """.trim()
-    assert d.type("show e1.6") == "e1.6 decided, you, 07:40\nleft out r2"
+    assert d.type("show e1.6") == "e1.6 decided, you, 07:42\nleft out r2"
 }
 
 test "help shows every command once, the everyday ones first" {
@@ -362,5 +362,5 @@ test "check gives a chat its news and nothing else" {
     d.chat = ""
     let _ = d.type("note e1 'use the new split'")
     d.chat = "c1"
-    assert d.type("check").starts_with("NEWS\ne1.") && d.type("check") == "nothing new"
+    assert d.type("check").starts_with("YOUR TURN\ne1.") && d.type("check") == "nothing new"
 }

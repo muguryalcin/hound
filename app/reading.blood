@@ -112,7 +112,7 @@ priv fn Loaded.printed(p: Loaded, run: core.Id) -> Option<str> needs { std.sys.F
     .Some(std.text.from_utf8_lossy(bytes))
 }
 
-priv fn Loaded.content(p: Loaded, print: str) -> Option<str> needs { std.sys.Process } {
+fn Loaded.content(p: Loaded, print: str) -> Option<str> needs { std.sys.Process } {
     let .Some(c) = p.code else { return .None }
     try { .Some(std.text.from_utf8_lossy(c.read(print, "")?)) } catch { code.GitError { .. } | std.sys.IoError { .. } => .None }
 }

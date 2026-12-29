@@ -131,11 +131,12 @@ priv fn Project.say_title(p: Project, id: Id, mut out: Lines) {
     out.add("title", "$why, and the owner reads it alone. A question says most: hound note $id --title \"...\"")
 }
 
-pub fn Project.note(mut p: Project, call: Call, place: str, text: str, title: Option<str>, with: With) -> str fails { Refusal } {
+pub fn Project.note(mut p: Project, call: Call, place: str, text: str, thread: Option<str>, title: Option<str>, with: With) -> str fails { Refusal } {
     let on = Place.parse(place)
     let id = match on {
         .Whole { id } | .Post { id, .. } | .Line { run: id, .. } => p.named("$id")?,
-        _ => fail no("a note needs a thread, a post or a line of a run: e48, e48.7 or r213:41"),
+        .File { .. } => { on = p.place(call, place)?; p.marked_thread(place, thread)? }
+        _ => fail no("a note needs a thread, a post, a line of a run or of a file: e48, e48.7, r213:41 or train.py:41"),
     }
     let before = p.entries.len()
     if title is .Some(better) {
@@ -180,6 +181,8 @@ pub fn Project.done(mut p: Project, call: Call, name: str, text: str, file: Opti
     }
     for row in p.rows(p.unused(result)) { out.add("not used", row.text()) }
     p.say_grounds(id, before, mut out)
+    for (n, _, _) in p.all_open() { if p.path(p.entry(n).thread).contains(id) { out.add("open", "${p.point(call, n)}${p.next_step(n)}") } }
+    if p.check(id) is .Some(_) { out.add("open", "nobody has checked it yet: ${check_line(id)}") }
     let q = p.thread(id).parent
     if q.kind() == .Question {
         let again = if p.doubts().contains("$q") { "That has to be checked again. " } else { "" }
@@ -211,42 +214,49 @@ fn Project.ended_well(p: Project, run: Id) -> bool {
     false
 }
 
-pub fn Project.ask(mut p: Project, call: Call, name: str, question: str) -> str fails { Refusal } {
+pub fn Project.ask(mut p: Project, call: Call, name: str, question: Option<str>, check: bool) -> str fails { Refusal } {
     let id = p.named(name)?
-    let n = p.write(call, call.by, id, .Asks { text: question.trim() })?
+    if check {
+        if question is .Some(_) || id.kind() != .Experiment { fail no("a check is for an experiment and takes no text, because what you say about your work changes what a reader finds: hound ask e48 --check") }
+        if p.check(id) is .None { p.write(call, call.by, id, .Check)? }
+        return check_line(id)
+    }
+    let .Some(text) = question else { fail no("what is the question? hound ask $id \"...\", or for a fresh reader: hound ask $id --check") }
+    let n = p.write(call, call.by, id, .Asks { text: text.trim() })?
     "asked as ${p.name(n)}. The owner sees it first. Go on with something else, the answer comes with your next hound command"
 }
 
-/// What the owner says to something, typed by them or passed on by an agent.
-pub fn Project.answer(mut p: Project, call: Call, place: str, answer: str) -> str fails { Refusal } {
+/// What somebody says to a comment, and what the owner says to a question, a proposal, a result or an idea.
+pub fn Project.answer(mut p: Project, call: Call, place: str, answer: str, fixed: Option<str>, declines: bool) -> str fails { Refusal } {
     let on = Place.parse(place)
     let id = match on { .Whole { id } | .Post { id, .. } => p.named("$id")?, _ => fail no("answer a post or a thread: e48.7 or e49") }
-    let .Some(by) = call.owner() else {
-        fail no("only the owner answers. Pass their words on: hound answer $place $answer -w \"a few words of their message\"")
-    }
+    let by = call.owner() ?? call.by
+    p.check_answer(by, on, answer, fixed is .Some(_))?
+    if declines && fixed is .Some(_) { fail no("it is either --fixed or --no") }
+    let repair: Option<Place> = if fixed is .Some(name) { .Some(Place.parse(name)) } else { .None }
+    if repair is .Some(by) && (!p.there(by) || !(by is .Whole | .Post)) { fail no("there is no $by here. --fixed names what repaired it, a run or a new result: --fixed r214") }
     if on is .Whole { .. } {
         let waits = p.waiting().filter { n => p.entry(n).thread == id }
         if p.result(id) is .Some(n) { if !p.is_answered(n) { waits.push(n) } }
         if waits.len() > 1 { fail no("which one?\n${std.text.join([p.tells(n) for n in waits], "\n")}") }
         on = if waits.is_empty() { p.exact(on) } else { p.name(waits[0]) }
     }
-    let yes: Option<bool> = match answer.trim().lower() { "yes" => .Some(true), "no" => .Some(false), _ => .None }
+    let yes: Option<bool> = if declines { .Some(false) } else if is_verdict(answer) { .Some(answer.trim().lower() == "yes") } else { .None }
     if yes is .None && p.post_at(on) is .Some(n) {
-        // Limits, rules and fences hold once the owner says yes, and marks are counted by their answers.
+        // Limits, rules and fences hold once the owner says yes.
         if p.entry(n).what is .Limit | .Rule | .Fence { fail no("$on is a proposal: answer it with yes or no") }
-        if p.asks(n) { fail no("$on is a mark: yes if it was useful, no if not") }
     }
-    let n = p.write(call, by, id, .Answered { on: on.clone(), yes, text: if yes is .None { answer.trim() } else { "" } })?
-    if yes == .Some(true) && p.post_at(on) is .Some(post) && p.waiting().contains(post) {
-        return "${p.tells(n)}\nIt doesn't hold yet: hound can't find these words of the owner. They can type it: hound answer $on yes"
+    let n = p.write(call, by, id, .Answered { on: on.clone(), yes, text: if is_verdict(answer) { "" } else { answer.trim() }, fixed: repair, saw: call.saw.clone() })?
+    if by is .Quoted && p.post_at(on) is .Some(post) && p.waiting().contains(post) {
+        return "${p.tells(n)}\nIt doesn't hold yet: hound can't find these words of the owner. They can type it: hound answer $on \"$answer\""
     }
     p.tells(n)
 }
 
 /// The entry behind `e48.7`.
-fn Project.post_at(p: Project, on: Place) -> Option<u64> {
+pub fn Project.post_at(p: Project, on: Place) -> Option<u64> {
     let .Post { id, n } = on else { return .None }
-    if n == 0 { .None } else { p.thread(id).posts.get_cloned(n - 1) }
+    if n == 0 || !p.has(id) { .None } else { p.thread(id).posts.get_cloned(n - 1) }
 }
 
 pub fn Project.wrong(mut p: Project, call: Call, name: str, why: str) -> str fails { Refusal } {
@@ -292,7 +302,7 @@ pub fn Project.link(mut p: Project, call: Call, name: str, to: str, tie: str) ->
 
 pub fn Project.undo(mut p: Project, call: Call, post: str, why: str) -> str fails { Refusal } {
     let .Post { id, n } = Place.parse(post) else { fail no("name one post, like e48.7. hound show e48 --full numbers them") }
-    p.write(call, call.by, p.named("$id")?, .TakenBack { post: n, why: why.clone() })?
+    p.write(call, call.owner() ?? call.by, p.named("$id")?, .TakenBack { post: n, why: why.clone() })?
     "$post is taken back"
 }
 

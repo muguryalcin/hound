@@ -1,0 +1,213 @@
+namespace core
+
+/// Whose turn it is at each place of e1, as "e1.6 Agent".
+priv fn Desk.turns(d: Desk) -> str { std.text.join(["${t.on} ${t.turn}" for t in d.project.talks(Id.new(.Experiment, 1))], ", ").replace("Turn.", "") }
+
+priv fn Desk.as(mut d: Desk, chat: str, line: str) -> str { d.chat = chat.clone(); d.type(line) }
+
+priv fn Desk.waited(d: Desk, chat: str, name: str, heard: u64) -> str {
+    d.project.waited(Call { by: if Id.parse(chat) is .Some(c) { By.Agent { chat: c } } else { .Owner }, now: d.now(), zone: 0, words: [], files: [], heard }, Id.parse(name), std.i64.MAX) ?? "waits"
+}
+
+test "a mistake goes to the agent that works there, and its answer settles it for both" {
+    let d = read_day()?
+    let _ = d.type("check")
+    let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
+    assert d.turns() == "r1:1 Agent" && d.as("", "show waiting") == "nothing waits for the owner"
+    assert d.as("c1", "check") == "YOUR TURN\ne1.6  mistake on r1:1: It says \"0.71\"   (codex c2)   hound answer e1.6 \"...\" --fixed RUN, or why not: --no"
+    // It stays until somebody answers.
+    assert d.type("tag e1 x").contains("YOUR TURN\ne1.6  ")
+    d.runs("e1", "r3", "python train.py --drop none", 0)?
+    assert d.type("answer e1.6 'read the right column' --fixed r9").starts_with("NO there is no r9 here")
+    assert d.type("answer e1.6 x --fixed r3 --no").starts_with("NO it is either")
+    assert d.type("answer e1.6 'read the right column' --fixed r3") == "e1.9  answer on e1.6: fixed in r3: read the right column"
+    assert d.turns() == "r1:1 Nobody" && d.type("check") == "nothing new"
+    assert d.as("c2", "check") == "NEWS\ne1.9  answer on e1.6: fixed in r3: read the right column   (claude c1)"
+    // The reader can still say that it isn't.
+    let _ = d.type("answer e1.9 'line 1 still has it'")
+    assert d.turns() == "r1:1 Agent" && d.as("c1", "check").contains("| you: fixed in r3: read the right column | codex c2: line 1 still has it")
+}
+
+test "a no settles the mark of a checker, but never what the owner said" {
+    let d = read_day()?
+    let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
+    let _ = d.as("", "note r1:2 'why not 0.17?'")
+    assert d.as("c1", "answer e1.6 'meant that way' --no").starts_with("e1.7  answer on e1.6: declined: meant that way")
+    assert d.type("answer r1.2 'the seed is another one' --no").starts_with("r1.")
+    assert d.turns() == "r1:1 Nobody, r1:2 Owner"
+    let waits = d.as("", "show waiting")
+    assert waits.contains("note on r1:2: why not 0.17?   (owner) | claude c1: declined: the seed is another one")
+    // No verdict of the owner, so the marks aren't counted.
+    assert !waits.contains("marks so far")
+    let _ = d.type("answer r1.2 yes")
+    assert d.turns() == "r1:1 Nobody, r1:2 Nobody"
+    let _ = d.type("answer r1.2 'take the old seed'")
+    assert d.turns() == "r1:1 Nobody, r1:2 Agent"
+}
+
+test "after two answers from each side the owner decides, and a repair is always heard" {
+    let d = read_day()?
+    let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
+    for line in ["answer e1.6 'I will look'", "answer e1.6 'still at it'"] { assert !d.as("c1", line).starts_with("NO") }
+    assert d.type("answer e1.6 'nearly'").starts_with("NO you have answered 2 times here")
+    let _ = d.type("answer e1.6 done --fixed r1")
+    let _ = d.as("c2", "answer e1.6 'no, it still has 3'")
+    assert d.turns() == "r1:1 Agent"
+    let _ = d.as("c1", "answer e1.6 'done again' --fixed r1")
+    assert d.turns() == "r1:1 Nobody"
+    let _ = d.as("c2", "answer e1.6 'not fixed'")
+    assert d.turns() == "r1:1 Owner" && d.type("answer e1.6 'and now?'").starts_with("NO you have answered 2 times here")
+    assert d.as("", "show waiting") == "e1.6  mistake on r1:1: It says \"0.71\"   (codex c2) | claude c1: fixed in r1: done again | codex c2: not fixed"
+    // Yes, it matters.
+    let _ = d.type("answer e1.6 yes")
+    assert d.turns() == "r1:1 Agent" && !d.as("c1", "answer e1.6 'took them out' --no").starts_with("NO")
+}
+
+test "a quote that hound can't find is the agent's" {
+    let d = read_day()?
+    let _ = d.as("", "note r1:2 'why not 0.17?'")
+    let _ = d.as("c1", "answer r1.2 'another seed' --no")
+    let _ = d.type("ask e1 'which split?'")
+    let quote = Call { words: [Words { by: .Quoted { chat: Id.new(.Chat, 1), said: "yes" }, text: "yes" }], ..d.call() }
+    assert d.project.answer(quote, "r1.2", "yes", .None, false)?.contains("hound can't find these words")
+    assert d.project.answer(quote, "e1.6", "the new one", .None, false)?.contains("hound can't find these words")
+    assert d.turns() == "r1:2 Owner, e1 Owner" && (try d.project.answer(quote, "r1.2", "go on", .None, false)).is_err()
+}
+
+test "questions and choices are for the owner, and no agent says yes for them" {
+    let d = read_day()?
+    let _ = d.mark("r1:1", "It chose \"0.71\"", "decision", "0.71")
+    let _ = d.mark("r1:2", "It says \"0.71\"", "look", "\n0.71")
+    let _ = d.type("ask e1 'which split?'")
+    assert d.turns() == "r1:1 Owner, r1:2 Nobody, e1 Owner"
+    for line in ["answer e1.8 'the new one'", "answer e1.6 yes", "answer e1.5 fine", "answer q1.2 'too few'"] { assert d.as("c1", line).starts_with("NO only the owner answers") }
+    let _ = d.type("answer e1.6 'meant that way' --no")
+    assert d.turns() == "r1:1 Owner, r1:2 Nobody, e1 Owner"
+    let _ = d.as("", "answer e1.6 no")
+    let _ = d.type("answer e1.8 'the new one'")
+    assert d.turns() == "r1:1 Nobody, r1:2 Nobody, e1 Nobody"
+}
+
+test "what the owner writes is the turn of the next agent there, and stays in force" {
+    let d = read_day()?
+    let _ = d.as("", "note r1:2 'too low?'")
+    let _ = d.type("note q1 'always use the new split'")
+    let note = d.project.entries.len()
+    let _ = d.type("note project.3 'what about this?'")
+    assert d.project.first_seen(note) is .None
+    // A new chat that never worked here hears only of the project, until it does something in e1.
+    assert d.as("c2", "check").starts_with("YOUR TURN\nproject.7  note on project.3: what about this?")
+    let told = d.type("note e1 'I go on'")
+    assert told.contains("q1.3  note: always use the new split   (owner)") && told.contains("r1.2  note on r1:2: too low?   (owner)   hound answer")
+    assert d.project.first_seen(note) is .Some(_) && !d.as("c1", "check").contains("YOUR TURN\nq1.3") && !d.type("check").contains("q1.3")
+    let e1 = Id.new(.Experiment, 1)
+    let _ = d.type("answer q1.3 'that is outdated' --no")
+    assert d.as("", "show waiting").contains("q1.3  note: always") && d.type("show e1").contains("note        always use the new split")
+    let _ = d.as("c1", "answer q1.3 'used it' --fixed r2")
+    assert d.type("show e1").contains("note        always use the new split (done: q1.") && d.project.holding(e1).contains(note)
+    let _ = d.as("", "undo q1.3")
+    assert !d.project.holding(e1).contains(note)
+}
+
+test "the owner's words are shown whole, and what was cut doesn't count as shown" {
+    let d = read_day()?
+    let _ = d.as("", "note e1 'Two things.\nSecond line: never use the test set'")
+    let _ = d.type("note e1 '${std.text.repeat("all of it ", 120)}the end'")
+    let told = d.as("c1", "check")
+    assert told.contains("never use the test set") && told.contains("(cut. All of it: hound show e1.7)") && !told.contains("the end")
+    assert !d.type("check").contains("never use") && d.type("check").contains("hound show e1.7")
+    assert d.type("show e1.7").contains("the end") && d.type("check") == "nothing new"
+}
+
+test "of an old record only what nobody wrote after is open" {
+    let d = read_day()?
+    let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
+    let _ = d.as("", "note r1:2 'did you look?'")
+    let _ = d.type("answer e1.5 no")
+    let _ = d.as("c1", "note r1.2 'did that'")
+    let _ = d.type("note e1 'the next one'")
+    let _ = d.as("", "note r2:1 'and this?'")
+    // As an older hound wrote it.
+    let old = Project.new()
+    for e in d.project.entries { if !(e.what is .Heard) { old.add(Entry { n: old.entries.len() + 1, ..e.clone() })? } }
+    d.project = old
+    assert d.turns() == "r1:1 Nobody, r1:2 Nobody, e1.5 Nobody, e1 Nobody, r2:1 Agent"
+    assert d.as("c1", "check").starts_with("YOUR TURN\nr2.2  note on r2:1: and this?") && !d.type("check").contains("e1.6  ")
+    let _ = d.as("", "note r1:2 'again?'")
+    assert d.as("c1", "check").contains("again?")
+}
+
+test "an agent takes back what is the owner's only with words that hound found in a chat" {
+    let d = read_day()?
+    let _ = d.as("", "note e1 'never touch seed 7'")
+    assert d.as("c1", "undo e1.6").starts_with("NO e1.6 is the owner's. If they want it gone")
+    let quote = Call { words: [Words { by: .Quoted { chat: Id.new(.Chat, 1), said: "never touch" }, text: "never touch" }], ..d.call() }
+    assert (try d.project.undo(quote, "e1.6", "")).is_err()
+    assert d.type("undo e1.6 -w 'take it out'").starts_with("e1.6 is taken back")
+}
+
+test "a comment on a file belongs to an experiment, and follows its line" {
+    let d = read_day()?
+    assert d.as("", "note train.py:41 'why 3?'").starts_with("NO say which experiment")
+    assert d.type("note gone.csv:41 'why 3?' --on e1").starts_with("NO there is no gone.csv")
+    assert d.type("note train.py:41 'why 3?' --on e1").starts_with("written as e1.6")
+    assert d.project.turns(.Agent { chat: Id.new(.Chat, 1) }).len() == 1
+    let old = "a\nb\n\nlr = 3\nc\n}\n}\nend"
+    assert line_now(old, old, 4) == "" && line_now(old, "x\n$old", 4) == " (now line 5)" && line_now(old, "$old\nx", 4) == ""
+    let new = "a\nnew\nb\n\nlr = 1\nc\n}\nend"
+    assert line_now(old, new, 4) == " (changed since, it was: lr = 3)" && line_now(old, new, 2) == " (now line 3)" && line_now(old, new, 8) == ""
+    assert line_now(old, "a\nend", 4) == " (changed since, it was: lr = 3)" && line_now(old, new, 1) == ""
+}
+
+test "a check takes no text, and a reader learns the open marks of others only at its end" {
+    let d = read_day()?
+    let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
+    let _ = d.mark("r1:2", "It has \"0.72\"", "mistake", "\n0.72")
+    let _ = d.as("c1", "answer e1.7 'meant that way' --no")
+    assert d.type("ask e1 'it is good' --check").starts_with("NO a check is for an experiment")
+    let line = d.type("ask e1 --check").lines()[0].clone()
+    assert line.starts_with("Check an experiment that you didn't make: type hound read e1") && d.type("ask e1 --check").lines()[0] == line
+    let e1 = Id.new(.Experiment, 1)
+    assert d.project.check(e1) is .Some(_) && d.waited("c1", "e1", 99) == "it is your turn in e1"
+    d.project.add(Entry { n: d.project.entries.len() + 1, at: d.now(), thread: Id.project(), by: .Hound, what: .Met { id: Id.new(.Chat, 3), program: "pi", session: "x", parent: .None } })?
+    d.chat = "c3"
+    let text = std.text.join(d.packet([]).parts, "")
+    assert !text.contains("It says") && text.contains("0.72") && text.contains("declined: meant that way") && text.contains("kept back")
+    d.reads()?
+    assert !d.type("show e1").contains("It says") && d.type("show e1").contains("kept back")
+    assert d.ends().starts_with("read by pi c3")
+    assert d.project.check(e1) is .None && d.type("show e1").contains("It says")
+    assert d.as("c1", "check").contains("read by: pi c3")
+}
+
+test "a wait ends when somebody writes, when it is my turn, or when nothing is open" {
+    let d = read_day()?
+    let heard = d.project.entries.len()
+    assert d.waited("c1", "e1", heard) == "nothing in e1 waits for the owner or an agent" && d.waited("c1", "", heard) == "waits"
+    let _ = d.type("ask e1 'which split?'")
+    assert d.waited("c1", "e1", heard) == "waits" && d.waited("", "e1", heard) == "waits"
+    let _ = d.as("", "note q1 'stop, wrong split'")
+    assert d.waited("c1", "e1", heard) == "waits"
+    assert d.waited("c1", "", heard) == "q1.3  note: stop, wrong split   (owner)" && d.waited("c1", "", heard + 2) == "waits"
+    d.chat = "c2"
+    let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
+    assert d.waited("c1", "e1", heard) == "it is your turn in e1" && d.waited("c1", "", heard + 2).starts_with("e1.7  mistake on r1:1")
+}
+
+test "whoever closes an experiment hears what is open there" {
+    let d = read_day()?
+    let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
+    let said = d.as("c1", "done e1 'still 0.12'")
+    assert said.starts_with("e1 done") && said.contains("\nopen        e1.6  mistake on r1:1") && !said.contains("YOUR TURN")
+}
+
+
+test "who somebody is depends on the experiment" {
+    let d = read_day()?
+    let _ = d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71")
+    let _ = d.type("new 'Does the colour matter?' -u why --own x")
+    let e = [Id.new(.Experiment, 1), Id.new(.Experiment, 2)]
+    let (c1, c2) = (By.Agent { chat: Id.new(.Chat, 1) }, By.Agent { chat: Id.new(.Chat, 2) })
+    assert d.project.role(e[0], .Owner) == "you" && d.project.role(e[0], c1) == "author" && d.project.role(e[0], c2) == "checker"
+    assert d.project.role(e[1], c1) == "claude from e1" && d.project.role(Id.new(.Run, 1), c1) == "author"
+}

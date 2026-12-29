@@ -252,13 +252,14 @@ priv fn Loaded.show_file(mut p: Loaded, call: Call, typed: str, line: u64, full:
         let there = std.path.join(call.top, path)
         let (is_file, size) = if (try std.sys.Fs.stat(there)) is .Ok(s) { (s.kind == .File, s.len) } else { (false, 0u64) }
         let touched = p.touched(path)
-        let marks = [e.n for e in p.project.entries if !p.project.is_gone(e.n) && e.what is .Mark { on: .File { path: on, .. }, .. } && on == path]
+        let marks = [e.n for e in p.project.entries if !p.project.is_gone(e.n) && e.what is .Mark { on: .File { path: on, .. }, .. } | .Note { on: .Some(.File { path: on, .. }), .. } && on == path]
         if !is_file && touched.is_empty() && marks.is_empty() { continue }
         let now = if p.code is .Some(c) && is_file && size <= COMPARED { c.now(there) } else { "" }
         let out = core.Lines.new("$path  ${p.since(call, path, touched, now)}".trim_end())
+        let moved = p.moved(call.top, marks)
         for n in marks {
-            let .Mark { on: .File { print, .. }, .. } = p.project.entry(n).what else { continue }
-            out.text.push("\n${p.project.tells(n).replace("@$print", "")}${if print == now { "" } else if size > COMPARED { "   (too big to compare with now)" } else { "   (about another content than now)" }}")
+            let is = if moved.find({ m => m.0 == "${p.project.entry(n).what.places()[0]}" }) is .Some(m) { m.1.clone() } else { " (not compared with now)" }
+            out.text.push("\n${p.project.tells(n)}$is")
         }
         if line > 0 && is_file {
             let (fd, bytes) = (std.sys.Fs.open(there, .Read)?, std.bytes.Bytes.new())

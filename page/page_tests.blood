@@ -124,11 +124,11 @@ test "an agent's better title is not in the owner's voice, and lists show it" {
 test "a thread stands on the first screen once, where it matters most" {
     let p = provide { std.sys.Host } { concepts()? }
     let html = inbox(p, Look { now: core.Time.parse("2026-12-23T05:55:00Z")?, ..look() })
-    assert names_in(html, "needs") == "e49 e48 q9"
+    assert names_in(html, "needs") == "e49 q9"
     assert names_in(html, "broken") == "r188"
     assert names_in(html, "running") == "e51 e51"
     let answers = names_in(html, "answers").split(" ")
-    assert answers.contains("e50") && answers.contains("e47") && !answers.contains("e48") && !answers.contains("e40")
+    assert answers.contains("e50") && answers.contains("e47") && answers.contains("e48") && !answers.contains("e40")
     assert html.contains("href=\"project#loose\"")
 }
 
@@ -144,7 +144,7 @@ test "an answer is sent as the words that somebody would type" {
     let s = Story.new()?
     s.open("project", "e1", "without it")?
     s.tell(agent(), "e1", .Asks { text: "which split?" })?
-    s.tell(agent(), "e1", .Mark { sign: .Request, on: core.Place.parse("train.py:41"), text: "another batch" })?
+    s.tell(agent(), "e1", .Mark { sign: .Decision, on: core.Place.parse("train.py:41"), text: "another batch" })?
     let html = thread(s.p, look(), id("e1"))
     assert html.contains("<form data-do=\"[&quot;answer&quot;,&quot;e1.1&quot;,&quot;--&quot;]\">")
     assert html.contains("<button data-do=\"[&quot;answer&quot;,&quot;e1.2&quot;,&quot;yes&quot;]\">yes, matters</button>")

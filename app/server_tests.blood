@@ -44,7 +44,7 @@ test "only outside a sandbox nobody means the owner" {
         assert s.ask("/aa/.hound/mail", "/aa", .None, ["note", "project", "x"])?.contains("project.2")
         let record = std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?
         assert record.contains("\"program\":\"unsure\"") && !record.contains("owner")
-        assert s.ask("/h/mail", "/aa", .None, ["note", "project", "x"])?.contains("project.3")
+        assert s.ask("/h/mail", "/aa", .None, ["note", "project", "x"])?.contains("project.4")
         assert std.sys.Fs.read_text("/h/projects/aa/record.jsonl")?.contains("owner")
     }
 }
@@ -55,10 +55,10 @@ test "a record that changed outside is read again before the next command" {
         let file = "/h/projects/aa/record.jsonl"
         assert s.ask("/h/mail", "/aa", .None, ["note", "project", "one"])?.contains("project.1")
         let text = std.sys.Fs.read_text(file)?
-        let entry = text.lines()[1].replace("\"n\":1", "\"n\":2")
+        let entry = text.lines()[1].replace("\"n\":1", "\"n\":3")
         std.sys.write_text(file, "$text$entry\n")?
-        assert s.ask("/h/mail", "/aa", .None, ["note", "project", "three"])?.contains("project.3")
-        assert (Loaded.load("/h", "aa")?).project.entries.len() == 3
+        assert s.ask("/h/mail", "/aa", .None, ["note", "project", "three"])?.contains("project.4")
+        assert (Loaded.load("/h", "aa")?).project.entries.len() == 4
         std.sys.Fs.remove(file)?
         assert s.ask("/h/mail", "/aa", .None, ["note", "project", "four"])?.contains("\"code\":1")
         assert !std.sys.Fs.exists(file)?
@@ -73,8 +73,8 @@ test "a command that is refused or has to wait leaves nothing in the record" {
         assert s.ask("/h/mail", "/aa", .Some(new.clone()), ["note", "e99", "x"])?.contains("there is no e99")
         assert s.ask("/h/mail", "/aa", .None, ["ask", "project", "which split?"])?.contains("project.1")
         assert s.ask("/h/mail", "/aa", .Some(new.clone()), ["wait", "project"])? == "later"
-        assert lines("aa") == 2
-        assert s.ask("/h/mail", "/aa", .Some(new), ["note", "project", "x"])?.contains("project.3")
-        assert lines("aa") == 4
+        assert lines("aa") == 3
+        assert s.ask("/h/mail", "/aa", .Some(new), ["note", "project", "x"])?.contains("project.4")
+        assert lines("aa") == 5
     }
 }
