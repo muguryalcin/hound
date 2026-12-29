@@ -1,12 +1,12 @@
 namespace core
 
 /// A run that printed what `text` says, one JSON object in a line.
-priv fn sample(n: u64, command: str, text: str, state: str = "ok") -> (Sample, Numbers) {
+priv fn sample(n: u64, command: str, text: str, how: Option<Exit> = .Some(.Code(0))) -> (Sample, Numbers) {
     let (t, numbers, curves): (Table, Numbers, Vec<Curve>) = (Table.new("m.jsonl"), Numbers {}, [])
     for line in text.lines() { let _ = t.take(line) }
     t.end(true, mut numbers, mut curves)
     let id = Id.new(.Run, n)
-    (Sample { run: id, of: Id.new(.Experiment, 1), state: state.clone(), doubt: "", hidden: false, settings: named(command.split(" ")), curves }, numbers)
+    (Sample { run: id, of: Id.new(.Experiment, 1), how, doubt: .None, hidden: false, settings: named(command.split(" ")), curves }, numbers)
 }
 
 priv fn drawn(move runs: Vec<(Sample, Numbers)>, name: str) -> str {
@@ -65,7 +65,7 @@ test "a run whose printed number is that of its file has it in a plot too, if it
 
 test "what is not drawn is said" {
     let (all, numbers): (Vec<Sample>, Vec<Numbers>) = ([], [])
-    for (s, n) in [sample(1, "t", "{\"loss\": 3}\n{\"loss\": NaN}\n{\"loss\": 1}"), sample(2, "t", "{\"loss\": 3}\n{\"loss\": 99}\n{\"loss\": 1}"), sample(3, "t", "", "failed with 1"), sample(4, "t", "", "stopped"), sample(5, "t", "")] { all.push(s.clone()); numbers.push(n.clone()) }
+    for (s, n) in [sample(1, "t", "{\"loss\": 3}\n{\"loss\": NaN}\n{\"loss\": 1}"), sample(2, "t", "{\"loss\": 3}\n{\"loss\": 99}\n{\"loss\": 1}"), sample(3, "t", "", .Some(.Code(1))), sample(4, "t", "", .Some(.Stopped(143))), sample(5, "t", "")] { all.push(s.clone()); numbers.push(n.clone()) }
     all[1].curves = []
     all[4].unread = true
     give_numbers(mut all, numbers)

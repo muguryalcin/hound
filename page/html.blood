@@ -34,7 +34,7 @@ fn Html.shut(mut h: Html, tag: str) requires is_plain(tag) { h.text.push("</$tag
 
 fn Html.say(mut h: Html, text: str) { h.text.push(html.escape_text(text)) }
 
-fn Html.el(mut h: Html, tag: str, class: str, with: Vec<(str, str)>, inside: (mut Html) -> ()) {
+fn Html.el(mut h: Html, tag: str, class: str = "", with: Vec<(str, str)> = [], inside: (mut Html) -> ()) {
     h.open(tag, class, with)
     inside(mut h)
     h.shut(tag)

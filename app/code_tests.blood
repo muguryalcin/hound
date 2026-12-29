@@ -3,6 +3,15 @@ namespace app.code
 /// Two folders side by side, one for the owner's files and one for ours.
 priv struct Desk { top: str, c: Code }
 
+/// Writes a saved state into a folder that is new or empty.
+priv fn Code.restore(c: Code, tree: str, folder: str) needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    if !std.sys.Fs.list(folder)?.is_empty() { fail GitError { text: "$folder isn't empty, name a new folder" } }
+    // An index of an earlier folder in this place would say that the files are already there.
+    for end in ["", ".lock"] { std.sys.Fs.remove_tree("${c.index(folder)}$end")? }
+    let _ = c.text(folder, ["read-tree", "-m", "-u", tree.clone()], c.ours(folder, c.index(folder)), "")?
+}
+
 priv fn at_desk(work: |Desk| -> () fails E) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError, E } {
     let t = std.r#test.TempDir.with_prefix("hound code ü")?
     defer std.r#test.TempDir.close_quiet(move t)

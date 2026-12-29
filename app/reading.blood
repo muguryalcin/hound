@@ -64,7 +64,7 @@ fn Loaded.kept_packet(p: Loaded, by: core.Call, id: core.Id, part: u64) -> Optio
 
 priv fn Loaded.packet(mut p: Loaded, call: Call, asked_by: core.Call, id: core.Id, checks: Vec<str>) -> core.Packet needs { Machine } fails { code.GitError, std.sys.IoError } {
     let (s, top) = (p.project.stand(id, asked_by), p.folder_of(id))
-    let roots = [chain[0] for (chain, is_open) in s.comments if is_open || chain[chain.len() - 1] > s.since]
+    let roots = [c.root for c in s.comments if c.to_repair || c.chain[c.chain.len() - 1] > s.since]
     let w = core.Work { folder: top.clone(), checks: checks.clone(), texts: p.texts_at(roots), named: if s.step == .Recheck { s.named.clone() } else { [] } }
     let by = core.Call { moved: p.moved(top, roots, w.texts), ..asked_by.clone() }
     if !p.project.needs_work(by.by, id, s) { return p.project.packet(by, id, w) }

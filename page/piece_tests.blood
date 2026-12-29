@@ -44,7 +44,7 @@ test "a drawing that is none, or too big, says so" {
 
 test "a chart names its colours and leads to its runs" {
     let rows = core.read_rows("a.csv", "arm,n,s\nwith,3,x\nwithout,1,<y>\nwith,5,x\n")?
-    let run = core.Sample { run: core.Id.new(.Run, 6), of: core.Id.new(.Experiment, 1), state: "ok", doubt: "", hidden: false, settings: Map.new() }
+    let run = core.Sample { run: core.Id.new(.Run, 6), of: core.Id.new(.Experiment, 1), how: .Some(.Code(0)), doubt: .None, hidden: false, settings: Map.new() }
     let block = "title: Tokens\nrows: r6:a.csv\nx: arm\ny: n\ncolour: s\n"
     let all: Map<str, Piece> = Map.new()
     all.insert(block.clone(), Piece { shape: .Chart { title: "Tokens", drawn: core.Chart.parse(block)?.over_rows(rows, "r6", [run])? }, from: "r6" })
@@ -55,7 +55,7 @@ test "a chart names its colours and leads to its runs" {
 
 test "no odd drawing ends the server" (seed: u64) {
     let o = core.Odd.new(seed)
-    let run = core.Sample { run: core.Id.new(.Run, 6), of: core.Id.new(.Experiment, 1), state: "ok", doubt: "", hidden: false, settings: Map.new() }
+    let run = core.Sample { run: core.Id.new(.Run, 6), of: core.Id.new(.Experiment, 1), how: .Some(.Code(0)), doubt: .None, hidden: false, settings: Map.new() }
     for _ in 0..12 {
         for source in ["flowchart LR\n  A[one] -->|yes| B{two}\n  subgraph s\n  B --> C((3))\n  end\n", "sequenceDiagram\n  A->>B: hi\n  loop x\n  B-->>A: yes\n  end\n", "stateDiagram-v2\n  [*] --> A\n  A --> [*]\n", "pie title x\n  \"a\" : 3\n  \"b\" : 0.5\n", "classDiagram\n  A <|-- B\n  A : +int x\n"] { let _ = try sketch(o.near(source)) }
         for text in ["step,n,s\n1,0.5,a\n", "step,n,s\n1,1e30,a\n1,1.7e30,b\n2,-1e30,<b>\n", "step,n,s\na,0,x\nb,1e-300,y\n"] {

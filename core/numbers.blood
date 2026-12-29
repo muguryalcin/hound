@@ -419,7 +419,8 @@ fn timeless(path: str) -> str {
 /// Whether this place is in the middle of a word. Numbers with a sign between them are one word, such as 0.01, 1e-3 or 14-05-01.
 priv fn is_in_word(s: str, at: u64) -> bool {
     at > 0 && at < s.len() && [at - 1, at].all({ i =>
-        std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) >= 128 || i > 0 && s.byte(i) is '-' | '_' | ':' | '.' && has_digit(s, i + 1) && (has_digit(s, i - 1) || i > 1 && s.byte(i - 1) == 'e' && has_digit(s, i - 2))
+        if std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) >= 128 { return true }
+        i > 0 && s.byte(i) is '-' | '_' | ':' | '.' && has_digit(s, i + 1) && (has_digit(s, i - 1) || i > 1 && s.byte(i - 1) == 'e' && has_digit(s, i - 2))
     })
 }
 

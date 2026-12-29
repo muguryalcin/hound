@@ -11,7 +11,7 @@ priv fn refusal(rows: Rows, chart: str) -> str {
 priv fn one_run(run: str, lr: str) -> Sample {
     let settings: Map<str, str> = Map.new()
     if !lr.is_empty() { settings.insert("--lr", lr.clone()) }
-    Sample { run: Id.parse(run) ?? Id.project(), of: Id.new(.Experiment, 1), state: "ok", doubt: "", hidden: false, settings }
+    Sample { run: Id.parse(run) ?? Id.project(), of: Id.new(.Experiment, 1), how: .Some(.Code(0)), doubt: .None, hidden: false, settings }
 }
 
 test "where there is little room a text goes without its pieces, and a long one is never cut inside of one" {

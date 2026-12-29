@@ -56,7 +56,7 @@ test "an answer stands below what it answers, also if it answers an answer" {
     let room = t.p.room(Id.new(.Experiment, 1))
     assert t.room() == "Weight.Happened e1.1, Weight.Said e1.2 e1.3, Weight.Repaired e1.4"
     let first = t.p.post_at(Place.parse("e1.2")) ?? 0
-    assert ["${t.p.name(n)}" for n in room.below.get_cloned(first) ?? []] == ["e1.4", "e1.5"] && t.p.fate(first) == "open"
+    assert ["${t.p.name(n)}" for n in room.below.get_cloned(first) ?? []] == ["e1.4", "e1.5"] && t.p.fate(first).say == "open"
 }
 
 test "an answer and what it stands on are one line, and a question says how many of its experiments have one" {
@@ -92,12 +92,12 @@ test "a reader checked the answer only if they began after it, and a comment say
     for (run, verb) in [("r1", "repaired it in r1, which failed with 3"), ("r2", "repaired it in r2")] {
         t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.7"), yes: .None, fixed: .Some(Place.parse(run)) })?
         let n = t.p.entries.len()
-        assert t.p.verb(n).0 == verb && t.p.fate(on) == verb.replace(" it", "")
+        assert t.p.verb(n).0 == verb && t.p.fate(on).say == verb.replace(" it", "")
     }
     t.say(chat_by(1), "e1", .Answered { on: Place.parse("e1.7"), yes: .None, text: "it is the new one" })?
-    assert t.p.fate(on) == "repaired in r2"
+    assert t.p.fate(on).say == "repaired in r2"
     t.say(chat_by(3), "e1", .Answered { on: Place.parse("e1.7"), yes: .None, text: "it is not" })?
-    assert t.p.fate(on) == "open"
+    assert t.p.fate(on).say == "open"
 }
 
 test "everybody has the name of what they do in a thread" {

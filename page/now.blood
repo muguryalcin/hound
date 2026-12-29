@@ -61,11 +61,11 @@ priv fn Html.wrong(mut h: Html, p: core.Project, look: Look, k: Known) {
     all.sort_by { a, b => std.Ord.cmp(k.last.get_cloned(b.0), k.last.get_cloned(a.0)) }
     let most = std.num.min(if look.most == std.u64.MAX { all.len() } else { 3 }, all.len())
     h.el("section", "", [("id", "wrong")]) { h =>
-        h.el("div", "sec", []) { h => h.put("h2", "", "Has an open mistake"); h.put("span", "", "${all.len()}") }
+        h.el("div", "sec") { h => h.put("h2", "", "Has an open mistake"); h.put("span", "", "${all.len()}") }
         for (t, n) in all.slice(0, most) {
             h.el("a", "row", [("id", "wrong-$t"), ("href", "$t"), ("title", "$t")]) { h =>
                 h.sign(trust(p, look, k, t))
-                h.el("div", "", []) { h => h.put("div", "q", p.title(t)); h.put("div", "a", core.unmarked(core.first_sentence(p.text(n)))) }
+                h.el("div") { h => h.put("div", "q", p.title(t)); h.put("div", "a", core.unmarked(core.first_sentence(p.text(n)))) }
                 h.put("div", "when", look.said(p.entry(n).at))
             }
         }
@@ -87,7 +87,7 @@ priv fn Html.work(mut h: Html, p: core.Project, look: Look, w: core.Busy, going:
     } else if e.what is .Started { "ran a program" } else if e.what is .Opened { "opened it" } else if e.what is .Answered { fixed: .Some(by), .. } { if p.fell_in(by).is_empty() { "repaired a comment" } else { "tried to repair a comment" } } else if p.is_said(w.last) { p.verb(w.last).0 } else { said }
     h.el("a", "row", [("href", "${w.at}"), ("id", "work-${w.at}")]) { h =>
         h.face(p, e.by, w.at)
-        h.el("div", "", []) { h =>
+        h.el("div") { h =>
             h.put("div", "q", "${p.known_as(e.by, w.at).split(" ")[0]} $does")
             h.put("div", "a", if w.at == core.Id.project() { "Without an experiment" } else { p.title(w.at) })
             if going.find({ s => !s.all.is_empty() && w.going.contains(s.all[0].run) }) is .Some(s) { h.spark(s) }
@@ -116,7 +116,7 @@ priv fn Html.answers(mut h: Html, p: core.Project, look: Look, k: Known, key: st
     let unread = ids.filter { t => look.is_new(p, t) }
     let first = std.num.min(few, ids.len())
     h.el("section", "", [("id", "${h.at}$key")]) { h =>
-        h.el("div", "sec", []) { h =>
+        h.el("div", "sec") { h =>
             h.put("h2", "", title)
             h.put("span", "", if unread.is_empty() { "" } else { "${unread.len()}" })
             if h.at.is_empty() && !unread.is_empty() { h.put("button", "bare", if unread.len() == 1 { "Mark it as read" } else { "Mark all ${unread.len()} as read" }, [("type", "button"), ("data-read", "${core.listed(unread).replace(" ", "")}=${p.entries.len()}")]) }
@@ -134,7 +134,7 @@ priv fn Html.answers(mut h: Html, p: core.Project, look: Look, k: Known, key: st
 priv fn Html.came(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
     h.el("a", if look.is_new(p, id) { "row" } else { "row read" }, [("href", "${h.at}$id"), ("id", "${h.at}at-$id"), ("title", "$id")]) { h =>
         h.sign(trust(p, look, k, id))
-        h.el("div", "", []) { h =>
+        h.el("div") { h =>
             h.put("div", "q", if id == core.Id.project() { "The whole project" } else { p.title(id) })
             h.answer(p, k, Voice.of(p, id), id)
         }
@@ -147,19 +147,19 @@ priv fn Html.fell(mut h: Html, p: core.Project, look: Look, f: core.Fallen) {
     let (e, key) = (p.entry(f.why), "${h.at}fell-${p.name(f.why)}")
     h.el("div", "ask fell", [("id", key.clone())]) { h =>
         h.put("span", "tile i-warn", "")
-        h.el("div", "", []) { h =>
+        h.el("div") { h =>
             h.put("h3", "", if e.what is .Mark { "A mistake was found" } else { "Something was taken back" })
             if !p.text(f.why).is_empty() { h.long(p, look, Voice.of(p, e.thread), p.text(f.why), e.by, key, 260) }
             for (say, ids) in [("To be checked again", f.first.clone()), ("Stands on that", f.on.clone())] {
                 if ids.is_empty() { continue }
-                h.el("p", "s", []) { h =>
+                h.el("p", "s") { h =>
                     h.put("span", "dim", "$say: ")
                     let few = std.num.min(4, ids.len())
                     for i in 0..few { if i > 0 { h.say(", ") }; h.link("u", core.short(p.title(ids[i]), 90), "${ids[i]}") }
                     if ids.len() > few { h.say(" and ${ids.len() - few} more") }
                 }
             }
-            h.el("p", "s dim", []) { h => h.name(p, e.by, e.thread, h.at.is_empty()); h.say(", ${look.said(e.at)}") }
+            h.el("p", "s dim") { h => h.name(p, e.by, e.thread, h.at.is_empty()); h.say(", ${look.said(e.at)}") }
         }
     }
 }
@@ -179,7 +179,7 @@ pub fn Home.new(look: Look) -> Home {
 pub fn Home.add(mut home: Home, p: core.Project, look: Look) {
     let k = Known.of(p, look)
     home.h.at = "/${look.name}/"
-    home.h.el("h2", "project", []) { h => h.put("span", "logo i-hound", ""); h.link("", look.name, ""); if !p.entries.is_empty() { h.put("small", "", "${if k.busy.is_empty() { "last" } else { "at work," }} ${look.said(p.entry(p.entries.len()).at)}") } }
+    home.h.el("h2", "project") { h => h.put("span", "logo i-hound", ""); h.link("", look.name, ""); if !p.entries.is_empty() { h.put("small", "", "${if k.busy.is_empty() { "last" } else { "at work," }} ${look.said(p.entry(p.entries.len()).at)}") } }
     home.h.needs(p, look, k)
     home.h.news(p, look, k, answers(p, look, k).0)
     home.h.at = ""
@@ -215,13 +215,13 @@ pub fn found(p: core.Project, look: Look, words: str, f: core.Found) -> str {
                 }
             }
             if f.texts.is_empty() { return }
-            h.el("section", "", []) { h =>
+            h.el("section") { h =>
                 h.put("h2", "", "In programs and posts")
                 for t in f.texts {
                     let run: Option<core.Id> = match t.place { .Whole { id } | .Line { run: id, .. } if id.kind() == .Run && p.has(id) => .Some(id.clone()), _ => .None }
                     h.el("a", "row", [("href", address(t.place) ?? "./"), ("title", "${t.place}")]) { h =>
                         if run is .Some(r) { h.sign(trust(p, look, k, r)) } else { h.icon("talk") }
-                        h.el("div", if run is .Some(_) { "s m" } else { "s" }, []) { h => h.marked(core.short(t.line, 200), q) }
+                        h.el("div", if run is .Some(_) { "s m" } else { "s" }) { h => h.marked(core.short(t.line, 200), q) }
                         h.put("div", "when", look.said(t.at))
                     }
                 }

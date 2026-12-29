@@ -49,6 +49,12 @@ style() {
     found=$(
         # What odd_tests.blood types may be refused.
         git grep -nE --untracked '^([^/]|/[^/])*let _ = \(?d\.(type|as|mark|start|checked|ends|rule)\(' -- '*_tests.blood' ':!*/odd_tests.blood' | sed 's/$/   <- nobody sees it if this is refused: worked(d.as("c2", "..."))?/'
+        git ls-files -co --exclude-standard '*.blood' | grep -v _tests | xargs awk '
+            FNR == 1 { raw = 0 } /r#+"/ && !/"#/ { raw = 1 } raw { if (/"#/) raw = 0; next } /^ *\/\// { next }
+            { line = $0; gsub(/"[^"]*"/, "", line); n = gsub(/&&|\|\||; |(^|[^a-z])(if|for|while|match) /, "", line) }
+            n > 7 { print FILENAME ":" FNR ": " n " steps in one line. Leave early with continue or return, or name the parts with let" }'
+        git grep -nE --untracked '[])a-z]\.[0-9](\[|\.[0-9])' -- '*.blood' ':!*_tests.blood' | sed 's/$/   <- a part of a part has no name: make it a struct, or take it apart with let (a, b)/'
+        git grep -nE --untracked '\.(end|say|state|sign|fate)(\([a-z]*\))?(\.(starts_with|contains|split)\("| [!=]= ")' -- core page ':!*_tests.blood' | sed 's/$/   <- this decides on words made for people: ask the entry or an enum/'
         # Only a wait of our own, in one line. One inside quotes belongs to a program of the test.
         grep -nE "^[^#'\"]*(while|until) [^'\"]*; do sleep [0-9.]+; done" tests/run | sed 's/^/tests\/run:/; s/$/   <- this never ends if it goes wrong: soon COMMAND/'
         [ "$(wc -c <docs/style.md)" -le 4000 ] || echo "docs/style.md is over 4000 bytes: cut a rule or turn one into a check"

@@ -14,10 +14,10 @@ pub struct Sample {
     pub run: Id
     /// What it ran for.
     pub of: Id
-    /// `ok`, `running`, `failed with 1`
-    pub state: str
-    /// `wrong`, `check again`, or nothing if it stands.
-    pub doubt: str
+    /// None: it goes on.
+    pub how: Option<Exit>
+    /// None: it stands.
+    pub doubt: Option<Doubt>
     pub hidden: bool
     pub settings: Map<str, str>
     /// The `undashed` names of those that stand in its config files.
@@ -30,14 +30,20 @@ pub struct Sample {
     pub unread: bool = false
 }
 
-/// The owner or an agent ended the run. That is no failure.
-priv fn Sample.failed(s: Sample) -> bool { !["ok", "running", "stopped"].any({ x => s.state == x }) }
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Doubt { Wrong, CheckAgain }
+
+pub fn Sample.failed(s: Sample) -> bool { s.how is .Some(how) && how.failed() }
+
+/// `ok`, `running`, `failed with 1`
+fn Sample.state(s: Sample) -> str { if s.how is .Some(how) { how.text() } else { "running" } }
 
 /// Whether it ended as it should, stands and is in the lists. The others are drawn hollow.
-pub fn Sample.is_sound(s: Sample) -> bool { s.doubt.is_empty() && !s.hidden && (s.state == "ok" || s.state == "running") }
+pub fn Sample.is_sound(s: Sample) -> bool { s.doubt is .None && !s.hidden && s.how is .None | .Some(.Code(0)) }
 
 /// `failed with 1, wrong`
-pub fn Sample.says(s: Sample) -> str { std.text.join([x.clone() for x in [s.state.clone(), s.doubt.clone(), if s.hidden { "hidden" } else { "" }] if !x.is_empty()], ", ") }
+pub fn Sample.says(s: Sample) -> str { std.text.join([x.clone() for x in [s.state(), if s.doubt is .Some(d) { said(d) } else { "" }, if s.hidden { "hidden" } else { "" }] if !x.is_empty()], ", ") }
 
 /// The runs behind some threads.
 pub fn Project.inside(p: Project, ids: Vec<Id>) -> Vec<Id> { p.runs().filter { r => p.path(r).any({ t => ids.contains(t) }) } }
@@ -52,8 +58,8 @@ pub fn Project.samples(p: Project, runs: Vec<Id>) -> Vec<Sample> {
         let r = last[i]
         all.push(Sample {
             run: r.clone(), of: p.thread(r).parent.clone(), hidden: p.is_hidden(r), settings: given[i].clone(), files: [undashed(name) for name in p.in_files(r).keys_view()]
-            state: if p.end_of(r) is .Some(n) { p.text(n).split(",")[0].clone() } else { "running" }
-            doubt: if wrong.contains("$r") { "wrong" } else if doubts.contains("$r") { "check again" } else { "" }
+            how: p.how(r)
+            doubt: if wrong.contains("$r") { .Some(.Wrong) } else if doubts.contains("$r") { .Some(.CheckAgain) } else { .None }
         })
     }
     all.sort_by { a, b => std.Ord.cmp((p.thread(a.of).opened, a.run.number()), (p.thread(b.of).opened, b.run.number())) }
@@ -64,8 +70,8 @@ pub fn Project.samples(p: Project, runs: Vec<Id>) -> Vec<Sample> {
 pub fn count_runs(shown: Vec<Sample>, all: u64) -> str {
     let parts: Vec<str> = [if shown.len() == all { some(all, "run") } else { "${shown.len()} of ${some(all, "run")}" }]
     for (n, what) in [
-        (shown.count({ s => s.doubt == "wrong" }), "wrong"), (shown.count({ s => s.doubt == "check again" }), "to check again")
-        (shown.count({ s => s.failed() }), "failed"), (shown.count({ s => s.state == "stopped" }), "stopped"), (shown.count({ s => s.hidden }), "hidden"), (shown.count({ s => s.state == "running" }), "running")
+        (shown.count({ s => s.doubt == .Some(.Wrong) }), "wrong"), (shown.count({ s => s.doubt == .Some(.CheckAgain) }), "to check again")
+        (shown.count({ s => s.failed() }), "failed"), (shown.count({ s => s.how is .Some(.Stopped(_)) }), "stopped"), (shown.count({ s => s.hidden }), "hidden"), (shown.count({ s => s.how is .None }), "running")
     ] { if n > 0 { parts.push("$n ${if parts.len() == 1 { "of them " } else { "" }}$what") } }
     std.text.join(parts, ", ")
 }
@@ -150,7 +156,7 @@ pub fn Plot.silent(p: Plot, all: Vec<Sample>) -> str {
         (p.traces.count({ t => !t.kept }), "whose points weren't kept"), (p.traces.count({ t => all[t.at].numbers.get_cloned(p.name) is .Some(s) && s.holes > 0 }), "with NaN in between")
         (p.traces.count({ t => all[t.at].numbers.get_cloned(p.name) is .Some(s) && s.is_shared() }), "that another run can have written too")
         (without.len() - read.len(), "not read yet"), (read.count({ s => s.failed() }), "failed without it")
-        (read.count({ s => s.state == "stopped" }), "stopped without it"), (read.count({ s => s.state == "running" }), "running without it")
+        (read.count({ s => s.how is .Some(.Stopped(_)) }), "stopped without it"), (read.count({ s => s.how is .None }), "running without it")
     ] if n > 0], "")
 }
 
@@ -219,7 +225,8 @@ pub fn telling_ones(all: Vec<Sample>) -> Vec<str> {
     all_numbers(all).filter { name =>
         let known = [(s.numbers.values_view().to_vec(), n) for s in all if s.numbers.get_cloned(name) is .Some(n)]
         let climbs = known.any { k => k.1.low < k.1.high && k.0.any({ x => x.file == k.1.file && is_step(x.name) && x.low < x.high }) }
-        !is_table(all, name) && (climbs || known.all({ k => k.1.count < 2 }) || known.any({ k => k.1.count > 9 })) && known.any({ k => k.1.low < k.1.high || k.1.low != known[0].1.low }) && (weight(name) > 2 || weight(name) > 0 && climbs)
+        let changes = known.any { k => k.1.low < k.1.high || k.1.low != known[0].1.low }
+        !is_table(all, name) && changes && (climbs || known.all({ k => k.1.count < 2 }) || known.any({ k => k.1.count > 9 })) && (weight(name) > 2 || weight(name) > 0 && climbs)
     }
 }
 

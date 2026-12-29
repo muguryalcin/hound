@@ -27,10 +27,10 @@ priv const AGENTS: [(str, [str; 2]); 5] = [
 /// `parents` are the names of the programs around the command, the closest first.
 pub fn find_caller(vars: Map<str, str>, parents: Vec<str>) -> Option<Caller> {
     let said: Vec<Caller> = []
-    for agent in AGENTS {
-        for name in agent.1 {
+    for (program, names) in AGENTS {
+        for name in names {
             if vars.get_view(name) is .Some(session) {
-                said.push(Caller { program: agent.0.clone(), session: session.to_owned(), is_own: name == agent.1[0] })
+                said.push(Caller { program: program.clone(), session: session.to_owned(), is_own: name == names[0] })
                 break
             }
         }

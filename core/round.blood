@@ -37,7 +37,7 @@ pub fn Project.sum(p: Project, room: Room, r: Round) -> Sum {
         let small: Vec<u64> = []
         for n in x.all {
             match p.entry(n).what {
-                .Started { id, .. } => { let fell = p.fell(id); s.runs += 1; if p.state(id) != .Running && !fell.is_empty() && !fell.starts_with("stopped") { s.failed += 1 } }
+                .Started { id, .. } => { s.runs += 1; if p.how(id) is .Some(how) && (how.failed() || how == .Code(0) && p.breaks(id)) { s.failed += 1 } }
                 .Decided => decided.push(n),
                 .Result => { s.answers = true; if n == last { stands = true } else { older += 1 } }
                 // The names in an answer are links, and stand in it.

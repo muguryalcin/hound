@@ -51,12 +51,12 @@ priv fn Html.meta(mut h: Html, p: core.Project, look: Look, k: Known, id: core.I
     let (t, whole) = (trust(p, look, k, id), id == core.Id.project())
     let inside = p.within(id).filter { t => t != id && p.state(t) != .Deleted }
     h.el("div", "meta", [("id", "meta")]) { h =>
-        if !whole && !t.1.is_empty() { h.el("span", "pill p-${t.0}", []) { h => h.icon(t.0); h.el("span", "", []) { h => h.names(p, id, t.1) } } }
+        if !whole && !t.1.is_empty() { h.el("span", "pill p-${core.said(t.0)}") { h => h.icon(core.said(t.0)); h.el("span") { h => h.names(p, id, t.1) } } }
         if id.kind() == .Experiment {
             // One face for each kind of work. The details have everybody.
             let (faces, seen): (Vec<u64>, Vec<str>) = ([], [])
             for n in p.last_ones(id) { let word = p.known_as(p.entry(n).by, id).split(" ")[0].clone(); if !seen.contains(word) { seen.push(word); faces.push(n) } }
-            if !faces.is_empty() { h.el("span", "faces", []) { h => for n in faces { h.face(p, p.entry(n).by, id) } } }
+            if !faces.is_empty() { h.el("span", "faces") { h => for n in faces { h.face(p, p.entry(n).by, id) } } }
         }
         for (kind, what) in [(core.Kind.Question, "question"), (core.Kind.Experiment, "experiment")] {
             let n = inside.count { t => t.kind() == kind }
@@ -75,14 +75,14 @@ priv fn Html.programs(mut h: Html, id: core.Id, say: str) { if id == core.Id.pro
 /// What others found, in their words: first what is still open, then the rest behind a click.
 priv fn Html.comments(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
     let s = stand(p, look, id)
-    let all = s.comments.filter { c => !(p.entry(c.0[0]).what is .Asks) && !k.waiting.contains(c.0[0]) }
+    let all = s.comments.filter { c => !(p.entry(c.root).what is .Asks) && !k.waiting.contains(c.root) }
     if all.is_empty() { return }
     let open = faults(p, s)
-    let yours = [c.0[0] for c in all if (c.1 || s.fell.contains(c.0[0])) && !open.contains(c.0[0])]
-    let over = [c.0[0] for c in all if !yours.contains(c.0[0]) && !open.contains(c.0[0])]
+    let yours = [c.root for c in all if (c.to_repair || s.fell.contains(c.root)) && !open.contains(c.root)]
+    let over = [c.root for c in all if !yours.contains(c.root) && !open.contains(c.root)]
     h.el("section", "", [("id", "comments")]) { h =>
         if !yours.is_empty() { h.put("h2", "", "You wrote, still open"); for n in yours { h.remark(p, look, id, n, "open-") } }
-        if !open.is_empty() { h.el("div", "sec", []) { h => h.put("h2", "", "Found, not repaired yet"); h.put("span", "", "${open.len()}") } }
+        if !open.is_empty() { h.el("div", "sec") { h => h.put("h2", "", "Found, not repaired yet"); h.put("span", "", "${open.len()}") } }
         let first = if open.len() > 6 { 5 } else { open.len() }
         for n in open.slice(0, first) { h.remark(p, look, id, n, "open-") }
         if first < open.len() {
@@ -93,7 +93,7 @@ priv fn Html.comments(mut h: Html, p: core.Project, look: Look, k: Known, id: co
         }
         if over.is_empty() { return }
         h.el("details", "", [("id", "comments-over")]) { h =>
-            h.el("summary", "sec", []) { h => h.icon("right"); h.put("h2", "", if !open.is_empty() || !yours.is_empty() { "${over.len()} more, closed" } else { "${core.some(over.len(), "comment")}, ${if over.len() == 1 { "closed" } else { "all closed" }}" }) }
+            h.el("summary", "sec") { h => h.icon("right"); h.put("h2", "", if !open.is_empty() || !yours.is_empty() { "${over.len()} more, closed" } else { "${core.some(over.len(), "comment")}, ${if over.len() == 1 { "closed" } else { "all closed" }}" }) }
             for n in over { h.remark(p, look, id, n, "over-") }
         }
     }
@@ -105,11 +105,11 @@ priv fn Html.context(mut h: Html, p: core.Project, look: Look, id: core.Id, v: V
     if all.is_empty() { return }
     let is_over = if id.kind() == .Run { p.state(id) != .Running } else { p.result(id) is .Some(_) }
     h.el(if is_over { "details" } else { "section" }, if is_over { "why long" } else { "why" }, [("id", "why")]) { h =>
-        if is_over { h.el("summary", "", []) { h => h.face(p, p.entry(all[0]).by, id); h.el("span", "", []) { h => h.line(p, v, core.unpieced(wish(p, look, all[0])).0) }; h.icon("right") } }
+        if is_over { h.el("summary") { h => h.face(p, p.entry(all[0]).by, id); h.el("span") { h => h.line(p, v, core.unpieced(wish(p, look, all[0])).0) }; h.icon("right") } }
         for n in all {
             h.el("div", "one", [("id", "${p.name(n)}")]) { h =>
                 h.face(p, p.entry(n).by, id)
-                h.el("div", "", []) { h => if p.entry(n).what is .Own | .Unfound { h.put("p", "s dim", if p.entry(n).what is .Own { "Its own idea:" } else { "It quotes you:" }) }; h.entry(p, look, id, v, n, 260) }
+                h.el("div") { h => if p.entry(n).what is .Own | .Unfound { h.put("p", "s dim", if p.entry(n).what is .Own { "Its own idea:" } else { "It quotes you:" }) }; h.entry(p, look, id, v, n, 260) }
                 h.more(p, n)
             }
         }
@@ -128,12 +128,16 @@ priv fn Html.result(mut h: Html, p: core.Project, look: Look, k: Known, id: core
     let (e, (said, gap)) = (p.entry(n), core.untested(p.text(n)))
     let (first, rest) = core.headline(said)
     h.el("section", if k.doubts.contains("$id") { "ans off" } else { "ans" }, [("id", "answer")]) { h =>
-        h.el("div", "who", []) { h => h.face(p, e.by, id); h.el("span", "", []) { h => h.put("b", "", if id == core.Id.project() { "Where it stands" } else { "Answer" }); h.say(" by "); h.name(p, e.by, id); h.say(", ${look.said(e.at)}"); h.kept(p, n); h.newer(p, id, n) }; h.more(p, n) }
+        h.el("div", "who") { h =>
+            h.face(p, e.by, id)
+            h.el("span") { h => h.put("b", "", if id == core.Id.project() { "Where it stands" } else { "Answer" }); h.say(" by "); h.name(p, e.by, id); h.say(", ${look.said(e.at)}"); h.kept(p, n); h.newer(p, id, n) }
+            h.more(p, n)
+        }
         if !first.is_empty() { h.wrote("first", p, v, first, e.by) }
         if !rest.is_empty() { h.long(p, look, v, rest, e.by, "answer-$id", 900) }
         if !gap.is_empty() { h.wrote("note", p, v, gap, e.by) }
         // Once somebody has checked it, the code of everybody else goes on.
-        if trust(p, look, k, id).0 != "good" { for line in look.checks { h.el("p", "s dim", []) { h => h.names(p, id, line) } } }
+        if trust(p, look, k, id).0 != .Good { for line in look.checks { h.el("p", "s dim") { h => h.names(p, id, line) } } }
     }
 }
 
@@ -151,8 +155,8 @@ priv fn Html.needs_here(mut h: Html, p: core.Project, look: Look, k: Known, id: 
         for c in cards(p, look, k) { let t = p.entry(c.n).thread; if t == id || t.kind() == .Run && p.thread(t).parent == id && id.kind() == .Experiment { h.card(p, look, c) } }
         // With a name of its own, so a card above in which somebody writes stays as it is when this changes.
         h.el("div", "", [("id", "doubts")]) { h =>
-            for (head, text) in p.doubts_in(id, k.doubts) { h.el("p", "note bad", []) { h => h.names(p, id, "$head$text") } }
-            for (a, b) in p.disputes(id) { h.el("p", "note", []) { h => h.names(p, id, "$a and $b disagree. "); h.link("u", "Side by side", "compare?of=$a,$b") } }
+            for (head, text) in p.doubts_in(id, k.doubts) { h.el("p", "note bad") { h => h.names(p, id, "$head$text") } }
+            for (a, b) in p.disputes(id) { h.el("p", "note") { h => h.names(p, id, "$a and $b disagree. "); h.link("u", "Side by side", "compare?of=$a,$b") } }
             if k.doubts.contains("$id") { h.button("", "Still right", ["note", "$id", "still right", "--as", "checked"]) }
             h.verdict(p, k, id)
         }
@@ -191,7 +195,7 @@ priv fn Html.list(mut h: Html, p: core.Project, look: Look, k: Known, key: str, 
     let most = std.num.min(if look.most == std.u64.MAX { look.most } else { 20 }, latest.len())
     let apart = if key == "done" { ids.filter { t => t.kind() == .Experiment && p.within(t).any({ r => r.kind() == .Run }) } } else { [] }
     h.el(if folded { "details" } else { "section" }, "", [("id", "list-$key")]) { h =>
-        h.el(if folded { "summary" } else { "div" }, "sec", []) { h => if folded { h.icon("right") }; h.put("h2", "", title); h.put("span", "", "${ids.len()}"); if apart.len() > 1 { h.link("bare", "Side by side", "compare?of=${core.listed(apart).replace(" ", "")}") }; if key == "hidden" { h.dots("hidden", [("Delete all of them", ["delete", "hidden"])]) } }
+        h.el(if folded { "summary" } else { "div" }, "sec") { h => if folded { h.icon("right") }; h.put("h2", "", title); h.put("span", "", "${ids.len()}"); if apart.len() > 1 { h.link("bare", "Side by side", "compare?of=${core.listed(apart).replace(" ", "")}") }; if key == "hidden" { h.dots("hidden", [("Delete all of them", ["delete", "hidden"])]) } }
         for t in latest.slice(0, most) { h.row(p, look, k, t); if key == "ideas" { h.verdict(p, k, t) } }
         if latest.len() > most { h.link("rest", "${latest.len() - most} more", "${h.here}?all") }
     }
@@ -203,14 +207,14 @@ priv fn Html.decided(mut h: Html, p: core.Project, look: Look, id: core.Id, v: V
     if all.is_empty() { return }
     let few = if all.len() > 4 && look.most != std.u64.MAX { 3 } else { all.len() }
     h.el("section", "", [("id", "decided")]) { h =>
-        h.el("div", "sec", []) { h => h.put("h2", "", "Decided without you"); h.put("span", "", "${all.len()}") }
+        h.el("div", "sec") { h => h.put("h2", "", "Decided without you"); h.put("span", "", "${all.len()}") }
         for n in all.slice(0, few) { h.decision(p, look, id, v, n) }
         if few < all.len() { h.el("details", "long", [("id", "decided-all")]) { h => h.put("summary", "", "${all.len() - few} more"); for n in all.slice(few, all.len()) { h.decision(p, look, id, v, n) } } }
     }
 }
 
 priv fn Html.decision(mut h: Html, p: core.Project, look: Look, id: core.Id, v: Voice, n: u64) {
-    h.el("div", "one dec", [("id", "${p.name(n)}")]) { h => h.icon("split"); h.el("div", "", []) { h => h.entry(p, look, id, v, n, 260) }; h.more(p, n) }
+    h.el("div", "one dec", [("id", "${p.name(n)}")]) { h => h.icon("split"); h.el("div") { h => h.entry(p, look, id, v, n, 260) }; h.more(p, n) }
 }
 
 /// What a thread builds on and what goes on from it, first as the graph has it.
@@ -224,7 +228,7 @@ priv fn Known.hangs(k: Known, p: core.Project, id: core.Id) -> Vec<(str, Vec<cor
     [("Builds on", on.filter { t => is_run || t.kind() != .Run }), ("Goes on in", next.filter { t => is_run || t.kind() != .Run })]
 }
 
-fn Html.fact(mut h: Html, name: str, inside: (mut Html) -> ()) { h.el("div", "fact", []) { h => h.put("span", "", name); h.el("div", "", [], inside) } }
+fn Html.fact(mut h: Html, name: str, inside: (mut Html) -> ()) { h.el("div", "fact") { h => h.put("span", "", name); h.el("div", "", [], inside) } }
 
 /// What somebody looks up: who began it, what it rests on, what holds here, and who worked on it.
 priv fn Html.facts(mut h: Html, p: core.Project, look: Look, k: Known, o: Open) {
@@ -235,7 +239,7 @@ priv fn Html.facts(mut h: Html, p: core.Project, look: Look, k: Known, o: Open) 
             if id != core.Id.project() { let e = p.entry(p.thread(id).opened); h.fact("Opened by") { h => h.face(p, e.by, id); h.name(p, e.by, id); h.put("small", "", look.said(e.at)) } }
             if id != core.Id.project() && p.result(id) is .Some(n) && p.entry(n).what is .Result { runs, .. } && !runs.is_empty() { h.fact("Rests on") { h => for r in runs.slice(0, std.num.min(3, runs.len())) { h.link("u", "$r", "$r") }; if runs.len() > 3 { h.put("small", "", "and ${runs.len() - 3} more") } } }
             let runs = p.within(id).filter { r => r.kind() == .Run && p.state(r) != .Deleted }
-            let failed = runs.count { r => outcome(p.row(r, k.doubts, k.waiting).end).1 == "bad" }
+            let failed = runs.count { r => p.how(r) is .Some(how) && (how.failed() || p.breaks(r)) }
             if !runs.is_empty() { h.fact("Programs") { h => h.programs(id, "${runs.len()}"); if failed > 0 { h.put("small", "", "$failed failed") } } }
             for (name, line) in o.files {
                 h.fact(if name == o.files[0].0 { "Files" } else { "" }) { h =>
@@ -250,7 +254,7 @@ priv fn Html.facts(mut h: Html, p: core.Project, look: Look, k: Known, o: Open) 
         if all.is_empty() { return }
         h.el("section", "", [("id", "f-who")]) { h =>
             h.put("h6", "", "Worked here")
-            for n in all.slice(0, std.num.min(6, all.len())) { let e = p.entry(n); h.el("div", "at", []) { h => h.face(p, e.by, id); h.name(p, e.by, id); h.put("small", "", look.said(e.at)) } }
+            for n in all.slice(0, std.num.min(6, all.len())) { let e = p.entry(n); h.el("div", "at") { h => h.face(p, e.by, id); h.name(p, e.by, id); h.put("small", "", look.said(e.at)) } }
             if all.len() > 6 { h.put("small", "", "and ${all.len() - 6} more") }
         }
     }
@@ -284,7 +288,7 @@ priv fn Html.holds(mut h: Html, p: core.Project, look: Look, id: core.Id) {
 
 priv fn Html.held(mut h: Html, p: core.Project, look: Look, id: core.Id, n: u64) {
     let e = p.entry(n)
-    h.el("div", "one", []) { h =>
+    h.el("div", "one") { h =>
         h.put("a", "", if e.what is .Limit { p.use_of(n, look.now) } else { "${e.what.label()}: ${core.short(p.text(n), 160)}" }, [("href", "${e.thread}#${p.name(n)}"), ("title", if e.thread == id { "" } else { "from ${p.title(e.thread)}" })])
         h.more(p, n, "$id-")
     }
@@ -297,13 +301,13 @@ fn Html.differs(mut h: Html, p: core.Project, look: Look, id: core.Id, c: Change
     if files.len() <= 5 { set.append_move(std.mem.take(mut files)) }
     let few = if set.len() > 8 && look.most != std.u64.MAX { 8 } else { set.len() }
     h.el("section", "", [("id", "changed")]) { h =>
-        if !set.is_empty() { h.el("h2", "", []) { h => h.names(p, id, "Different from $from") } }
+        if !set.is_empty() { h.el("h2") { h => h.names(p, id, "Different from $from") } }
         for (name, change, known) in set.slice(0, few) { h.change(name, change, known) }
         if few < set.len() { h.el("details", "long", [("id", "changed-all")]) { h => h.put("summary", "", "${set.len() - few} more"); for (name, change, known) in set.slice(few, set.len()) { h.change(name, change, known) } } }
         if files.is_empty() { return }
         let quiet = files.filter { r => !r.2 }
         h.el("details", "", [("id", "changed-files")]) { h =>
-            h.el("summary", "sec", []) { h => h.icon("right"); h.put("h2", "", "${files.len()} files changed since $from${if quiet.is_empty() { "" } else { ", ${quiet.len()} that nobody mentioned" }}") }
+            h.el("summary", "sec") { h => h.icon("right"); h.put("h2", "", "${files.len()} files changed since $from${if quiet.is_empty() { "" } else { ", ${quiet.len()} that nobody mentioned" }}") }
             for (say, part) in [("Nobody mentioned", quiet.clone()), ("Mentioned", files.filter { r => r.2 })] {
                 if part.is_empty() { continue }
                 h.put("h6", "", "$say ${part.len()}")
@@ -316,7 +320,7 @@ fn Html.differs(mut h: Html, p: core.Project, look: Look, id: core.Id, c: Change
 /// One of them, with what it is now in bold.
 priv fn Html.change(mut h: Html, name: str, change: str, known: bool) {
     let at = change.find(" -> ") ?? change.len()
-    h.el("p", "", []) { h =>
+    h.el("p") { h =>
         h.put("code", "", name)
         h.say(" ${change[0..at]}")
         if at < change.len() { h.say(" \u{2192} "); h.put("ins", "", change[at + 4..]) }

@@ -258,6 +258,12 @@ fn Project.counted(p: Project, id: Id, at: u64) -> Option<u64> {
 /// The entry with which a run ended.
 fn Project.end_of(p: Project, run: Id) -> Option<u64> { p.posts(run).find { n => p.entry(n).what is .Ended } }
 
+/// How a run ended, or None as long as it goes on.
+pub fn Project.how(p: Project, run: Id) -> Option<Exit> { if p.end_of(run) is .Some(n) && p.entry(n).what is .Ended { how, .. } { .Some(how) } else { .None } }
+
+/// Whether it broke a rule. That can be known before its end.
+pub fn Project.breaks(p: Project, run: Id) -> bool { p.posts(run).any { n => p.entry(n).what is .Judged { rule, broken: true, .. } && p.post_at(rule) is .Some(_) } }
+
 /// The entry since which a run counts in its thread for a result: its end, or its move to there after that. Until it ends, its start.
 pub fn Project.arrived(p: Project, run: Id) -> u64 { std.num.max(p.end_of(run) ?? 0, p.thread(run).placed) }
 
@@ -278,6 +284,9 @@ pub fn By.chat(by: By) -> Option<Id> {
         .Owner | .Hound => .None,
     }
 }
+
+/// Whether it only says that somebody ended a run.
+fn What.is_stop(what: What) -> bool { what is .Note { text: "stopped", .. } }
 
 /// The text that an entry can't do without.
 fn What.words(what: What) -> Option<str> {

@@ -13,7 +13,7 @@ priv fn Story.res(mut s: Story, by: u64, at: str, text: str, runs: Vec<str> = []
 priv fn Story.check(mut s: Story, by: u64, at: str) fails { core.Misfit } { s.tell(a(by), at, .Read { part: 1, of: 1 })?; s.tell(a(by), at, .ReadEnd)? }
 priv fn Story.go(mut s: Story, by: u64, at: str, r: str) fails { core.Misfit } { s.tell(a(by), at, .Started { id: id(r), run: core.Start { command: ["python", "$r.py"], host: "mac", code: "" } })? }
 priv fn Story.end(mut s: Story, r: str, how: core.Exit) fails { core.Misfit } { s.tell(.Hound, r, .Ended { how, ms: 4000, files: .No })? }
-priv fn Story.sign(s: Story, t: str) -> str { let (x, y) = trust(s.p, soon(s), Known.of(s.p, soon(s)), id(t)); "$t: $x / $y" }
+priv fn Story.sign(s: Story, t: str) -> str { let (x, y) = trust(s.p, soon(s), Known.of(s.p, soon(s)), id(t)); "$t: ${core.said(x)} / $y" }
 /// A minute after the last entry.
 priv fn soon(s: Story) -> Look { Look { now: core.Time { ms: s.p.entry(s.p.entries.len()).at.ms + 60_000 }, ..look() } }
 priv fn Story.bad(mut s: Story, at: str, on: str) fails { core.Misfit } { s.tell(a(4), at, .Mark { sign: .Mistake, on: core.Place.parse(on), text: "It reads the old split." })? }
@@ -264,7 +264,7 @@ test "without an answer nothing is wrong, and a question names the experiment be
     let s = begun()?
     s.bad("e1", "train.py:4")?
     let later = Look { now: core.Time { ms: soon(s).now.ms + 7_200_000 }, ..look() }
-    assert s.sign("e1").starts_with("e1: work") && trust(s.p, later, Known.of(s.p, later), id("e1")).0 == "open"
+    assert s.sign("e1").starts_with("e1: work") && trust(s.p, later, Known.of(s.p, later), id("e1")).0 == .Open
     s.res(1, "e1", "It drops.")?
     s.res(1, "q1", "The third.")?
     assert s.sign("q1") == "q1: said / Rests on e1, which has a mistake to repair"

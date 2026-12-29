@@ -321,15 +321,6 @@ pub fn Code.keep_text(c: Code, text: str) -> str needs { std.sys.Process } fails
     c.text(c.dir, ["hash-object", "-w", "--stdin"], c.ours(c.dir, ""), text)?.trim().clone()
 }
 
-/// Writes a saved state into a folder that is new or empty.
-pub fn Code.restore(c: Code, tree: str, folder: str) needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
-    std.sys.Fs.make_dir_all(folder)?
-    if !std.sys.Fs.list(folder)?.is_empty() { fail GitError { text: "$folder isn't empty, name a new folder" } }
-    // An index of an earlier folder in this place would say that the files are already there.
-    for end in ["", ".lock"] { std.sys.Fs.remove_tree("${c.index(folder)}$end")? }
-    let _ = c.text(folder, ["read-tree", "-m", "-u", tree.clone()], c.ours(folder, c.index(folder)), "")?
-}
-
 /// The commit that the owner's folder stands on, and whether something in it isn't committed. Empty without git.
 pub fn Code.commit(c: Code, top: str) -> (str, bool) needs { std.sys.Process } {
     let lines = (c.theirs(top, ["-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "--", "."]) ?? "").lines()
@@ -358,7 +349,7 @@ pub fn Code.forget(c: Code, needed: Vec<str>) needs { std.sys.Fs, std.sys.Proces
 
 fn Code.index(c: Code, top: str) -> str { "${c.dir}/index-${std.enc.hex_str(std.hash.blake3(top)[0..8])}${c.beside}" }
 
-priv fn Code.ours(c: Code, top: str, index: str) -> Vec<str> {
+fn Code.ours(c: Code, top: str, index: str) -> Vec<str> {
     ["GIT_DIR=${c.dir}", "GIT_WORK_TREE=$top", "GIT_INDEX_FILE=$index", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_LITERAL_PATHSPECS=1"]
 }
 

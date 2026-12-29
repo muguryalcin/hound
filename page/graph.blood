@@ -4,13 +4,13 @@ namespace page
 
 /// `at` is the thread that somebody looks at beside the map.
 pub fn graph(p: core.Project, look: Look, at: Option<core.Id> = .None) -> str {
-    let (k, red, keep, signs): (Known, std.Set<str>, std.Set<core.Id>, Map<core.Id, (str, str)>) = (Known.of(p, look), p.passed_on(), std.Set.new(), Map.new())
+    let (k, red, keep, signs): (Known, std.Set<str>, std.Set<core.Id>, Map<core.Id, (Trust, str)>) = (Known.of(p, look), p.passed_on(), std.Set.new(), Map.new())
     for line in red.items_view() { for end in line.split("-") { if core.Id.parse(end) is .Some(id) { let _ = keep.insert(id) } } }
     if at is .Some(id) { let _ = keep.insert(id.clone()) }
     for id in k.ties.on.keys() {
         let sign = trust(p, look, k, id)
         // Whoever looks at the map must not miss these. While somebody works on it, a mistake has the sign for that.
-        if sign.0 == "bad" || sign.0 == "ask" || sign.0 == "work" { let _ = keep.insert(id.clone()) }
+        if sign.0 is .Bad | .Ask | .Work { let _ = keep.insert(id.clone()) }
         signs.insert(id.clone(), sign)
     }
     let g = p.graph(k.ties, keep)
@@ -40,8 +40,8 @@ pub fn graph(p: core.Project, look: Look, at: Option<core.Id> = .None) -> str {
 /// What the signs mean, and the lines that need a word.
 fn Html.signs(mut h: Html, lines: Vec<(str, str)> = []) {
     h.el("p", "signs", [("id", "legend")]) { h =>
-        for (sign, what) in [("good", "checked"), ("mend", "changed after the check"), ("said", "nobody checked it"), ("work", "at work"), ("open", "no answer"), ("bad", "a mistake"), ("ask", "waits for you")] { h.el("span", "", []) { h => h.icon(sign); h.say(what) } }
-        for (line, what) in lines { h.el("span", "", []) { h => h.put("i", line, ""); h.say(what) } }
+        for (sign, what) in [(Trust.Good, "checked"), (.Mend, "changed after the check"), (.Said, "nobody checked it"), (.Work, "at work"), (.Open, "no answer"), (.Bad, "a mistake"), (.Ask, "waits for you")] { h.el("span") { h => h.icon(core.said(sign)); h.say(what) } }
+        for (line, what) in lines { h.el("span") { h => h.put("i", line, ""); h.say(what) } }
     }
 }
 
@@ -56,9 +56,9 @@ priv fn Html.near(mut h: Html, p: core.Project, look: Look, k: Known, id: core.I
         h.put("h3", "", p.title(id))
         if p.result(id) is .Some(n) { h.wrote("", p, Voice.of(p, id), core.apart(p.text(n), 700).0, p.entry(n).by) } else { h.put("p", "none", "${p.unanswered(id)}.") }
         h.el("p", "act", []) { h => h.link("btn", "Open it", "$id") }
-        h.el("section", "", []) { h =>
+        h.el("section") { h =>
             let t = trust(p, look, k, id)
-            if !t.1.is_empty() { h.fact("State") { h => h.sign(t); h.el("span", "", []) { h => h.names(p, id, t.1) } } }
+            if !t.1.is_empty() { h.fact("State") { h => h.sign(t); h.el("span") { h => h.names(p, id, t.1) } } }
             h.ties(p, look, k, id, "graph?at=")
         }
     }
@@ -120,14 +120,14 @@ priv fn core.Graph.curve(g: core.Graph, one: core.Seat, other: core.Seat) -> str
 }
 
 /// A question with what came out, and beside it the signs of its experiments.
-priv fn Html.lane(mut h: Html, p: core.Project, look: Look, k: Known, g: core.Graph, signs: Map<core.Id, (str, str)>, i: u64, at: Option<core.Id>) {
+priv fn Html.lane(mut h: Html, p: core.Project, look: Look, k: Known, g: core.Graph, signs: Map<core.Id, (Trust, str)>, i: u64, at: Option<core.Id>) {
     let lane = g.lanes[i].clone()
     let whole = lane.id == core.Id.project()
     let to = if whole { "project" } else { "${lane.id}" }
     h.el("div", "lane", [("id", "lane-${lane.id}")]) { h =>
         h.el("a", "row", [("id", "at-${lane.id}"), ("href", to.clone())]) { h =>
             if whole { h.put("i", "", "") } else { h.sign(trust(p, look, k, lane.id)) }
-            h.el("div", "", []) { h =>
+            h.el("div") { h =>
                 h.put("div", "q", if whole { "Without a question" } else { core.short(p.title(lane.id), 200) })
                 if !whole { h.put("div", if p.result(lane.id) is .None { "a none" } else if k.doubts.contains("${lane.id}") { "a off" } else { "a" }, core.unmarked(gist(p, lane.id).0)) }
             }
@@ -138,9 +138,9 @@ priv fn Html.lane(mut h: Html, p: core.Project, look: Look, k: Known, g: core.Gr
             h.el("g", "", [("id", "gaps-${lane.id}")]) { h => for (_, s) in seats { h.put("circle", "", "", [("cx", share(s.x)), ("cy", "${s.y - lane.top}"), ("r", "10")]) } }
             if lane.earlier > 0 { h.el("a", "", [("id", "earlier-${lane.id}"), ("href", to.clone()), ("aria-label", "${lane.earlier} earlier")]) { h => h.el("text", "", [("x", "-7"), ("y", "${lane.height / 2 + 4}")]) { h => h.say("+${lane.earlier}"); h.put("tspan", "tight", " earlier") } } }
             for (id, s) in seats {
-                let (sign, state) = signs.get_cloned(id) ?? ("open", "")
+                let (sign, state) = signs.get_cloned(id) ?? (.Open, "")
                 h.el("a", if at == .Some(id.clone()) { "sign on" } else { "sign" }, [("id", "$id"), ("href", "graph?at=$id"), ("aria-label", "${core.short(p.title(id), 200)}\n${core.unmarked(gist(p, id).0)}\n$state")]) { h =>
-                    h.el("svg", "", [("x", share(s.x)), ("y", "${s.y - lane.top}")]) { h => h.put("circle", "", "", [("r", "11.5")]); h.put("use", "i-$sign", "", [("href", "#i-$sign")]) }
+                    h.el("svg", "", [("x", share(s.x)), ("y", "${s.y - lane.top}")]) { h => h.put("circle", "", "", [("r", "11.5")]); h.put("use", "i-${core.said(sign)}", "", [("href", "#i-${core.said(sign)}")]) }
                 }
             }
         }

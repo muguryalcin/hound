@@ -42,7 +42,7 @@ test "no odd table ends the server" (seed: u64) {
             a.say(Id.new(.Run, 1), true, mut out)
             compare(a, b, mut out)
             assert !a.series.any({ s => s.text().is_empty() })
-            let all: Vec<Sample> = [Sample { run: Id.new(.Run, 1), of: Id.new(.Experiment, 1), state: "ok", doubt: "", hidden: false, settings: Map.new(), curves: curves.clone() }]
+            let all: Vec<Sample> = [Sample { run: Id.new(.Run, 1), of: Id.new(.Experiment, 1), how: .Some(.Code(0)), doubt: .None, hidden: false, settings: Map.new(), curves: curves.clone() }]
             give_numbers(mut all, [a.clone()])
             for name in all_numbers(all) { let _ = plot(all, name).silent(all) }
             for c in telling(curves) { let _ = thinned(c.points, 20, { p => p.value }) }

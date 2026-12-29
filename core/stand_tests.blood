@@ -31,11 +31,11 @@ test "where an experiment stands follows from the record, the whole way round" {
     worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
     worked(d.as("c2", "note e1.4 'not said'"))?
     assert d.stands() == "Repair 2 comments to repair"
-    let note = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].0[0]
+    let note = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root
     // Who repairs has worked on it, also if they only read before.
     worked(d.as("c3", "answer ${d.project.name(note)} right --fixed r1"))?
     worked(d.as("c3", "answer ${d.project.name(d.project.entries.len() - 1)} 'as meant' --no"))?
-    let other = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[1].0[0]
+    let other = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[1].root
     worked(d.as("c3", "answer ${d.project.name(other)} 'as meant' --no"))?
     assert d.stands() == "Recheck repaired after the check" && !d.project.needs_work(d.call().by, Id.new(.Experiment, 1), d.project.stand(Id.new(.Experiment, 1), d.call()))
     // Somebody else than the first one says that it is still wrong.
@@ -62,7 +62,7 @@ test "a reader who began before the repair doesn't check it" {
     let d = read_day()?
     d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
     worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
-    let note = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].0[0]
+    let note = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root
     d.chat = "c3"
     d.reads()?
     worked(d.as("c1", "answer ${d.project.name(note)} 'now right' --fixed r1"))?
@@ -138,10 +138,10 @@ test "a comment is over once somebody else than its writer has spoken, and the l
     let d = read_day()?
     d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
     worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
-    let note = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].0[0]
+    let note = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root
     // In words, without --fixed, as people answer.
     worked(d.as("c1", "note ${d.project.name(note)} 'Fixed. The split is new'"))?
-    assert d.stands() == "Recheck repaired after the check" && d.project.fate(note) == "answered"
+    assert d.stands() == "Recheck repaired after the check" && d.project.fate(note).say == "answered"
     worked(d.as("c2", "note ${d.project.name(note)} 'it is not'"))?
     assert d.stands() == "Repair 1 comment to repair"
     worked(d.as("c1", "answer ${d.project.name(note)} 'now it is' --fixed r1"))?
@@ -176,24 +176,24 @@ test "a reply to what the builder says of their own work is no repair" {
 test "whoever wrote a comment can say that the repair is none" {
     let d = read_day()?
     worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
-    let n = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].0[0]
+    let n = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root
     worked(d.as("c1", "answer ${d.project.name(n)} 'now' --fixed r1"))?
-    assert d.project.fate(n) == "repaired in r1"
+    assert d.project.fate(n).say == "repaired in r1"
     worked(d.as("c2", "note ${d.project.name(n)} 'it is not'"))?
     worked(d.as("c1", "note ${d.project.name(n)} 'it stays as it is'"))?
-    assert d.project.fate(n) == "answered"
+    assert d.project.fate(n).say == "answered"
 }
 
 test "whoever checks a repair can say that it is none, like the writer" {
     let d = read_day()?
     d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
     worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
-    let n = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].0[0]
+    let n = d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root
     worked(d.as("c1", "answer ${d.project.name(n)} 'now' --fixed r1"))?
     worked(d.checked("c3", "answer ${d.project.name(n)} 'line 2 still has it'")?)?
     assert d.stands() == "Repair 1 comment to repair"
     worked(d.as("c1", "answer ${d.project.name(n)} 'it stays as it is'"))?
-    assert d.project.fate(n) == "answered"
+    assert d.project.fate(n).say == "answered"
 }
 
 test "a comment that a checker declines during their check is no repair" {
@@ -218,7 +218,7 @@ test "what somebody declines or repairs who only read before is still to check" 
         let d = read_day()?
         d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
         worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
-        let note = d.project.name(d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].0[0])
+        let note = d.project.name(d.project.stand(Id.new(.Experiment, 1), d.call()).comments[0].root)
         d.chat = "c3"
         d.reads()?
         d.did("answer $note 'so it is' $how")?
@@ -250,10 +250,10 @@ test "an answer ends with where the experiment stands, and the last one hands th
     for say in ["why 3?", "why 0.1?"] { worked(d.as("", "note e1 '$say'"))? }
     worked(d.mark("r1:1", "It says \"0.71\"", "mistake", "0.71"))?
     worked(d.mark("r1:2", "It says \"0.71\" too", "request", "\n0.71"))?
-    let open = d.project.stand(Id.new(.Experiment, 1), d.call()).comments.filter { c => c.1 }
+    let open = d.project.stand(Id.new(.Experiment, 1), d.call()).comments.filter { c => c.to_repair }
     let last = open.len() - 1
     for i in 0..open.len() {
-        let said = d.as("c1", "answer ${d.project.name(open[i].0[0])} 'it was the old one' --fixed r2")
+        let said = d.as("c1", "answer ${d.project.name(open[i].root)} 'it was the old one' --fixed r2")
         let left = if i == last { "\ne1: repaired, not checked\nGo on with e1: type hound read e1 and do what it says." } else { "\ne1: ${some(last - i, "comment")} to repair" }
         assert said.contains(left) && said.contains("Go on with") == (i == last)
     }
@@ -266,7 +266,7 @@ test "a second check says why it shows the whole branch, and what it leaves out 
     let d = read_day()?
     let e1 = Id.new(.Experiment, 1)
     worked(d.checked("c2", "note train.py:2 'long settled' --on e1")?)?
-    let old = d.project.name(d.project.stand(e1, d.call()).comments[0].0[0])
+    let old = d.project.name(d.project.stand(e1, d.call()).comments[0].root)
     worked(d.as("c1", "answer $old 'right now' --fixed r1"))?
     worked(d.checked("c2", "note train.py:3 'still open' --on e1")?)?
     d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
@@ -275,7 +275,7 @@ test "a second check says why it shows the whole branch, and what it leaves out 
     // Also an old comment that is open belongs to a repair.
     let repair = d.project.packet(Call { by: .Agent { chat: Id.new(.Chat, 3) }, ..d.call() }, e1, w).parts[0].clone()
     assert repair.starts_with("NOW: a repair") && repair.contains("| still open") && !repair.contains("| long settled")
-    worked(d.as("c1", "answer ${d.project.name(d.project.stand(e1, d.call()).comments[1].0[0])} 'done' --fixed r1"))?
+    worked(d.as("c1", "answer ${d.project.name(d.project.stand(e1, d.call()).comments[1].root)} 'done' --fixed r1"))?
     d.chat = "c3"
     let said = d.project.packet(d.call(), e1, w).parts[0].clone()
     assert said.starts_with("NOW: a second check") && said.contains("| still open") && said.contains("fixed in r1: done") && !said.contains("| long settled")
@@ -305,7 +305,7 @@ test "who tried a repair and marks it as checked has checked it" {
         d.keep(.Met { id: Id.new(.Chat, 3), program: "pi", session: "s3", parent: .None })?
         let e1 = Id.new(.Experiment, 1)
         worked(d.checked("c2", "note train.py:2 'wrong' --on e1")?)?
-        worked(d.as("c1", "answer ${d.project.name(d.project.stand(e1, d.call()).comments[0].0[0])} 'now right' --fixed r1"))?
+        worked(d.as("c1", "answer ${d.project.name(d.project.stand(e1, d.call()).comments[0].root)} 'now right' --fixed r1"))?
         let place = if on == "e1" { "e1" } else { "${d.project.name(d.project.result(e1) ?? 0)}" }
         worked(d.as("c3", "note $place 'I tried all of it' --as checked"))?
         assert d.stands() == "Over checked twice, nothing open, last by you"

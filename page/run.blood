@@ -23,16 +23,16 @@ pub struct Ran {
 /// How a run ended in one sentence, why somebody started it, and whether the same command went well later.
 fn Html.ended(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id) {
     if p.state(id) == .Deleted { return }
-    let (start, (end, colour), took) = (p.started(id), outcome(p.row(id, k.doubts, k.waiting).end.split(",")[0]), core.lasted(p.took(id, look.now)))
+    let (start, how, took) = (p.started(id), p.how(id), core.lasted(p.took(id, look.now)))
     let broke = p.posts(id).any { n => p.entry(n).what is .Judged { broken: true, .. } }
     h.el("section", "ended", [("id", "answer")]) { h =>
-        h.el("p", "first", []) { h =>
+        h.el("p", "first") { h =>
             h.sign(trust(p, look, k, id))
-            h.say(if p.instead.get_view(id) is .Some(does) { "It $does, for $took" } else if end == "running" { "Running for $took" } else if end == "ok" { "Went well in $took" } else { "${core.capital(end)} after $took" })
+            h.say(if p.instead.get_view(id) is .Some(does) { "It $does, for $took" } else { match how { .None => "Running for $took", .Some(.Code(0)) => "Went well in $took", .Some(end) => "${core.capital(end.text())} after $took" } })
             if broke { h.say(", and it broke a rule") }
         }
-        let later: Option<core.Id> = if colour == "bad" { p.alike(start, std.u64.MAX).find({ r => r.number() > id.number() && p.row(r, k.doubts, k.waiting).end.starts_with("ok") }) } else { .None }
-        if later is .Some(r) { h.el("p", "s", []) { h => h.names(p, id, "The same command went well later, in $r.") } }
+        let later: Option<core.Id> = if how is .Some(end) && end.failed() { p.alike(start, std.u64.MAX).find({ r => r.number() > id.number() && p.ended_well(r) }) } else { .None }
+        if later is .Some(r) { h.el("p", "s") { h => h.names(p, id, "The same command went well later, in $r.") } }
         if !start.because.is_empty() { h.put("p", "s dim", "Because: ${start.because}") }
         for n in p.posts(id) { if p.entry(n).what is .Judged { .. } { h.put("p", "note bad", p.text(n)) } }
     }
@@ -60,7 +60,7 @@ fn Html.run_facts(mut h: Html, p: core.Project, look: Look, id: core.Id, r: Ran)
 
 /// Its numbers, its pictures and what it printed. Of one that failed, and of a check of the project, the end of that says most.
 fn Html.ran(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, r: Ran, shown: Option<Shown>) {
-    let first = trust(p, look, k, id).0 == "bad" || shown is .None
+    let first = trust(p, look, k, id).0 == .Bad || shown is .None
     if first { h.printed(id, r) }
     if shown is .Some(s) && !s.all.is_empty() && !s.names.is_empty() { h.plots(p, s) }
     let pictures = p.pictures(id)
@@ -68,8 +68,8 @@ fn Html.ran(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, r: 
         h.el("section", "", [("id", "pictures")]) { h =>
             h.put("h2", "", "Pictures that it made${if r.pictures > pictures.len() { ", ${pictures.len()} of ${r.pictures} kept" } else { "" }}")
             let few = std.num.min(3, pictures.len())
-            h.el("div", "pics", []) { h => for x in pictures.slice(0, few) { h.el("figure", "", []) { h => h.picture(x, x.path); h.put("figcaption", "", x.path) } } }
-            if few < pictures.len() { h.el("p", "s", []) { h => for x in pictures.slice(few, pictures.len()) { h.link("u", x.path, kept_at(x)); h.say(" ") } } }
+            h.el("div", "pics") { h => for x in pictures.slice(0, few) { h.el("figure") { h => h.picture(x, x.path); h.put("figcaption", "", x.path) } } }
+            if few < pictures.len() { h.el("p", "s") { h => for x in pictures.slice(few, pictures.len()) { h.link("u", x.path, kept_at(x)); h.say(" ") } } }
         }
     }
     if !first { h.printed(id, r) }
@@ -77,7 +77,7 @@ fn Html.ran(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, r: 
 
 priv fn Html.printed(mut h: Html, id: core.Id, r: Ran) {
     h.el("section", "", [("id", "printed")]) { h =>
-        h.el("div", "sec", []) { h =>
+        h.el("div", "sec") { h =>
             h.put("h2", "", r.head())
             h.put("span", "", "")
             if r.line > 0 { h.link("u", "the end", "$id") }
@@ -101,7 +101,7 @@ fn Html.picture(mut h: Html, x: core.Kept, say: str) { h.el("a", "", [("href", k
 /// Lines with their numbers, and one of them marked. `place` names a line.
 priv fn Html.numbered(mut h: Html, id: str, lines: Vec<str>, first: u64, line: u64, place: u64 -> core.Place) {
     h.el("ol", "m", [("id", id.clone())]) { h =>
-        for n in first..first + lines.len() { h.el("li", if n == line { "at" } else { "" }, []) { h => h.number(n, place(n)); h.say(lines[n - first]) } }
+        for n in first..first + lines.len() { h.el("li", if n == line { "at" } else { "" }) { h => h.number(n, place(n)); h.say(lines[n - first]) } }
     }
 }
 

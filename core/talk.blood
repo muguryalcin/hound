@@ -81,7 +81,7 @@ fn Project.chains(p: Project, id: Id) -> Vec<Vec<u64>> {
     for n in p.posts(id) {
         let e = p.entry(n)
         let to: Option<u64> = match e.what {
-            .Note { on, text } if e.by != .Hound && text != "stopped" => p.post_at(on ?? .Whole { id: id.clone() }),
+            .Note { on, .. } if e.by != .Hound && !e.what.is_stop() => p.post_at(on ?? .Whole { id: id.clone() }),
             .Mark { .. } | .Asks { .. } => .None,
             // What answers a comment that is gone says nothing alone. An answer to a result does.
             .Answered { on, .. } if p.post_at(on) is .Some(m) && !home.contains(m) && (p.is_gone(m) || !(p.entry(m).what is .Result)) => continue,
@@ -344,7 +344,7 @@ pub fn Project.unseen(p: Project, call: Call, since: i64) -> Vec<u64> {
 /// Whether the owner says something with it. A program that they stopped says enough itself.
 fn Project.is_word(p: Project, n: u64) -> bool {
     let e = p.entry(n)
-    e.by.is_owner() && e.what is .Note | .Mark | .Answered | .Limit | .Rule | .Fence && !(e.what is .Note { text: "stopped", on: .None }) && !p.is_gone(n)
+    e.by.is_owner() && e.what is .Note | .Mark | .Answered | .Limit | .Rule | .Fence && !(e.what is .Note { on: .None, .. } && e.what.is_stop()) && !p.is_gone(n)
 }
 
 /// Whether the owner opened a question or an idea with it. Every main chat hears of that, because nobody was named.
@@ -430,8 +430,10 @@ pub fn Project.waited(p: Project, call: Call, name: Option<Id>, since: i64) -> O
     let is_main = call.by.chat() is .Some(me) && p.starters(me).is_empty()
     for e in p.entries {
         let is_new = (e.n > call.heard || e.at.ms >= since) && p.is_news_to(call.by.chat(), e.n) && !p.is_gone(e.n)
-        if is_new && is_main && p.is_begun(e.n) { said.push(e.n) }
-        if is_new && !e.by.is_owner() && (p.checked_since(e.n) is .Some(_) || all && e.by is .Agent && (p.asks(e.n) || e.what is .Answered)) && !said.contains(e.n) { said.push(e.n) }
+        if !is_new { continue }
+        if is_main && p.is_begun(e.n) { said.push(e.n) }
+        if e.by.is_owner() || said.contains(e.n) { continue }
+        if p.checked_since(e.n) is .Some(_) || all && e.by is .Agent && (p.asks(e.n) || e.what is .Answered) { said.push(e.n) }
     }
     said.sort()
     let lines = ["${p.tells(n)}   (${p.who(p.entry(n).by, call.by)})" for n in said if p.path(p.entry(n).thread).contains(id)]

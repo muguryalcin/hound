@@ -129,7 +129,7 @@ pub fn Project.packet(p: Project, call: Call, id: Id, all: Work) -> Packet {
     if !doubt.is_empty() { blocks.push("\ncheck again: $doubt") }
     let kept = if s.step is .Check | .Over { p.kept_from(call.by, id) } else { std.Set.new() }
     if kept.len() > 0 { blocks.push("\nMarks of others are kept back until you are done") }
-    let comments = s.comments.filter { c => if is_check { !kept.contains(c.0[0]) && (c.1 || (c.0.len() > 1 || s.since > 0) && c.0[c.0.len() - 1] > s.since) } else { c.1 } }
+    let comments = s.comments.filter { c => if is_check { !kept.contains(c.root) && (c.to_repair || (c.chain.len() > 1 || s.since > 0) && c.chain[c.chain.len() - 1] > s.since) } else { c.to_repair } }
     let is_known = s.step == .Recheck && (all.after is .Some(_) || p.checked_code(s.since) is .Some(_))
     if s.step == .Recheck {
         let old = s.comments.len() - comments.len()
@@ -140,7 +140,7 @@ pub fn Project.packet(p: Project, call: Call, id: Id, all: Work) -> Packet {
     let about = p.commented(comments)
     let w = all.clone()
     if w.change is .Some(files) { w.change = .Some(fitted(files, about)) }
-    for (chain, _) in comments { blocks.push(p.conversation(call, chain, w)) }
+    for c in comments { blocks.push(p.conversation(call, c.chain, w)) }
     if is_new {
         blocks.append_move(p.why_so(call, id, kept, w.change is .Some(_), if s.step == .Recheck { s.since } else { 0 }))
         if s.step == .Begin { blocks.push(p.known(call, id)) }
@@ -201,9 +201,9 @@ priv fn put(mut all: Vec<Kept>, path: str, print: str) {
 }
 
 /// The files that comments are on.
-priv fn Project.commented(p: Project, comments: Vec<(Vec<u64>, bool)>) -> Vec<str> {
+priv fn Project.commented(p: Project, comments: Vec<Comment>) -> Vec<str> {
     let paths: Vec<str> = []
-    for (chain, _) in comments { if p.entry(chain[0]).what is .Note { on: .Some(.File { path, .. }), .. } | .Mark { on: .File { path, .. }, .. } { paths.push(path.clone()) } }
+    for c in comments { if p.entry(c.root).what is .Note { on: .Some(.File { path, .. }), .. } | .Mark { on: .File { path, .. }, .. } { paths.push(path.clone()) } }
     paths
 }
 
@@ -277,8 +277,8 @@ priv fn Project.ways(p: Project, id: Id, w: Work) -> str {
 }
 
 /// The end of every answer: what to type next.
-fn then(p: Project, id: Id, step: Step, comments: Vec<(Vec<u64>, bool)>, w: Work) -> str {
-    let first = if comments.is_empty() { "" } else { "${p.name(comments[0].0[0])}" }
+fn then(p: Project, id: Id, step: Step, comments: Vec<Comment>, w: Work) -> str {
+    let first = if comments.is_empty() { "" } else { "${p.name(comments[0].root)}" }
     match step {
         .Check | .Over => how_to_mark(id, if w.change is .Some(files) && !files.is_empty() { files[0].path } else { "" }),
         .Recheck => "\nTHEN\n${if first.is_empty() { "" } else { "still wrong: hound answer $first \"...\"\n" }}new: hound note PLACE \"...\" --on $id\nat the end, also if nothing is wrong: hound read $id --end",
@@ -357,7 +357,7 @@ priv fn Project.facts(p: Project, id: Id, runs: Vec<Seen>, later: Vec<Change>, m
     let out = Lines.new("\nFACTS FROM HOUND")
     let bare = out.text.len()
     let result = p.result(id)
-    for row in p.rows([s.run.clone() for s in runs]) { if !row.end.is_empty() && !row.end.starts_with("ok") { out.add("failed", row.text()) } }
+    for row in p.rows([s.run.clone() for s in runs if p.how(s.run) is .Some(how) && how != .Code(0)]) { out.add("failed", row.text()) }
     if result is .Some(n) { for row in p.rows(p.unused(n)) { out.add("not used", "${row.text()}, and the result doesn't name it") } }
     if !later.is_empty() { out.add("changed", "after the last run behind the result, perhaps for later work: ${std.text.join([c.path.clone() for c in later], ", ")}") }
     for s in runs {
@@ -565,15 +565,14 @@ pub fn Project.is_step(p: Project, n: u64) -> bool {
     e.what is .Heard || e.what is .Read && (e.thread.kind() == .Run || !p.readings(e.thread, e.by).any({ r => r.first == n && r.end == 0 }))
 }
 
-/// What a reader opened, never whether it is right.
+/// What the reader opened, never whether it is right.
 fn Project.reading(p: Project, n: u64) -> str {
     let e = p.entry(n)
-    let who = "${p.who(e.by, .Hound)}${p.kin(e.by, e.thread)}"
-    if e.by.is_unsure() { return "$who: no check yet, because hound doesn't know who it was" }
-    let .Some(r) = p.readings(e.thread, e.by).find { r => r.first <= n && (r.end == 0 || n <= r.end) } else { return "$who: no check, because hound saw no beginning" }
-    let .Read { cut, cut_files, .. } = p.entry(r.begun).what else { return who }
+    if e.by.is_unsure() { return "no check yet, because hound doesn't know who it was" }
+    let .Some(r) = p.readings(e.thread, e.by).find { r => r.first <= n && (r.end == 0 || n <= r.end) } else { return "no check, because hound saw no beginning" }
+    let .Read { cut, cut_files, .. } = p.entry(r.begun).what else { return "all" }
     let (left, of) = p.unread(e.thread, e.by, r)
-    if r.end == 0 || !left.is_empty() { return "$who: ${if r.end == 0 { "not finished" } else { "no check" }}, ${of - left.len()} of ${some(of, "part")} opened" }
+    if r.end == 0 || !left.is_empty() { return "${if r.end == 0 { "not finished" } else { "no check" }}, ${of - left.len()} of ${some(of, "part")} opened" }
     let own = if p.may_check(e.by, e.thread, r.end) { "" } else { "no check, because ${e.by.chat() ?? e.thread} works here, " }
     let runs = p.runs_of(e.thread)
     // Of a run that was still going the reader saw only a part.
@@ -581,7 +580,7 @@ fn Project.reading(p: Project, n: u64) -> str {
     let short_ones = cut.filter { run => p.has(run) && !p.is_read_whole(run, e.by) }.len()
     let marks = p.posts(e.thread).filter { m => p.entry(m).by == e.by && (p.asks(m) || p.entry(m).what is .Note { on: .Some(_), .. }) && p.is_same_reading(m, r.first + 1) }.len()
     let closed = p.unopened(r.begun).len()
-    "$who: $own$opened of ${some(runs.len(), "run")} opened, ${if short_ones > 0 { "${some(short_ones, "output")} cut, " } else { "" }}${if closed > 0 { "${not_opened(closed)}, " } else { "" }}${if cut_files > 0 { "${some(cut_files, "changed file")} cut, " } else { "" }}${if marks == 0 { "no marks" } else { some(marks, "mark") }}"
+    "$own$opened of ${some(runs.len(), "run")} opened, ${if short_ones > 0 { "${some(short_ones, "output")} cut, " } else { "" }}${if closed > 0 { "${not_opened(closed)}, " } else { "" }}${if cut_files > 0 { "${some(cut_files, "changed file")} cut, " } else { "" }}${if marks == 0 { "no marks" } else { some(marks, "mark") }}"
 }
 
 /// Whether somebody opened every part of an output.

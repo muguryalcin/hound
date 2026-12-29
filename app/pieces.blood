@@ -147,7 +147,7 @@ priv fn Loaded.chart(mut p: Loaded, c: core.Chart) -> (core.Drawn, Vec<core.Id>)
     let .Some(ids) = c.threads() else {
         let r = core.Ref.parse(c.rows)
         let base = p.project.samples(r.runs())
-        if base.is_empty() { base.push(core.Sample { run: core.Id.project(), of: core.Id.project(), state: "ok", doubt: "", hidden: false, settings: Map.new() }) }
+        if base.is_empty() { base.push(core.Sample { run: core.Id.project(), of: core.Id.project(), how: .Some(.Code(0)), doubt: .None, hidden: false, settings: Map.new() }) }
         return (c.over_rows(core.read_rows(r.path, std.text.from_utf8_lossy(p.kept(r)?))?, r.brief(), base)?, r.runs())
     }
     let runs = p.project.inside(ids)

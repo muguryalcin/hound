@@ -203,6 +203,13 @@ pub enum Exit {
     Lost
 }
 
+/// Not if somebody ended it.
+pub fn Exit.failed(e: Exit) -> bool { !(e is .Code(0) | .Stopped(_)) }
+
+pub fn Exit.text(e: Exit) -> str {
+    match e { .Code(0) => "ok", .Code(code) => "failed with $code", .Signal(s) => "killed with $s", .Stopped(_) => "stopped", .Lost => "lost" }
+}
+
 /// How much of what a run read and wrote hound could see.
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")

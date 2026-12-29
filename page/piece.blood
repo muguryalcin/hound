@@ -21,7 +21,7 @@ pub enum Shape {
 /// Boxes and lines that we drew ourselves out of a description. Its texts are escaped already.
 pub struct Svg { priv text: str }
 
-fn Html.piece(mut h: Html, p: core.Project, x: core.Piece) { h.el("figure", if x.form == .Chart { "piece plot" } else { "piece" }, []) { h => h.shape(p, x) } }
+fn Html.piece(mut h: Html, p: core.Project, x: core.Piece) { h.el("figure", if x.form == .Chart { "piece plot" } else { "piece" }) { h => h.shape(p, x) } }
 
 /// Behind a text that is shown without its pieces.
 fn Html.kinds(mut h: Html, words: str) { if !words.is_empty() { h.say(" "); h.put("small", "kinds", words) } }
@@ -46,12 +46,12 @@ priv fn Html.shape(mut h: Html, p: core.Project, x: core.Piece) {
             h.rows(rows)
             if rows.rows.len() > FEW { h.link("rest", "all ${rows.rows.len()} rows", kept) }
         }
-        .Code { from, lines } => h.el("pre", "", []) { h => for i in 0..lines.len() { h.number(from + i, .File { path: r.path.clone(), line: from + i, print: r.print.clone() }); h.say("${lines[i]}\n") } },
+        .Code { from, lines } => h.el("pre") { h => for i in 0..lines.len() { h.number(from + i, .File { path: r.path.clone(), line: from + i, print: r.print.clone() }); h.say("${lines[i]}\n") } },
         .Chart { title, drawn } => { h.charts += 1; h.chart(title, drawn, 100 + h.charts) }
-        .Drawing(svg) => h.el("div", "drawn", []) { h => h.raw(svg) },
+        .Drawing(svg) => h.el("div", "drawn") { h => h.raw(svg) },
         .Gone { why } => h.put("p", "by", "This can't be shown: $why"),
     }
-    h.el("figcaption", "", []) { h => if !x.caption.is_empty() { h.put("b", "", x.caption) }; if !y.from.is_empty() { h.el("small", "", []) { h => h.names(p, core.Id.project(), y.from) } } }
+    h.el("figcaption") { h => if !x.caption.is_empty() { h.put("b", "", x.caption) }; if !y.from.is_empty() { h.el("small") { h => h.names(p, core.Id.project(), y.from) } } }
 }
 
 /// The number of a line leads to the field for it, where the page has one.
@@ -63,10 +63,10 @@ fn Html.number(mut h: Html, line: u64, place: core.Place) {
 }
 
 priv fn Html.rows(mut h: Html, r: core.Rows) {
-    h.el("table", "", []) { h =>
-        h.el("tr", "", []) { h => for name in r.columns { h.put("th", "", name) } }
+    h.el("table") { h =>
+        h.el("tr") { h => for name in r.columns { h.put("th", "", name) } }
         for row in r.rows.slice(0, std.num.min(FEW, r.rows.len())) {
-            h.el("tr", "", []) { h => for cell in row { h.put("td", if (try std.num.parse_f64(cell)) is .Ok(_) { "n" } else { "" }, core.short(cell, 200)) } }
+            h.el("tr") { h => for cell in row { h.put("td", if (try std.num.parse_f64(cell)) is .Ok(_) { "n" } else { "" }, core.short(cell, 200)) } }
         }
     }
 }

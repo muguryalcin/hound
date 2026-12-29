@@ -107,8 +107,8 @@ priv fn Html.rail(mut h: Html, p: core.Project, look: Look, k: Known, here: str)
     open.reverse()
     h.el("nav", "rail", [("id", "rail")]) { h =>
         h.el("details", "menu", [("id", "projects")]) { h =>
-            h.el("summary", "", []) { h => h.put("span", "logo i-hound", ""); h.put("b", "", look.name); h.icon("down") }
-            h.el("div", "", []) { h =>
+            h.el("summary") { h => h.put("span", "logo i-hound", ""); h.put("b", "", look.name); h.icon("down") }
+            h.el("div") { h =>
                 for t in look.projects { if t.name != look.name { h.link("", "${t.name}${if t.waiting > 0 { ", ${t.waiting} for you" } else { "" }}", "/${t.name}/") } }
                 h.link("", "All projects", "/")
             }
@@ -156,7 +156,7 @@ fn own(p: core.Project, id: core.Id) -> Vec<core.Id> { p.listed_in(id, .Experime
 fn Html.icon(mut h: Html, name: str) { h.put("i", "i-$name", "") }
 
 /// A sign, and its meaning in words for somebody who points at it.
-fn Html.sign(mut h: Html, t: (str, str)) { h.put("i", "i-${t.0}", "", [("title", t.1.clone())]) }
+fn Html.sign(mut h: Html, t: (Trust, str)) { h.put("i", "i-${core.said(t.0)}", "", [("title", t.1.clone())]) }
 
 /// Round for the owner, square for an agent, with a picture and a colour for what it does in the thread `id`.
 fn Html.face(mut h: Html, p: core.Project, by: core.By, id: core.Id) {
@@ -177,12 +177,6 @@ fn Html.id(mut h: Html, id: core.Id) { h.say(" "); h.put("span", "id", "$id") }
 /// A box that puts a run side by side with others.
 fn Html.pick(mut h: Html, id: core.Id) { h.open("input", "pick", [("type", "checkbox"), ("name", "of"), ("value", "$id"), ("form", "compare"), ("title", "$id side by side")]) }
 
-/// How a run ended, and the colour of that. `end` is what its row says.
-fn outcome(end: str) -> (str, str) {
-    let first = end.split(",")[0].clone()
-    if end.contains("breaks") { ("breaks a rule", "bad") } else if first.is_empty() { ("running", "") } else { (first.clone(), if ["ok", "running", "stopped"].any({ x => x == first }) { "" } else { "bad" }) }
-}
-
 /// What came out in one line, or what a thread is instead of answered, and what is shown with it.
 fn gist(p: core.Project, id: core.Id) -> (str, str) {
     let .Some(n) = p.result(id) else { return (p.unanswered(id), "") }
@@ -192,65 +186,73 @@ fn gist(p: core.Project, id: core.Id) -> (str, str) {
 
 fn first_words(text: str) -> str { let (first, rest) = core.headline(text); if first.is_empty() { core.short(rest, 160) } else { first } }
 
-/// How far somebody can trust what came out of a thread: the name of a sign, and the same in words. `ask` needs the owner, `bad` has
-/// a mistake or rests on one, `work` is being worked on, `open` has no answer. An answer is `good` if it was checked as it stands, `mend` if it
-/// changed after that, and `said` if nobody checked it. Every sign has a shape of its own, so nobody needs the colours.
-fn trust(p: core.Project, look: Look, k: Known, id: core.Id) -> (str, str) {
-    let (sign, say) = if id.kind() == .Run {
-        let (say, colour) = outcome(p.row(id, k.doubts, k.waiting).end)
-        if p.instead.get_view(id) is .Some(does) { ("work", does.to_owned()) } else { (if say == "running" { "work" } else if say == "stopped" { "open" } else if colour.is_empty() { "good" } else { "bad" }, say) }
-    } else if id.kind() == .Experiment { tried(p, look, k, id) } else { asked(p, look, k, id) }
+/// How far somebody can trust what came out of a thread, each with a sign of this name. `Ask` needs the owner, `Bad` has
+/// a mistake or rests on one, `Work` is being worked on, `Open` has no answer. An answer is `Good` if it was checked as it stands, `Mend` if it
+/// changed after that, and `Said` if nobody checked it. `Talk` is a comment that nobody has to repair. Every sign has a shape of its own, so nobody needs the colours.
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+enum Trust { Ask, Bad, Work, Open, Good, Mend, Said, Talk }
+
+fn trust(p: core.Project, look: Look, k: Known, id: core.Id) -> (Trust, str) {
+    let (sign, say) = if id.kind() == .Run { ran(p, id) } else if id.kind() == .Experiment { tried(p, look, k, id) } else { asked(p, look, k, id) }
     let wrong = if k.wrong.contains("$id") { "marked wrong" } else if k.doubts.contains("$id") { "check again" } else { "" }
-    if !wrong.is_empty() { sign = "bad"; say = if say.is_empty() { wrong } else { "$wrong, $say" } }
-    if k.waits_in(p, id) > 0 { sign = "ask"; say = "waits for you" }
+    if !wrong.is_empty() { sign = .Bad; say = if say.is_empty() { wrong } else { "$wrong, $say" } }
+    if k.waits_in(p, id) > 0 { sign = .Ask; say = "waits for you" }
     (sign, core.capital(say))
 }
 
-priv fn tried(p: core.Project, look: Look, k: Known, id: core.Id) -> (str, str) {
-    if p.state(id) == .Idea { return ("open", "only an idea") }
+priv fn ran(p: core.Project, id: core.Id) -> (Trust, str) {
+    if p.instead.get_view(id) is .Some(does) { return (.Work, does.to_owned()) }
+    let how = p.how(id) ?? return (.Work, "running")
+    if p.breaks(id) { return (.Bad, "breaks a rule") }
+    (if how.failed() { .Bad } else if how == .Code(0) { .Good } else { .Open }, how.text())
+}
+
+priv fn tried(p: core.Project, look: Look, k: Known, id: core.Id) -> (Trust, str) {
+    if p.state(id) == .Idea { return (.Open, "only an idea") }
     let (s, has, now) = (p.stand(id, look.call()), p.result(id) is .Some(_), k.busy.find({ w => w.at == id }))
     let bad = faults(p, s)
     // Who it is stands below, with a face.
-    if s.busy || !has && now is .Some(_) { return ("work", "${if has { "being checked" } else { "in work" }}${if bad.is_empty() { "" } else { ", ${core.some(bad.len(), "comment")} to repair" }}") }
-    let say = if s.step is .Repair && bad.is_empty() { "what you wrote isn't answered yet" } else { s.say.split(", last by ")[0].clone() }
+    if s.busy || !has && now is .Some(_) { return (.Work, "${if has { "being checked" } else { "in work" }}${if bad.is_empty() { "" } else { ", ${core.some(bad.len(), "comment")} to repair" }}") }
+    let say = if s.step is .Repair && bad.is_empty() { "what you wrote isn't answered yet" } else { (s.brief ?? s.say).clone() }
     // Programs can go on in what has its answer and its check.
-    if now is .Some(w) && !w.going.is_empty() { return ("work", "$say, and ${w.going[0]} goes on") }
+    if now is .Some(w) && !w.going.is_empty() { return (.Work, "$say, and ${w.going[0]} goes on") }
     (held(p, k, id, s), say)
 }
 
 /// How sure the answer of an experiment is, whoever works there at the moment. Without an answer nothing is wrong yet.
-priv fn held(p: core.Project, k: Known, id: core.Id, s: core.Stand) -> str {
-    if p.result(id) is .None { return "open" }
-    if k.doubts.contains("$id") || !faults(p, s).is_empty() { return "bad" }
-    match s.step { .Over => "good", .Recheck => "mend", .Check | .Repair => "said", .Begin | .GoOn => "open" }
+priv fn held(p: core.Project, k: Known, id: core.Id, s: core.Stand) -> Trust {
+    if p.result(id) is .None { return .Open }
+    if k.doubts.contains("$id") || !faults(p, s).is_empty() { return .Bad }
+    match s.step { .Over => .Good, .Recheck => .Mend, .Check | .Repair => .Said, .Begin | .GoOn => .Open }
 }
 
 /// What others found wrong and nobody has repaired, or only with a program that failed. What the owner writes is a wish and no mistake.
-fn faults(p: core.Project, s: core.Stand) -> Vec<u64> { [c.0[0] for c in s.comments if (c.1 || s.fell.contains(c.0[0])) && !p.entry(c.0[0]).by.is_owner() && !(p.entry(c.0[0]).what is .Asks)] }
+fn faults(p: core.Project, s: core.Stand) -> Vec<u64> { [c.root for c in s.comments if (c.to_repair || s.fell.contains(c.root)) && !p.entry(c.root).by.is_owner() && !(p.entry(c.root).what is .Asks)] }
 
 /// Where a thread stands, with the comments on it. A comment on an experiment is none on its question.
 fn stand(p: core.Project, look: Look, id: core.Id) -> core.Stand {
     let s = p.stand(id, look.call())
-    if id.kind() != .Experiment { s.comments = s.comments.filter { c => p.path(p.entry(c.0[0]).thread).find({ t => t.kind() != .Run }) == .Some(id.clone()) } }
+    if id.kind() != .Experiment { s.comments = s.comments.filter { c => p.path(p.entry(c.root).thread).find({ t => t.kind() != .Run }) == .Some(id.clone()) } }
     s
 }
 
 /// A question is as sure as the experiments behind its answer. It is red only if its own answer doesn't hold.
-priv fn asked(p: core.Project, look: Look, k: Known, id: core.Id) -> (str, str) {
-    if p.result(id) is .None { return if k.busy.any({ w => p.path(w.at).contains(id) }) { ("work", "in work") } else { ("open", "no answer yet") } }
-    if p.doubts_in(id, k.doubts).get_cloned(0) is .Some((head, text)) { return ("bad", "$head${core.short(text, 90)}") }
+priv fn asked(p: core.Project, look: Look, k: Known, id: core.Id) -> (Trust, str) {
+    if p.result(id) is .None { return if k.busy.any({ w => p.path(w.at).contains(id) }) { (.Work, "in work") } else { (.Open, "no answer yet") } }
+    if p.doubts_in(id, k.doubts).get_cloned(0) is .Some((head, text)) { return (.Bad, "$head${core.short(text, 90)}") }
     let wrong = faults(p, stand(p, look, id)).len()
-    if wrong > 0 { return ("bad", "${core.some(wrong, "comment")} to repair") }
+    if wrong > 0 { return (.Bad, "${core.some(wrong, "comment")} to repair") }
     let behind = own(p, id).filter { t => p.result(t) is .Some(_) }
     for t in p.grounds(id) { if t.kind() == .Experiment && !behind.contains(t) { behind.push(t.clone()) } }
     let stands = [p.stand(t, look.call()) for t in behind]
     let signs = [held(p, k, behind[i], stands[i]) for i in 0..behind.len()]
-    if signs.is_empty() { return ("said", "answered") }
-    let (good, bad) = (signs.count { s => s == "good" }, [behind[i].clone() for i in 0..behind.len() if signs[i] == "bad"])
-    if !bad.is_empty() { return ("said", "rests on ${core.either(["$t" for t in bad], 3)}, which ${if bad.len() == 1 { "has a mistake" } else { "have mistakes" }} to repair") }
+    if signs.is_empty() { return (.Said, "answered") }
+    let (good, bad) = (signs.count { s => s == .Good }, [behind[i].clone() for i in 0..behind.len() if signs[i] == .Bad])
+    if !bad.is_empty() { return (.Said, "rests on ${core.either(["$t" for t in bad], 3)}, which ${if bad.len() == 1 { "has a mistake" } else { "have mistakes" }} to repair") }
     let closed = stands.fold(0u64) { sum, s => sum + s.named.len() }
-    if good == signs.len() { return ("good", if closed > 0 { "checked, ${core.not_opened(closed)}" } else { "checked, nothing open" }) }
-    (if signs.all({ s => s == "good" || s == "mend" }) { "mend" } else { "said" }, "$good of ${signs.len()} checked")
+    if good == signs.len() { return (.Good, if closed > 0 { "checked, ${core.not_opened(closed)}" } else { "checked, nothing open" }) }
+    (if signs.all({ s => s == .Good || s == .Mend }) { .Mend } else { .Said }, "$good of ${signs.len()} checked")
 }
 
 /// A thread in a list, all of it one link: how sure it is, the question, what came out, and when somebody last worked there. `why` says
@@ -258,10 +260,10 @@ priv fn asked(p: core.Project, look: Look, k: Known, id: core.Id) -> (str, str) 
 fn Html.row(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, why: str = "", key: str = "at", to: str = "", q: core.Query = core.Query.new("", [])) {
     h.el("a", "row", [("id", "$key-$id"), ("href", "${h.at}${if to.is_empty() { "$id" } else { to }}"), ("title", "$id")]) { h =>
         h.sign(trust(p, look, k, id))
-        h.el("div", "", []) { h =>
-            h.el("div", if id.kind() == .Run { "q m" } else { "q" }, []) { h => h.marked(core.short(p.title(id), 200), q) }
+        h.el("div") { h =>
+            h.el("div", if id.kind() == .Run { "q m" } else { "q" }) { h => h.marked(core.short(p.title(id), 200), q) }
             if id.kind() != .Run && p.state(id) != .Idea { h.answer(p, k, Voice.of(p, id), id) }
-            if !why.is_empty() { h.el("div", "s dim", []) { h => if to.is_empty() { h.say(why) } else { h.marked(why, q) } } }
+            if !why.is_empty() { h.el("div", "s dim") { h => if to.is_empty() { h.say(why) } else { h.marked(why, q) } } }
         }
         h.put("div", "when", look.said(p.entry(k.last.get_cloned(id) ?? p.thread(id).opened).at), [("title", "the last work there")])
     }
@@ -279,5 +281,5 @@ fn Html.answer(mut h: Html, p: core.Project, k: Known, v: Voice, id: core.Id) {
     let (text, kinds) = gist(p, id)
     // The sign and the list say already that there is none.
     if p.result(id) is .None { return if text != "No answer yet" { h.put("div", "a none", "$text.") } }
-    h.el("div", if k.doubts.contains("$id") { "a off" } else { "a" }, []) { h => h.line(p, v, text); h.kinds(kinds) }
+    h.el("div", if k.doubts.contains("$id") { "a off" } else { "a" }) { h => h.line(p, v, text); h.kinds(kinds) }
 }

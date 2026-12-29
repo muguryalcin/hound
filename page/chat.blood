@@ -18,7 +18,7 @@ pub fn saved(p: core.Project, look: Look, c: Saved) -> str {
     frame(p, look, Known.of(p, look), Frame { title: p.known_as(by), here: "${c.id}", way: [("Chat ${c.id}", "")], of: "${c.id}" }) { h =>
         h.el("div", "col", [("id", "chat")]) { h =>
             h.put("h1", "", p.known_as(by))
-            h.el("p", "sub", []) { h =>
+            h.el("p", "sub") { h =>
                 h.say(core.some(c.all, "step"))
                 if p.starters(c.id).get_cloned(0) is .Some(up) { h.say(", started by "); h.link("u", "$up", "$up") }
                 if last < c.all { h.say(". "); h.link("u", "Show the newest", "${c.id}") }
@@ -35,16 +35,16 @@ priv fn Html.step(mut h: Html, p: core.Project, look: Look, c: Saved, s: chat.St
     let (v, title): (Voice, Vec<(str, str)>) = (Voice { here: core.Id.project(), heard: [] }, [("title", "${c.id}:${s.n}")])
     h.el("div", "${if loud { "msg" } else { "did" }}${if s.n == c.at { " at" } else { "" }}", [("id", "${s.n}")]) { h =>
         if loud { h.face(p, who, core.Id.project()) }
-        h.el("div", "", []) { h =>
+        h.el("div") { h =>
             if loud {
-                h.el("div", "who", []) { h => h.name(p, who, core.Id.project(), false); h.put("time", "", time, title) }
+                h.el("div", "who") { h => h.name(p, who, core.Id.project(), false); h.put("time", "", time, title) }
                 let end = s.text.floor_char_boundary(std.num.min(LONG, s.text.len()))
                 h.wrote("", p, v, s.text[0..end].clone(), who)
                 if end < s.text.len() { h.link("u", "${s.text.len() - end} bytes more, all of it", "${c.id}?out=${s.n}") }
             } else {
                 h.el("details", "", [("id", "step-${s.n}")]) { h =>
-                    h.el("summary", "", []) { h =>
-                        h.el("span", "", []) { h =>
+                    h.el("summary") { h =>
+                        h.el("span") { h =>
                             h.say("${if s.kind == .Told { "${core.said(s.who)} told it" } else { core.said(s.kind) }} ")
                             h.put("code", "", core.short(s.text, 120))
                             if s.code is .Some(code) && code != 0 { h.put("span", "bad", " failed with $code") }
@@ -55,7 +55,7 @@ priv fn Html.step(mut h: Html, p: core.Project, look: Look, c: Saved, s: chat.St
                     if s.text.len() > CUT || (s.output ?? "").len() > CUT { h.link("u", "all of it", "${c.id}?out=${s.n}") }
                 }
             }
-            for id in p.began_in(.Step { chat: c.id.clone(), n: s.n }) { h.el("p", "place", []) { h => h.link("", core.short(p.title(id), 120), "$id"); h.id(id) } }
+            for id in p.began_in(.Step { chat: c.id.clone(), n: s.n }) { h.el("p", "place") { h => h.link("", core.short(p.title(id), 120), "$id"); h.id(id) } }
         }
     }
 }

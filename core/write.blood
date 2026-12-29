@@ -273,7 +273,7 @@ pub fn Project.unused(p: Project, result: u64) -> Vec<Id> {
     p.fresh(p.entry(result).thread, result).filter { r => !runs.contains(r) }
 }
 
-fn Project.ended_well(p: Project, run: Id) -> bool { p.end_of(run) is .Some(n) && p.entry(n).what is .Ended { how: .Code(0), .. } }
+pub fn Project.ended_well(p: Project, run: Id) -> bool { p.how(run) == .Some(.Code(0)) }
 
 pub fn Project.ask(mut p: Project, call: Call, name: str, question: Option<str>, or: Vec<str>) -> str fails { Refusal } {
     let id = p.named(name)?

@@ -23,7 +23,7 @@ fn Html.rounds(mut h: Html, p: core.Project, look: Look, k: Known, id: core.Id, 
         h.put("h2", "", if id.kind() is .Experiment | .Run { "How it went" } else { "Talk" })
         if late > from {
             h.el("details", "long", [("id", "earlier")]) { h =>
-                h.el("summary", "", []) { h => h.say("${core.some(late, "earlier step")}"); if is_fresh.slice(from, late).contains(true) { h.put("i", "dot", "", [("title", "new since you were here")]) } }
+                h.el("summary") { h => h.say("${core.some(late, "earlier step")}"); if is_fresh.slice(from, late).contains(true) { h.put("i", "dot", "", [("title", "new since you were here")]) } }
                 h.lanes(p, id, all, sums)
                 h.older(id, from)
                 for i in from..late { h.round(p, look, k, id, v, room, shown, all[i], sums[i].say, is_fresh[i], false) }
@@ -40,9 +40,9 @@ priv fn Html.round(mut h: Html, p: core.Project, look: Look, k: Known, id: core.
     let with: Vec<(str, str)> = [("id", "round-${p.name(r.posts[0].n)}")]
     if only && id.kind() == .Experiment && r.posts.any({ x => x.weight != .Happened || p.entry(x.n).what is .Started }) { with.push(("open", "")) }
     h.el("details", "round", with) { h =>
-        h.el("summary", "", []) { h =>
+        h.el("summary") { h =>
             h.face(p, r.by, id)
-            h.el("span", "", []) { h =>
+            h.el("span") { h =>
                 if r.also.is_empty() { h.name(p, r.by, id) } else { h.put("b", "", p.known_as(r.by, id).split(" ")[0], [("title", "${p.known_as(r.by, id)}, ${std.text.join([p.known_as(by, id) for by in r.also], ", ")}")]) }
                 h.say(" $say")
                 h.icon("right")
@@ -51,9 +51,9 @@ priv fn Html.round(mut h: Html, p: core.Project, look: Look, k: Known, id: core.
             let (began, ended) = (look.said(r.from), look.said(r.to))
             let day = began[0..std.text.rfind(began, " ") ?? 0]
             let same = !day.is_empty() && ended.starts_with("$day ") && ended.contains(":")
-            h.el("time", "", []) { h => if same { h.say("$day ") }; let at = if same { day.len() + 1 } else { 0 }; if began != ended { h.put("span", "", "${began[at..]} to ") }; h.say(ended[at..]) }
+            h.el("time") { h => if same { h.say("$day ") }; let at = if same { day.len() + 1 } else { 0 }; if began != ended { h.put("span", "", "${began[at..]} to ") }; h.say(ended[at..]) }
         }
-        h.el("div", "", []) { h =>
+        h.el("div") { h =>
             // If two of them look the same, each says where its part begins.
             let by = if r.also.is_empty() { r.by.clone() } else { core.By.Hound }
             for x in r.posts {
@@ -74,10 +74,10 @@ priv fn Html.lanes(mut h: Html, p: core.Project, id: core.Id, all: Vec<core.Roun
     let rows: Vec<u64> = []
     for i in cols { if !rows.any({ n => names[n] == names[i] }) { rows.push(i) } }
     if rows.len() < 2 || cols.len() < 3 { return }
-    h.el("div", "lanes", [("id", "lanes")]) { h => h.el("table", "", []) { h =>
+    h.el("div", "lanes", [("id", "lanes")]) { h => h.el("table") { h =>
         for row in rows {
-            h.el("tr", "", []) { h =>
-                h.el("th", "", []) { h => h.face(p, all[row].by, id); h.say(names[row]) }
+            h.el("tr") { h =>
+                h.el("th") { h => h.face(p, all[row].by, id); h.say(names[row]) }
                 for i in cols {
                     h.open("td")
                     if names[i] == names[row] {
@@ -105,7 +105,7 @@ priv fn Html.happened(mut h: Html, p: core.Project, look: Look, k: Known, id: co
         let e = p.entry(n)
         if p.is_remark(n) { h.remark(p, look, id, n); continue }
         if e.what is .Result && p.result(id) == .Some(n) || e.what is .ReadEnd || k.waiting.contains(n) || x.weight != .Said && !(e.what is .Result) { small.push(n); continue }
-        if e.what is .Decided { h.el("p", "s", []) { h => h.put("span", "dim", "Decided: "); h.names(p, id, core.first_sentence(core.unpieced(p.text(n)).0)) } }
+        if e.what is .Decided { h.el("p", "s") { h => h.put("span", "dim", "Decided: "); h.names(p, id, core.first_sentence(core.unpieced(p.text(n)).0)) } }
         else {
             h.el("div", "one", [("id", "${p.name(n)}")]) { h =>
                 h.put("div", "s dim", "${if e.what is .Result { "An earlier answer" } else { core.capital(p.verb(n).0) }}, ${look.said(e.at)}")
@@ -137,12 +137,12 @@ priv fn Html.replies(mut h: Html, p: core.Project, look: Look, id: core.Id, v: V
 fn Html.remark(mut h: Html, p: core.Project, look: Look, id: core.Id, n: u64, key: str = "") {
     let on = match p.entry(n).what { .Mark { on, .. } | .Note { on: .Some(on), .. } => on.brief(), _ => "" }
     let (fate, (text, kinds)) = (p.fate(n), core.unpieced(p.text(n)))
-    let sign = if fate == "waits for you" { "ask" } else if fate == "open" || key == "open-" { "bad" } else if fate.contains("repaired") && !fate.contains(", which ") { "good" } else { "talk" }
+    let sign: Trust = if fate.turn == .Owner { .Ask } else if fate.turn == .Agent || key == "open-" { .Bad } else if fate.holds { .Good } else { .Talk }
     let with: Vec<(str, str)> = [("id", "$key${p.name(n)}"), ("href", "$id?to=${p.name(n)}")]
     if look.to == "${p.name(n)}" { with.push(("aria-current", "true")) }
     h.el("a", "mark", with) { h =>
-        h.sign((sign.clone(), if fate.is_empty() { "a comment" } else { fate.clone() }))
-        h.el("span", "", []) { h => h.say(core.unmarked(core.first_sentence(text))); h.kinds(kinds) }
+        h.sign((sign, if fate.say.is_empty() { "a comment" } else { fate.say.clone() }))
+        h.el("span") { h => h.say(core.unmarked(core.first_sentence(text))); h.kinds(kinds) }
         h.put("span", "id", std.path.file_name(on.split("@")[0]) ?? on)
     }
 }
@@ -152,17 +152,17 @@ priv fn Html.runs(mut h: Html, p: core.Project, look: Look, k: Known, id: core.I
     let behind = if p.result(id) is .Some(n) && p.entry(n).what is .Result { runs: used, .. } { used.clone() } else { [] }
     let unused: Vec<core.Id> = []
     for n in p.posts(id) { if p.entry(n).what is .Result { unused.append_move(p.unused(n)) } }
-    h.el("table", "runs", []) { h =>
+    h.el("table", "runs") { h =>
         for r in runs.slice(runs.len() - std.num.min(look.most, runs.len()), runs.len()) {
             let t = trust(p, look, k, r)
-            h.el("tr", "", []) { h =>
-                h.el("td", "", []) { h => h.sign(t) }
-                h.el("td", "", []) { h => h.link("m", core.short(p.title(r), 160), "$r") }
+            h.el("tr") { h =>
+                h.el("td") { h => h.sign(t) }
+                h.el("td") { h => h.link("m", core.short(p.title(r), 160), "$r") }
                 if !name.is_empty() { h.put("td", "n", if shown is .Some(s) && s.all.find({ x => x.run == r }) is .Some(x) && x.numbers.get_view(name) is .Some(n) { "$name ${n.ending()}" } else { "" }) }
                 h.put("td", "n", core.lasted(p.took(r, look.now)))
                 let used = if behind.contains(r) { "in the answer" } else if unused.contains(r) { "not used" } else { "" }
-                h.put("td", if t.0 == "bad" { "bad" } else { "" }, if used.is_empty() || t.0 != "good" && t.0 != "open" { t.1 } else if t.0 == "good" { used } else { "${t.1}, $used" })
-                h.el("td", "id", []) { h => h.say("$r"); h.pick(r) }
+                h.put("td", if t.0 == .Bad { "bad" } else { "" }, if used.is_empty() || t.0 != .Good && t.0 != .Open { t.1 } else if t.0 == .Good { used } else { "${t.1}, $used" })
+                h.el("td", "id") { h => h.say("$r"); h.pick(r) }
             }
         }
     }
@@ -175,13 +175,13 @@ fn Html.post(mut h: Html, p: core.Project, look: Look, id: core.Id, v: Voice, n:
     // A message that started several experiments stands in the question for all of them.
     h.el("div", if reply { "msg reply" } else { "msg" }, [("id", "${if e.thread != id && e.what is .Asked { "asked-" } else { "" }}${p.name(n)}")]) { h =>
         h.face(p, e.by, id)
-        h.el("div", "", []) { h =>
-            h.el("div", "who", []) { h =>
+        h.el("div") { h =>
+            h.el("div", "who") { h =>
                 h.name(p, e.by, id)
                 if e.by is .Passed { chat, step, .. } { h.say(" "); h.link("dim", "to $chat", address(.Step { chat: chat.clone(), n: step }) ?? "") }
                 if e.by is .Posted { at, .. } { h.say(" "); h.link("dim", "in $at", address(at) ?? "") }
                 if !["wrote", "comments", "answered"].any({ x => x == verb }) { h.say(" "); h.put("span", if bad { "bad" } else { "dim" }, verb) }
-                h.el("time", "", []) { h => if e.from is .Some(step) { h.put("a", "", look.said(e.at), [("href", address(step) ?? ""), ("title", "typed in $step")]) } else { h.say(look.said(e.at)) } }
+                h.el("time") { h => if e.from is .Some(step) { h.put("a", "", look.said(e.at), [("href", address(step) ?? ""), ("title", "typed in $step")]) } else { h.say(look.said(e.at)) } }
                 h.more(p, n)
             }
             h.entry(p, look, id, v, n)
@@ -198,13 +198,13 @@ fn Html.entry(mut h: Html, p: core.Project, look: Look, id: core.Id, v: Voice, n
         if e.by is .Quoted { h.put("p", "s dim", p.who(e.by, .Owner)) }
         h.wrote("text", p, v, if said.is_empty() { core.short(p.text(n), 200) } else { said.clone() }, e.by)
         let room = p.room_of(id)
-        h.el("p", "s", []) { h => h.link("u", "The whole message, it started ${all.len()} threads", if all.find({ m => p.entry(m).thread == room }) is .Some(m) { "$room#${p.name(m)}" } else { "$room#asked-${p.name(all[0])}" }) }
+        h.el("p", "s") { h => h.link("u", "The whole message, it started ${all.len()} threads", if all.find({ m => p.entry(m).thread == room }) is .Some(m) { "$room#${p.name(m)}" } else { "$room#asked-${p.name(all[0])}" }) }
     } else { h.long(p, look, v, wish(p, look, n), e.by, "${p.name(n)}", most) }
-    if e.what is .Answered { saw, .. } && !saw.is_empty() { h.el("div", "saw", []) { h => h.say("hound saw: "); h.names(p, id, saw) } }
-    if e.what is .Result { runs, file, .. } && (!runs.is_empty() || file is .Some(_)) { h.el("div", "s dim", []) { h => if !runs.is_empty() { h.names(p, id, "from ${core.listed(runs)}") }; h.kept(p, n) } }
+    if e.what is .Answered { saw, .. } && !saw.is_empty() { h.el("div", "saw") { h => h.say("hound saw: "); h.names(p, id, saw) } }
+    if e.what is .Result { runs, file, .. } && (!runs.is_empty() || file is .Some(_)) { h.el("div", "s dim") { h => if !runs.is_empty() { h.names(p, id, "from ${core.listed(runs)}") }; h.kept(p, n) } }
     if e.by != .Owner || !(e.what is .Note | .Mark | .Answered) { return }
-    if p.seen_by(n, look.now, look.zone) is .Some(seen) { h.el("div", "saw", []) { h => h.names(p, id, seen) } }
-    else { h.el("div", "s dim", []) { h => h.say("${readers(p, e.thread, p.hearers(e.thread, p.text(n), .Some(look.now)))} · "); h.button("bare", "Take it back", ["undo", "${p.name(n)}"]) } }
+    if p.seen_by(n, look.now, look.zone) is .Some(seen) { h.el("div", "saw") { h => h.names(p, id, seen) } }
+    else { h.el("div", "s dim") { h => h.say("${readers(p, e.thread, p.hearers(e.thread, p.text(n), .Some(look.now)))} · "); h.button("bare", "Take it back", ["undo", "${p.name(n)}"]) } }
 }
 
 /// The file that an answer goes with.
@@ -236,7 +236,7 @@ priv fn Html.place(mut h: Html, p: core.Project, look: Look, id: core.Id, n: u64
     let on = match p.entry(n).what { .Mark { on, .. } | .Note { on: .Some(on), .. } => on.clone(), _ => return }
     if on == (core.Place.Whole { id: id.clone() }) { return }
     if on is .File | .Line { return h.source(look, on) }
-    h.el("p", "place", []) { h =>
+    h.el("p", "place") { h =>
         h.names(p, id, on.brief())
         let there = if p.post_at(on) is .Some(m) { p.text(m) } else if on is .Whole { id: t } && p.has(t) { p.title(t) } else { "" }
         if !there.is_empty() { h.say(" ${core.short(there, 90)}") }
@@ -246,12 +246,12 @@ priv fn Html.place(mut h: Html, p: core.Project, look: Look, id: core.Id, n: u64
 /// Some lines of a file or an output, and the one that somebody means.
 priv fn Html.source(mut h: Html, look: Look, on: core.Place) {
     let line = match on { .File { line, .. } | .Line { line, .. } => line, _ => 0 }
-    h.el("figure", "source", []) { h =>
+    h.el("figure", "source") { h =>
         h.put("a", "", on.brief().split("@")[0], [("href", address(on) ?? "")])
         let rows = (look.lines.get_cloned("$on") ?? "").split("\n")
         if rows.len() == 1 && rows[0].is_empty() { return }
         let first = if line > 2 { line - 2 } else { 1 }
-        h.el("ol", "m", []) { h => for i in 0..rows.len() { h.el("li", if first + i == line { "at" } else { "" }, []) { h => h.put("span", "no", "${first + i} "); h.say(rows[i]) } } }
+        h.el("ol", "m") { h => for i in 0..rows.len() { h.el("li", if first + i == line { "at" } else { "" }) { h => h.put("span", "no", "${first + i} "); h.say(rows[i]) } } }
     }
 }
 
@@ -279,9 +279,9 @@ fn Html.beside(mut h: Html, p: core.Project, look: Look, id: core.Id, v: Voice, 
     let chain = if a.n > 0 { p.chain_of(a.n) } else { [] }
     // An answer or a line begins no conversation, so what was said about it is looked for.
     if chain.len() < 2 { for c in p.said_about(id, a.on) { for n in c { if !chain.contains(n) { chain.push(n) } } } }
-    let all = if id.kind() == .Experiment { [c.0[0] for c in p.stand(id, look.call()).comments] } else { [] }
+    let all = if id.kind() == .Experiment { [c.root for c in p.stand(id, look.call()).comments] } else { [] }
     h.el("aside", "facts beside", [("id", "beside")]) { h =>
-        h.el("div", "sec", []) { h =>
+        h.el("div", "sec") { h =>
             let at = all.find_index({ n => chain.contains(n) })
             h.put("h2", "", if at is .Some(_) { "Comment" } else if chain.is_empty() { "New comment" } else { "Conversation" })
             h.put("span", "", if at is .Some(i) { "${i + 1} of ${all.len()}" } else { "" })
@@ -301,7 +301,7 @@ fn Html.write(mut h: Html, p: core.Project, look: Look, id: core.Id, to: Option<
     let (command, hint): (Vec<str>, str) = if to is .Some(a) { (a.command.clone(), a.hint.clone()) } else { (["note", "$id"], if id == core.Id.project() { "Write to every agent of this project" } else { "Write to the agents that work here" }) }
     h.el("form", "write", [("id", "write${if to is .Some(_) { "-to" } else { "" }}"), ("data-do", words(command))]) { h =>
         // Typing @ shows them, and a click calls one.
-        h.el("span", "calls", []) { h => for c in p.hearers(id, "") { h.put("button", "", p.known_as(.Agent { chat: c.clone() }, id), [("type", "button"), ("data-call", "@$c ")]) } }
+        h.el("span", "calls") { h => for c in p.hearers(id, "") { h.put("button", "", p.known_as(.Agent { chat: c.clone() }, id), [("type", "button"), ("data-call", "@$c ")]) } }
         h.field(hint)
         h.put("small", "", if id == core.Id.project() { "Agents at work see it with their next command, later ones when they begin an experiment. It holds until you take it back." } else { readers(p, id, p.hearers(id, "", .Some(look.now))) })
     }
@@ -338,7 +338,7 @@ fn Html.card(mut h: Html, p: core.Project, look: Look, c: Card, away: bool = fal
     let end = if [".", "?", "!"].any({ x => said.ends_with(x) }) { "" } else { "." }
     h.el("div", "said", [("id", "need-${p.name(c.n)}"), ("title", core.short(p.text(p.wants(c.n)), 200))]) { h =>
         h.face(p, e.by, e.thread)
-        h.el("div", "", []) { h =>
+        h.el("div") { h =>
             h.say("You said: $said$end ${readers(p, e.thread, if asked.is_empty() { near } else { asked })}. ")
             h.button("bare", "Take it back", ["undo", "${p.name(m)}"])
         }
@@ -351,7 +351,7 @@ fn Html.ask(mut h: Html, p: core.Project, look: Look, n: u64, away: bool = false
     let (e, v) = (p.entry(wants), Voice.of(p, root.thread))
     h.el("div", "ask", [("id", "${h.at}need-$place")]) { h =>
         h.put("span", "tile i-question", "")
-        h.el("div", "", []) { h =>
+        h.el("div") { h =>
             let (first, rest) = core.headline(wish(p, look, wants))
             if !first.is_empty() { h.wrote("first", p, v, first, e.by) }
             if !rest.is_empty() { h.long(p, look, v, rest, e.by, "need-$place", 260) }
@@ -365,7 +365,7 @@ fn Html.ask(mut h: Html, p: core.Project, look: Look, n: u64, away: bool = false
                     h.field(if says.is_empty() && choices.is_empty() { "Your answer" } else { "or write" })
                 }
             }
-            h.el("p", "s dim", []) { h =>
+            h.el("p", "s dim") { h =>
                 h.face(p, e.by, e.thread)
                 h.name(p, e.by, e.thread, h.at.is_empty())
                 h.say(" asked ${look.said(e.at)}")
@@ -453,7 +453,7 @@ fn Html.more_of(mut h: Html, p: core.Project, id: core.Id) {
 fn Html.dots(mut h: Html, name: str, acts: Vec<(str, Vec<str>)>, links: Vec<(str, str)> = [], key: str = "") {
     h.el("details", "more", [("id", "more-$key$name")]) { h =>
         h.el("summary", "", [("aria-label", "more for $name"), ("title", "$name")]) { h => h.icon("dots") }
-        h.el("div", "", []) { h =>
+        h.el("div") { h =>
             for (say, to) in links { h.link("", say, to) }
             for (say, words) in acts { h.button("", say, words) }
         }

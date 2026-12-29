@@ -5,9 +5,12 @@ namespace core
 @derive(Copy, Eq, Show)
 pub enum Step { Begin, GoOn, Check, Repair, Recheck, Over }
 
-/// `at` is the entry that brought it there, `broke` the beginning of a check that broke off, or 0, and `since` where the last check began, or 0. `named` are the changed files that nobody opened until then. `comments` are all of them with
-/// their answers, and whether each is still to repair, and `fell` those that a program should show as repaired which failed, unless somebody checked it since.
-pub struct Stand { pub step: Step, pub say: str, pub busy: bool = false, pub at: u64 = 0, pub broke: u64 = 0, pub since: u64 = 0, pub named: Vec<Kept> = [], pub comments: Vec<(Vec<u64>, bool)> = [], pub fell: Vec<u64> = [] }
+/// `at` is the entry that brought it there, `broke` the beginning of a check that broke off, or 0, and `since` where the last check began, or 0. `named` are the changed files that nobody opened until then. `comments` are all of them, and
+/// `fell` those that a program should show as repaired which failed, unless somebody checked it since. `brief` is there if `say` also names who checked last of several.
+pub struct Stand { pub step: Step, pub say: str, pub brief: Option<str> = .None, pub busy: bool = false, pub at: u64 = 0, pub broke: u64 = 0, pub since: u64 = 0, pub named: Vec<Kept> = [], pub comments: Vec<Comment> = [], pub fell: Vec<u64> = [] }
+
+/// `chain` is the comment itself and all answers to it.
+pub struct Comment { pub root: u64, pub chain: Vec<u64>, pub to_repair: bool }
 
 pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
     let (posts, result) = (p.posts(id), p.result(id) ?? 0)
@@ -27,7 +30,10 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
             if turn == .Owner { owners.push("${p.name(chain[0])}") }
             if turn == .Agent { open += 1; asked = std.num.max(asked, chain[0]) }
             // What a checker closes during a check that they ended is a part of it. An objection asks for one more.
-            for n in chain { if n > s.since && p.entry(n).by is .Agent && (if p.closes(n) { !ends.any({ m => n < m && p.entry(m).by == p.entry(n).by && (p.checked_since(m) ?? m) < n }) } else { turn == .Nobody && by is .Agent && p.entry(n).by.chat() != by.chat() && p.waits_for([chain[0]]) == .Agent }) { answered = std.num.max(answered, n) } }
+            for n in chain.filter({ n => n > s.since && p.entry(n).by is .Agent }) {
+                let counts = if p.closes(n) { !ends.any({ m => n < m && p.entry(m).by == p.entry(n).by && (p.checked_since(m) ?? m) < n }) } else { turn == .Nobody && by is .Agent && p.entry(n).by.chat() != by.chat() && p.waits_for([chain[0]]) == .Agent }
+                if counts { answered = std.num.max(answered, n) }
+            }
             for n in chain { if p.entry(n).what is .Answered { fixed: .Some(_), .. } { fixed = std.num.max(fixed, n) } }
             let closing = chain.filter { n => n > s.since && p.closes(n) }
             if closing.try_pop() is .Some(n) && p.entry(n).what is .Answered { fixed: .Some(by), .. } && !p.fell_in(by).is_empty() {
@@ -35,10 +41,10 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
                 if !bad.contains(fell) { bad.push(fell) }
                 s.fell.push(chain[0])
             }
-            s.comments.push((chain.clone(), turn == .Agent))
+            s.comments.push(Comment { root: chain[0], chain: chain.clone(), to_repair: turn == .Agent })
         }
     }
-    s.comments.sort_by { a, b => std.Ord.cmp(a.0[0], b.0[0]) }
+    s.comments.sort_by { a, b => std.Ord.cmp(a.root, b.root) }
     // Who began before the last work can't have checked it.
     let last = std.num.max(end, std.num.max(result, fixed))
     let readers = posts.filter { n => n > last && p.entry(n).what is .Read && p.may_check(p.entry(n).by, id, std.u64.MAX) && p.readings(id, p.entry(n).by).any({ r => r.begun == n && r.end == 0 }) }
@@ -59,7 +65,8 @@ pub fn Project.stand(p: Project, id: Id, call: Call) -> Stand {
         else {
             let (by, fine) = ("by ${p.who(p.entry(end).by, call.by)}", if !s.named.is_empty() { ", ${not_opened(s.named.len())}" } else if owners.is_empty() { ", nothing open" } else { "" })
             s.step = .Over
-            s.say = if times == 1 { "${if p.entry(end).what is .Mark { "found right" } else { "checked" }} $by$fine" } else { "checked ${if times == 2 { "twice" } else { "$times times" }}$fine, last $by" }
+            s.say = if times == 1 { "${if p.entry(end).what is .Mark { "found right" } else { "checked" }} $by$fine" } else { "checked ${if times == 2 { "twice" } else { "$times times" }}$fine" }
+            if times > 1 { s.brief = .Some(s.say.clone()); s.say.push(", last $by") }
         }
         // Who only looks at a checked one begins no check.
         if s.step != .Over && readers.try_pop() is .Some(n) {

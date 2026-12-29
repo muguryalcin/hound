@@ -85,7 +85,7 @@ priv fn Project.weight(p: Project, n: u64) -> Option<Weight> {
         // The page of the run shows its pictures.
         .File if p.is_kept(n) => .None,
         .Read | .ReadEnd | .File | .Linked | .Titled | .Moved | .Hidden | .View | .Check | .Judged => .Some(.Happened),
-        .Note { text, .. } if text == "stopped" || p.entry(n).by == .Hound => .Some(.Happened),
+        .Note if p.entry(n).what.is_stop() || p.entry(n).by == .Hound => .Some(.Happened),
         _ => .Some(.Said),
     }
 }
@@ -165,7 +165,7 @@ pub fn Project.did(p: Project, post: Post) -> str {
             .Check => said.push("asked for a fresh reader"),
             .Asks => said.push("asks you what stands above"),
             .Read => said.push("began to read it"),
-            .ReadEnd => said.push("read it: ${p.text(n).split(": ").get_cloned(1) ?? "all"}"),
+            .ReadEnd => said.push("read it: ${p.reading(n)}"),
             .Judged => said.push("${p.text(n)}"),
             _ => said.push(p.text(n)),
         }
@@ -244,12 +244,15 @@ pub fn Project.at_work(p: Project, id: Id, now: Time) -> Vec<(By, Time)> {
     all
 }
 
-/// What became of a comment.
-pub fn Project.fate(p: Project, n: u64) -> str {
+/// What became of a comment: whom it waits for, whether its repair holds, and both in words.
+pub struct Fate { pub turn: Turn, pub holds: bool = false, pub say: str }
+
+pub fn Project.fate(p: Project, n: u64) -> Fate {
     let chain = p.chain_of(n)
-    match p.waits_for(chain) { .Owner => return "waits for you", .Agent => return "open", _ => {} }
-    let m = p.settled(chain) ?? return if chain.len() == 1 { "" } else { "answered" }
-    "${if p.entry(m).by.is_owner() { "you " } else { "" }}${p.verb(m).0.replace("repaired it", "repaired")}"
+    let turn = p.waits_for(chain)
+    if turn != .Nobody { return Fate { turn, say: if turn == .Owner { "waits for you" } else { "open" } } }
+    let m = p.settled(chain) ?? return Fate { turn, say: if chain.len() == 1 { "" } else { "answered" } }
+    Fate { turn, holds: p.entry(m).what is .Answered { fixed: .Some(by), .. } && p.fell_in(by).is_empty(), say: "${if p.entry(m).by.is_owner() { "you " } else { "" }}${p.verb(m).0.replace("repaired it", "repaired")}" }
 }
 
 /// What a post of answers to comments did: "repaired 5 of 7, declined 2, tried to repair 1, but r3 failed with 1", how many
@@ -291,8 +294,8 @@ fn Project.closes(p: Project, n: u64) -> bool { p.entry(n).what is .Answered { f
 /// How a run ended, if not well: "failed with 3".
 fn Project.fell(p: Project, id: Id) -> str {
     if !p.has(id) { return "is gone" }
-    let end = p.row(id, Map.new(), []).end
-    if end.is_empty() { "goes on" } else if end.starts_with("ok") && !end.contains("breaks") { "" } else { "${end.split(",")[0]}${if end.contains("breaks") { " and breaks a rule" } else { "" }}" }
+    let how = p.how(id) ?? return "goes on"
+    if p.breaks(id) { "${how.text()} and breaks a rule" } else if how == .Code(0) { "" } else { how.text() }
 }
 
 /// The same for what repaired something. A result can't fail.

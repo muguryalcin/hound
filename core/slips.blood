@@ -65,7 +65,7 @@ pub fn Sample.seed(s: Sample) -> Option<str> {
 
 /// Whether two runs can differ in the seed only. To be sure somebody has to compare their files, and that takes longer.
 pub fn Sample.may_be_reseeded(a: Sample, b: Sample) -> bool {
-    a.of == b.of && a.of.kind() == .Experiment && a.is_sound() && b.is_sound() && a.state == "ok" && b.state == "ok"
+    a.of == b.of && a.of.kind() == .Experiment && a.is_sound() && b.is_sound() && a.how == .Some(.Code(0)) && b.how == a.how
         && a.seed() is .Some(x) && b.seed() is .Some(y) && x != y
         && settings(a.settings, b.settings).all({ s => s.1 == s.2 || is_seed(s.0) || !is_number(s.1) && !is_number(s.2) })
 }

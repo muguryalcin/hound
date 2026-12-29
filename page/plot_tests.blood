@@ -6,7 +6,7 @@ priv fn shown(count: u64, values: Vec<f64>, apart: bool = false) -> Shown {
     for v in values { let _ = t.take("loss $v") }
     t.end(true, mut n, mut curves)
     let all = [core.Sample {
-        run: core.Id.new(.Run, i), of: core.Id.new(.Experiment, if apart { i } else { 1 }), state: if i == 2 { "failed with 1" } else { "ok" }, doubt: "", hidden: false
+        run: core.Id.new(.Run, i), of: core.Id.new(.Experiment, if apart { i } else { 1 }), how: .Some(.Code(if i == 2 { 1 } else { 0 })), doubt: .None, hidden: false
         settings: Map.new(), curves: curves.clone()
     } for i in 1..count + 1]
     core.give_numbers(mut all, [n.clone() for _ in 0..count])

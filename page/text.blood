@@ -90,12 +90,12 @@ fn Html.line(mut h: Html, p: core.Project, v: Voice, text: str) {
     h.words(p, v, core.short(core.unmarked(text).trim_bytes { b => b == '#' || b == ' ' }, 240), false)
 }
 
-fn Html.wrote(mut h: Html, class: str, p: core.Project, v: Voice, text: str, by: core.By) { h.el("div", if class.is_empty() { "prose" } else { "prose $class" }, []) { h => h.prose(p, v, text, by) } }
+fn Html.wrote(mut h: Html, class: str, p: core.Project, v: Voice, text: str, by: core.By) { h.el("div", if class.is_empty() { "prose" } else { "prose $class" }) { h => h.prose(p, v, text, by) } }
 
 /// What somebody wrote, in full. The owner's words stay as they were typed, agents write Markdown.
 fn Html.prose(mut h: Html, p: core.Project, v: Voice, text: str, by: core.By) {
     h.owns = 0
-    if by.is_owner() { return h.el("p", "owner", []) { h => h.names(p, v.here, text) } }
+    if by.is_owner() { return h.el("p", "owner") { h => h.names(p, v.here, text) } }
     md.parse_events(text, .Gfm) { batch, inlines =>
         for i in 0..batch.events.len() {
             match batch.events[i] {
@@ -115,12 +115,12 @@ fn Html.prose(mut h: Html, p: core.Project, v: Voice, text: str, by: core.By) {
                     // Inside a sentence its caption stays, or that would have a hole.
                     for i in 1..=pieces.len() { let x = pieces[pieces.len() - i]; para = para.replace(x.raw(), if para.trim().ends_with(x.raw()) { "" } else { x.caption }) }
                     if !para.trim().is_empty() { h.inline(if md.is_tight_para(batch.events, i) { "span" } else { "p" }, "", p, v, mut inlines, para) }
-                    if !pieces.is_empty() { h.el("div", "pieces", []) { h => for x in pieces { h.piece(p, x) } } }
+                    if !pieces.is_empty() { h.el("div", "pieces") { h => for x in pieces { h.piece(p, x) } } }
                 }
                 .Rule => h.open("hr"),
                 .Code { info, text: at } => {
                     let block = utf8(at.slice(batch.text))
-                    if core.piece_in(utf8(info.slice(batch.text)), block) is .Some(x) { h.el("div", "pieces", []) { h => h.piece(p, x) } } else { h.put("pre", "", block) }
+                    if core.piece_in(utf8(info.slice(batch.text)), block) is .Some(x) { h.el("div", "pieces") { h => h.piece(p, x) } } else { h.put("pre", "", block) }
                 }
                 .Raw { text: at } => h.put("pre", "", utf8(at.slice(batch.text))),
                 .Table { text: at, layout } => h.table(p, v, mut inlines, utf8(at.slice(batch.text)), layout.body),
@@ -138,9 +138,9 @@ priv fn Html.table(mut h: Html, p: core.Project, v: Voice, mut inlines: md.Inlin
     let rows = [cells(row) for row in text[body..].lines() if !row.trim().is_empty()]
     let head = cells(text.lines()[0])
     // Numbers stand under each other, and the head goes with the first of them.
-    h.el("table", "", []) { h =>
+    h.el("table") { h =>
         for r in 0..=rows.len() {
-            h.el("tr", "", []) { h =>
+            h.el("tr") { h =>
                 let row = if r == 0 { head.clone() } else { rows[r - 1].clone() }
                 for i in 0..std.num.min(head.len(), row.len()) {
                     let first = if rows.is_empty() { "" } else { rows[0].get_cloned(i) ?? "" }
@@ -183,7 +183,7 @@ priv fn Html.inline(mut h: Html, tag: str, class: str, p: core.Project, v: Voice
         if e is .Text { text: raw } | .Html { text: raw } { said.push(utf8(raw)) } else {
             h.words(p, v, std.mem.take(mut said), !linked)
             match e {
-                .Code { text: raw } => h.el("code", "", []) { h => h.words(p, v, utf8(raw), !linked) },
+                .Code { text: raw } => h.el("code") { h => h.words(p, v, utf8(raw), !linked) },
                 .Open { tag: mark } => h.open(match mark { .Em => "em", .Strong => "strong", .Del => "del" }),
                 .Close { tag: mark } => h.shut(match mark { .Em => "em", .Strong => "strong", .Del => "del" }),
                 // A picture would be loaded from somewhere else, so it is a link too.

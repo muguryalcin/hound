@@ -59,14 +59,11 @@ pub struct Row {
     pub last: u64
 }
 
-/// Behind the end of a run that somebody marked as wrong.
-const MARKED: str = ", marked wrong"
-
 pub fn Project.rows(p: Project, ids: Vec<Id>) -> Vec<Row> {
     let ((doubts, wrong, _), waiting) = (p.doubts_and_wrong(), p.waiting())
     [{
         let row = p.row(id, doubts, waiting)
-        if !row.end.is_empty() && wrong.contains("$id") { row.end.push(MARKED) }
+        if !row.end.is_empty() && wrong.contains("$id") { row.end.push(", marked wrong") }
         row
     } for id in ids]
 }
@@ -181,7 +178,7 @@ pub fn Project.text(p: Project, n: u64) -> str {
         .Typed { of, chat, step } => "$chat:$step typed ${std.text.join(["${p.name(m)}" for m in of], ", ")}",
         .Opened { title, .. } | .Titled { title } => title.clone(),
         .Started { run, .. } => std.text.join(run.command, " "),
-        .Ended { how, ms, .. } => "${match how { .Code(0) => "ok", .Code(code) => "failed with $code", .Signal(s) => "killed with $s", .Stopped(_) => "stopped", .Lost => "lost" }}, ${lasted(ms)}",
+        .Ended { how, ms, .. } => "${how.text()}, ${lasted(ms)}",
         .Moved { to } => "to $to",
         .Asked { text } | .Own { text } | .Understood { text } | .Decided { text } | .Note { text, .. } | .Asks { text, .. } => text.clone(),
         .Result { text, .. } | .Mark { text, .. } => text.clone(),
@@ -209,7 +206,7 @@ pub fn Project.text(p: Project, n: u64) -> str {
         .Judged { rule, broken, why } => "${p.rule_name(p.post_at(rule) ?? 1)}${if broken { "" } else { " can't tell" }}: $why",
         .Fence { off, open } => off.text(open),
         .View { name } => name.clone(),
-        .Read | .ReadEnd => p.reading(n),
+        .Read | .ReadEnd => "${p.who(p.entry(n).by, .Hound)}${p.kin(p.entry(n).by, p.entry(n).thread)}: ${p.reading(n)}",
         .Hidden { why } | .TakenBack { why, .. } => why.clone(),
         .Deleted { on } | .Heard { of: on } => "$on",
         .Check => "a fresh agent shall read it",
@@ -480,11 +477,10 @@ fn Project.show_thread(p: Project, call: Call, id: Id, full: bool) -> str {
     p.say_used(id, mut out)
     let all = p.thread(id).inside.filter { t => p.state(t) != .Deleted }
     if id.kind() == .Experiment && !full && !all.is_empty() {
-        let rows = p.rows(all)
-        let (ends, wrong) = ([r.end.clone() for r in rows], [r.id.clone() for r in rows if r.end.ends_with(MARKED)])
-        let (bad, last) = (ends.count { e => !e.is_empty() && (!e.starts_with("ok") || e.contains("breaks")) }, all[all.len() - 1].clone())
-        let end = if ends[ends.len() - 1].is_empty() { "running" } else { ends[ends.len() - 1].clone() }
-        out.add("runs", "${some(all.len(), "run")}${if bad > 0 { ", $bad ended badly" } else { "" }}${if wrong.is_empty() { "" } else { ", ${runs_in_words(wrong)} marked wrong" }}, the last $last   ${short(p.title(last), 90)}, $end. All: hound show $id --full")
+        let (last, marked, over) = (all[all.len() - 1].clone(), p.doubts_and_wrong().1, all.filter { r => p.how(r) is .Some(_) })
+        let (wrong, bad) = (over.filter { r => marked.contains("$r") }, over.count { r => !p.ended_well(r) || p.breaks(r) })
+        let end = p.rows([last.clone()])[0].end.clone()
+        out.add("runs", "${some(all.len(), "run")}${if bad > 0 { ", $bad ended badly" } else { "" }}${if wrong.is_empty() { "" } else { ", ${runs_in_words(wrong)} marked wrong" }}, the last $last   ${short(p.title(last), 90)}, ${if end.is_empty() { "running" } else { end }}. All: hound show $id --full")
         p.say_holding(call, id, mut out)
         return out.text
     }
@@ -525,7 +521,8 @@ pub fn Project.news(p: Project, call: Call) -> Vec<(u64, str, bool)> {
             _ => p.is_word(e.n) && p.is_near(e.thread, mine) || is_called || p.is_begun(e.n) && above.is_empty(),
         }
         let own = shaken.get_cloned(e.n) ?? []
-        if e.by.chat() == .Some(chat.clone()) || call.own.contains(e.n) && !is_called && above.any({ c => e.by.chat() == .Some(c.clone()) }) || !near && own.is_empty() || seen.contains(e.n) || p.is_reading(e.thread, me) && p.kept_from(me, e.thread).contains(e.n) { continue }
+        if e.by.chat() == .Some(chat.clone()) || call.own.contains(e.n) && !is_called && above.any({ c => e.by.chat() == .Some(c.clone()) }) { continue }
+        if !near && own.is_empty() || seen.contains(e.n) || p.is_reading(e.thread, me) && p.kept_from(me, e.thread).contains(e.n) { continue }
         own.sort_by { a, b => std.Ord.cmp(a.number(), b.number()) }
         let again = if own.is_empty() { "" } else { ". Check again: ${listed(own)}" }
         let is_mine = is_called || !own.is_empty() || p.is_word(e.n) || p.is_begun(e.n) || e.what is .ReadEnd || p.experiment_of(e.thread) == home || p.replies_to(e.n, chat)

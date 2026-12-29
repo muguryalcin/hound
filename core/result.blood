@@ -266,7 +266,7 @@ priv fn Project.untold(p: Project, result: u64) -> Vec<Id> {
     let all = p.within(id).filter { r => r.kind() == .Run }
     all.filter { r =>
         p.arrived(r) > last && !runs.contains(r) && !told.contains(r) && p.state(r) != .Running && !p.ended_well(r)
-            && !p.posts(r).any({ n => p.entry(n).what is .Note { text, .. } && text != "stopped" && p.entry(n).by != .Hound })
+            && !p.posts(r).any({ n => p.entry(n).what is .Note && !p.entry(n).what.is_stop() && p.entry(n).by != .Hound })
             && !all.any({ x => x.number() > r.number() && p.ended_well(x) && p.started(x).command == p.started(r).command })
     }
 }
