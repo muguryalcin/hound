@@ -25,7 +25,7 @@ It is written in Blood. Load the skill `blood` first, then `blood guide TOPIC` a
 1. One task, one branch, one checkout: `cd "$(ovnfs new ~/Development/hound --name hound-NAME --rev origin/dev)"`,
    then `git switch -c NAME`. First see the open pull requests, `gh pr list --json number,title,files`.
    If one changes the same file, tell the orchestrator.
-2. Test what the change promises, through the public function or the real command.
+2. Test what the change promises, by function or command. Try `./prove FILE`.
 3. `./check` passes.
 4. Push the branch and open a pull request to `dev`. `.github/pull_request_template.md` says how
    title and text look, also of commits.

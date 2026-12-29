@@ -1,0 +1,65 @@
+/// The code of a folder at this moment, without git as long as nobody touched the folder.
+namespace app.code
+
+/// How far the clock of a disk can be behind.
+priv const SLACK: i64 = 10_000_000
+
+/// A file or a folder as it was. `changed` is about the entry itself, so nobody can set it back. All 0 if there was none.
+@derive(Eq, std.Json)
+priv struct Mark { path: str, size: u64 = 0, changed: i64 = 0, inode: u64 = 0 }
+
+/// Lost notes only cost time.
+@derive(std.Json)
+priv struct Notes { saved: Saved, marks: Vec<Mark> }
+
+/// Only one at a time for a project, and beside the loop.
+pub fn Code.save_beside(c: Code, top: str) -> Saved needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { GitError, std.sys.IoError } {
+    let git = Code { beside: "-beside", ..c.clone() }
+    let file = "${git.index(top)}-now"
+    let known: Option<Notes> = try { std.json.decode_bytes<Notes>(std.sys.Fs.read(file)?)? }
+    if known is .Some(k) && k.marks.all({ m => mark(top, m.path) == m }) { return k.saved.clone() }
+    let began = std.sys.Clock.wall().ns - SLACK
+    let saved = git.save(top)?
+    let marks = git.marks(top)?
+    // What changed in the meantime can be newer than what git saw.
+    if !marks.any({ m => m.changed >= began }) { std.sys.Fs.write_atomic(file, std.json.encode(Notes { saved: saved.clone(), marks }))? }
+    saved
+}
+
+/// Everything whose change can mean another code: what git doesn't ignore, also folders where something can appear,
+/// and the files where git notes what it knows and ignores.
+priv fn Code.marks(c: Code, top: str) -> Vec<Mark> needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
+    let (home, env) = c.around(top)?
+    let paths = c.text(top, ["rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", "info/exclude"], env, "")?.lines()
+    let above = std.sys.Fs.resolve(top)?
+    // git names what it ignores from the top of the repository.
+    let under = if home == "/" { "" } else { std.text.strip_prefix("$above/", "$home/") ?? "" }
+    while home != "/" && above != home { above = std.path.parent(above) ?? home; paths.push("$above/.gitignore") }
+    let ignored: Set<str> = Set.new()
+    let said = c.text(top, ["-c", "core.fsmonitor=false", "status", "-z", "--ignored=matching", "--untracked-files=all", "--ignore-submodules=all", "--no-renames", "."], env, "")?
+    for line in said.split("\0") { if line.starts_with("!! ") { let _ = ignored.insert(line[3..].clone()) } }
+    let dirs: Vec<str> = [""]
+    while (try dirs.pop()) is .Ok(dir) {
+        paths.push(dir.clone())
+        for e in std.sys.Fs.list("$top/$dir")? {
+            let path = "$dir${e.name}"
+            if e.name == ".git" || ignored.contains("$under$path") || ignored.contains("$under$path/") { continue }
+            if e.kind == .Dir { dirs.push("$path/") } else { paths.push(path) }
+        }
+    }
+    [mark(top, path) for path in paths]
+}
+
+priv fn mark(top: str, path: str) -> Mark needs { std.sys.Fs } {
+    let .Ok(is) = try std.sys.Fs.lstat(std.path.join(top, path)) else { return Mark { path: path.clone() } }
+    // A folder has another size on every disk.
+    Mark { path: path.clone(), size: if is.kind is .Dir { 0 } else { is.len }, changed: is.changed.ns, inode: is.inode }
+}
+
+/// Those of the files that git ignores.
+pub fn Code.ignored(c: Code, top: str, files: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+    if files.is_empty() { return [] }
+    // It also fails if there are none.
+    let found: Option<str> = try { c.text(top, ["check-ignore", "-z", "--stdin"], c.around(top)?.1, std.text.join(files, "\0"))? }
+    (found ?? "").split("\0")
+}

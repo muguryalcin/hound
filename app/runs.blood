@@ -15,7 +15,7 @@ fn Server.start(mut s: Server, mut p: Loaded, call: Call, by: core.Call, name: s
     if call.fenced && !p.options.from_sandbox {
         fail Refusal { why: "not started: runs from inside a sandbox are off, because the fence that hound would put around them is not tested against attacks. The owner can switch them on: hound options --from-sandbox on" }
     }
-    let to = if name.is_empty() { core.Id.project() } else { p.project.named(name)? }
+    let to = if name.is_empty() { p.home_of(call.top) } else { p.project.named(name)? }
     let rules = p.rules(s.home, call, to)?
     let (saved, trouble, began, commit) = (code.Saved { tree: "", big: [] }, "", std.sys.Clock.wall().ns, ("", false))
     try {
@@ -99,14 +99,15 @@ fn Loaded.edits(p: Loaded, run: core.Id, since: core.Id, top: str) -> Option<cor
 
 /// Whether everything is as a run found and left it. If hound couldn't see all of that, it claims nothing.
 priv fn Server.is_same(s: Server, p: Loaded, run: core.Id, top: str, now: code.Saved) -> bool needs { Machine } {
-    let dir = p.run_dir(run)
-    let did = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { files.look(s.running[i]) } else { p.did(run) }
-    if !did.partly.is_empty() || did.made().any({ f => files.stamp_of(top, f.path) != .Some(f.clone()) }) { return false }
-    let touched = [f.path.clone() for f in did.read if files.stamp_of(top, f.path) != .Some(f.clone())]
-    if touched.is_empty() { return true }
-    // Another time can still be the same content, as after a checkout. What git ignores has none here.
-    let was = p.prints(code.Saved { tree: p.project.started(run).code, big: did.big }, touched)
-    was.len() == touched.len() && was == p.prints(now, touched)
+    let (dir, start) = (p.run_dir(run), p.project.started(run))
+    let saw: Option<files.Files> = if s.running.find_index({ b => b.dir == dir }) is .Some(i) { .Some(files.look(s.running[i])) } else { try { read_json<files.Files>("$dir/files.json")? } }
+    let (.Some(did), .Some(c)) = (saw, p.code.clone()) else { return false }
+    // It may have read a file before it changed or after, and nobody can tell which.
+    if !did.wrote.is_empty() || !did.gone.is_empty() || did.new.any({ f => core.is_by_hand(f.path) || files.stamp_of(top, f.path) != .Some(f.clone()) }) { return false }
+    let here = start.copy == (if top == p.options.top { "" } else { top })
+    let later = drift(c, .Some(did.clone()), c.changes(start.code, now.tree, false) ?? return false, p.project.over(run) ?? core.Time { ms: std.i64.MAX }, top, here, now, p.options.data)
+    let (read, own) = (set_of(paths(did.read)), set_of(paths(did.new)))
+    later.unseen.is_empty() && later.others.is_empty() && later.files.all { x => own.contains(x.path) || x.how == .Edited && !read.contains(x.path) }
 }
 
 /// Writes down the runs of this project that are over.

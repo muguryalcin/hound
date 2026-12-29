@@ -1,1 +1,1 @@
-{"name":"hound"}
+{"name":"hound","check":["./check"]}

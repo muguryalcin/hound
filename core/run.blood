@@ -160,7 +160,7 @@ priv fn is_inside(path: str, dir: str, place: str) -> bool {
 
 /// `train.py:41`, "batch 64 -> 32" and what a text about it has to name, or `src/loss.py`, "+14 -3" and nothing.
 pub fn Change.rows(c: Change) -> Vec<(str, str, str)> {
-    if c.lines.is_empty() { return [(c.path.clone(), match c.how { .New => "new", .Gone => "gone", .Edited => "+${c.added} -${c.removed}" }, "")] }
+    if c.lines.is_empty() { return [(c.path.clone(), match c.how { .New => "new", .Gone => "gone", .Edited => if c.added + c.removed == 0 { "changed" } else { "+${c.added} -${c.removed}" } }, "")] }
     [(c.at(l), "${l.name} ${short(l.before, 40)} -> ${short(l.after, 40)}".trim(), if l.name.is_empty() { "" } else { "${l.name} ${l.after}" }) for l in c.lines]
 }
 

@@ -105,7 +105,7 @@ fn Loaded.switch_off(mut p: Loaded, by: core.Call) -> str needs { std.sys.Fs } f
 }
 
 fn Loaded.change_options(mut p: Loaded, call: Call, by: core.Call, c: core.Command) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
-    let .Options { chats, chats_from, no_chats_from, data, no_data, from_sandbox, .. } = c else { assert false }
+    let .Options { chats, chats_from, no_chats_from, data, check, no_data, from_sandbox, .. } = c else { assert false }
     let (new, whats) = (p.options.clone(), Vec.new<str>())
     if (chats.is_some() || !chats_from.is_empty() || !no_chats_from.is_empty()) && by.owner() is .None {
         fail Refusal { why: "only the owner decides which chats hound reads. Ask them, then pass on their answer: the same command with -w \"a few words of it\"" }
@@ -129,8 +129,16 @@ fn Loaded.change_options(mut p: Loaded, call: Call, by: core.Call, c: core.Comma
         if word == "on" && by.by != .Owner { fail Refusal { why: "only the owner switches this on, because the fence around these runs is not tested against attacks. They type: hound options --from-sandbox on" } }
         if new.from_sandbox != (word == "on") { new.from_sandbox = word == "on"; whats.push("from sandbox $word") }
     }
+    if !check.is_empty() {
+        if check.any({ line => line.contains("\"") || line.contains("'") }) { fail Refusal { why: "a check is a command without quotes. Put it into a script and name that: hound options --check \"./check\"" } }
+        // In the folder of the caller, so that it gets into git with their change.
+        let file = "${call.top}/.hound/project.json"
+        std.sys.Fs.write_atomic(file, "${std.json.encode(ProjectFile { check: check.filter { line => !line.trim().is_empty() }, ..read_json<ProjectFile>(file)? })}\n")?
+    }
     if !whats.is_empty() { p.change(by, whats, new)? }
-    p.say_options(by, "on").text
+    let out = p.say_options(by, "on")
+    for line in checks_of(call.top) { out.add("check", "$line, as ${call.top}/.hound/project.json says") }
+    out.text
 }
 
 /// A folder that somebody adds to the project.

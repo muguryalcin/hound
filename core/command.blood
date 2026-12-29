@@ -49,6 +49,8 @@ pub enum Command {
         name: str
         /// Every post in full
         full: bool
+        /// What the record has for a pull request: decisions, checks, runs and the result
+        pr: bool
         /// What the chats did that worked on it. One in full: hound show c5:120
         steps: bool
         /// The same as data, for programs
@@ -254,6 +256,9 @@ pub enum Command {
         no_chats_from: Vec<str>
         /// A folder outside of the project whose files are watched too
         data: Vec<str>
+        /// A command that checks the whole project, such as "./check". hound then says whether it passed on exactly
+        /// this code. All of them at once, and "" for none
+        check: Vec<str>
         /// Don't watch this folder any more
         no_data: Vec<str>
         /// on or off: start runs of agents in a sandbox outside of it, in a fence of hound. Only the owner switches

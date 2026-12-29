@@ -7,6 +7,13 @@ export PATH="$HOME/.blood/bin:$PATH" BLOOD_JOBS="${BLOOD_JOBS:-4}"
 out=$(mktemp) || exit 2
 trap 'rm -f "$out"' EXIT
 failed=0
+# hound writes down whether this passed, if it is on here and may write. HOUND_RUN says what it holds: "r31 ./check".
+recorded() { case "${HOUND_RUN#* } " in "./check ") return 0 ;; esac; return 1; }
+if ! recorded && [ -w "${HOUND_HOME:-$HOME/.hound}/mail" ] && hound options >"$out" 2>&1; then
+    rm -f "$out"
+    # An older hound doesn't say it.
+    HOUND_RUN="r0 ./check" exec hound run -- ./check "$@"
+fi
 
 step() {
     name=$1

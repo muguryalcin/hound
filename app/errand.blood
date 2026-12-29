@@ -13,14 +13,17 @@ pub enum Errand {
     /// Asks the rules about a run that is over.
     End { name: str, run: core.Id, at: core.Time, held: Vec<(u64, Trial)>, case: core.Case, rulings: Vec<core.Ruling> }
     Found { key: str, said: std.Result<str, Refusal> }
+    /// Compares the code of a folder with that of runs.
+    Compare { key: str, compare: Compare }
     /// Reads the numbers of a run, or looks for those of a result.
     Look { key: str, look: Look, hits: Option<Hits> }
 }
 
 fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, hold.Sys } {
-    if e is .Search { key, .. } | .Try { key, .. } {
+    if e is .Search { key, .. } | .Try { key, .. } | .Compare { key, .. } {
         let said: std.Result<str, Refusal> = try { .Ok(e.said()?) } catch {
             Refusal { why } => .Err(Refusal { why })
+            code.GitError { text } => .Err(Refusal { why: text })
             std.sys.IoError { path, kind } => .Err(Refusal { why: io_text(path, kind) })
         }
         return .Found { key: key.clone(), said }
@@ -40,6 +43,6 @@ fn Errand.run(move e: Errand) -> Errand needs { std.sys.Fs, std.sys.Clock, std.s
     }
 }
 
-priv fn Errand.said(e: Errand) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, std.os.Libc, hold.Sys } fails { Refusal, std.sys.IoError } {
-    match e { .Search { search, .. } => search.run()?, .Try { trial, name, code, .. } => trial.run(name, code)?, _ => "" }
+priv fn Errand.said(e: Errand) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, std.os.Libc, hold.Sys } fails { Refusal, code.GitError, std.sys.IoError } {
+    match e { .Search { search, .. } => search.run()?, .Try { trial, name, code, .. } => trial.run(name, code)?, .Compare { compare, .. } => compare.run()?, _ => "" }
 }

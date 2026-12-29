@@ -4,7 +4,7 @@ Package {
     // The symbols are for pipes with a name, for who called and for holding a run. std.os.Libc needs a
     // line here too: std.sys.Fs doesn't tell access times.
     ffi: Ffi {
-        symbols: ["mkfifo", "proc_pidinfo", "hold_*", "tcgetpgrp", "getpgrp"]
+        symbols: ["mkfifo", "proc_pidinfo", "hold_*", "tcgetpgrp", "getpgrp", "setenv"]
         common: Link { c_sources: ["hold.c"], c_flags: ["-Wall", "-Wextra"] }
         linux: Link { libs: ["util"] }
     }

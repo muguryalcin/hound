@@ -96,17 +96,13 @@ priv fn Loaded.say_later(mut p: Loaded, id: core.Id, mut out: core.Lines) needs 
     p.open_code()?
     if touched.len() > MANY { rows.push("${touched.len()} of ${did.read.len()} files have another time") }
     else if !touched.is_empty() && p.code is .Some(c) {
-        let now = c.save(top)?
-        let (was, is) = (p.prints(code.Saved { tree: start.code.clone(), big: did.big }, touched), p.prints(now, touched))
-        let all = c.changes(start.code, now.tree)?
+        let saved = c.save(top)?
+        let now = drift(c, .Some(did.clone()), c.changes(start.code, saved.tree)?, core.Time { ms: std.i64.MAX }, top, true, saved, p.options.data)
         for path in touched {
-            let (old, new) = (was.find { k => k.path == path }, is.find { k => k.path == path })
             if files.stamp_of(top, path).is_none() { rows.push("$path is gone") }
-            else if left.contains(path) || old.is_none() || new.is_none() { rows.push("$path has another time, and hound kept no content of it") }
+            else if left.contains(path) || now.others.contains(path) { rows.push("$path has another time, and hound kept no content of it") }
             // Another time can still be the same content, as after a checkout.
-            else if old == new { continue }
-            else if all.find({ f => f.path == path }) is .Some(f) { for (place, change, _) in f.rows() { rows.push("$place $change") } }
-            else { rows.push("$path has another content") }
+            else if now.files.find({ f => f.path == path }) is .Some(f) { for (place, change, _) in f.rows() { rows.push("$place $change") } }
         }
     }
     // A long list is mostly the work of others in the same folder.

@@ -1,0 +1,124 @@
+/// Whether a check of the project, such as "./check", passed on exactly the code that is there now. Nobody writes this
+/// down: it follows from the runs and from the files whenever somebody asks.
+namespace core
+
+/// What is different between how a run found its folder and another state of it.
+pub struct Drift {
+    pub files: Vec<Change> = []
+    /// Files without a saved content that have another time, and folders of such files where something came or went.
+    pub others: Vec<str> = []
+    /// What changed while the run was going, of all that git would see.
+    pub during: Vec<str> = []
+    /// Why hound can't be sure.
+    pub unseen: Vec<str> = []
+}
+
+/// A run of a check that came to its end. `code` is empty if nothing was saved, `copy` for the project's own folder.
+/// `mine` says that it belongs to the thread, `near` that it does or ran in the same folder.
+pub struct Tried {
+    pub run: Id, pub passed: bool, pub code: str, pub copy: str = "", pub end: Time = Time { ms: 0 }
+    pub mine: bool = false, pub near: bool = false, pub drift: Drift = Drift {}
+}
+
+/// All runs of a check, the latest first. Only the exact command counts, from the top of the folder.
+pub fn Project.tried(p: Project, check: str, id: Id, copy: str) -> Vec<Tried> {
+    let (words, found): (Vec<str>, Vec<Tried>) = (std.text.split_whitespace(check), [])
+    for k in 1..=p.threads.len() {
+        let t = p.threads[p.threads.len() - k]
+        if t.id.kind() != .Run || p.is_gone(t.opened) { continue }
+        let .Started { run, .. } = p.entry(t.opened).what else { continue }
+        if run.command != words || !run.dir.is_empty() { continue }
+        let .Some(n) = p.posts(t.id).find({ n => p.entry(n).what is .Ended { .. } }) else { continue }
+        // If somebody stopped it or nobody saw its end, it says nothing.
+        let .Ended { how: .Code(_) | .Signal(_), .. } = p.entry(n).what else { continue }
+        let mine = id != Id.project() && p.path(t.id).contains(id)
+        found.push(Tried { run: t.id.clone(), passed: p.entry(n).what is .Ended { how: .Code(0), .. }, code: run.code.clone(), copy: run.copy.clone(), end: p.entry(n).at, mine, near: mine || run.copy == copy })
+    }
+    found
+}
+
+/// Those that say something about this code: some that began with it, wherever they ran, and of those that are near the
+/// last one, the last good one, the last good one with other code and the first good one of the thread.
+pub fn relevant(runs: Vec<Tried>, code: str) -> Vec<Tried> {
+    let (found, same, last, good, other): (Vec<Tried>, u64, bool, bool, bool) = ([], 0, false, false, false)
+    let good_ones = runs.filter { t => t.mine && t.passed }
+    for t in runs {
+        let is_same = t.code == code
+        let takes = is_same && same < 3 || t.near && (!last || t.passed && (!good || !is_same && !other))
+        if takes || !good_ones.is_empty() && good_ones[good_ones.len() - 1].run == t.run { found.push(t.clone()) }
+        if is_same { same += 1 }
+        if t.near { last = true; good = good || t.passed; other = other || t.passed && !is_same }
+    }
+    found
+}
+
+/// Adds the files that are too big for the saved code. Of a repository inside nobody knows the content.
+pub fn add_big(was: Vec<Kept>, is: Vec<Kept>, mut to: Vec<Change>) {
+    for k in is {
+        if was.contains(k) || to.any({ c => c.path == k.path }) { continue }
+        to.push(Change { path: k.path.clone(), how: if was.any({ o => o.path == k.path }) { .Edited } else { .New }, added: 0, removed: 0 })
+    }
+    for k in was { if !is.any({ o => o.path == k.path }) && !to.any({ c => c.path == k.path }) { to.push(Change { path: k.path.clone(), how: .Gone, added: 0, removed: 0 }) } }
+}
+
+/// Whether nothing that it began with is known to be different now.
+priv fn Tried.is_still(t: Tried) -> bool { !t.code.is_empty() && t.drift.files.is_empty() && t.drift.others.is_empty() }
+priv fn Tried.is_exact(t: Tried) -> bool { t.is_still() && t.drift.during.is_empty() && t.drift.unseen.is_empty() }
+
+/// The check in one line. `runs` has the latest first, and `on` is said if there are none.
+pub fn say_check(check: str, runs: Vec<Tried>, on: str = "") -> str {
+    if runs.is_empty() { return "hound saw no run of $check$on" }
+    let last = runs.find({ t => t.is_exact() || !t.passed && t.is_still() }) ?? runs[0].clone()
+    let (did, is) = ("$check ${if last.passed { "passed" } else { "failed" }}", last.drift.clone())
+    let changed = [c.path.clone() for c in is.files]
+    changed.append_cloned(is.others)
+    let text = if last.is_exact() { "$did on exactly this code, ${last.run}" }
+        else if last.code.is_empty() { "$did in ${last.run}, but hound doesn't have its code" }
+        else if !is.during.is_empty() { "$did in ${last.run}, but ${some(is.during.len(), "file")} changed while it ran: ${few(is.during)}" }
+        else if !changed.is_empty() { "$did in ${last.run}, then ${some(changed.len(), "file")} changed: ${few(changed)}" }
+        else { "$did in ${last.run}, but hound didn't see all of it: ${few(is.unseen)}" }
+    if !last.passed && runs.find({ t => t.passed && !t.code.is_empty() }) is .Some(good) {
+        let rows: Vec<str> = []
+        for c in good.drift.files { for (place, change, _) in c.rows() { rows.push("$place $change") } }
+        for path in good.drift.others { rows.push("$path changed") }
+        text.push(if rows.is_empty() { ". ${good.run} passed, and it began with the same code" } else { ". It passed in ${good.run}, since then: ${few(rows)}" })
+    }
+    let (words, told): (Vec<str>, Vec<str>) = (std.text.split_whitespace(check), [])
+    for k in 1..=runs.len() {
+        let t = runs[runs.len() - k]
+        let own = [c.clone() for c in t.drift.files if t.passed && c.how != .New && is_test(words, c.path) && !told.contains(c.path)]
+        if own.is_empty() { continue }
+        text.push(". A test or the check itself is not as in ${t.run}: ${few([if c.how == .Gone { "${c.path} (gone)" } else { c.path.clone() } for c in own])}")
+        for c in own { told.push(c.path.clone()) }
+    }
+    text
+}
+
+priv fn few(names: Vec<str>) -> str {
+    let most = if names.len() < 7 { names.len() } else { 5 }
+    "${std.text.join(names.slice(0, most), ", ")}${if names.len() > most { " and ${names.len() - most} more" } else { "" }}"
+}
+
+/// Whether a file decides what the check finds: a test by its name, a file that the command names, or the list of checks.
+priv fn is_test(command: Vec<str>, path: str) -> bool {
+    path.contains("Test") || path == ".hound/project.json" || command.any({ word => std.path.normalize(word) == path })
+        || words(path).any({ w => ["test", "tests", "spec", "specs", "conftest"].any { t => t == w } })
+}
+
+/// Two parts of a pull request, as far as the record knows them.
+pub fn Project.for_pr(p: Project, id: Id, checks: Vec<str>) -> str {
+    let (decided, seen): (Vec<str>, Vec<str>) = ([], ["- $line" for line in checks])
+    for n in p.posts(id) {
+        let e = p.entry(n)
+        let about = if e.what is .Answered { on, .. } && p.post_at(on) is .Some(m) { "${flat(p.text(m))}: " } else { "" }
+        if e.what is .Decided || !about.is_empty() && e.by.is_owner() { decided.push("- $about${flat(p.text(n))} (${p.who(e.by, .Hound)})") }
+    }
+    if decided.is_empty() { decided.push("None in the record of $id.") }
+    if p.result(id) is .Some(n) && p.entry(n).what is .Result { runs, .. } {
+        for row in p.rows(runs.filter { r => p.state(r) != .Deleted }) { seen.push("- ${row.id} `${flat(row.title)}`: ${row.end}") }
+        seen.push("\n${p.text(n)}")
+    } else { seen.push("- $id has no result yet.") }
+    "## Decisions\n\n${std.text.join(decided, "\n")}\n\n## Verification\n\n${std.text.join(seen, "\n")}"
+}
+
+priv fn flat(text: str) -> str { std.text.join(std.text.split_whitespace(text), " ") }

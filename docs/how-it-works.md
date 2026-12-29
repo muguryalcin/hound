@@ -51,14 +51,15 @@ the program and says that nothing was recorded.
     options.json               its folder, what is switched on, since when and by whom
     record.jsonl               the record, one entry per line
     seen.json                  what the owner and each chat have heard of, and what the owner saw of each thread
-    code.git                   the exact code of every run and every kept file, stored once each
+    code.git                   the exact code of every run and every kept file, stored once each. Beside it, in index-*, how the
+                               files of a folder looked last. These may be lost
     runs/r213/                 out, out.idx, end.json, files.json, numbers.json, points.json, fence, and in, a
                                pipe for messages to the holder
     reads/c7-e48.json          the parts that a reader is reading, until the end of the reading
     chats/c5.jsonl, c5.json    the steps of a chat, and how far its log is read
     copies/hound-e48           a copy of the project for an agent, or a link to the one that ovnfs made
 concepts/.hound/               in the project
-  project.json                 the name. In git, so that copies know where they belong
+  project.json                 the name, and the commands that check the project. In git, so that copies know where they belong
   rules/  views/               the owner's own. In git
   files/e48/                   files of a thread. Ignored by git
   mail/                        commands from inside a sandbox. Ignored by git
@@ -142,7 +143,7 @@ Known limits:
 - `hound stop` doesn't reach a child that began a session of its own, and doesn't say so.
 
 **The same again.** An earlier run of the same command in the same folder did the same if every file that it read
-or wrote is as it was. hound only says so and starts the run. If it couldn't see all of them, it says nothing.
+or wrote is as it was, no other file came or went since, and none changed while it ran. hound only says so and starts the run. If it couldn't see all of them, it says nothing.
 
 **From inside a sandbox,** such as that of Codex, a command can't write into `~/.hound`, so `hound run` starts
 nothing there and says why. The owner can switch it on for a project: `hound options --from-sandbox on`. It is not
@@ -220,6 +221,42 @@ only, such as the seed, is fine too if the text has a word of their name. If one
 with what the runs reached. Then it asks about changes, runs that failed and experiments that the chat looked
 at, if nobody mentioned them. A short number can match by chance, so this proves nothing. It never refuses a
 result, and waits 20 seconds at most.
+
+## A check
+
+`hound options --check "./check"` writes into `project.json` which command checks the whole project. From then on `hound`,
+`hound show e48`, `hound done e48` and `hound show COMMIT` have a line about it:
+
+```
+check   ./check passed on exactly this code, r31
+check   ./check passed in r31, then 2 files changed: app/runs.blood, docs/blood.md
+check   ./check failed on exactly this code, r33. It passed in r31, since then: app/runs.blood +3 -1
+```
+
+- Nobody writes this down, and no agent's word counts for it. It follows from the runs and the files when somebody asks.
+- Compared is the content of all files that git would see, in the copy of the experiment, else in the folder where it ran
+  last, else in the project's own. A run on the same content counts wherever it was, so a squashed commit keeps its check.
+- A file that git ignores or that lies in a data folder counts if the check read it and it has another size or time now. So
+  does the folder of such a file if something came or went there. What the check wrote itself doesn't.
+- Only the exact command counts, started from the top. One that was stopped or lost says nothing.
+- Where hound can't tell, it says "passed in r31, but hound didn't see all of it" and why: links that lead out of the project,
+  a repository inside it, files that were used after the run before hound could look, a disk without access times, a lost
+  list of files, or a check that read an ignored file in another folder.
+- If a test, the check itself or `project.json` is not as in the first good run of the experiment or the last good one with other
+  code, the line names them. A test is a file with "test" or "spec" as a word in its path.
+- Beside the loop hound notes the size, the number on the disk and the time of the last change of the files that git doesn't
+  ignore, and of their folders. Nobody can set that time back. As long as all are the same it doesn't ask git for the code.
+- It doesn't see: a change in the ignore file of your home folder, a new ignored file at the top of the project, a file that
+  came with the check and went before hound looked, a moment after its end, one that git ignores and that changed while the check ran, and what is in `.venv`,
+  `node_modules` and the like, or outside of the project and its data folders.
+- "Saw no run" doesn't mean that nobody tested it, for example in a sandbox.
+
+`hound show e48 --pr` prints Decisions and Verification for a pull request: what was decided and by whom, this line, the runs
+behind the result, and the result as it is.
+
+A run without a name in the copy of e48 belongs to e48. Every program that hound starts has its
+run and the first word of its command in `HOUND_RUN`, as in "r31 ./check".
+All of this works the same on Linux.
 
 ## A copy
 
@@ -343,6 +380,7 @@ waits for the owner. The owner's own marks need no quote and wait for nobody.
 | `caller`, `mail`, `client` | who called, the files between command and server, the command's side |
 | `server` | the line of commands and the clock |
 | `commands` | hands every command to its part, and gets `core` the facts it needs |
+| `check` | what the checks of the project say about a folder, a commit or a pull request |
 | `setup` | `init`, `options`, `off`, and the list of all projects |
 | `runs` | the start and the end of a run, and what it builds on |
 | `rules` | makes programs of the owner's rules and asks them |

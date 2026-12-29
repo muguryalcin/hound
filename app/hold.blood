@@ -24,6 +24,7 @@ pub shareable extern service Sys {
     fn quiet_here() = "hold_quiet_here"
     fn foreground(terminal: i32) -> i32 = "tcgetpgrp"
     fn group() -> i32 = "getpgrp"
+    fn name(@ptr name: [u8], @ptr value: [u8], over: i32) -> i32 = "setenv"
 }
 
 /// How a run ended. missing counts bytes of output that could not be written down, say on a full disk.
@@ -258,6 +259,8 @@ pub fn keep(dir: str, agent: i32, bell: i32, command: [str]) -> u8 needs { Machi
         std.sys.Fs.remove("$dir/start.json")?
         let _ = Sys.sit(words([seat.dir]), words(seat.vars))?
     }
+    // So a script knows whether it is recorded itself: "r31 ./check".
+    let _ = Sys.name(words(["HOUND_RUN"]), words(["${std.path.file_name(dir) ?? ""} ${command[0]}"]), 1)
     let _ = Sys.mkfifo(words(["$dir/in"]), 0o600)?
     let buffer: Vec<u8> = Vec.filled(CHUNK, 0)
     // On a full disk this fails now, while the command can still run the program without us.

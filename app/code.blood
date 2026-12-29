@@ -1,7 +1,8 @@
 /// The exact code of every run, in a git repository of our own. What the owner has in git is only read.
 namespace app.code
 
-pub struct Code { priv dir: str, priv git: str, priv env: Vec<str> }
+/// `beside` keeps the notes of a save beside the server's loop apart from those of the loop.
+pub struct Code { priv dir: str, priv git: str, priv env: Vec<str>, priv beside: str = "" }
 
 /// What git said, as a short sentence.
 @derive(Eq)
@@ -9,7 +10,9 @@ pub struct GitError { pub text: str }
 
 /// The files of a folder at one moment. `big` has what isn't in the tree: untracked files over 1 MB, and
 /// untracked repositories inside the folder. Those end in `/` and have no print.
-pub struct Saved { pub tree: str, pub big: Vec<core.Kept> }
+/// `files` are the names of those in the tree.
+@derive(std.Json)
+pub struct Saved { pub tree: str, pub big: Vec<core.Kept> = [], pub files: Vec<str> = [] }
 
 /// Nothing points at our trees, so git must never clean up.
 priv const CONFIG: str = "[core]\n\tquotePath = false\n[gc]\n\tauto = 0\n\tpruneExpire = never\n"
@@ -50,7 +53,7 @@ pub fn Code.save(c: Code, top: str) -> Saved needs { std.sys.Fs, std.sys.Process
         c.update(top, "$index-big", "--info-only", found.large.items())?
         for f in c.stored(top, "$index-big")? { if found.large.contains(f.path) { found.big.push(f.clone()) } }
     }
-    Saved { tree: c.text(top, ["write-tree"], c.ours(top, index), "")?.trim().clone(), big: found.big }
+    Saved { tree: c.text(top, ["write-tree"], c.ours(top, index), "")?.trim().clone(), big: found.big, files: found.files.items() }
 }
 
 priv struct Found { files: Set<str>, large: Set<str>, big: Vec<core.Kept> }
@@ -58,10 +61,7 @@ priv struct Found { files: Set<str>, large: Set<str>, big: Vec<core.Kept> }
 /// Asks the owner's git, because only that knows everything they ignore. `under` is empty or a submodule.
 priv fn Code.find(c: Code, top: str, under: str, mut found: Found) needs { std.sys.Fs, std.sys.Process } fails { GitError, std.sys.IoError } {
     let there = "$top/$under"
-    // git would look further up when a repository is broken, and miss what that one ignores. So we name the closest.
-    let home = std.sys.Fs.resolve(there)?
-    while home != "/" && !std.sys.Fs.exists("$home/.git")? { home = std.path.parent(home) ?? "/" }
-    let env: Vec<str> = if home == "/" { ["GIT_DIR=${c.dir}", "GIT_WORK_TREE=$there"] } else { ["GIT_DIR=$home/.git", "GIT_WORK_TREE=$home"] }
+    let (home, env) = c.around(there)?
     let seen = c.text(there, ["-c", "core.fsmonitor=false", "ls-files", "-zt", "--stage", "--cached", "--others", "--exclude-standard"], env, "")?
     let ignored: Option<str> = if seen.is_empty() { try c.text(there, ["check-ignore", "."], env, "") } else { .None }
     if ignored.is_some() {
@@ -84,14 +84,26 @@ priv fn Code.find(c: Code, top: str, under: str, mut found: Found) needs { std.s
     }
 }
 
+/// The owner's repository around a folder, or "/" if there is none, and the variables that lead git to it.
+fn Code.around(c: Code, there: str) -> (str, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // git would look further up when a repository is broken, and miss what that one ignores. So we name the closest.
+    let home = std.sys.Fs.resolve(there)?
+    while home != "/" && !std.sys.Fs.exists("$home/.git")? { home = std.path.parent(home) ?? "/" }
+    let env: Vec<str> = if home == "/" { ["GIT_DIR=${c.dir}", "GIT_WORK_TREE=$there"] } else { ["GIT_DIR=$home/.git", "GIT_WORK_TREE=$home"] }
+    (home, env)
+}
+
 /// git still lists the files of a folder that has become a link.
 priv fn is_behind_link(top: str, path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = std.path.parent(path) ?? ""
     !dir.is_empty() && (std.sys.Fs.lstat("$top/$dir")?.kind is .Symlink || is_behind_link(top, dir)?)
 }
 
-pub fn Code.changes(c: Code, old: str, new: str) -> Vec<core.Change> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+/// Without `values` it only counts lines, with one git instead of up to three.
+pub fn Code.changes(c: Code, old: str, new: str, values: bool = true) -> Vec<core.Change> needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+    if old == new { return [] }
     let all = parse_changes(c.diff(["-z", "--raw", "--numstat", old.clone(), new.clone()])?)
+    if !values { return all }
     // One word of a long line can be all that is different. With a few lines more every one has to be a setting.
     let one = [x.path.clone() for x in all if x.how == .Edited && x.added == 1 && x.removed == 1]
     let few = [x.path.clone() for x in all if x.how == .Edited && x.added + x.removed > 0 && x.added + x.removed <= FEW && !one.contains(x.path)]
@@ -200,7 +212,7 @@ pub fn Code.forget(c: Code, needed: Vec<str>) needs { std.sys.Fs, std.sys.Proces
     let _ = c.text(c.dir, ["prune", "--expire=now"], c.ours(c.dir, ""), "")?
 }
 
-priv fn Code.index(c: Code, top: str) -> str { "${c.dir}/index-${std.enc.hex_str(std.hash.blake3(top)[0..8])}" }
+fn Code.index(c: Code, top: str) -> str { "${c.dir}/index-${std.enc.hex_str(std.hash.blake3(top)[0..8])}${c.beside}" }
 
 priv fn Code.ours(c: Code, top: str, index: str) -> Vec<str> {
     ["GIT_DIR=${c.dir}", "GIT_WORK_TREE=$top", "GIT_INDEX_FILE=$index", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_LITERAL_PATHSPECS=1"]
@@ -224,7 +236,7 @@ priv fn Code.diff(c: Code, args: Vec<str>) -> str needs { std.sys.Process } fail
     c.text(c.dir, all, c.ours(c.dir, ""), "")?
 }
 
-priv fn Code.text(c: Code, dir: str, args: Vec<str>, env: Vec<str>, input: str) -> str needs { std.sys.Process } fails { GitError, std.sys.IoError } {
+fn Code.text(c: Code, dir: str, args: Vec<str>, env: Vec<str>, input: str) -> str needs { std.sys.Process } fails { GitError, std.sys.IoError } {
     std.text.from_utf8_lossy(c.git(dir, args, env, input)?)
 }
 

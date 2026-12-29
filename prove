@@ -1,0 +1,20 @@
+#!/bin/sh
+# Whether new tests prove something: runs them against the program as it was before this branch.
+#   ./prove core/check_tests.blood...
+# Says 0 if a test fails there, 1 if all pass, 2 if nobody can tell.
+cd "$(dirname "$0")" || exit 2
+[ $# -gt 0 ] || { echo "usage: ./prove TEST_FILE..." >&2; exit 2; }
+export PATH="$HOME/.blood/bin:$PATH"
+[ -n "${HOUND_IN_SLOT:-}" ] || exec ./slot ./prove "$@"
+base=$(git merge-base HEAD "${BASE:-origin/dev}") && old=$(mktemp -d) || exit 2
+trap 'rm -rf "${old:?}"' EXIT
+trap 'exit 2' INT TERM HUP
+git archive "$base" | tar -xf - -C "$old" && tar -cf - -- "$@" | tar -xf - -C "$old" || exit 2
+(cd "$old" && blood test "$@") >"$old/said" 2>&1
+code=$?
+tail -n 20 "$old/said"
+case $code in
+    1) echo "good: a test fails without the change, so it proves something"; exit 0 ;;
+    0) echo "all pass without the change too, so they prove nothing"; exit 1 ;;
+    *) echo "it doesn't compile without the change, so nobody can tell"; exit 2 ;;
+esac

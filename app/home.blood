@@ -32,8 +32,9 @@ pub struct Switched {
     @std.Json(omit_empty) pub said: str = ""
 }
 
+/// `check` has the commands that check the whole project.
 @derive(std.Json)
-priv struct ProjectFile { name: str }
+struct ProjectFile { name: str, @std.Json(omit_empty) check: Vec<str> = [] }
 
 pub struct Found {
     pub name: str

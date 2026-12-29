@@ -275,6 +275,82 @@ is "off" "hound is off in the project fish" "$("$hound" 2>&1)"
 is "a run while it is off" "[hi]" "[$("$hound" run -- echo hi 2>/dev/null)]"
 cd "$box/birds/src" || exit 2
 
+# Whether the check of a project passed on exactly the code that is there.
+mkdir "$box/wren" && cd "$box/wren" || exit 2
+printf '#!/bin/sh\ncat code.txt\n! grep -q bad code.txt\n' >test.sh && chmod +x test.sh && echo good >code.txt && echo "*.log" >.gitignore
+git init -q && "$hound" init >/dev/null 2>&1
+"$hound" new "a change" --own "to see it" -u "$why" -d "keep it short" >/dev/null
+is "no check, no line" "[]" "[$("$hound" show e1 | grep '^check ')]"
+is "a check of the project" "check       ./test.sh, as $box/wren/.hound/project.json" "$("$hound" options --check ./test.sh)"
+is "in git" '{"name":"wren","check":["./test.sh"]}' "$(cat .hound/project.json)"
+is "nobody ran it" "check       hound saw no run of ./test.sh" "$("$hound" show e1)"
+as add -A && as commit -qm one
+passed() { "$hound" run "$@" -- ./test.sh >/dev/null 2>&1; }
+passed e1
+is "it passed" "check       ./test.sh passed on exactly this code, r1" "$("$hound")"
+is "also for the commit" "check       ./test.sh passed on exactly this code, r1" "$("$hound" show "$(git rev-parse --short=7 HEAD)")"
+echo x >ignored.log
+is "what git ignores is no code" "exactly this code, r1" "$("$hound" show e1)"
+echo new >more.txt; echo better >code.txt
+is "files that changed" "check       ./test.sh passed in r1, then 2 files changed: code.txt, more.txt" "$("$hound" done e1 "better. Not tested: anything else")"
+echo bad >code.txt; passed e1
+is "it failed" "failed on exactly this code, r2. It passed in r1, since then: code.txt +1 -1, more.txt new" "$("$hound" show e1)"
+echo good >code.txt; echo "# weaker" >>test.sh; passed e1
+is "the check itself changed" "passed on exactly this code, r3. A test or the check itself is not as in r1: test.sh" "$("$hound" show e1)"
+"$hound" run -- sh -c 'cp code.txt was; echo odd >code.txt; cp was code.txt; rm was; ./test.sh' >/dev/null 2>&1
+is "only the exact command" "exactly this code, r3" "$("$hound" show e1)"
+printf '#!/bin/sh\necho odd >code.txt; echo good >code.txt\n' >test.sh; passed e1
+is "changed while it ran" "passed in r5, but 1 file changed while it ran: code.txt" "$("$hound" show e1)"
+is "for a pull request" "- keep it short (" "$("$hound" show e1 --pr)"
+is "with the result as it is" "better. Not tested: anything else" "$("$hound" show e1 --pr)"
+as add -A && as commit -qm two
+cd "$("$hound" copy e1 2>/dev/null)" || exit 2
+is "a run knows its name" "[r6 sh]" "[$("$hound" run -- sh -c 'echo $HOUND_RUN' 2>/dev/null)]"
+is "a run in a copy belongs to its experiment" "r6 " "$("$hound" show e1)"
+# What hound can't know is never "exactly this code". It looks at a run that is over with the next command at the latest.
+fresh() {
+    mkdir "$box/$1" && cd "$box/$1" || exit 2
+    git init -q; echo good >code.txt; echo .env >.gitignore; echo good >.env
+    printf '#!/bin/sh\n! grep bad *.txt .env sub/c && { ! test -e slow || { echo >fix.txt; sleep 0.2; }; }\n' >test.sh; chmod +x test.sh
+    "$hound" init >/dev/null 2>&1; "$hound" options --check ./test.sh >/dev/null; "$hound" new "a change" --own "to see it" -u "$why" >/dev/null
+}
+line() { "$hound" show e1 | grep '^check '; }
+fresh robin; passed e1
+is "it passed there" "exactly this code, r1" "$(line)"
+touch -r code.txt "$box/time"; echo evil >code.txt; touch -r "$box/time" code.txt
+is "the same size and time" "passed in r1, then 1 file changed: code.txt" "$(line)"
+echo good >code.txt; is "as it was" "exactly this code, r1" "$(line)"
+echo bad >.env; is "what git ignores and the check read" "passed in r1, then 1 file changed: .env" "$(line)"
+chmod -x test.sh; passed e1
+is "a check that can't start any more" "failed on exactly this code, r2. It passed in r1, since then: test.sh changed, .env changed" "$(line)"
+fresh wagtail; touch slow; passed e1; line >/dev/null; rm fix.txt
+is "a file that was there only for the check" "passed in r1, but 1 file changed while it ran: fix.txt" "$(line)"
+fresh linnet; passed e1; line >/dev/null; rm "$HOUND_HOME/projects/linnet/runs/r1/files.json"
+is "without the list of files" "passed in r1, but hound didn't see all of it: what it did" "$(line)"
+printf '#!/bin/sh\nexit 0\n' >test.sh; passed e1; echo more >more.txt; passed e1
+is "a weaker check stays one" "exactly this code, r3. A test or the check itself is not as in r1: test.sh" "$(line)"
+fresh siskin; git init -q sub; echo good >sub/c; as -C sub add c; as -C sub commit -qm one; passed e1
+is "a repository inside" "passed in r1, but hound didn't see all of it: sub/ is a repository of its own" "$(line)"
+fresh dunnock; echo good >"$box/far.txt"; ln -s "$box/far.txt" far.txt; passed e1
+is "a link that leads out" "passed in r1, but hound didn't see all of it: 1 links in" "$(line)"
+fresh whinchat; { echo '#!/bin/sh'; sed -n '/^recorded()/,/^fi/p' "${hound%/build/hound}/check" | sed 's|\./check|./test.sh|g; s|"$out"|/dev/null|g; s|rm -f /dev/null||'; } >test.sh
+PATH="$(dirname "$hound"):$PATH" "$hound" run e1 -- sh -c ./test.sh >/dev/null 2>&1
+is "a check inside another run" "exactly this code, r2" "$(line)"
+PATH="$(dirname "$hound"):$PATH" "$hound" run e1 -- ./test.sh >/dev/null 2>&1
+is "is written down once" "[r1 r2 r3 ]" "[$(ls "$HOUND_HOME/projects/whinchat/runs" | tr '\n' ' ')]"
+# Files that came or changed since are no reason to say that a run did the same.
+cd "$box/wren" || exit 2
+again() { "$hound" run -- sh -c "$1" 2>&1 >/dev/null | grep already; }
+mkdir data && echo 1 >data/a.log ; again 'cat *.txt'; again 'cat data/*.log'
+is "the same files" "ran already" "$(again 'cat *.txt')"
+is "the same data" "ran already" "$(again 'cat data/*.log')"
+echo 2 >c.txt; is "a new file" "[]" "[$(again 'cat *.txt')]"
+echo 2 >data/b.log; is "new data that git ignores" "[]" "[$(again 'cat data/*.log')]"
+"$hound" run --bg -- sh -c 'cat code.txt; while ! test -e over.log; do sleep 0.05; done; cat code.txt' 2>/dev/null
+echo odd >code.txt; echo good >code.txt; echo >over.log; "$hound" wait "$(ls -t "$HOUND_HOME/projects/wren/runs" | head -1)" >/dev/null
+is "a file that changed and came back" "[]" "[$(again 'cat code.txt; while ! test -e over.log; do sleep 0.05; done; cat code.txt')]"
+cd "$box/birds/src" || exit 2
+
 # The page. BROWSER keeps the real one closed.
 is "open" "http://hound.localhost:" "$(BROWSER=true "$hound" open e1)"
 page=$(BROWSER=true "$hound" open)

@@ -1,0 +1,32 @@
+namespace app.code
+
+priv fn now(c: Code, top: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { GitError, std.sys.IoError } { c.save_beside(top)?.tree }
+
+test "a folder is known by its times until something in it changes that git would see" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("hound now")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = "${t.path()}/top"
+        std.sys.Fs.make_dir_all(top)?
+        sh(top, "git init -q .; mkdir -p src empty logs build/deep; echo 1 >src/a; echo 1 >b; printf 'build/\n*.log\n' >.gitignore; echo 1 >logs/x.log; git add b; touch -t 202601010000 src/a; sleep 0.03")?
+        let c = Code.open("${t.path()}/code.git")?
+        // Without git nothing can be compared, so whoever answers then remembered it.
+        let blind = Code { git: "/usr/bin/false", ..c.clone() }
+        let was = now(c, top)?
+        assert was == c.save(top)?.tree && now(blind, top)? == was
+        sh(top, "echo 2 >build/deep/x; echo 2 >>logs/x.log")?
+        assert now(blind, top)? == was
+        for change in ["echo 2 >src/a", "echo 3 >src/a; touch -t 202601010000 src/a", "chmod +x src/a", "echo 1 >empty/new", "echo 1 >logs/new", "rm b", "mkdir -p far/away; echo 1 >far/away/x", "echo src >.git/info/exclude", "git add -f logs/x.log", "git add -f build/deep/x", "echo 3 >build/deep/x"] {
+            sh(top, change)?
+            let seen: Option<str> = try { now(blind, top)? }
+            assert seen is .None
+            let is = now(c, top)?
+            assert "$change: ${is != was} $is" == "$change: true ${c.save(top)?.tree}"
+            was = is
+            // A change in this moment is looked at again.
+            sh(top, "sleep 0.03")?
+            let _ = now(c, top)?
+            assert now(blind, top)? == was
+        }
+    }
+}
