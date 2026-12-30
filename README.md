@@ -12,7 +12,7 @@ It runs on your Mac or Linux machine and starts no agents. It sends nothing anyw
 
 ## Getting it
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.26 and Clang 16 or newer.
+You need [Blood](https://github.com/anomalyco/blood) 0.0.28 and Clang 16 or newer.
 
 ```
 ./check                             tests everything and builds build/hound
